@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 
 namespace ISPSystem.Models
@@ -7,7 +7,7 @@ namespace ISPSystem.Models
 	{
 		public int Id { get; set; }
 		public string InvoiceNumber { get; set; }
-		public int ClientId { get; set; }  // ����� �� CustomerName
+		public int ClientId { get; set; }  // بدلاً من CustomerName
 		public int? SubscriptionId { get; set; }
 		public decimal SubTotal { get; set; }
 		public decimal Tax { get; set; }
@@ -20,6 +20,8 @@ namespace ISPSystem.Models
 		public string Status { get; set; } = "Pending";
 		public string Notes { get; set; }
 
+		public int? ResellerId { get; set; }  // موزع البيع (اختياري)
+		public Reseller Reseller { get; set; }
 		// Navigation properties
 		public Client Client { get; set; }
 		public Subscription Subscription { get; set; }

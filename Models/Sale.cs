@@ -26,5 +26,8 @@ namespace ISPSystem.Models
         public string Notes { get; set; }
 
         public int? CreatedBy { get; set; }
+
+        /// <summary>المستودع الذي خرجت منه الكمية. null = المستودع الرئيسي.</summary>
+        public int? WarehouseId { get; set; }
     }
 }

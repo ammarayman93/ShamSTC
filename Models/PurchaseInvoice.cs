@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 
 namespace ISPSystem.Models
 {
@@ -19,11 +20,40 @@ namespace ISPSystem.Models
         /// <summary>Paid | Partial | Unpaid</summary>
         public string PaymentStatus { get; set; } = "Paid";
 
+        /// <summary>المبلغ المدفوع بعملة الفاتورة.</summary>
         public decimal PaidAmount { get; set; }
+
+        /// <summary>عملة الفاتورة؛ الدفاتر تُمسك بالليرة فيُقرأ المجموع النقدي من
+        /// TotalBase لا من Total — وإلا جُمعت الليرات بالدولارات في خانةٍ واحدة.</summary>
+        [MaxLength(8)]
+        public string Currency { get; set; } = "SYP";
+
+        /// <summary>كم تبلغ الليرة وحدةُ العملة لحظة الدفع. سعرٌ محفوظ لا مستعاد.</summary>
+        public decimal ExchangeRate { get; set; } = 1m;
+
+        /// <summary>الإجمالي بالليرة — ما يدخل الدفتر والميزان.</summary>
+        public decimal TotalBase { get; set; }
+
+        /// <summary>Cash | ShamCash | Bank | Card: من أي يدٍ خرج المال.</summary>
+        [MaxLength(20)]
+        public string PaymentChannel { get; set; } = "Cash";
+
+        /// <summary>مرجع الدفع الإلكتروني (رقم عملية الشام كاش أو رقم التحويل).</summary>
+        [MaxLength(80)]
+        public string PaymentReference { get; set; }
 
         /// <summary>صندوق الدفع (افتراضي: صندوق المشتريات PUR)</summary>
         public int? CashBoxId { get; set; }
         public CashBox CashBox { get; set; }
+
+        /// <summary>المستودع الذي استقبل البضاعة. null = المستودع الرئيسي.</summary>
+        public int? WarehouseId { get; set; }
+        public Warehouse Warehouse { get; set; }
+
+        /// <summary>المركز الذي اشترى ودفع. وسمٌ صريح كما في فاتورة البيع: الشراء
+        /// يحرّك مخزون مركزٍ بعينه وصندوقه، لا مخزون المالك عامّة.</summary>
+        public int? BranchId { get; set; }
+        public Branch Branch { get; set; }
 
         public string Notes { get; set; }
         public int? CreatedBy { get; set; }

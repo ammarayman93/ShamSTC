@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text.Json.Serialization;
 
 namespace ISPSystem.Models
 {
@@ -7,6 +8,9 @@ namespace ISPSystem.Models
     {
         public int Id { get; set; }
         public string Username { get; set; }
+        // لا تُسرَّب كلمة المرور/الهاش مع الكيان المصدَّر (مثل Include(t => t.Client) في التذاكر).
+        // إنشاء العميل يعرض المرور الصريح مرة واحدة عبر_projection صريحة في ClientsController.
+        [JsonIgnore]
         public string Password { get; set; }
         public string FullName { get; set; }
         public string Phone { get; set; }
@@ -49,9 +53,47 @@ namespace ISPSystem.Models
         public string ClientType { get; set; } = "Regular";
         public string Role { get; set; } = "Client";
 
-        /// <summary>السيرفر/الراوتر المسؤول عن هذا العميل (فرع)</summary>
+        // ==== توثيق الهوية والدمج ====
+        // Unverified / Verified / Rejected — لا تُقرأ من وجود الصور: صورة هوية
+        // مرفوعة لا تعني أن أحداً فتحها.
+        public string VerificationStatus { get; set; } = "Unverified";
+        public DateTime? VerifiedAt { get; set; }
+        /// <summary>معرّف الموظّف الذي وثّق. بلا خاصّيّة تنقّل عمدًا: التذكرة
+        /// التي تُصدِّر العميل بـ Include تسرّب كيان الموظّف بحلقاته.</summary>
+        public int? VerifiedById { get; set; }
+        public string VerificationNote { get; set; }
+
+        /// <summary>العميل الذي بقي بعد الدمج. الصف لا يُمحى لأنه اسم مستخدم RADIUS
+        /// بتاريخ وفواتير، فيُترك شاهداً يشير إلى البقية.</summary>
+        public int? MergedIntoId { get; set; }
+
+        /// <summary>الراوتر الذي يخدم العميل — كان يُسمّى «الفرع» قبل وجود جدول الفروع</summary>
         public int? MikroTikServerId { get; set; }
         public MikroTikDevice MikroTikServer { get; set; }
+
+        /// <summary>الفرع الذي يخدم هذا العميل (مكان إداري، لا راوتر)</summary>
+        public int? BranchId { get; set; }
+        public Branch Branch { get; set; }
+
+        /// <summary>الموزّع الذي جلب هذا العميل (لبوابة الموزعين والتقارير)</summary>
+        public int? ResellerId { get; set; }
+        public Reseller Reseller { get; set; }
+
+        // ==== نقطة الاستقبال ====
+        // كيف يصل البثّ إلى البيت: Dish = صحنٌ له عنوان إدارة يُدخل مباشرة،
+        // Box = علبةٌ في نقطة توزيع باسمها ورقمها. النوعُ واحدٌ لا حقلان يُملآن
+        // معاً، فلا يُترك للمشترك «صحنٌ بعلبة» يقرأه كلُّ تقريرٍ بطريقة.
+        public string ReceiveType { get; set; }
+
+        /// <summary>عنوان IP الصحن المستقبِل — حين يكون النوع Dish</summary>
+        public string DishIp { get; set; }
+
+        /// <summary>نقطة التوزيع — حين يكون النوع Box</summary>
+        public int? DistributionPointId { get; set; }
+        public DistributionPoint DistributionPoint { get; set; }
+
+        /// <summary>رقم العلبة داخل النقطة — حين يكون النوع Box</summary>
+        public string BoxNumber { get; set; }
 
         public ICollection<Subscription> Subscriptions { get; set; }
         public ICollection<Payment> Payments { get; set; }

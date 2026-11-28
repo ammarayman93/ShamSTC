@@ -27,6 +27,25 @@ namespace ISPSystem.Models
 
         public DateTime CreatedAt { get; set; } = DateTime.Now;
 
+        /// <summary>
+        /// الصندوق الرئيسي للمالك: الوجهة الافتراضية للتصفيات، وهو وحده من يجمع
+        /// نقد المراكز. لا يُشتق من «أول صندوق» لأن الترتيب يتغيّر بإدراج صندوق،
+        /// فلا بدّ من علمٍ صريح يُضبَط مرةً واحدة.
+        /// </summary>
+        public bool IsMain { get; set; }
+
+        /// <summary>صندوق مركزٍ بعينه — null للصندوق الرئيسي أو لعهدة موظّف بلا فرع.</summary>
+        public int? BranchId { get; set; }
+        public Branch Branch { get; set; }
+
+        /// <summary>
+        /// عهدَة موظّف: الصندوق في يده لا في فرع، فيبيع ويفعّل من أي مركزٍ مُفوّض فيه
+        /// ثم يصفّي حسابه مع المركز الرئيسي. لا يُشتق من CreatedBy لأن مَن سجّل
+        /// حركة ليس بالضرورة مَن يحمل النقد.
+        /// </summary>
+        public int? CustodianUserId { get; set; }
+        public User CustodianUser { get; set; }
+
         public ICollection<CashBoxTransaction> Transactions { get; set; }
     }
 }

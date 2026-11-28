@@ -52,6 +52,15 @@ namespace ISPSystem.Models
 
         public DateTime? LastCheckedAt { get; set; }
         public string LastError { get; set; }
+
+        /// <summary>
+        /// اسم الجهاز كما يقرأه من /system/identity عند آخر فحص ناجح.
+        /// يثبت أن العنوان الذي نطرقه هو الراوتر الذي نظنّه — لا راوتر آخر سرق IP.
+        /// </summary>
+        public string RouterIdentity { get; set; }
+
+        /// <summary>إصدار RouterOS المقروء من /system/resource (مثال: 7.14.3).</summary>
+        public string RouterOsVersion { get; set; }
         public string Location { get; set; }
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;

@@ -31,6 +31,9 @@ namespace ISPSystem.Models
 
         public string Description { get; set; }
 
+        /// <summary>صورة المادة بصيغة data URL (base64) — تأتي من استيراد ShamTechPOS أو من الواجهة.</summary>
+        public string Image { get; set; }
+
         /// <summary>ربط اختياري بحساب المخزون</summary>
         public int? InventoryAccountId { get; set; }
         public Account InventoryAccount { get; set; }

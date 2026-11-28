@@ -1,6 +1,7 @@
 ﻿using ISPSystem.Data;
 using ISPSystem.Models;
 using ISPSystem.Services;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using System;
 using System.Linq;
@@ -11,55 +12,85 @@ namespace ISPSystem
     {
         public static void Initialize(IServiceProvider serviceProvider)
         {
-            using var context = serviceProvider.GetRequiredService<AppDbContext>();
+            // بلا using: السياق من الحاوية، ومن يُلغِيه هنا يُلغِيه لكل من يأتي بعده
+            // في نفس النطاق — فكل خدمة تُبنى على AppDbContext ستقرأ ObjectDisposed.
+            var context = serviceProvider.GetRequiredService<AppDbContext>();
             var passwordService = serviceProvider.GetRequiredService<PasswordService>();
+            var config = serviceProvider.GetRequiredService<IConfiguration>();
+
+            // كلمات المرور الافتراضية (admin123/…) كانت تُنشأ على أي قاعدة فاضية، فصار
+            // admin/admin123 باباً معروفاً على لوحة ISP. البذرة الآن خلف مفتاح صريح للتطوير فقط.
+            var allowDemoAccounts = config.GetValue("Seed:AllowDemoAccounts", false);
 
             // ========== إنشاء الموظفين (Users) ==========
             if (!context.Users.Any())
             {
-                var users = new[]
+                if (!allowDemoAccounts)
                 {
-                    new User
+                    Console.WriteLine("ℹ️ لا بذرة حسابات: أنشئ أول مدير عبر POST /api/auth/register " +
+                        "(مسموح بلا تسجيل دخول ما دام جدول Users فاضي، وبعدها يطلب دور Admin).");
+                }
+                else
+                {
+                    var users = new[]
                     {
-                        Username = "admin",
-                        Password = passwordService.Hash("admin123"),
-                        FullName = "مدير النظام",
-                        Phone = "123456789",
-                        Email = "admin@sham.net",
-                        Role = "Admin",
-                        Status = "Active",
-                        CreatedAt = DateTime.Now
-                    },
-                    new User
-                    {
-                        Username = "accountant",
-                        Password = passwordService.Hash("accountant123"),
-                        FullName = "محاسب النظام",
-                        Phone = "123456788",
-                        Email = "accountant@sham.net",
-                        Role = "Accountant",
-                        Status = "Active",
-                        CreatedAt = DateTime.Now
-                    },
-                    new User
-                    {
-                        Username = "employee",
-                        Password = passwordService.Hash("employee123"),
-                        FullName = "موظف خدمة عملاء",
-                        Phone = "123456787",
-                        Email = "employee@sham.net",
-                        Role = "Employee",
-                        Status = "Active",
-                        CreatedAt = DateTime.Now
-                    }
-                };
+                        new User
+                        {
+                            Username = "admin",
+                            Password = passwordService.Hash("admin123"),
+                            FullName = "مدير النظام",
+                            Phone = "123456789",
+                            Email = "admin@sham.net",
+                            Role = "Admin",
+                            Status = "Active",
+                            CreatedAt = DateTime.Now
+                        },
+                        new User
+                        {
+                            Username = "accountant",
+                            Password = passwordService.Hash("accountant123"),
+                            FullName = "محاسب النظام",
+                            Phone = "123456788",
+                            Email = "accountant@sham.net",
+                            Role = "Accountant",
+                            Status = "Active",
+                            CreatedAt = DateTime.Now
+                        },
+                        new User
+                        {
+                            Username = "employee",
+                            Password = passwordService.Hash("employee123"),
+                            FullName = "موظف خدمة عملاء",
+                            Phone = "123456787",
+                            Email = "employee@sham.net",
+                            Role = "Employee",
+                            Status = "Active",
+                            CreatedAt = DateTime.Now
+                        }
+                    };
 
-                context.Users.AddRange(users);
-                Console.WriteLine("✅ Users created (Admin, Accountant, Employee)");
+                    context.Users.AddRange(users);
+                    Console.WriteLine("⚠️ Seed:AllowDemoAccounts=true — حُسبت حسابات بكلمات مرور افتراضية، " +
+                        "غيرها فوراً ولا تترك هذا المفتاح على الإنتاج.");
+                }
+            }
+            else
+            {
+                // كشف صامت→مسموع: هل ما زال أي حساب حيّ يقبل إحدى كلمات البذرة القديمة؟
+                var defaults = new (string user, string pass)[]
+                {
+                    ("admin", "admin123"), ("accountant", "accountant123"), ("employee", "employee123")
+                };
+                foreach (var (username, pass) in defaults)
+                {
+                    var u = context.Users.FirstOrDefault(x => x.Username == username && x.Status == "Active");
+                    if (u != null && passwordService.Verify(pass, u.Password))
+                        Console.WriteLine($"⛔ تحذير أمني: الحساب {username} ما زال على كلمة مرور البذرة الافتراضية — غيّرها الآن.");
+                }
             }
 
             // ========== إنشاء العملاء (Clients) ==========
-            if (!context.Clients.Any())
+            if (allowDemoAccounts && !context.Clients.Any())
             {
                 for (int i = 1; i <= 10; i++)
                 {
@@ -77,7 +108,7 @@ namespace ISPSystem
                         CreatedAt = DateTime.Now.AddDays(-i)
                     });
                 }
-                Console.WriteLine("✅ Sample clients created");
+                Console.WriteLine("✅ Sample clients created (demo accounts enabled)");
             }
 
             // ========== إنشاء الباقات ==========
@@ -91,11 +122,6 @@ namespace ISPSystem
                     new Plan { Name = "16Mb/s (Damascus) 2025", Speed = "16Mb/s", Price = 3700, DurationDays = 30, IsActive = true, SortOrder = 4 }
                 };
                 context.Plans.AddRange(plans);
-                Console.WriteLine("✅ Default plans created");
-            }
-            if (!context.Plans.Any())
-            {
-                // ... الباقات ...
                 Console.WriteLine("✅ Default plans created");
             }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 
 namespace ISPSystem.Models
 {
@@ -22,11 +23,47 @@ namespace ISPSystem.Models
 
         /// <summary>Paid | Partial | Unpaid</summary>
         public string PaymentStatus { get; set; } = "Paid";
+
+        /// <summary>المبلغ المدفوع بعملة الفاتورة.</summary>
         public decimal PaidAmount { get; set; }
+
+        /// <summary>
+        /// عملة الفاتورة. الدفاتر تُمسك بالليرة، فكلُّ تجميعٍ نقدي يقرأ TotalBase
+        /// لا Total: فاتورةٌ بالدولار وأخرى بالليرة في عمودٍ واحد مجموعٌ بلا معنى.
+        /// </summary>
+        [MaxLength(8)]
+        public string Currency { get; set; } = "SYP";
+
+        /// <summary>كم تبلغ الليرة وحدةُ العملة لحظة البيع. سعرٌ محفوظ لا مستعاد:
+        /// السعر الجاري يتغيّر، والفاتورة يجب أن تُقرأ بما قُوّمت به يوم وُقّعت.</summary>
+        public decimal ExchangeRate { get; set; } = 1m;
+
+        /// <summary>الإجمالي بالليرة — وهو ما يدخل الدفتر والميزان.</summary>
+        public decimal TotalBase { get; set; }
+
+        /// <summary>Cash | ShamCash | Bank | Card: أين وقع القبض، لا كم.</summary>
+        [MaxLength(20)]
+        public string PaymentChannel { get; set; } = "Cash";
+
+        /// <summary>مرجع الدفع الإلكتروني (رقم عملية الشام كاش أو رقم التحويل).</summary>
+        [MaxLength(80)]
+        public string PaymentReference { get; set; }
 
         /// <summary>افتراضي: صندوق المبيعات SALES</summary>
         public int? CashBoxId { get; set; }
         public CashBox CashBox { get; set; }
+
+        /// <summary>المستودع الذي خرجت منه البضاعة. null = المستودع الرئيسي.</summary>
+        public int? WarehouseId { get; set; }
+        public Warehouse Warehouse { get; set; }
+
+        /// <summary>
+        /// المركز الذي وقع فيه البيع. وسمٌ صريح لا اشتقاق من العميل: فاتورةٌ نقدية
+        /// لشارٍ بلا حساب، وفاتورة عميل نُقل لاحقاً إلى مركز آخر — في الحالتين البيع
+        /// بقي حيث وقع. الوسم يتم لحظة الإنشاء من الفرع المُختار أو صندوقه أو مستودعه.
+        /// </summary>
+        public int? BranchId { get; set; }
+        public Branch Branch { get; set; }
 
         public string Notes { get; set; }
         public int? CreatedBy { get; set; }

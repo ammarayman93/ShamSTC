@@ -1,0 +1,2039 @@
+using System;
+using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
+using ISPSystem.Data;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+
+namespace ISPSystem.Data
+{
+    /// <summary>
+    /// مرفّع المخطط: يضيف الجداول والأعمدة الجديدة على قاعدة بيانات قائمة.
+    /// لماذا؟ لأن EnsureCreated() لا يفعل شيئاً على قاعدة موجودة — لا ينشئ الجداول الجديدة
+    /// ولا يضيف الأعمدة. المشروع لا يستخدم EF Migrations، لذا كل تغيير مخطط يمرّ من هنا.
+    /// كل العملية idempotent: آمنة للتكرار عند كل إقلاع.
+    ///
+    /// كل عبارة DDL تُنفَذ معزولة: عبارة فاشلة تُسجَّل في <see cref="Failures"/> ولا
+    /// تُسقط بقية الترقية. السبب تجربة واقعة: فهرس مرفوض من MySQL كان يوقف المنهج كله
+    /// صامتاً، فيبقى نصف المخطط غير مبنيّ والتطبيق يقلع كأن شيئاً لم يكن.
+    /// </summary>
+    public static class DatabaseUpgrader
+    {
+        private static readonly object Gate = new();
+        private static List<string> _failures = new();
+
+        /// <summary>إخفاقات آخر عملية ترقية في هذا العملية (فارغة إن لم تُنفَّذ ترقية بعد).</summary>
+        public static IReadOnlyList<string> Failures
+        {
+            get { lock (Gate) return _failures.ToArray(); }
+        }
+
+        /// <summary>وقت آخر محاولة ترقية، أو null إن لم يُستدعَ Upgrade بعد.</summary>
+        public static DateTime? LastRunAt { get; private set; }
+
+        /// <summary>هل مرّت ترقية واحدة على الأقل في هذه الجلسة.</summary>
+        public static bool HasRun => LastRunAt.HasValue;
+
+        /// <summary>
+        /// إخفاق يُكتشف خارج الترقية نفسها (EnsureCreated أو SeedData في Program.cs).
+        /// يذهب إلى نفس قائمة <see cref="Failures"/> ليظهر على GET /api/schema/status
+        /// بدل أن يُبتلَع عند الإقلاع.
+        /// </summary>
+        public static void RecordStartupFailure(Exception ex)
+        {
+            if (ex == null) return;
+            var line = $"Startup: {ex.GetType().Name}: {ex.Message}";
+            lock (Gate) _failures.Add(line);
+            Console.Error.WriteLine("⛔ DatabaseUpgrader: تهيئة القاعدة أكملت نصفاً — " + line);
+        }
+
+        private static void Fail(string sql, Exception ex)
+        {
+            var statement = sql.Length > 160 ? sql.Substring(0, 160) + "…" : sql;
+            var line = $"{ex.GetType().Name}: {statement}  ⟵  {ex.Message}";
+            lock (Gate) _failures.Add(line);
+            // الطباعة هنا لا في المستدعي: استدعاء البرنامج يبتلع الاستثناءات
+            Console.Error.WriteLine("⚠️ DatabaseUpgrader: عبارة مرفوضة — " + line);
+        }
+
+        public static void Upgrade(AppDbContext context, IConfiguration config = null)
+        {
+            DbConnection conn = context.Database.GetDbConnection();
+            bool wasOpen = conn.State == ConnectionState.Open;
+            if (!wasOpen) conn.Open();
+
+            lock (Gate) _failures = new();
+            LastRunAt = DateTime.Now;
+
+            try
+            {
+                using var cmd = conn.CreateCommand();
+
+                bool TableExists(string name)
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = @n";
+                    var p = cmd.CreateParameter(); p.ParameterName = "n"; p.Value = name; cmd.Parameters.Clear(); cmd.Parameters.Add(p);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+
+                bool ColumnExists(string table, string column)
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = @n AND column_name = @c";
+                    cmd.Parameters.Clear();
+                    var p1 = cmd.CreateParameter(); p1.ParameterName = "n"; p1.Value = table; cmd.Parameters.Add(p1);
+                    var p2 = cmd.CreateParameter(); p2.ParameterName = "c"; p2.Value = column; cmd.Parameters.Add(p2);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+
+                void Exec(string sql)
+                {
+                    cmd.CommandText = sql;
+                    cmd.Parameters.Clear();
+                    try { cmd.ExecuteNonQuery(); }
+                    catch (Exception ex) { Fail(sql, ex); }
+                }
+
+                // حارس تغيير قابلية التكرار: ALTER MODIFY يعيد بناء الجدول في InnoDB،
+                // فلا يُنفَّذ إلا حين يكون العمود NOT NULL فعلاً.
+                bool IsNullable(string table, string column)
+                {
+                    cmd.CommandText = @"SELECT IS_NULLABLE FROM information_schema.columns
+                        WHERE table_schema = DATABASE() AND table_name = @t AND column_name = @c";
+                    cmd.Parameters.Clear();
+                    var pt = cmd.CreateParameter(); pt.ParameterName = "t"; pt.Value = table; cmd.Parameters.Add(pt);
+                    var pc = cmd.CreateParameter(); pc.ParameterName = "c"; pc.Value = column; cmd.Parameters.Add(pc);
+                    var v = cmd.ExecuteScalar();
+                    return v != null && string.Equals(v.ToString(), "YES", StringComparison.OrdinalIgnoreCase);
+                }
+
+                bool IndexExists(string table, string index)
+                {
+                    cmd.CommandText = "SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = @t AND index_name = @i";
+                    cmd.Parameters.Clear();
+                    var pt = cmd.CreateParameter(); pt.ParameterName = "t"; pt.Value = table; cmd.Parameters.Add(pt);
+                    var pi = cmd.CreateParameter(); pi.ParameterName = "i"; pi.Value = index; cmd.Parameters.Add(pi);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+
+                bool IndexIsUnique(string table, string index)
+                {
+                    cmd.CommandText = @"SELECT MIN(NON_UNIQUE) FROM information_schema.statistics
+                        WHERE table_schema = DATABASE() AND table_name = @t AND index_name = @i";
+                    cmd.Parameters.Clear();
+                    var pt = cmd.CreateParameter(); pt.ParameterName = "t"; pt.Value = table; cmd.Parameters.Add(pt);
+                    var pi = cmd.CreateParameter(); pi.ParameterName = "i"; pi.Value = index; cmd.Parameters.Add(pi);
+                    var v = cmd.ExecuteScalar();
+                    return v != null && v != DBNull.Value && Convert.ToInt32(v) == 0;
+                }
+
+                void Note(string message)
+                {
+                    lock (Gate) _failures.Add(message);
+                    Console.Error.WriteLine("ℹ️ DatabaseUpgrader: " + message);
+                }
+
+                // قائمة الأعمدة تُمرَّر بين قوسين، مثل "(ClientId, EndDate)".
+                // لا نضيف القوسين هنا: `((Status))` يقرأها MySQL 8 كفهرس تعبييري
+                // ويرفضها بـ "Functional index on a column is not supported"،
+                // فتسقط الترقية كلها على قاعدة قائمة.
+                void CreateIndex(string table, string index, string cols)
+                {
+                    if (!TableExists(table)) return;
+                    if (IndexExists(table, index)) return;
+                    Exec($"CREATE INDEX `{index}` ON `{table}` {cols}");
+                }
+
+                bool IsTrueConfig(string key)
+                {
+                    var v = config?[key];
+                    return string.Equals(v, "true", StringComparison.OrdinalIgnoreCase) || v == "1";
+                }
+
+                bool IsLongText(string table, string column)
+                {
+                    cmd.CommandText = @"SELECT DATA_TYPE FROM information_schema.columns
+                        WHERE table_schema = DATABASE() AND table_name = @t AND column_name = @c";
+                    cmd.Parameters.Clear();
+                    var pt = cmd.CreateParameter(); pt.ParameterName = "t"; pt.Value = table; cmd.Parameters.Add(pt);
+                    var pc = cmd.CreateParameter(); pc.ParameterName = "c"; pc.Value = column; cmd.Parameters.Add(pc);
+                    var v = cmd.ExecuteScalar()?.ToString();
+                    return v == "longtext" || v == "mediumtext" || v == "text";
+                }
+
+                // العمود الطويل لا يقبل مفتوحاً بلا طول، والـ VARCHAR أطول من عمودهِ
+                // يرفضه MySQL بـ "Incorrect sub part info" — فالقوسان للنص الطويل وحده.
+                string Indexed(string table, string column, int prefix = 0) =>
+                    prefix > 0 && IsLongText(table, column) ? $"`{column}`({prefix})" : $"`{column}`";
+
+                if (TableExists("MikroTikDevices") && !ColumnExists("MikroTikDevices", "ConnectionType"))
+                    Exec("ALTER TABLE MikroTikDevices ADD COLUMN ConnectionType LONGTEXT NULL DEFAULT ('L2TP')");
+
+                // هوية الراوتر وإصداره كما يقرؤهما الفحص: بلاهما تبقى «متصل» كلمة
+                // بلا دليل، ولا يعرف المشغّل بعد سنة أي جهاز يقف خلف هذا الـ IP.
+                if (TableExists("MikroTikDevices") && !ColumnExists("MikroTikDevices", "RouterIdentity"))
+                    Exec("ALTER TABLE MikroTikDevices ADD COLUMN RouterIdentity VARCHAR(64) NULL");
+                if (TableExists("MikroTikDevices") && !ColumnExists("MikroTikDevices", "RouterOsVersion"))
+                    Exec("ALTER TABLE MikroTikDevices ADD COLUMN RouterOsVersion VARCHAR(32) NULL");
+
+                if (!TableExists("JournalEntries"))
+                {
+                    Exec(@"CREATE TABLE JournalEntries (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ReferenceNumber VARCHAR(40) NULL,
+                        Date datetime(6) NOT NULL,
+                        Description VARCHAR(300) NULL,
+                        CreatedBy VARCHAR(80) NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("JournalEntryLines"))
+                {
+                    Exec(@"CREATE TABLE JournalEntryLines (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        JournalEntryId INT NOT NULL,
+                        AccountId INT NOT NULL,
+                        Debit DECIMAL(18,2) NOT NULL,
+                        Credit DECIMAL(18,2) NOT NULL,
+                        KEY IX_JournalEntryLines_JournalEntryId (JournalEntryId),
+                        KEY IX_JournalEntryLines_AccountId (AccountId),
+                        CONSTRAINT FK_JournalEntryLines_JournalEntries FOREIGN KEY (JournalEntryId)
+                            REFERENCES JournalEntries (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_JournalEntryLines_Accounts FOREIGN KEY (AccountId)
+                            REFERENCES Accounts (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("FixedAssets"))
+                {
+                    Exec(@"CREATE TABLE FixedAssets (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        PurchaseCost DECIMAL(18,2) NOT NULL,
+                        PurchaseDate datetime(6) NOT NULL,
+                        CurrentBookValue DECIMAL(18,2) NOT NULL,
+                        DepreciationRate DECIMAL(9,4) NOT NULL,
+                        LastDepreciationDate datetime(6) NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("Suppliers"))
+                {
+                    Exec(@"CREATE TABLE Suppliers (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        Phone VARCHAR(30) NULL,
+                        Balance DECIMAL(18,2) NOT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("CashBoxEntries"))
+                {
+                    Exec(@"CREATE TABLE CashBoxEntries (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        AccountCode VARCHAR(10) NOT NULL,
+                        Currency VARCHAR(5) NOT NULL,
+                        ForeignAmount DECIMAL(18,2) NOT NULL,
+                        ExchangeRate DECIMAL(18,4) NOT NULL,
+                        SypAmount DECIMAL(18,2) NOT NULL,
+                        Direction VARCHAR(5) NOT NULL,
+                        Source VARCHAR(30) NOT NULL,
+                        Reference VARCHAR(80) NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        KEY IX_CashBoxEntries_CreatedAt (CreatedAt)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!ColumnExists("Accounts", "CurrentBalance"))
+                    Exec("ALTER TABLE Accounts ADD COLUMN CurrentBalance DECIMAL(18,2) NOT NULL DEFAULT 0");
+
+                // ---- سجل أسعار الصرف ----
+                // صندوق الدولار كان يقيّم كل حركة بالسعر الذي يرسله الطلب وحده، فلا
+                // سجل يقول ما كان عليه السوق يومها ولا سعر يُقترح تلقائياً.
+                if (!TableExists("ExchangeRates"))
+                {
+                    Exec(@"CREATE TABLE ExchangeRates (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Currency VARCHAR(5) NOT NULL,
+                        Rate DECIMAL(18,4) NOT NULL,
+                        EffectiveDate datetime(6) NOT NULL,
+                        Source VARCHAR(30) NOT NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedBy VARCHAR(60) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_ExchangeRates_Currency_Date (Currency, EffectiveDate),
+                        KEY IX_ExchangeRates_EffectiveDate (EffectiveDate)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ---- فهارس الدفاتر ----
+                // كل حماية من تكرار القيد اليوم هي AnyAsync(ReferenceNumber == …) على عمود
+                // غير مفهرس: كل ترحيل يمسح الجدول كاملاً، والاستيراد الجديد يعتمد نفس الفحص
+                // ليتخطى ما استُورد سابقاً. الجدول منشؤه EnsureCreated أو هذا الملف، والفهرس
+                // غائب في الحالتين على قاعدة قديمة.
+                CreateIndex("JournalEntries", "IX_JournalEntries_Date", "(Date)");
+
+                // ---- تفرد مرجع القيد ----
+                // كل حواجز اليوم AnyAsync(ReferenceNumber == …) ثم Insert: رحلتان متزامنتان
+                // (مرآة صندوق + تسوية، أو ضغطتان على زر) تمرّان بين الفحص والإدراج فيُرحَّل
+                // القيد مرتين. الفهرس الفريد ينقل الحاجز إلى القاعدة نفسها.
+                // NULL مسموح تكراره في MySQL، فالقيود اليدوية بلا مرجع لا تتعطّل.
+                // التحويل لا يُجبَر على قاعدة تحمل تكراراً قديماً: ALTER يُرفض فتُبتلع العبارة
+                // في Fail() ويبقى صاحب العمل بلا شرح؛ بل تُحصَى التكرارات وتُسجَّل سبباً ظاهراً.
+                if (TableExists("JournalEntries"))
+                {
+                    cmd.CommandText = @"SELECT COUNT(*) FROM (SELECT ReferenceNumber FROM JournalEntries
+                        WHERE ReferenceNumber IS NOT NULL GROUP BY ReferenceNumber HAVING COUNT(*) > 1) d";
+                    cmd.Parameters.Clear();
+                    int duplicateRefs = Convert.ToInt32(cmd.ExecuteScalar());
+
+                    const string refIndex = "IX_JournalEntries_ReferenceNumber";
+                    if (duplicateRefs > 0)
+                    {
+                        Note($"{duplicateRefs} مرجع مكرر في JournalEntries — الفهرس الفريد مؤجَّل "
+                             + "حتى تُسوّى التكرارات (GET /api/accounting/duplicate-references)");
+                    }
+                    else if (!IndexIsUnique("JournalEntries", refIndex))
+                    {
+                        if (IndexExists("JournalEntries", refIndex))
+                            Exec($"DROP INDEX `{refIndex}` ON JournalEntries");
+                        Exec($"CREATE UNIQUE INDEX `{refIndex}` ON JournalEntries (ReferenceNumber)");
+                    }
+                }
+
+                // ---- فهارس مركبة (المرحلة 4) — idempotent، تُنشأ فقط إن غابت ----
+                // أعمدة Status/Region نصوص LONGTEXT (النموذج بلا HasMaxLength)، وMySQL
+                // يرفض فهرساً على عمود TEXT بلا بادئة: "BLOB/TEXT column ... used in key
+                // specification without a key length". البادئة تكفي لأن القيم قصيرة.
+                CreateIndex("Clients", "IX_Clients_Status", "(Status(32))");
+                CreateIndex("Clients", "IX_Clients_MikroTikServerId", "(MikroTikServerId)");
+                CreateIndex("Subscriptions", "IX_Subscriptions_ClientId_EndDate", "(ClientId, EndDate)");
+                CreateIndex("Subscriptions", "IX_Subscriptions_IsActive_EndDate", "(IsActive, EndDate)");
+                CreateIndex("Invoices", "IX_Invoices_ClientId_Status", "(ClientId, Status(32))");
+                CreateIndex("Invoices", "IX_Invoices_Status_DueDate", "(Status(32), DueDate)");
+                CreateIndex("Invoices", "IX_Invoices_SubscriptionId", "(SubscriptionId)");
+                CreateIndex("CashBoxTransactions", "IX_CashBoxTransactions_CashBoxId_CreatedAt", "(CashBoxId, CreatedAt)");
+                CreateIndex("MikroTikDevices", "IX_MikroTikDevices_Region", "(Region(64))");
+
+                // ---- شبكة وأبراج + IPAM + موزعون ----
+                if (!TableExists("TowerSites"))
+                {
+                    Exec(@"CREATE TABLE TowerSites (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        Code VARCHAR(30) NULL,
+                        Region VARCHAR(80) NULL,
+                        Location VARCHAR(200) NULL,
+                        Latitude DECIMAL(9,6) NULL,
+                        Longitude DECIMAL(9,6) NULL,
+                        Notes VARCHAR(300) NULL,
+                        IsActive TINYINT(1) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_TowerSites_Code (Code)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("NasRouters"))
+                {
+                    Exec(@"CREATE TABLE NasRouters (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        TowerSiteId INT NULL,
+                        MikroTikDeviceId INT NULL,
+                        NasIdentifier VARCHAR(80) NULL,
+                        ManagementIp VARCHAR(45) NULL,
+                        VpnIp VARCHAR(45) NULL,
+                        RouterOsVersion VARCHAR(30) NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        LastSeenAt datetime(6) NULL,
+                        CpuLoadPercent DOUBLE NULL,
+                        MemoryUsedPercent DOUBLE NULL,
+                        UptimeSeconds BIGINT NULL,
+                        ActiveSessions INT NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_NasRouters_NasIdentifier (NasIdentifier),
+                        UNIQUE KEY IX_NasRouters_VpnIp (VpnIp),
+                        UNIQUE KEY IX_NasRouters_MikroTikDeviceId (MikroTikDeviceId),
+                        KEY IX_NasRouters_TowerSiteId (TowerSiteId),
+                        CONSTRAINT FK_NasRouters_TowerSites FOREIGN KEY (TowerSiteId)
+                            REFERENCES TowerSites (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_NasRouters_MikroTikDevices FOREIGN KEY (MikroTikDeviceId)
+                            REFERENCES MikroTikDevices (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("AccessPoints"))
+                {
+                    Exec(@"CREATE TABLE AccessPoints (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        TowerSiteId INT NOT NULL,
+                        Model VARCHAR(100) NULL,
+                        Ssid VARCHAR(80) NULL,
+                        ManagementIp VARCHAR(45) NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        LastSeenAt datetime(6) NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        KEY IX_AccessPoints_TowerSiteId (TowerSiteId),
+                        CONSTRAINT FK_AccessPoints_TowerSites FOREIGN KEY (TowerSiteId)
+                            REFERENCES TowerSites (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("SubscriberCpes"))
+                {
+                    Exec(@"CREATE TABLE SubscriberCpes (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ClientId INT NOT NULL,
+                        AccessPointId INT NULL,
+                        Model VARCHAR(100) NULL,
+                        SerialNumber VARCHAR(80) NULL,
+                        MacAddress VARCHAR(30) NULL,
+                        ManagementIp VARCHAR(45) NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        LastSeenAt datetime(6) NULL,
+                        SignalLevel DOUBLE NULL,
+                        InstalledAt datetime(6) NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        KEY IX_SubscriberCpes_ClientId (ClientId),
+                        KEY IX_SubscriberCpes_AccessPointId (AccessPointId),
+                        CONSTRAINT FK_SubscriberCpes_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE RESTRICT,
+                        CONSTRAINT FK_SubscriberCpes_AccessPoints FOREIGN KEY (AccessPointId)
+                            REFERENCES AccessPoints (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // وصلات PTP: العمود الفقري اللاسلكي بين الأبراج — أسرار الراديو مشفّرة VARCHAR(500)
+                if (!TableExists("PtpLinks"))
+                {
+                    Exec(@"CREATE TABLE PtpLinks (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        FromTowerSiteId INT NULL,
+                        ToTowerSiteId INT NULL,
+                        FromEndpoint VARCHAR(120) NULL,
+                        ToEndpoint VARCHAR(120) NULL,
+                        IsExternalTower TINYINT(1) NOT NULL,
+                        FromModel VARCHAR(100) NULL,
+                        FromIp VARCHAR(45) NULL,
+                        FromMac VARCHAR(30) NULL,
+                        FromSerial VARCHAR(80) NULL,
+                        FromPort VARCHAR(40) NULL,
+                        FromUsername VARCHAR(80) NULL,
+                        FromPassword VARCHAR(500) NULL,
+                        FromUnlockKey VARCHAR(500) NULL,
+                        ToModel VARCHAR(100) NULL,
+                        ToIp VARCHAR(45) NULL,
+                        ToMac VARCHAR(30) NULL,
+                        ToSerial VARCHAR(80) NULL,
+                        ToPort VARCHAR(40) NULL,
+                        ToUsername VARCHAR(80) NULL,
+                        ToPassword VARCHAR(500) NULL,
+                        ToUnlockKey VARCHAR(500) NULL,
+                        Band VARCHAR(20) NULL,
+                        Frequency VARCHAR(30) NULL,
+                        ChannelWidth VARCHAR(20) NULL,
+                        Modulation VARCHAR(30) NULL,
+                        DistanceKm DOUBLE NULL,
+                        CapacityMbps INT NULL,
+                        LinkRole VARCHAR(20) NOT NULL,
+                        IsBackup TINYINT(1) NOT NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        LastSeenAt datetime(6) NULL,
+                        TxMbps DOUBLE NULL,
+                        RxMbps DOUBLE NULL,
+                        UtilizationPercent DOUBLE NULL,
+                        SignalDbm DOUBLE NULL,
+                        ErrorSeconds BIGINT NULL,
+                        LastUpAt datetime(6) NULL,
+                        LastDownAt datetime(6) NULL,
+                        Notes VARCHAR(600) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        KEY IX_PtpLinks_FromTowerSiteId (FromTowerSiteId),
+                        KEY IX_PtpLinks_ToTowerSiteId (ToTowerSiteId),
+                        KEY IX_PtpLinks_Status_LinkRole (Status, LinkRole),
+                        CONSTRAINT FK_PtpLinks_TowersFrom FOREIGN KEY (FromTowerSiteId)
+                            REFERENCES TowerSites (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_PtpLinks_TowersTo FOREIGN KEY (ToTowerSiteId)
+                            REFERENCES TowerSites (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("Resellers"))
+                {
+                    Exec(@"CREATE TABLE Resellers (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        CompanyName VARCHAR(150) NULL,
+                        Phone VARCHAR(30) NULL,
+                        Email VARCHAR(120) NULL,
+                        UserId INT NULL,
+                        CommissionPercent DECIMAL(5,2) NOT NULL,
+                        Balance DECIMAL(18,2) NOT NULL,
+                        IsActive TINYINT(1) NOT NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_Resellers_UserId (UserId),
+                        CONSTRAINT FK_Resellers_Users FOREIGN KEY (UserId)
+                            REFERENCES Users (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("WalletTransactions"))
+                {
+                    Exec(@"CREATE TABLE WalletTransactions (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ResellerId INT NOT NULL,
+                        Type VARCHAR(20) NOT NULL,
+                        Direction VARCHAR(5) NOT NULL,
+                        Amount DECIMAL(18,2) NOT NULL,
+                        BalanceAfter DECIMAL(18,2) NOT NULL,
+                        ReferenceType VARCHAR(30) NULL,
+                        ReferenceId INT NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        KEY IX_WalletTransactions_ResellerId_CreatedAt (ResellerId, CreatedAt),
+                        CONSTRAINT FK_WalletTransactions_Resellers FOREIGN KEY (ResellerId)
+                            REFERENCES Resellers (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("IpPools"))
+                {
+                    Exec(@"CREATE TABLE IpPools (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(100) NOT NULL,
+                        Subnet VARCHAR(45) NOT NULL,
+                        Gateway VARCHAR(45) NULL,
+                        Dns1 VARCHAR(45) NULL,
+                        Dns2 VARCHAR(45) NULL,
+                        VlanId INT NULL,
+                        PoolType VARCHAR(20) NOT NULL,
+                        TowerSiteId INT NULL,
+                        Notes VARCHAR(300) NULL,
+                        IsActive TINYINT(1) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_IpPools_Name (Name),
+                        CONSTRAINT FK_IpPools_TowerSites FOREIGN KEY (TowerSiteId)
+                            REFERENCES TowerSites (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("StaticIpAssignments"))
+                {
+                    Exec(@"CREATE TABLE StaticIpAssignments (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        IpPoolId INT NOT NULL,
+                        Address VARCHAR(45) NOT NULL,
+                        ClientId INT NULL,
+                        MacAddress VARCHAR(30) NULL,
+                        Purpose VARCHAR(150) NULL,
+                        AssignedAt datetime(6) NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_StaticIpAssignments_Address (Address),
+                        KEY IX_StaticIpAssignments_IpPoolId (IpPoolId),
+                        KEY IX_StaticIpAssignments_ClientId (ClientId),
+                        CONSTRAINT FK_StaticIpAssignments_IpPools FOREIGN KEY (IpPoolId)
+                            REFERENCES IpPools (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_StaticIpAssignments_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== شؤون الموظفين: دوام + بصمة + رواتب =====
+                // الترتيب هنا مهم: الجدول لا يشير إلى جدول لم يُنشأ بعد.
+                if (!TableExists("Shifts"))
+                {
+                    Exec(@"CREATE TABLE Shifts (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(80) NOT NULL,
+                        StartTime time NOT NULL,
+                        EndTime time NOT NULL,
+                        GraceMinutes INT NOT NULL,
+                        WorkDays VARCHAR(7) NULL,
+                        IsActive TINYINT(1) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("Employees"))
+                {
+                    Exec(@"CREATE TABLE Employees (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        UserId INT NULL,
+                        FullName VARCHAR(150) NOT NULL,
+                        NationalId VARCHAR(20) NULL,
+                        Phone VARCHAR(30) NULL,
+                        JobTitle VARCHAR(100) NULL,
+                        Department VARCHAR(80) NULL,
+                        HireDate datetime(6) NOT NULL,
+                        BaseSalary DECIMAL(18,2) NOT NULL,
+                        ShiftId INT NULL,
+                        FingerprintPin VARCHAR(50) NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        Notes VARCHAR(500) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        UNIQUE KEY IX_Employees_UserId (UserId),
+                        KEY IX_Employees_ShiftId (ShiftId),
+                        CONSTRAINT FK_Employees_Users FOREIGN KEY (UserId)
+                            REFERENCES Users (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_Employees_Shifts FOREIGN KEY (ShiftId)
+                            REFERENCES Shifts (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("FingerprintDevices"))
+                {
+                    Exec(@"CREATE TABLE FingerprintDevices (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(100) NOT NULL,
+                        Location VARCHAR(150) NULL,
+                        Model VARCHAR(80) NULL,
+                        Protocol VARCHAR(20) NOT NULL,
+                        IpAddress VARCHAR(64) NULL,
+                        Port INT NOT NULL,
+                        ApiUsername VARCHAR(100) NULL,
+                        ApiPassword VARCHAR(500) NULL,
+                        SerialNumber VARCHAR(100) NULL,
+                        IsActive TINYINT(1) NOT NULL,
+                        IsOnline TINYINT(1) NOT NULL,
+                        LastSeenAt datetime(6) NULL,
+                        LastError VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("AttendanceLogs"))
+                {
+                    Exec(@"CREATE TABLE AttendanceLogs (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        DeviceId INT NULL,
+                        EmployeeId INT NULL,
+                        Pin VARCHAR(50) NULL,
+                        PunchTime datetime(6) NOT NULL,
+                        PunchType VARCHAR(10) NOT NULL,
+                        SourceLogId VARCHAR(100) NULL,
+                        IsProcessed TINYINT(1) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_AttendanceLogs_DeviceId_SourceLogId (DeviceId, SourceLogId),
+                        KEY IX_AttendanceLogs_PunchTime (PunchTime),
+                        KEY IX_AttendanceLogs_EmployeeId (EmployeeId),
+                        CONSTRAINT FK_AttendanceLogs_FingerprintDevices FOREIGN KEY (DeviceId)
+                            REFERENCES FingerprintDevices (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_AttendanceLogs_Employees FOREIGN KEY (EmployeeId)
+                            REFERENCES Employees (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("AttendanceRecords"))
+                {
+                    Exec(@"CREATE TABLE AttendanceRecords (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        EmployeeId INT NOT NULL,
+                        CheckDate datetime(6) NOT NULL,
+                        FirstCheckIn datetime(6) NULL,
+                        LastCheckOut datetime(6) NULL,
+                        WorkedMinutes INT NOT NULL,
+                        LateMinutes INT NOT NULL,
+                        EarlyLeaveMinutes INT NOT NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        Source VARCHAR(20) NOT NULL,
+                        DeviceId INT NULL,
+                        OvertimeMinutes INT NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        UNIQUE KEY IX_AttendanceRecords_EmployeeId_CheckDate (EmployeeId, CheckDate),
+                        KEY IX_AttendanceRecords_CheckDate (CheckDate),
+                        KEY IX_AttendanceRecords_DeviceId (DeviceId),
+                        CONSTRAINT FK_AttendanceRecords_Employees FOREIGN KEY (EmployeeId)
+                            REFERENCES Employees (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_AttendanceRecords_FingerprintDevices FOREIGN KEY (DeviceId)
+                            REFERENCES FingerprintDevices (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("PayrollRuns"))
+                {
+                    Exec(@"CREATE TABLE PayrollRuns (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Year INT NOT NULL,
+                        Month INT NOT NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        EmployeeCount INT NOT NULL,
+                        BaseTotal DECIMAL(18,2) NOT NULL,
+                        AdditionsTotal DECIMAL(18,2) NOT NULL,
+                        DeductionsTotal DECIMAL(18,2) NOT NULL,
+                        NetTotal DECIMAL(18,2) NOT NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedBy INT NULL,
+                        PaidBy INT NULL,
+                        CashBoxId INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        ApprovedAt datetime(6) NULL,
+                        PaidAt datetime(6) NULL,
+                        UNIQUE KEY IX_PayrollRuns_Year_Month (Year, Month),
+                        KEY IX_PayrollRuns_CashBoxId (CashBoxId),
+                        CONSTRAINT FK_PayrollRuns_CashBoxes FOREIGN KEY (CashBoxId)
+                            REFERENCES CashBoxes (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("PayrollItems"))
+                {
+                    Exec(@"CREATE TABLE PayrollItems (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        PayrollRunId INT NOT NULL,
+                        EmployeeId INT NOT NULL,
+                        BaseSalary DECIMAL(18,2) NOT NULL,
+                        Additions DECIMAL(18,2) NOT NULL,
+                        Deductions DECIMAL(18,2) NOT NULL,
+                        Net DECIMAL(18,2) NOT NULL,
+                        PresentDays INT NOT NULL,
+                        AbsentDays INT NOT NULL,
+                        LateMinutes INT NOT NULL,
+                        OvertimeMinutes INT NOT NULL,
+                        Notes VARCHAR(300) NULL,
+                        UNIQUE KEY IX_PayrollItems_PayrollRunId_EmployeeId (PayrollRunId, EmployeeId),
+                        KEY IX_PayrollItems_EmployeeId (EmployeeId),
+                        CONSTRAINT FK_PayrollItems_PayrollRuns FOREIGN KEY (PayrollRunId)
+                            REFERENCES PayrollRuns (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_PayrollItems_Employees FOREIGN KEY (EmployeeId)
+                            REFERENCES Employees (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("SalaryAdjustments"))
+                {
+                    Exec(@"CREATE TABLE SalaryAdjustments (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        EmployeeId INT NOT NULL,
+                        PayrollRunId INT NULL,
+                        Type VARCHAR(10) NOT NULL,
+                        Category VARCHAR(40) NOT NULL,
+                        Amount DECIMAL(18,2) NOT NULL,
+                        Reason VARCHAR(250) NULL,
+                        Date datetime(6) NOT NULL,
+                        IsAuto TINYINT(1) NOT NULL DEFAULT 0,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        KEY IX_SalaryAdjustments_EmployeeId_Date (EmployeeId, Date),
+                        KEY IX_SalaryAdjustments_PayrollRunId (PayrollRunId),
+                        CONSTRAINT FK_SalaryAdjustments_Employees FOREIGN KEY (EmployeeId)
+                            REFERENCES Employees (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_SalaryAdjustments_PayrollRuns FOREIGN KEY (PayrollRunId)
+                            REFERENCES PayrollRuns (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // قاعدة بنَت الجدول قبل وجود العمود: ADD مستقلّ، لأن حارس الجدول كان
+                // سيفتح الباب أمام حذف حركات التوليد عند إلغاء المسير.
+                if (TableExists("SalaryAdjustments") && !ColumnExists("SalaryAdjustments", "IsAuto"))
+                {
+                    Exec(@"ALTER TABLE SalaryAdjustments
+                        ADD COLUMN IsAuto TINYINT(1) NOT NULL DEFAULT 0 AFTER Date");
+                }
+
+                // ربط الموزّع بالعميل والفاتورة — أعمدة اختيارية على جداول قائمة.
+                // كل قطعة تُفحَص وحدها (عمود/فهرس/مفتاح أجنبي): عبارة واحدة تجمع الثلاثة
+                // كانت تترك العمود مضافاً والفهرس والمفتاح مفقودين نهائياً، لأن الحارس
+                // يرى العمود موجوداً فيقفز فوق السطر كله. الفهرس والمفتاح لا يُعاد
+                // إنشاؤهما إذا كان EnsureCreated قد بناهما باسم آخر.
+                bool HasForeignKeyTo(string table, string column, string referencedTable)
+                {
+                    cmd.CommandText = @"SELECT COUNT(*) FROM information_schema.key_column_usage
+                        WHERE table_schema = DATABASE() AND table_name = @t AND column_name = @c
+                          AND referenced_table_name = @r";
+                    cmd.Parameters.Clear();
+                    var pt = cmd.CreateParameter(); pt.ParameterName = "t"; pt.Value = table; cmd.Parameters.Add(pt);
+                    var pc = cmd.CreateParameter(); pc.ParameterName = "c"; pc.Value = column; cmd.Parameters.Add(pc);
+                    var pr = cmd.CreateParameter(); pr.ParameterName = "r"; pr.Value = referencedTable; cmd.Parameters.Add(pr);
+                    return Convert.ToInt32(cmd.ExecuteScalar()) > 0;
+                }
+
+                void LinkReseller(string table)
+                {
+                    if (!TableExists(table)) return;
+                    if (!ColumnExists(table, "ResellerId"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN ResellerId INT NULL");
+                    CreateIndex(table, $"IX_{table}_ResellerId", "(ResellerId)");
+                    if (!HasForeignKeyTo(table, "ResellerId", "Resellers"))
+                        Exec($"ALTER TABLE `{table}` ADD CONSTRAINT `FK_{table}_Resellers` FOREIGN KEY (ResellerId) REFERENCES Resellers (Id) ON DELETE SET NULL");
+                }
+
+                LinkReseller("Clients");
+                LinkReseller("Invoices");
+
+                // ===== تعميق سجل التدقيق: أعمدة النتيجة والنقطة والتفاصيل =====
+                if (TableExists("AuditLogs"))
+                {
+                    if (!ColumnExists("AuditLogs", "UserId"))
+                        Exec("ALTER TABLE AuditLogs ADD COLUMN UserId INT NULL");
+                    if (!ColumnExists("AuditLogs", "Role"))
+                        Exec("ALTER TABLE AuditLogs ADD COLUMN Role VARCHAR(40) NULL");
+                    if (!ColumnExists("AuditLogs", "Endpoint"))
+                        Exec("ALTER TABLE AuditLogs ADD COLUMN Endpoint VARCHAR(200) NULL");
+                    if (!ColumnExists("AuditLogs", "Method"))
+                        Exec("ALTER TABLE AuditLogs ADD COLUMN Method VARCHAR(8) NULL");
+                    if (!ColumnExists("AuditLogs", "Outcome"))
+                        Exec("ALTER TABLE AuditLogs ADD COLUMN Outcome VARCHAR(16) NULL");
+                    if (!ColumnExists("AuditLogs", "Details"))
+                        Exec("ALTER TABLE AuditLogs ADD COLUMN Details TEXT NULL");
+
+                    // الجدول يكبر مع كل حدث أمني، فالفلترة بالتاريخ والاسم يجب أن تكون مفهرسة
+                    CreateIndex("AuditLogs", "IX_AuditLogs_Date", "(`Date`)");
+                    // Prefix(64) إلزامي: Username وEntity عمودان longtext، وMySQL يرفض مفتاحاً
+                    // عليهما بلا طول، فكان الفهرسان يسقطان كـ"عبارة مرفوضة" عند كل إقلاع.
+                    CreateIndex("AuditLogs", "IX_AuditLogs_Username_Date", "(`Username`(64), `Date`)");
+                    CreateIndex("AuditLogs", "IX_AuditLogs_Outcome_Date", "(`Outcome`, `Date`)");
+                    CreateIndex("AuditLogs", "IX_AuditLogs_Entity_EntityId", "(`Entity`(64), `EntityId`)");
+                }
+
+                // ===== صورة المادة: تأتي مع استيراد ShamTechPOS وتُعرض في كتالوج العميل =====
+                if (TableExists("Products"))
+                {
+                    if (!ColumnExists("Products", "Image"))
+                        Exec("ALTER TABLE Products ADD COLUMN Image LONGTEXT NULL");
+                    // الاستيراد يطابق بالباركود والعميل يبحث به، فكلاهما equality على عمود غير مفهرس
+                    CreateIndex("Products", "IX_Products_Barcode", "(`Barcode`(64))");
+                }
+
+                // ===== بوابة العميل: طلبات شراء مستقلة + طلبات تركيب =====
+                if (!TableExists("ClientOrders"))
+                {
+                    Exec(@"CREATE TABLE ClientOrders (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        OrderNumber VARCHAR(24) NOT NULL,
+                        ClientId INT NOT NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        SubTotal DECIMAL(18,2) NOT NULL,
+                        Total DECIMAL(18,2) NOT NULL,
+                        Notes VARCHAR(1000) NULL,
+                        StaffNotes VARCHAR(1000) NULL,
+                        SalesInvoiceId INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        HandledAt datetime(6) NULL,
+                        HandledBy INT NULL,
+                        UNIQUE KEY IX_ClientOrders_OrderNumber (OrderNumber),
+                        KEY IX_ClientOrders_Status_CreatedAt (Status, CreatedAt),
+                        KEY IX_ClientOrders_ClientId (ClientId),
+                        KEY IX_ClientOrders_SalesInvoiceId (SalesInvoiceId),
+                        KEY IX_ClientOrders_HandledBy (HandledBy),
+                        CONSTRAINT FK_ClientOrders_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_ClientOrders_SalesInvoices FOREIGN KEY (SalesInvoiceId)
+                            REFERENCES SalesInvoices (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_ClientOrders_Users FOREIGN KEY (HandledBy)
+                            REFERENCES Users (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("ClientOrderItems"))
+                {
+                    Exec(@"CREATE TABLE ClientOrderItems (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ClientOrderId INT NOT NULL,
+                        ProductId INT NULL,
+                        ProductName VARCHAR(200) NOT NULL,
+                        Quantity DECIMAL(18,3) NOT NULL,
+                        UnitPrice DECIMAL(18,2) NOT NULL,
+                        LineTotal DECIMAL(18,2) NOT NULL,
+                        KEY IX_ClientOrderItems_ClientOrderId (ClientOrderId),
+                        KEY IX_ClientOrderItems_ProductId (ProductId),
+                        CONSTRAINT FK_ClientOrderItems_ClientOrders FOREIGN KEY (ClientOrderId)
+                            REFERENCES ClientOrders (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_ClientOrderItems_Products FOREIGN KEY (ProductId)
+                            REFERENCES Products (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("InstallationRequests"))
+                {
+                    Exec(@"CREATE TABLE InstallationRequests (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        RequestNumber VARCHAR(24) NOT NULL,
+                        ClientId INT NOT NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        ContactName VARCHAR(120) NULL,
+                        Phone VARCHAR(40) NULL,
+                        Address VARCHAR(300) NULL,
+                        PreferredDate datetime(6) NULL,
+                        ScheduledDate datetime(6) NULL,
+                        Description VARCHAR(1500) NULL,
+                        StaffNotes VARCHAR(1000) NULL,
+                        AssignedTo INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        ClosedAt datetime(6) NULL,
+                        UNIQUE KEY IX_InstallationRequests_RequestNumber (RequestNumber),
+                        KEY IX_InstallationRequests_Status_CreatedAt (Status, CreatedAt),
+                        KEY IX_InstallationRequests_ClientId (ClientId),
+                        KEY IX_InstallationRequests_AssignedTo (AssignedTo),
+                        CONSTRAINT FK_InstallationRequests_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_InstallationRequests_Users FOREIGN KEY (AssignedTo)
+                            REFERENCES Users (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== سداد شام كاش من بوابة العميل =====
+                // السطر وعدٌ لا قبض: رقم العملية نصٌّ يكتبه صاحبه، فلا تُمنح باقة ولا
+                // تُصرف مادة قبل أن يرى الموظّف الإيصال. العمودان Currency/ExchangeRate
+                // يسجّلان عملة الوعد وسعر يومه، لأن السوق يتغيّر والوعد لا. PaymentId و
+                // SalesInvoiceId نتيجتا التأكيد، وبقيتا NULL تعني أن أحداً لم يؤكّد بعد.
+                if (!TableExists("ShamCashPayments"))
+                {
+                    Exec(@"CREATE TABLE ShamCashPayments (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Number VARCHAR(24) NOT NULL,
+                        ClientId INT NOT NULL,
+                        TargetType VARCHAR(16) NOT NULL,
+                        TargetId INT NULL,
+                        SubscriptionId INT NULL,
+                        PlanId INT NULL,
+                        Amount DECIMAL(18,2) NOT NULL,
+                        Currency VARCHAR(8) NOT NULL DEFAULT 'SYP',
+                        ExchangeRate DECIMAL(18,4) NOT NULL DEFAULT 1,
+                        AmountBase DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        DueAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        TransactionRef VARCHAR(80) NULL,
+                        Status VARCHAR(16) NOT NULL DEFAULT 'Pending',
+                        ClientNotes VARCHAR(500) NULL,
+                        StaffNotes VARCHAR(500) NULL,
+                        SalesInvoiceId INT NULL,
+                        PaymentId INT NULL,
+                        CreatedByUserId INT NULL,
+                        HandledBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        HandledAt datetime(6) NULL,
+                        UNIQUE KEY IX_ShamCashPayments_Number (Number),
+                        KEY IX_ShamCashPayments_Status_CreatedAt (Status, CreatedAt),
+                        KEY IX_ShamCashPayments_ClientId (ClientId),
+                        KEY IX_ShamCashPayments_SalesInvoiceId (SalesInvoiceId),
+                        KEY IX_ShamCashPayments_PaymentId (PaymentId),
+                        KEY IX_ShamCashPayments_HandledBy (HandledBy),
+                        CONSTRAINT FK_ShamCashPayments_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_ShamCashPayments_Subscriptions FOREIGN KEY (SubscriptionId)
+                            REFERENCES Subscriptions (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_ShamCashPayments_Plans FOREIGN KEY (PlanId)
+                            REFERENCES Plans (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_ShamCashPayments_SalesInvoices FOREIGN KEY (SalesInvoiceId)
+                            REFERENCES SalesInvoices (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_ShamCashPayments_Payments FOREIGN KEY (PaymentId)
+                            REFERENCES Payments (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_ShamCashPayments_HandledUsers FOREIGN KEY (HandledBy)
+                            REFERENCES Users (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_ShamCashPayments_CreatedUsers FOREIGN KEY (CreatedByUserId)
+                            REFERENCES Users (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== صندوق الرسائل الخارجة (واتساب: ترحيب / انتهاء / تفعيل) =====
+                // السطر وعدٌ بالنصّ نفسه: لقطةُ الاسم والهاتف تبقى بعد أن يبدّل صاحبهما
+                // بياناته، و DedupeKey الفريدة هي التي تمنع الحلقةُ الخلفية — التي تدقّ كل
+                // خمس دقائق — من إعادة تنبيه المشترك الواحد ثلثَ مرة في اليوم. كلمة المرور
+                // لا تُخزَّن هنا: ما يُقرأ في هذه الشاشة يجب ألّا يكون مفتاحَ دخولٍ لأحد.
+                if (!TableExists("OutboxMessages"))
+                {
+                    Exec(@"CREATE TABLE OutboxMessages (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Kind VARCHAR(16) NOT NULL,
+                        ClientId INT NULL,
+                        SubscriptionId INT NULL,
+                        ClientName VARCHAR(200) NULL,
+                        Phone VARCHAR(32) NULL,
+                        PhoneE164 VARCHAR(20) NULL,
+                        Body VARCHAR(1200) NULL,
+                        Provider VARCHAR(8) NOT NULL DEFAULT 'Link',
+                        Status VARCHAR(12) NOT NULL DEFAULT 'Pending',
+                        DedupeKey VARCHAR(96) NOT NULL,
+                        Attempts INT NOT NULL DEFAULT 0,
+                        Error VARCHAR(400) NULL,
+                        CreatedByUserId INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        SentAt datetime(6) NULL,
+                        UNIQUE KEY IX_OutboxMessages_DedupeKey (DedupeKey),
+                        KEY IX_OutboxMessages_Status_CreatedAt (Status, CreatedAt),
+                        KEY IX_OutboxMessages_Kind_CreatedAt (Kind, CreatedAt),
+                        KEY IX_OutboxMessages_ClientId (ClientId),
+                        KEY IX_OutboxMessages_SubscriptionId (SubscriptionId),
+                        CONSTRAINT FK_OutboxMessages_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_OutboxMessages_Subscriptions FOREIGN KEY (SubscriptionId)
+                            REFERENCES Subscriptions (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_OutboxMessages_CreatedUsers FOREIGN KEY (CreatedByUserId)
+                            REFERENCES Users (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== عروض السعر: أسطر بأسعار منسوخة تتحوّل فاتورة بيع عند الموافقة =====
+                if (!TableExists("Quotations"))
+                {
+                    Exec(@"CREATE TABLE Quotations (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Number VARCHAR(24) NOT NULL,
+                        ClientId INT NULL,
+                        ClientName VARCHAR(200) NOT NULL,
+                        Date datetime(6) NOT NULL,
+                        ValidUntil datetime(6) NULL,
+                        SubTotal DECIMAL(18,2) NOT NULL,
+                        Tax DECIMAL(18,2) NOT NULL,
+                        Discount DECIMAL(18,2) NOT NULL,
+                        Total DECIMAL(18,2) NOT NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        SalesInvoiceId INT NULL,
+                        SourceOrderId INT NULL,
+                        Notes VARCHAR(1000) NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        HandledAt datetime(6) NULL,
+                        UNIQUE KEY IX_Quotations_Number (Number),
+                        KEY IX_Quotations_Status_Date (Status, Date),
+                        KEY IX_Quotations_ClientId (ClientId),
+                        KEY IX_Quotations_SalesInvoiceId (SalesInvoiceId),
+                        KEY IX_Quotations_CreatedBy (CreatedBy),
+                        CONSTRAINT FK_Quotations_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_Quotations_SalesInvoices FOREIGN KEY (SalesInvoiceId)
+                            REFERENCES SalesInvoices (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_Quotations_Users FOREIGN KEY (CreatedBy)
+                            REFERENCES Users (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("QuotationItems"))
+                {
+                    Exec(@"CREATE TABLE QuotationItems (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        QuotationId INT NOT NULL,
+                        ProductId INT NULL,
+                        ProductName VARCHAR(200) NOT NULL,
+                        ProductCode VARCHAR(60) NULL,
+                        Quantity DECIMAL(18,3) NOT NULL,
+                        UnitPrice DECIMAL(18,2) NOT NULL,
+                        LineTotal DECIMAL(18,2) NOT NULL,
+                        KEY IX_QuotationItems_QuotationId (QuotationId),
+                        KEY IX_QuotationItems_ProductId (ProductId),
+                        CONSTRAINT FK_QuotationItems_Quotations FOREIGN KEY (QuotationId)
+                            REFERENCES Quotations (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_QuotationItems_Products FOREIGN KEY (ProductId)
+                            REFERENCES Products (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== الفروع =====
+                // لا جدول للفروع إطلاقاً: «الفرع» كان يُقصد به صفّ MikroTikDevice،
+                // فكانت تقارير الفروع تُفرَز بعناوين IP، ولا مكان لفرع إداري بلا راوتر
+                // ولا لفرع يخدمه أكثر من جهاز. الجدول جديد، لكن الوصل عليه هو الشقّ
+                // الذي يحتاج حارساً: قاعدة قائمة لا تعرف العمود أصلاً.
+                if (!TableExists("Branches"))
+                {
+                    Exec(@"CREATE TABLE Branches (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Code VARCHAR(30) NULL,
+                        Name VARCHAR(120) NOT NULL,
+                        City VARCHAR(80) NULL,
+                        Area VARCHAR(80) NULL,
+                        Address VARCHAR(200) NULL,
+                        Phone VARCHAR(30) NULL,
+                        Manager VARCHAR(120) NULL,
+                        IsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        UNIQUE KEY IX_Branches_Code (Code),
+                        KEY IX_Branches_City (City)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // عمود/فهرس/مفتاح — ثلاث حركات مستقلّة، لنفس السبب الذي أفرد LinkReseller:
+                // عبارة واحدة تجمعها تترك العمود موجوداً والفهرس مفقوداً نهائياً.
+                void LinkBranch(string table)
+                {
+                    if (!TableExists(table) || !TableExists("Branches")) return;
+                    if (!ColumnExists(table, "BranchId"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN BranchId INT NULL");
+                    CreateIndex(table, $"IX_{table}_BranchId", "(BranchId)");
+                    if (!HasForeignKeyTo(table, "BranchId", "Branches"))
+                        Exec($"ALTER TABLE `{table}` ADD CONSTRAINT `FK_{table}_Branches` FOREIGN KEY (BranchId) REFERENCES Branches (Id) ON DELETE SET NULL");
+                }
+
+                LinkBranch("Clients");
+                LinkBranch("TowerSites");
+
+                // ===== الهيكل التنظيمي والإجازات =====
+                // بعد الفروع عمداً: جدول الأقسام يستند إلى Branches، فبنائه قبله يفشل
+                // على قاعدة لم تعرف الفرع بعد. الأقسام الجديدة تُرك فارغة لا افتراضية:
+                // توزيع قسم وهمي على موظفين حقيقيين أسوأ من قسم غير موجود.
+                if (!TableExists("Departments"))
+                {
+                    Exec(@"CREATE TABLE Departments (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Code VARCHAR(30) NULL,
+                        Name VARCHAR(120) NOT NULL,
+                        ParentId INT NULL,
+                        BranchId INT NULL,
+                        ManagerName VARCHAR(120) NULL,
+                        Description VARCHAR(300) NULL,
+                        IsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        UNIQUE KEY IX_Departments_Code (Code),
+                        KEY IX_Departments_ParentId (ParentId),
+                        KEY IX_Departments_BranchId (BranchId),
+                        CONSTRAINT FK_Departments_Departments FOREIGN KEY (ParentId)
+                            REFERENCES Departments (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_Departments_Branches FOREIGN KEY (BranchId)
+                            REFERENCES Branches (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("LeaveRequests"))
+                {
+                    Exec(@"CREATE TABLE LeaveRequests (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        EmployeeId INT NOT NULL,
+                        Type VARCHAR(20) NOT NULL,
+                        StartDate datetime(6) NOT NULL,
+                        EndDate datetime(6) NOT NULL,
+                        Days DECIMAL(5,2) NOT NULL,
+                        Status VARCHAR(20) NOT NULL,
+                        Reason VARCHAR(300) NULL,
+                        DecisionNote VARCHAR(300) NULL,
+                        DecidedBy INT NULL,
+                        DecidedAt datetime(6) NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        KEY IX_LeaveRequests_EmployeeId_Status (EmployeeId, Status),
+                        KEY IX_LeaveRequests_EmployeeId_StartDate (EmployeeId, StartDate),
+                        CONSTRAINT FK_LeaveRequests_Employees FOREIGN KEY (EmployeeId)
+                            REFERENCES Employees (Id) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ثلاث حركات لكل عمود ربْط (عمود، فهرس، مفتاح) — نفس ما أفرد LinkBranch:
+                // عبارة واحدة تجمعها تُبقي العمود موجوداً والمفتاح مفقوداً نهائياً.
+                void LinkDeptColumn(string table, string column, string refTable, string onDelete)
+                {
+                    if (!TableExists(table) || !TableExists(refTable)) return;
+                    if (!ColumnExists(table, column))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN {column} INT NULL");
+                    CreateIndex(table, $"IX_{table}_{column}", $"({column})");
+                    if (!HasForeignKeyTo(table, column, refTable))
+                        Exec($"ALTER TABLE `{table}` ADD CONSTRAINT `FK_{table}_{refTable}` FOREIGN KEY ({column}) REFERENCES {refTable} (Id) ON DELETE {onDelete}");
+                }
+
+                LinkDeptColumn("Employees", "DepartmentId", "Departments", "SET NULL");
+                LinkDeptColumn("Employees", "ManagerId", "Employees", "SET NULL");
+                LinkDeptColumn("AttendanceRecords", "LeaveRequestId", "LeaveRequests", "CASCADE");
+
+                // الرصيد عددٌ لا ربْط: 21 يوماً حقٌّ لكل موظف قائم، لا صفرٌ يُلغي إجازاته
+                if (!ColumnExists("Employees", "AnnualLeaveDays"))
+                    Exec("ALTER TABLE Employees ADD COLUMN AnnualLeaveDays INT NOT NULL DEFAULT 21");
+
+                // ===== توثيق هوية المشترك + سجل دمج المكرّرين =====
+                // حقول جديدة تماماً: قاعدة قائمة لا تعرفها، وEnsureCreated يغضّ الطرف عن
+                // قاعدة موجودة. بلا هذه الكتلة تُقرأ اللوحة عملاً لا يُحفظ.
+                if (TableExists("Clients"))
+                {
+                    if (!ColumnExists("Clients", "VerificationStatus"))
+                        Exec("ALTER TABLE Clients ADD COLUMN VerificationStatus VARCHAR(20) NOT NULL DEFAULT 'Unverified'");
+                    if (!ColumnExists("Clients", "VerifiedAt"))
+                        Exec("ALTER TABLE Clients ADD COLUMN VerifiedAt datetime(6) NULL");
+                    if (!ColumnExists("Clients", "VerifiedById"))
+                        Exec("ALTER TABLE Clients ADD COLUMN VerifiedById INT NULL");
+                    if (!ColumnExists("Clients", "VerificationNote"))
+                        Exec("ALTER TABLE Clients ADD COLUMN VerificationNote VARCHAR(300) NULL");
+                    if (!ColumnExists("Clients", "MergedIntoId"))
+                        Exec("ALTER TABLE Clients ADD COLUMN MergedIntoId INT NULL");
+
+                    CreateIndex("Clients", "IX_Clients_VerificationStatus", "(VerificationStatus)");
+                    CreateIndex("Clients", "IX_Clients_MergedIntoId", "(MergedIntoId)");
+                    // كشف التكرار يسأل الرقم الوطني والهاتف: العمودان TEXT بلا طول في
+                    // السجل القديم، والبادئة (32) تكفي لأن القيم أرقام لا فقرات.
+                    CreateIndex("Clients", "IX_Clients_NationalId", "(NationalId(32))");
+                    CreateIndex("Clients", "IX_Clients_Phone", "(Phone(32))");
+
+                    if (ColumnExists("Clients", "VerifiedById") && TableExists("Users")
+                        && !HasForeignKeyTo("Clients", "VerifiedById", "Users"))
+                    {
+                        Exec("ALTER TABLE Clients ADD CONSTRAINT `FK_Clients_Users_VerifiedBy` FOREIGN KEY (VerifiedById) REFERENCES Users (Id) ON DELETE SET NULL");
+                    }
+                    // MergedIntoId بلا مفتاح أجنبي عمداً: حذف المغادر أو الفائز لاحقاً يجب
+                    // ألا يُمنع بسبب شاهدٍ قديم، ولا أن يُبطَل الشاهد بصمت.
+                }
+
+                if (!TableExists("ClientMerges"))
+                {
+                    Exec(@"CREATE TABLE ClientMerges (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        WinnerClientId INT NOT NULL,
+                        LoserClientId INT NOT NULL,
+                        WinnerUsername VARCHAR(120) NULL,
+                        LoserUsername VARCHAR(120) NULL,
+                        LoserStatus VARCHAR(32) NULL,
+                        RowsMoved INT NOT NULL,
+                        Forced TINYINT(1) NOT NULL DEFAULT 0,
+                        ForceReason VARCHAR(300) NULL,
+                        PerformedBy VARCHAR(80) NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UndoneAt datetime(6) NULL,
+                        UndoneBy VARCHAR(80) NULL,
+                        KEY IX_ClientMerges_CreatedAt (CreatedAt),
+                        KEY IX_ClientMerges_LoserClientId (LoserClientId),
+                        KEY IX_ClientMerges_WinnerClientId (WinnerClientId)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+                else if (!ColumnExists("ClientMerges", "UndoneBy"))
+                {
+                    // الجدول قد يكون أُنشئ في تشغيلٍ سابق قبل إضافة العمود: بلا هذا الشرط
+                    // يسقط undo بصمت لأن الحارس يرى الجدول موجوداً فيقفز فوق الكتلة كلها.
+                    Exec("ALTER TABLE ClientMerges ADD COLUMN UndoneBy VARCHAR(80) NULL");
+                }
+
+                if (!TableExists("ClientMergeItems"))
+                {
+                    Exec(@"CREATE TABLE ClientMergeItems (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        MergeId INT NOT NULL,
+                        TableName VARCHAR(64) NOT NULL,
+                        RowId INT NOT NULL,
+                        KEY IX_ClientMergeItems_MergeId (MergeId),
+                        CONSTRAINT FK_ClientMergeItems_ClientMerges FOREIGN KEY (MergeId)
+                            REFERENCES ClientMerges (Id) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== ردود بوابة العميل داخل التذكرة =====
+                // العمود كان NOT NULL بمفتاح أجنبي على Users، فأي ردّ من صاحب الحساب كان
+                // يُرفض قبل أن يصل الخدمة. التغيير تخفيف قابلية التكرار فقط: لا حذف مفتاح
+                // أجنبي ولا إعادة بناء لبيانات، وردود الموظفين الحالية تبقى كما هي.
+                if (TableExists("TicketReplies") && ColumnExists("TicketReplies", "UserId")
+                    && !IsNullable("TicketReplies", "UserId"))
+                {
+                    Exec("ALTER TABLE TicketReplies MODIFY COLUMN UserId INT NULL");
+                }
+
+                if (TableExists("TicketReplies"))
+                {
+                    CreateIndex("TicketReplies", "IX_TicketReplies_TicketId", "(`TicketId`)");
+                }
+
+                // ===== المستودعات وسجل حركة المادة =====
+                // الجداول جديدة بالكامل فلا بيانات تُعاد بناؤها؛ المفاتيح الأجنبية تُكتب
+                // هنا كما يولّدها النموذج، لتتطابق قاعدة قائمة مع قاعدة EnsureCreated.
+                if (!TableExists("Warehouses"))
+                {
+                    Exec(@"CREATE TABLE Warehouses (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Code VARCHAR(40) NOT NULL,
+                        Name VARCHAR(120) NOT NULL,
+                        BranchId INT NULL,
+                        IsMain TINYINT(1) NOT NULL DEFAULT 0,
+                        IsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        Notes VARCHAR(400) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_Warehouses_Code (Code),
+                        KEY IX_Warehouses_BranchId (BranchId)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("ProductStocks"))
+                {
+                    Exec(@"CREATE TABLE ProductStocks (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ProductId INT NOT NULL,
+                        WarehouseId INT NOT NULL,
+                        Quantity INT NOT NULL DEFAULT 0,
+                        UpdatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_ProductStocks_ProductId_WarehouseId (ProductId, WarehouseId),
+                        KEY IX_ProductStocks_WarehouseId (WarehouseId),
+                        CONSTRAINT FK_ProductStocks_Products FOREIGN KEY (ProductId)
+                            REFERENCES Products (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_ProductStocks_Warehouses FOREIGN KEY (WarehouseId)
+                            REFERENCES Warehouses (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("MaterialMovements"))
+                {
+                    Exec(@"CREATE TABLE MaterialMovements (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ProductId INT NOT NULL,
+                        WarehouseId INT NOT NULL,
+                        Direction VARCHAR(8) NOT NULL,
+                        Quantity INT NOT NULL,
+                        BalanceAfter INT NOT NULL,
+                        ReferenceType VARCHAR(40) NULL,
+                        ReferenceId INT NULL,
+                        UnitCost DECIMAL(18,2) NULL,
+                        Date datetime(6) NOT NULL,
+                        Notes VARCHAR(400) NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        KEY IX_MaterialMovements_ProductId_Date (ProductId, Date),
+                        KEY IX_MaterialMovements_WarehouseId_Date (WarehouseId, Date),
+                        KEY IX_MaterialMovements_ReferenceType_ReferenceId (ReferenceType, ReferenceId),
+                        CONSTRAINT FK_MaterialMovements_Products FOREIGN KEY (ProductId)
+                            REFERENCES Products (Id) ON DELETE RESTRICT,
+                        CONSTRAINT FK_MaterialMovements_Warehouses FOREIGN KEY (WarehouseId)
+                            REFERENCES Warehouses (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("MaterialTransfers"))
+                {
+                    Exec(@"CREATE TABLE MaterialTransfers (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        FromWarehouseId INT NOT NULL,
+                        ToWarehouseId INT NOT NULL,
+                        Notes VARCHAR(400) NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UndoneAt datetime(6) NULL,
+                        UndoneBy VARCHAR(80) NULL,
+                        KEY IX_MaterialTransfers_FromWarehouseId_CreatedAt (FromWarehouseId, CreatedAt),
+                        KEY IX_MaterialTransfers_ToWarehouseId_CreatedAt (ToWarehouseId, CreatedAt),
+                        KEY IX_MaterialTransfers_Status (Status),
+                        CONSTRAINT FK_MaterialTransfers_Warehouses_From FOREIGN KEY (FromWarehouseId)
+                            REFERENCES Warehouses (Id) ON DELETE RESTRICT,
+                        CONSTRAINT FK_MaterialTransfers_Warehouses_To FOREIGN KEY (ToWarehouseId)
+                            REFERENCES Warehouses (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // مستودع الوثيقة: NULL يعني المستودع الرئيسي، فالمخزون القديم يبقى
+                // صحيحاً بلا صفّين، والحركات الجديدة تُنسب لمكانها بلا تخمين لاحق.
+                foreach (var docTable in new[] { "Purchases", "Sales", "PurchaseInvoices", "SalesInvoices" })
+                {
+                    if (TableExists(docTable) && !ColumnExists(docTable, "WarehouseId"))
+                        Exec($"ALTER TABLE `{docTable}` ADD COLUMN WarehouseId INT NULL");
+                }
+
+                // ===== رفع السرعة المدفوع =====
+                // الجدول جديد بالكامل، والمفاتيح الأجنبية كما يولّدها النموذج:
+                // حذف العميل يمحو تاريخ رفع سرعته (كالفواتير)، وحذف سند المال لا
+                // يمحوا السطر لأن العبرة بما كُتب في radreply ومتى يرجع.
+                if (!TableExists("SpeedBoosts"))
+                {
+                    Exec(@"CREATE TABLE SpeedBoosts (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        ClientId INT NOT NULL,
+                        Username VARCHAR(100) NOT NULL,
+                        FromRate VARCHAR(24) NULL,
+                        ToRate VARCHAR(24) NULL,
+                        Amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        StartsAt datetime(6) NOT NULL,
+                        ExpiresAt datetime(6) NOT NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        InvoiceId INT NULL,
+                        PaymentId INT NULL,
+                        Notes VARCHAR(400) NULL,
+                        CreatedBy INT NULL,
+                        CreatedByName VARCHAR(80) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        EndedAt datetime(6) NULL,
+                        EndedBy VARCHAR(80) NULL,
+                        KEY IX_SpeedBoosts_ClientId_Status (ClientId, Status),
+                        KEY IX_SpeedBoosts_Status_ExpiresAt (Status, ExpiresAt),
+                        KEY IX_SpeedBoosts_Username (Username),
+                        KEY IX_SpeedBoosts_InvoiceId (InvoiceId),
+                        KEY IX_SpeedBoosts_PaymentId (PaymentId),
+                        CONSTRAINT FK_SpeedBoosts_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_SpeedBoosts_Invoices FOREIGN KEY (InvoiceId)
+                            REFERENCES Invoices (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_SpeedBoosts_Payments FOREIGN KEY (PaymentId)
+                            REFERENCES Payments (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== سجلات الدخول والتفعيل (بند 14 من مخطط Sam) =====
+                // جدولان جديدان بالكامل: لا ALTER على Users/Clients، فحالة القفل منفصلة
+                // عن جداول الحسابات ولا ترقّباً على صفّ حيّ يلزم.
+                // المفاتيح الأجنبية غائبة عن قصد: الرابط وصفّ القفل شاهدان على حدث،
+                // وحذف الحساب لاحقاً لا يجوز أن يمحو أثر قفلٍ أو رابطاً استُهلك.
+                if (!TableExists("ActivationLinks"))
+                {
+                    Exec(@"CREATE TABLE ActivationLinks (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        TokenHash VARCHAR(64) NOT NULL,
+                        AccountType VARCHAR(16) NOT NULL,
+                        AccountId INT NOT NULL,
+                        Username VARCHAR(100) NOT NULL,
+                        Purpose VARCHAR(16) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        ExpiresAt datetime(6) NOT NULL,
+                        UsedAt datetime(6) NULL,
+                        UsedIp VARCHAR(45) NULL,
+                        RevokedAt datetime(6) NULL,
+                        CreatedById INT NULL,
+                        CreatedByName VARCHAR(100) NULL,
+                        Notes VARCHAR(300) NULL,
+                        UNIQUE KEY IX_ActivationLinks_TokenHash (TokenHash),
+                        KEY IX_ActivationLinks_AccountType_AccountId (AccountType, AccountId),
+                        KEY IX_ActivationLinks_CreatedAt (CreatedAt)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // صفّ القفلِ من الطبقةِ نفسها (#50)، ولا يظهرُ إلا في قاعدةٍ بُنيت بعدَها.
+                // الأثرُ صامتٌ: حارسُ الدخولِ يلفُّ استثناءَ «الجدولُ غيرُ موجود» في سجلٍّ
+                // ويكملُ كأنَّ العدَّادَ يعمل — فتنكشفُ كلُّ أسماءِ المستخدمين للتخمين.
+                if (!TableExists("AuthLockouts"))
+                {
+                    Exec(@"CREATE TABLE AuthLockouts (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        AccountType VARCHAR(16) NOT NULL,
+                        Username VARCHAR(100) NOT NULL,
+                        FailedAttempts INT NOT NULL,
+                        LastFailureAt datetime(6) NULL,
+                        LockedUntil datetime(6) NULL,
+                        LastIp VARCHAR(45) NULL,
+                        UpdatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_AuthLockouts_AccountType_Username (AccountType, Username),
+                        KEY IX_AuthLockouts_LockedUntil (LockedUntil)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== المراكز كنطاق بيانات (كل شيء لمركز، والمالك يرى الكل) =====
+                // حتى هنا كان الفرع وصفاً جغرافياً: عميلٌ له branchId وشاشةُ فروع، لكن
+                // لا نقطة API تسأل عنه. الترقية كلها إضافيّة (أعمدة NULL + جداول جديدة)
+                // فلا تُعيد بناء صفٍّ حيّ ولا تُبطئ إقلاعاً.
+                if (TableExists("Users"))
+                {
+                    if (!ColumnExists("Users", "BranchId"))
+                        Exec("ALTER TABLE Users ADD COLUMN BranchId INT NULL");
+                    if (!ColumnExists("Users", "BranchScope"))
+                        Exec("ALTER TABLE Users ADD COLUMN BranchScope VARCHAR(16) NOT NULL DEFAULT 'All'");
+                    CreateIndex("Users", "IX_Users_BranchId", "(BranchId)");
+                    if (!HasForeignKeyTo("Users", "BranchId", "Branches"))
+                        Exec("ALTER TABLE `Users` ADD CONSTRAINT `FK_Users_Branches` FOREIGN KEY (BranchId) REFERENCES Branches (Id) ON DELETE SET NULL");
+                }
+
+                if (!TableExists("UserBranchAccesses"))
+                {
+                    Exec(@"CREATE TABLE UserBranchAccesses (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        UserId INT NOT NULL,
+                        BranchId INT NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        GrantedBy INT NULL,
+                        UNIQUE KEY IX_UserBranchAccesses_UserId_BranchId (UserId, BranchId),
+                        KEY IX_UserBranchAccesses_BranchId (BranchId),
+                        CONSTRAINT FK_UserBranchAccesses_Users FOREIGN KEY (UserId)
+                            REFERENCES Users (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_UserBranchAccesses_Branches FOREIGN KEY (BranchId)
+                            REFERENCES Branches (Id) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (TableExists("CashBoxes"))
+                {
+                    if (!ColumnExists("CashBoxes", "IsMain"))
+                        Exec("ALTER TABLE CashBoxes ADD COLUMN IsMain TINYINT(1) NOT NULL DEFAULT 0");
+                    if (!ColumnExists("CashBoxes", "BranchId"))
+                        Exec("ALTER TABLE CashBoxes ADD COLUMN BranchId INT NULL");
+                    if (!ColumnExists("CashBoxes", "CustodianUserId"))
+                        Exec("ALTER TABLE CashBoxes ADD COLUMN CustodianUserId INT NULL");
+                    CreateIndex("CashBoxes", "IX_CashBoxes_BranchId", "(BranchId)");
+                    CreateIndex("CashBoxes", "IX_CashBoxes_CustodianUserId", "(CustodianUserId)");
+                    if (!HasForeignKeyTo("CashBoxes", "BranchId", "Branches"))
+                        Exec("ALTER TABLE `CashBoxes` ADD CONSTRAINT `FK_CashBoxes_Branches` FOREIGN KEY (BranchId) REFERENCES Branches (Id) ON DELETE SET NULL");
+                    if (!HasForeignKeyTo("CashBoxes", "CustodianUserId", "Users"))
+                        Exec("ALTER TABLE `CashBoxes` ADD CONSTRAINT `FK_CashBoxes_Users` FOREIGN KEY (CustodianUserId) REFERENCES Users (Id) ON DELETE SET NULL");
+
+                    // صندوقٌ واحد فقط على القاعدة = هو الصندوق الرئيسي حتماً. مع أكثر من
+                    // صندوق لا تخمين: «أول صندوق مدرَج» ليس «صندوق المالك»، وخطأ هنا
+                    // يوجّه كل تصفية إلى مكانٍ خطأ. البديل رسالةٌ في شاشة التصفية.
+                    Exec(@"UPDATE CashBoxes SET IsMain = 1
+                        WHERE (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes) AS allb) = 1
+                          AND (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE IsMain = 1) AS mains) = 0");
+                }
+
+                void LinkBranchDoc(string table)
+                {
+                    if (!TableExists(table) || !TableExists("Branches")) return;
+                    if (!ColumnExists(table, "BranchId"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN BranchId INT NULL");
+                    CreateIndex(table, $"IX_{table}_BranchId", "(BranchId)");
+                    if (!HasForeignKeyTo(table, "BranchId", "Branches"))
+                        Exec($"ALTER TABLE `{table}` ADD CONSTRAINT `FK_{table}_Branches` FOREIGN KEY (BranchId) REFERENCES Branches (Id) ON DELETE SET NULL");
+                }
+
+                LinkBranchDoc("SalesInvoices");
+                LinkBranchDoc("PurchaseInvoices");
+                LinkBranchDoc("Expenses");
+                LinkBranchDoc("Quotations");
+
+                // خلفية المستندات القديمة: تُنسَب إلى فرع صندوقها لأن الصندوق هو من
+                // دفع وقبض. المستند بلا صندوق أو بصندوقٍ بلا فرع يبقى «غير مُنسَب» —
+                // لا يُخترع له فرع، والمالك يرى عدّاده في شاشة الفروع.
+                foreach (var doc in new[] { "SalesInvoices", "PurchaseInvoices", "Expenses" })
+                {
+                    if (!TableExists(doc) || !ColumnExists(doc, "BranchId") || !ColumnExists(doc, "CashBoxId")) continue;
+                    Exec($@"UPDATE `{doc}` d
+                        JOIN CashBoxes b ON d.CashBoxId = b.Id
+                        SET d.BranchId = b.BranchId
+                        WHERE d.BranchId IS NULL AND b.BranchId IS NOT NULL");
+                }
+
+                // عميلُ فاتورة البيع أسبق من صندوقها: صندوقُ الموظّف قد يكون مركزياً
+                // بينما البضاعة بيعت في فرعٍ بعيد، فالوسم بالصندوق وحده ينسب مبيعات
+                // حمص إلى خزنة دمشق. الحصر بـ IS NULL يحفظ ما سبق أن قرّرته المرآة.
+                if (TableExists("SalesInvoices") && ColumnExists("SalesInvoices", "BranchId")
+                    && TableExists("Clients") && ColumnExists("Clients", "BranchId"))
+                {
+                    Exec(@"UPDATE SalesInvoices d
+                        JOIN Clients c ON d.ClientId = c.Id
+                        SET d.BranchId = c.BranchId
+                        WHERE d.BranchId IS NULL AND c.BranchId IS NOT NULL");
+                }
+
+                // عرض السعر لا صندوق له ولا مستودع: عميلُه هو أثره الوحيد، فله وحدة
+                // يُنسَب إليها. العرض النقدي بلا عميل يبقى «غير مُنسَب» عمداً — المالك
+                // يراه، وموظّف المركز لا يخترع مركزاً لعرضٍ لم يُحدَّد صاحبه بعد.
+                if (TableExists("Quotations") && ColumnExists("Quotations", "BranchId")
+                    && TableExists("Clients") && ColumnExists("Clients", "BranchId"))
+                {
+                    Exec(@"UPDATE Quotations d
+                        JOIN Clients c ON d.ClientId = c.Id
+                        SET d.BranchId = c.BranchId
+                        WHERE d.BranchId IS NULL AND c.BranchId IS NOT NULL");
+                }
+
+                if (!TableExists("BranchSettlements"))
+                {
+                    Exec(@"CREATE TABLE BranchSettlements (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Number VARCHAR(40) NOT NULL,
+                        Kind VARCHAR(16) NOT NULL,
+                        BranchId INT NULL,
+                        CustodianUserId INT NULL,
+                        FromCashBoxId INT NOT NULL,
+                        ToCashBoxId INT NOT NULL,
+                        Amount DECIMAL(18,2) NOT NULL,
+                        BalanceBefore DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        BalanceAfter DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        Status VARCHAR(16) NOT NULL DEFAULT 'Settled',
+                        Date datetime(6) NOT NULL,
+                        Method VARCHAR(20) NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedBy INT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UndoneAt datetime(6) NULL,
+                        UndoneBy VARCHAR(120) NULL,
+                        UNIQUE KEY IX_BranchSettlements_Number (Number),
+                        KEY IX_BranchSettlements_BranchId_Status (BranchId, Status),
+                        KEY IX_BranchSettlements_CustodianUserId_Status (CustodianUserId, Status),
+                        KEY IX_BranchSettlements_Date (Date),
+                        CONSTRAINT FK_BranchSettlements_Branches FOREIGN KEY (BranchId)
+                            REFERENCES Branches (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_BranchSettlements_CustodianUsers FOREIGN KEY (CustodianUserId)
+                            REFERENCES Users (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_BranchSettlements_FromCashBox FOREIGN KEY (FromCashBoxId)
+                            REFERENCES CashBoxes (Id) ON DELETE RESTRICT,
+                        CONSTRAINT FK_BranchSettlements_ToCashBox FOREIGN KEY (ToCashBoxId)
+                            REFERENCES CashBoxes (Id) ON DELETE RESTRICT
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== طبقة التلخيص التحليلي (radacct → ساعي/يومي) =====
+                // الجولتان تكتبان وتحذفان بلا مفاتيح أجنبية: السطر رقمٌ مشتقٌّ يُعاد
+                // بناؤه من radacct، وربطُه بالبطاقة يعني أن حذف مشتركٍ يمحو تاريخَ
+                // مركزه أو يمنعه. العمودان ClientId وNasIp NOT NULL لأن المفتاح الفريد
+                // على NULL يسمح بالسطر مرتين، فتتضاعف الساعةُ في اللوحة بصمت.
+                if (!TableExists("UsageHourly"))
+                {
+                    Exec(@"CREATE TABLE UsageHourly (
+                        Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        BucketAt datetime NOT NULL,
+                        ClientId INT NOT NULL DEFAULT 0,
+                        NasIp VARCHAR(64) NOT NULL DEFAULT '',
+                        OnlineSeconds BIGINT NOT NULL DEFAULT 0,
+                        BytesIn BIGINT NOT NULL DEFAULT 0,
+                        BytesOut BIGINT NOT NULL DEFAULT 0,
+                        Sessions INT NOT NULL DEFAULT 0,
+                        UpdatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY UX_UsageHourly (BucketAt, ClientId, NasIp),
+                        KEY IX_UsageHourly_ClientId_BucketAt (ClientId, BucketAt),
+                        KEY IX_UsageHourly_BucketAt (BucketAt)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+                if (!TableExists("UsageDaily"))
+                {
+                    Exec(@"CREATE TABLE UsageDaily (
+                        Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+                        Day date NOT NULL,
+                        ClientId INT NOT NULL DEFAULT 0,
+                        NasIp VARCHAR(64) NOT NULL DEFAULT '',
+                        OnlineSeconds BIGINT NOT NULL DEFAULT 0,
+                        BytesIn BIGINT NOT NULL DEFAULT 0,
+                        BytesOut BIGINT NOT NULL DEFAULT 0,
+                        Sessions INT NOT NULL DEFAULT 0,
+                        UpdatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY UX_UsageDaily (Day, ClientId, NasIp),
+                        KEY IX_UsageDaily_ClientId_Day (ClientId, Day),
+                        KEY IX_UsageDaily_Day (Day)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+                CreateIndex("UsageHourly", "IX_UsageHourly_ClientId_BucketAt", "(ClientId, BucketAt)");
+                CreateIndex("UsageHourly", "IX_UsageHourly_BucketAt", "(BucketAt)");
+                CreateIndex("UsageDaily", "IX_UsageDaily_ClientId_Day", "(ClientId, Day)");
+                CreateIndex("UsageDaily", "IX_UsageDaily_Day", "(Day)");
+
+                // مفتاح الإعداد اسمٌ لا صفّ: كانت نقطة الحفظ تبحث ثم تضيف إن لم تجد،
+                // فطلبان متزامنان على المفتاح نفسه يتركان سطرين، وتصبح القيمة التي
+                // يقرأها النظام «أول ما تُصادفه الرحلة». العمود longtext فلا يُقبل عليه
+                // مفتاحٌ فريد بلا طول، لذا يُفرَد بأول 64 حرفاً — وكل مفاتيح الكتالوج
+                // أقصر من ذلك وأسمؤها متمايزة قبل هذه العلامة.
+                if (TableExists("SystemSettings") && ColumnExists("SystemSettings", "Key"))
+                {
+                    Exec("DELETE FROM SystemSettings WHERE `Key` IS NULL OR `Key` = ''");
+                    Exec(@"DELETE drop_row FROM SystemSettings drop_row
+                            JOIN SystemSettings keep_row ON keep_row.`Key` = drop_row.`Key` AND keep_row.Id < drop_row.Id");
+                    if (!IndexExists("SystemSettings", "UX_SystemSettings_Key"))
+                        Exec("CREATE UNIQUE INDEX `UX_SystemSettings_Key` ON `SystemSettings` (`Key`(64))");
+                }
+
+                // ===== عملات الفواتير وقنوات الدفع =====
+                // البيعُ قد يقع بالدولار أو عبر محفظةٍ إلكترونية، والعمود الذي يحمي
+                // الدفاتر هو TotalBase: لا يجمع التقريرُ ليراتٍ مع دولارات في خانةٍ
+                // واحدة. بلا backfill تصير كل فاتورةٍ سابقة صِفراً في الميزان لمجرد
+                // أن عمودها الجديد وُلد صفرياً.
+                void AddCurrencyColumns(string table)
+                {
+                    if (!TableExists(table)) return;
+                    if (!ColumnExists(table, "Currency"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN Currency VARCHAR(8) NOT NULL DEFAULT 'SYP'");
+                    if (!ColumnExists(table, "ExchangeRate"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN ExchangeRate DECIMAL(18,4) NOT NULL DEFAULT 1");
+                    if (!ColumnExists(table, "TotalBase"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN TotalBase DECIMAL(18,2) NOT NULL DEFAULT 0");
+                    if (!ColumnExists(table, "PaymentChannel"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN PaymentChannel VARCHAR(20) NOT NULL DEFAULT 'Cash'");
+                    if (!ColumnExists(table, "PaymentReference"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN PaymentReference VARCHAR(80) NULL");
+                    Exec($"UPDATE `{table}` SET TotalBase = Total WHERE TotalBase = 0 AND Currency = 'SYP'");
+                }
+
+                AddCurrencyColumns("SalesInvoices");
+                AddCurrencyColumns("PurchaseInvoices");
+
+                // حساب 1104 «محفظة شام كاش» موجودٌ في الدليل منذ البداية بلا صندوقٍ
+                // يُمسكه: القبض بالمحفظة كان يسري في صندوق النقد فيختلط ما في الجيب
+                // بما في التطبيق. الصندوق يُنشَأ مرةً واحدة ويُربَط بالحساب نفسه.
+                // ومعه 1105: شام كاش محفظتان في التطبيق لا واحدة — ما بالدولار ليس
+                // ما بالليرة، وجمعهما في سطرٍ واحد يُقرِّئ الدفترَ دولاراً بليرة.
+                if (TableExists("CashBoxes") && TableExists("Accounts"))
+                {
+                    Exec(@"INSERT INTO CashBoxes (Code, Name, AccountId, Balance, IsActive, Notes, CreatedAt, IsMain)
+                            SELECT 'SHAMCASH', 'محفظة الشام كاش بالليرة',
+                                   (SELECT Id FROM Accounts WHERE Code = '1104' LIMIT 1),
+                                   0, 1, 'نقدٌ إلكتروني: ما في التطبيق لا ما في الجيب', NOW(), 0
+                            WHERE (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE Code = 'SHAMCASH') AS existing) = 0
+                              AND (SELECT COUNT(*) FROM (SELECT Id FROM Accounts WHERE Code = '1104') AS acc) = 1");
+                    Exec(@"INSERT INTO CashBoxes (Code, Name, AccountId, Balance, IsActive, Notes, CreatedAt, IsMain)
+                            SELECT 'SHAMCASH-USD', 'محفظة الشام كاش بالدولار',
+                                   (SELECT Id FROM Accounts WHERE Code = '1105' LIMIT 1),
+                                   0, 1, 'محفظة الدولار في تطبيق الشام كاش — لا تُجمع مع الليرة', NOW(), 0
+                            WHERE (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE Code = 'SHAMCASH-USD') AS existing) = 0
+                              AND (SELECT COUNT(*) FROM (SELECT Id FROM Accounts WHERE Code = '1105') AS acc) = 1");
+                    // الاسم القديم لم يعد يفرّق؛ التجديد فقط على الاسم الافتراضي حتى
+                    // لا يدوس اسماً وضعه موظفٌ بيده.
+                    Exec("UPDATE CashBoxes SET Name = 'محفظة الشام كاش بالليرة' " +
+                         "WHERE Code = 'SHAMCASH' AND Name = 'محفظة الشام كاش'");
+                }
+                // ===== التنبيهات داخل التطبيق: خللُ برجٍ لمن حُدِّد له =====
+                // إشعارٌ لكل مستخدمٍ لا حدثٌ واحدٌ يُقرأ بالعين نفسها: الجرسُ يجب أن
+                // يقرّع بما على صاحبه أن يفعل، ومن لا شاشة أبراجَ له لا شأن له بسقوطِ
+                // برج. بصمةُ المنع فريدةً هي الحاجزُ دون إعادةِ القرع — فالحلقةُ تدقّ
+                // كل ثوانٍ والجهازُ الساقطُ يبقى ساقطاً في كل دقّة.
+                if (!TableExists("AppNotifications"))
+                {
+                    Exec(@"CREATE TABLE AppNotifications (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Type VARCHAR(24) NOT NULL,
+                        UserId INT NOT NULL,
+                        Title VARCHAR(200) NOT NULL,
+                        Body VARCHAR(600) NULL,
+                        Severity VARCHAR(12) NOT NULL DEFAULT 'danger',
+                        Link VARCHAR(200) NULL,
+                        TowerSiteId INT NULL,
+                        TowerName VARCHAR(200) NULL,
+                        DeviceType VARCHAR(16) NULL,
+                        DeviceId INT NULL,
+                        DeviceName VARCHAR(200) NULL,
+                        DedupeKey VARCHAR(96) NOT NULL,
+                        IsRead TINYINT(1) NOT NULL DEFAULT 0,
+                        CreatedAt datetime(6) NOT NULL,
+                        ReadAt datetime(6) NULL,
+                        UNIQUE KEY IX_AppNotifications_DedupeKey (DedupeKey),
+                        KEY IX_AppNotifications_UserId_IsRead_CreatedAt (UserId, IsRead, CreatedAt),
+                        CONSTRAINT FK_AppNotifications_Users FOREIGN KEY (UserId)
+                            REFERENCES Users (Id) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // «لمن يصل التنبيه؟» — سطرٌ لكل رجلٍ وحدث. TowerSiteId صفرٌ = كل الأبراج،
+                // وصفرٌ لا null لأن المفتاح الفريد على null يسمح بالسطر مرتين للرجل نفسه.
+                if (!TableExists("AlertSubscriptions"))
+                {
+                    Exec(@"CREATE TABLE AlertSubscriptions (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        UserId INT NOT NULL,
+                        EventType VARCHAR(24) NOT NULL,
+                        TowerSiteId INT NOT NULL DEFAULT 0,
+                        IsEnabled TINYINT(1) NOT NULL DEFAULT 1,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_AlertSubscriptions_UserId_EventType_TowerSiteId
+                            (UserId, EventType, TowerSiteId),
+                        CONSTRAINT FK_AlertSubscriptions_Users FOREIGN KEY (UserId)
+                            REFERENCES Users (Id) ON DELETE CASCADE
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== اكتشاف المايكروتيك وقوالب الضبط =====
+                // سطرُ الاكتشاف سجلُ رؤيةٍ لا بطاقة: لا مستخدم ولا كلمة مرور فيه،
+                // فالاكتشاف يقرأ مَن ظهر ولا يجرّب دخولاً على أحد. البصمةُ الفريدة
+                // تُدمج رؤيتين للجهاز نفسه في سطرٍ واحدٍ يتقدّم عدّادُه بدل أن
+                // تتضخّم القائمة بكل دورة. الفراغُ لا null في أعمدة البصمة لأن
+                // المفتاح الفريد على null يسمح بتكرار السطر للرجل نفسه.
+                if (!TableExists("MikroTikDiscoveredDevices"))
+                {
+                    Exec(@"CREATE TABLE MikroTikDiscoveredDevices (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Address VARCHAR(64) NOT NULL DEFAULT '',
+                        ApiPort INT NOT NULL DEFAULT 8728,
+                        MacAddress VARCHAR(23) NOT NULL DEFAULT '',
+                        Identity VARCHAR(96) NULL,
+                        Model VARCHAR(96) NULL,
+                        Version VARCHAR(48) NULL,
+                        Source VARCHAR(12) NOT NULL DEFAULT 'Neighbor',
+                        ViaDeviceId INT NULL,
+                        ViaDeviceName VARCHAR(128) NULL,
+                        ViaInterface VARCHAR(64) NULL,
+                        Status VARCHAR(12) NOT NULL DEFAULT 'New',
+                        DeviceId INT NULL,
+                        FirstSeenAt datetime(6) NOT NULL,
+                        LastSeenAt datetime(6) NOT NULL,
+                        SeenCount INT NOT NULL DEFAULT 1,
+                        Notes VARCHAR(500) NULL,
+                        UNIQUE KEY IX_MikroTikDiscovered_Address_Port_Mac (Address, ApiPort, MacAddress),
+                        KEY IX_MikroTikDiscovered_Status_LastSeen (Status, LastSeenAt),
+                        CONSTRAINT FK_MikroTikDiscovered_MikroTikDevices FOREIGN KEY (DeviceId)
+                            REFERENCES MikroTikDevices (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // قالب الضبط نصُّ RouterOS خام: سطرٌ لكل أمرٍ كامل كما يُكتب في
+                // التيرمنال. القالبُ لا يحمل اعتمادياتٍ أبداً — تُؤخذ من البطاقة
+                // لحظة التنفيذ، فلا يُخزَّن سرٌّ في مكانٍ يُعرض على الشاشة.
+                if (!TableExists("MikroTikProvisionProfiles"))
+                {
+                    Exec(@"CREATE TABLE MikroTikProvisionProfiles (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(120) NOT NULL,
+                        Description VARCHAR(400) NULL,
+                        Commands LONGTEXT NULL,
+                        IsDefault TINYINT(1) NOT NULL DEFAULT 0,
+                        IsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        LastAppliedAt datetime(6) NULL,
+                        LastAppliedBy VARCHAR(64) NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+                // واحدٌ فقط مُفتَرَض: لا يمنعُه مفتاحٌ فريد (الفلترة جزئية)، فيطفئه
+                // الخدمةُ حين تُشعل أخرى — وإلا جهلنا أيَّ قالبٍ سيُختار ضاغطةً.
+                // لا جدولَ تشغيلٍ منفصل: كل دفعةٍ تُسجَّل في سجل التدقيق بما نُفِّذ
+                // وما فشل، فهي أثرُ منفعٌ واحدٌ لا قاعدةُ بياناتٍ ثانية.
+
+                // ===== نقطة الاستقبال: صحنٌ بعنوانٍ أو علبةٌ في نقطة توزيع =====
+                // الكيان جديدٌ تماماً وقاعدةٌ قائمة لا تعرفه، وEnsureCreated يغضّ الطرف
+                // عن قاعدةٍ موجودة. بلا هذه الكتلة يملأ النموذجُ الحقلَ ولا يُحفظ شيء.
+                if (!TableExists("DistributionPoints"))
+                {
+                    Exec(@"CREATE TABLE DistributionPoints (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(150) NOT NULL,
+                        TowerSiteId INT NULL,
+                        Region VARCHAR(80) NULL,
+                        BoxCount INT NOT NULL DEFAULT 0,
+                        IsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_DistributionPoints_Name (Name),
+                        KEY IX_DistributionPoints_TowerSiteId (TowerSiteId)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+                // المفتاح يُضاف وحده: البرج قد لا يكون جدولاً بعد على قاعدةٍ قديمة،
+                // وALTER فاشلٌ كان يُلغي ربطَ النقطة بالأبراج كلها بلا أثرٍ يُقرأ.
+                if (TableExists("DistributionPoints") && TableExists("TowerSites")
+                    && !HasForeignKeyTo("DistributionPoints", "TowerSiteId", "TowerSites"))
+                {
+                    Exec("ALTER TABLE DistributionPoints ADD CONSTRAINT `FK_DistributionPoints_TowerSites` FOREIGN KEY (TowerSiteId) REFERENCES TowerSites (Id) ON DELETE SET NULL");
+                }
+
+                if (TableExists("Clients"))
+                {
+                    if (!ColumnExists("Clients", "ReceiveType"))
+                        Exec("ALTER TABLE Clients ADD COLUMN ReceiveType VARCHAR(10) NULL");
+                    if (!ColumnExists("Clients", "DishIp"))
+                        Exec("ALTER TABLE Clients ADD COLUMN DishIp VARCHAR(45) NULL");
+                    if (!ColumnExists("Clients", "DistributionPointId"))
+                        Exec("ALTER TABLE Clients ADD COLUMN DistributionPointId INT NULL");
+                    if (!ColumnExists("Clients", "BoxNumber"))
+                        Exec("ALTER TABLE Clients ADD COLUMN BoxNumber VARCHAR(30) NULL");
+
+                    // تقريرُ «من يخدم هذه النقطة» يسأل بها وحدها، وبقاؤها بلا فهرس
+                    // تعني مسحَ دفتر المشتركين كاملًا عند كل فتح شاشة.
+                    CreateIndex("Clients", "IX_Clients_DistributionPointId", "(DistributionPointId)");
+                    CreateIndex("Clients", "IX_Clients_ReceiveType", "(ReceiveType(10))");
+
+                    if (ColumnExists("Clients", "DistributionPointId") && TableExists("DistributionPoints")
+                        && !HasForeignKeyTo("Clients", "DistributionPointId", "DistributionPoints"))
+                    {
+                        Exec("ALTER TABLE Clients ADD CONSTRAINT `FK_Clients_DistributionPoints` FOREIGN KEY (DistributionPointId) REFERENCES DistributionPoints (Id) ON DELETE SET NULL");
+                    }
+                }
+
+                // ===== أجهزة الراديو: مرسلٌ ومستقبلٌ يُتحكَّم بهما من داخل البرنامج =====
+                // جدولان جديدان تماماً: الجردُ القديم يصف العتاد ولا يعرف كيف
+                // يدخل إليه. كلمة المرور VARCHAR(500) لأن dp:v1: يضاعف النص، وفهرسُ
+                // (Status,Vendor) لأن الشاشة تُفلتر «ما هو ميتٌ وما مشغّله قالب».
+                if (!TableExists("RadioCommandTemplates"))
+                {
+                    Exec(@"CREATE TABLE RadioCommandTemplates (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(120) NOT NULL,
+                        Description VARCHAR(400) NULL,
+                        LoginPath VARCHAR(300) NULL,
+                        LoginBody LONGTEXT NULL,
+                        ReadPath VARCHAR(300) NULL,
+                        WriteVerb VARCHAR(16) NOT NULL DEFAULT 'POST',
+                        WritePath VARCHAR(300) NULL,
+                        WriteBody LONGTEXT NULL,
+                        EnablePath VARCHAR(300) NULL,
+                        DisablePath VARCHAR(300) NULL,
+                        FieldMap LONGTEXT NULL,
+                        IsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        UNIQUE KEY IX_RadioCommandTemplates_Name (Name)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // هيكلان جاهزان للتحرير بدل جدولٍ فارغٍ يُفتح أول مرة. المساراتُ
+                // كلها NULL عن قصد: لم يُتحقَّق قطّ عنوانٌ على علبةٍ حقيقية، والكذبُ
+                // بعنوانٍ يجعل الشاشة تقول «نجح» وهي لم تقرأ شيئاً. التقني يملؤها
+                // من وثائق الجهاز، وتحذيرُ القالب على الشاشة يُريه الناقص — ولا
+                // تُزرع مرةً ثانية إن حُذفت، فربما حُذفت عن معرفة.
+                if (TableExists("RadioCommandTemplates"))
+                {
+                    // عبارةٌ واحدة لا عبارتان: الحارسُ «الجدولُ فارغ»، ولو فُصلت
+                    // العباراتُ لأبتِ الأولى الجدولَ مملوءاً قبل أن يراها الثاني.
+                    Exec(@"INSERT INTO RadioCommandTemplates
+                        (Name, Description, LoginBody, WriteVerb, WriteBody, IsActive, CreatedAt)
+                        SELECT s.Name, s.Description, s.LoginBody, 'POST', s.WriteBody, 1, NOW()
+                        FROM (
+                            SELECT 'قالب JSON عام' AS Name,
+                                   'هيكلٌ للتحرير: عبّئ المسارات من وثائق العلبة. المتغيّرات بلفظها: ${frequency} ${width} ${power} ${ssid} ${enabled}' AS Description,
+                                   '{""username"":""${user}"",""password"":""${pass}""}' AS LoginBody,
+                                   '{""freq"":${frequency},""bw"":${width},""txp"":${power},""name"":""${ssid}"",""enable"":${enabled}}' AS WriteBody
+                            UNION ALL
+                            SELECT 'قالب نموذج HTML',
+                                   'للعلبٍ التي تأخذ form-urlencoded لا JSON: المساراتُ فارغةٌ حتى تُقرأ من دليل الجهاز.',
+                                   'username=${user}&password=${pass}',
+                                   'freq=${frequency}&bw=${width}&txp=${power}&ssid=${ssid}&radio=${enabled}'
+                        ) AS s
+                        WHERE (SELECT COUNT(*) FROM (SELECT Id FROM RadioCommandTemplates) AS any_row) = 0");
+                }
+
+                if (!TableExists("RadioDevices"))
+                {
+                    Exec(@"CREATE TABLE RadioDevices (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Name VARCHAR(120) NOT NULL,
+                        Vendor VARCHAR(24) NOT NULL,
+                        Role VARCHAR(16) NOT NULL DEFAULT 'Transmitter',
+                        Kind VARCHAR(16) NOT NULL DEFAULT 'PtP',
+                        Model VARCHAR(96) NULL,
+                        SerialNumber VARCHAR(64) NULL,
+                        MacAddress VARCHAR(23) NULL,
+                        ManagementIp VARCHAR(64) NOT NULL,
+                        Port INT NOT NULL DEFAULT 443,
+                        UseTls TINYINT(1) NOT NULL DEFAULT 0,
+                        Username VARCHAR(64) NULL,
+                        Password VARCHAR(500) NULL,
+                        RadioName VARCHAR(32) NULL,
+                        TemplateId INT NULL,
+                        TowerSiteId INT NULL,
+                        ClientId INT NULL,
+                        Status VARCHAR(16) NOT NULL DEFAULT 'Unknown',
+                        LastSeenAt datetime(6) NULL,
+                        LastError VARCHAR(300) NULL,
+                        RadioEnabled TINYINT(1) NULL,
+                        FrequencyMHz INT NULL,
+                        ChannelWidthMHz INT NULL,
+                        TxPowerDbm INT NULL,
+                        Ssid VARCHAR(96) NULL,
+                        Mode VARCHAR(32) NULL,
+                        Polarity VARCHAR(16) NULL,
+                        GuardInterval VARCHAR(16) NULL,
+                        Firmware VARCHAR(64) NULL,
+                        SignalDbm DOUBLE NULL,
+                        TxMbps DOUBLE NULL,
+                        RxMbps DOUBLE NULL,
+                        ConnectedClients INT NULL,
+                        ConfigReadAt datetime(6) NULL,
+                        Notes VARCHAR(300) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UpdatedAt datetime(6) NULL,
+                        KEY IX_RadioDevices_ManagementIp (ManagementIp),
+                        KEY IX_RadioDevices_Status_Vendor (Status, Vendor),
+                        KEY IX_RadioDevices_TowerSiteId (TowerSiteId)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // المفاتيح تُضاف واحدةً واحدة: جدولُ البرج أو المشترك قد يسبق أو يتأخر
+                // على قاعدةٍ حيّة، والإسقاطُ الصامت للربط أسوأ من بقائه معلّقاً.
+                if (TableExists("RadioDevices") && TableExists("TowerSites")
+                    && !HasForeignKeyTo("RadioDevices", "TowerSiteId", "TowerSites"))
+                {
+                    Exec("ALTER TABLE RadioDevices ADD CONSTRAINT `FK_RadioDevices_TowerSites` FOREIGN KEY (TowerSiteId) REFERENCES TowerSites (Id) ON DELETE SET NULL");
+                }
+                if (TableExists("RadioDevices") && TableExists("Clients")
+                    && !HasForeignKeyTo("RadioDevices", "ClientId", "Clients"))
+                {
+                    Exec("ALTER TABLE RadioDevices ADD CONSTRAINT `FK_RadioDevices_Clients` FOREIGN KEY (ClientId) REFERENCES Clients (Id) ON DELETE SET NULL");
+                }
+                if (TableExists("RadioDevices") && TableExists("RadioCommandTemplates")
+                    && !HasForeignKeyTo("RadioDevices", "TemplateId", "RadioCommandTemplates"))
+                {
+                    Exec("ALTER TABLE RadioDevices ADD CONSTRAINT `FK_RadioDevices_RadioCommandTemplates` FOREIGN KEY (TemplateId) REFERENCES RadioCommandTemplates (Id) ON DELETE RESTRICT");
+                }
+
+                // ===== فهارس المسارات المالية =====
+                // كل تقرير شهرٍ وكل كشوف صندوقٍ يفلتر بالتاريخ وحده، وبلا فهرس يقرأ
+                // MySQL الجداول كاملة. البناء على قاعدةٍ حيّة يقفل الجدول لحظةً وقد
+                // يطول، فالمفتاح مُطفأ افتراضاً ويُدار صراحةً بعد إثباته على قاعدة رميّة.
+                if (IsTrueConfig("Perf:MoneyIndexesEnabled"))
+                {
+                    CreateIndex("SalesInvoices", "IX_SalesInvoices_Date", $"({Indexed("SalesInvoices", "Date")})");
+                    CreateIndex("PurchaseInvoices", "IX_PurchaseInvoices_Date", $"({Indexed("PurchaseInvoices", "Date")})");
+                    CreateIndex("Expenses", "IX_Expenses_Date", $"({Indexed("Expenses", "Date")})");
+                    CreateIndex("Sales", "IX_Sales_Date", $"({Indexed("Sales", "Date")})");
+                    CreateIndex("Payments", "IX_Payments_Date_Status", $"({Indexed("Payments", "Date")}, {Indexed("Payments", "Status", 32)})");
+                    CreateIndex("CashBoxTransactions", "IX_CashBoxTransactions_ReferenceType_ReferenceId",
+                        $"({Indexed("CashBoxTransactions", "ReferenceType", 64)}, {Indexed("CashBoxTransactions", "ReferenceId")})");
+                }
+
+                // ===== دقة أعمدة المال =====
+                // EF يبني أي decimalٍ بلا طولٍ محددٍ على DECIMAL(65,30): تسعةٌ وعشرون بايتاً
+                // للقيمة الواحدة، و«1200.0000000000000000000000000000» في كل CSV، ونصفُ سطرٍ
+                // في فهرسٍ مركّب. الجداولُ التي أُنشئت بـ SQL يدويٍّ في هذا الملف (القيودُ
+                // والصناديقُ والأصولُ) كلها DECIMAL(18,2) أصلاً، فالتوحيدُ إليها لا منها.
+                // التضييقُ يعيد بناءَ الجدولِ كلِّه فقد، فهو مُطفأٌ افتراضياً كالفهارسِ فوقَه.
+                if (IsTrueConfig("Perf:MoneyColumnsNormalized"))
+                {
+                    string ColumnType(string table, string column)
+                    {
+                        cmd.CommandText = @"SELECT COLUMN_TYPE FROM information_schema.columns
+                            WHERE table_schema = DATABASE() AND table_name = @t AND column_name = @c";
+                        cmd.Parameters.Clear();
+                        var tp = cmd.CreateParameter(); tp.ParameterName = "t"; tp.Value = table; cmd.Parameters.Add(tp);
+                        var cp = cmd.CreateParameter(); cp.ParameterName = "c"; cp.Value = column; cmd.Parameters.Add(cp);
+                        return cmd.ExecuteScalar()?.ToString() ?? "";
+                    }
+
+                    var money = new[]
+                    {
+                        ("Invoices", "SubTotal"), ("Invoices", "Tax"), ("Invoices", "Discount"), ("Invoices", "Total"),
+                        ("InvoiceItems", "Price"), ("Payments", "Amount"), ("Expenses", "Amount"),
+                        ("Plans", "Price"), ("Subscriptions", "PaidAmount"),
+                        ("BranchSettlements", "Amount"), ("BranchSettlements", "BalanceBefore"),
+                        ("BranchSettlements", "BalanceAfter"),
+                    };
+                    foreach (var (table, column) in money)
+                    {
+                        if (!ColumnExists(table, column)) continue;
+                        if (ColumnType(table, column).StartsWith("decimal(18,2", StringComparison.OrdinalIgnoreCase))
+                            continue;
+
+                        // حارسُ الاتّساعِ والدقّة: قيمةٌ واحدةٌ خارجَ الوعاءِ الجديدِ تكفي لأن
+                        // يقطعَها MySQL صامتاً أثناء البناء، فيُترَكُ العمودُ كما هو ويُسمَعُ الخبر.
+                        cmd.CommandText = $"SELECT COUNT(*) FROM `{table}` WHERE `{column}` IS NOT NULL" +
+                            $" AND (ABS(`{column}`) >= 100000000000000 OR ROUND(`{column}`, 2) <> `{column}`)";
+                        cmd.Parameters.Clear();
+                        if (Convert.ToInt64(cmd.ExecuteScalar() ?? 0L) > 0)
+                        {
+                            Note($"{table}.{column}: قيمٌ خارج DECIMAL(18,2) — تُرِكَ العمودُ كما هو، نظّفها ثم أعد التشغيل");
+                            continue;
+                        }
+
+                        Exec($"ALTER TABLE `{table}` MODIFY COLUMN `{column}` DECIMAL(18,2)" +
+                             (IsNullable(table, column) ? " NULL" : " NOT NULL"));
+                    }
+                }
+
+                // ===== جداولُ النموذجِ التي لا توجدُ في القاعدةِ =====
+                // EnsureCreated لا يبني شيئاً فوقَ قاعدةٍ فيها جدولٌ واحدٌ، فاستعادةُ نسخةٍ
+                // من كودٍ أقدمَ تتركُ الشاشةَ تنكسرُ عند أولِ نداءٍ بلا سببٍ مكتوب. الفحصُ
+                // قراءةٌ فقط، ومقارنةُ الحالةِ مشروطةٌ بالسيرفرِ الذي يفرّقُ بينها: على
+                // ويندوز (lower_case_table_names=1) تُخزَّنُ الأسماءُ كلها صغيرةً، فالتحذيرُ
+                // هناك يكونُ ضجيجاً كاذباً كلَّ إقلاع.
+                cmd.CommandText = "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()";
+                cmd.Parameters.Clear();
+                var present = new HashSet<string>(StringComparer.Ordinal);
+                using (var reader = cmd.ExecuteReader())
+                    while (reader.Read()) present.Add(reader.GetString(0));
+
+                cmd.CommandText = "SELECT @@lower_case_table_names";
+                cmd.Parameters.Clear();
+                var caseSensitiveTables = Convert.ToInt32(cmd.ExecuteScalar() ?? 1) == 0;
+
+                var expectedTables = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var entityType in context.Model.GetEntityTypes())
+                {
+                    var mapped = entityType.GetTableName();
+                    if (!string.IsNullOrEmpty(mapped)) expectedTables.Add(mapped);
+                }
+
+                foreach (var table in expectedTables)
+                {
+                    if (present.Contains(table)) continue;
+
+                    string otherCase = null;
+                    foreach (var p in present)
+                    {
+                        if (string.Equals(p, table, StringComparison.OrdinalIgnoreCase)) { otherCase = p; break; }
+                    }
+
+                    if (otherCase == null)
+                        Note($"{table}: جدولٌ في النموذجِ لا في القاعدةِ — المخططُ أقدمُ من الكودِ الجاري؛ "
+                             + "أعدِ الإقلاعَ لتبنيَ الترقيةُ ما ينقص، أو استعدْ نسخةً أحدث");
+                    else if (caseSensitiveTables)
+                        Note($"{table}: القاعدةُ تحملُ الاسمَ بصياغةِ حروفٍ أخرى ({otherCase}) — على لينكس اسمُ "
+                             + "الجدولِ حسّاسٌ للكبيرِ والصغيرِ، فالاستعادةُ من نسخةِ سيرفرٍ غيرِ هذا تحتاجُ "
+                             + "lower_case_table_names=1 قبلَ أولِ تهيئةٍ لحجمِ القاعدة");
+                }
+            }
+            finally
+            {
+                if (!wasOpen) conn.Close();
+            }
+        }
+    }
+}

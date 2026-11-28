@@ -29,12 +29,15 @@ namespace ISPSystem
                     context.SaveChanges();
                     Console.WriteLine("✅ Permissions seeded");
                 }
-
-                if (!context.RolePermissions.Any())
+                else
                 {
-                    SeedRolePermissions(context);
-                    Console.WriteLine("✅ Role permissions seeded");
+                    // الزيادة فقط: الأكواد الجديدة لا تصل لقاعدة قائمة لأن الكتلة أعلاه تعمل مرة واحدة فقط
+                    EnsureMissingPermissions(context);
                 }
+
+                // إضافة للأزواج الناقصة فقط — يعمل عند أول إقلاع وفي كل إقلاع بعده،
+                // فأكواد الصلاحيات الجديدة تُمنح للأدوار بدل أن تبقى يتيمة على قاعدة قائمة.
+                SyncRolePermissions(context);
             }
             catch (Exception ex)
             {
@@ -86,6 +89,33 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
 ");
         }
 
+        /// <summary>
+        /// يضيف الأكواد الناقصة فقط — بلا تعديل أو حذف لأي صف موجود.
+        /// بدون هذا، أي صلاحية تُضاف later لا تصل إلى قاعدة بيانات قائمة أبداً.
+        /// </summary>
+        private static void EnsureMissingPermissions(AppDbContext context)
+        {
+            var existing = new HashSet<string>(
+                context.Permissions.Select(p => p.Code).Where(c => c != null),
+                StringComparer.OrdinalIgnoreCase);
+
+            var offset = existing.Count;
+            var missing = BuildPermissions()
+                .Where(p => !existing.Contains(p.Code))
+                .Select((p, i) =>
+                {
+                    p.SortOrder = offset + i + 1;
+                    return p;
+                })
+                .ToList();
+
+            if (missing.Count == 0) return;
+
+            context.Permissions.AddRange(missing);
+            context.SaveChanges();
+            Console.WriteLine("✅ صلاحيات جديدة أُضيفت: " + string.Join(", ", missing.Select(m => m.Code)));
+        }
+
         private static List<Permission> BuildPermissions()
         {
             int order = 0;
@@ -113,11 +143,37 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("clients.delete", "حذف عميل", "clients"),
                 P("clients.delete.permanent", "حذف نهائي من RADIUS", "clients"),
                 P("clients.status", "عرض حالة الاتصال", "clients"),
+                P("clients.verify", "توثيق هوية المشترك", "clients"),
+                P("clients.duplicates", "كشف العملاء المكرّرين", "clients"),
+                P("clients.merge", "دمج عميلين وتراجع عن الدمج", "clients"),
 
                 P("plans.view", "عرض الباقات", "plans"),
                 P("plans.manage", "إدارة الباقات", "plans"),
                 P("mikrotik.view", "عرض أجهزة MikroTik", "mikrotik"),
                 P("mikrotik.manage", "إدارة أجهزة MikroTik", "mikrotik"),
+
+                // الراديو حقّان لا واحد: من يقرأ التردد لا يجب أن يطفئ القطاع. الكتابة
+                // مقفولةٌ additionally بمفتاح Radio:Control:Enabled في الإعدادات، فلن
+                // تصل إلى الهواء صلاحيةٌ وحدها.
+                P("radio.view", "عرض أجهزة الراديو وقراءة إعداداتها", "network"),
+                P("radio.manage", "تغيير تردد وقدرة الراديو وفصله ووصله", "network"),
+
+                // الراديوس: من يرى الجلسات يرى من متصل الآن على الشبكة، ومن يفصل
+                // يقطع خدمةً حيّة — حقّان منفصلان عمداً.
+                P("radius.view", "عرض جلسات RADIUS", "radius"),
+                P("radius.disconnect", "فصل جلسة مشتركة", "radius"),
+                P("radius.boost", "رفع سرعة مدفوع وإلغاؤه", "radius"),
+
+                P("ipam.view", "عرض مجمّعات العناوين", "network"),
+                P("ipam.manage", "إنشاء المجمّعات وتخصيص العناوين", "network"),
+                // لوحة المرور والخريطة قراءةٌ صرفة: لا تفصل أحداً ولا تكتب في RADIUS،
+                // فهي حقٌّ واحد لا ثلاث، ومن يراها لا يديرها.
+                P("network.monitor", "لوحة المرور وخريطة الشبكة", "network"),
+
+                // التحليل قراءةٌ من تلخيصٍ لا من الشبكة: لا يفصل أحداً ولا يلمس راوتراً.
+                // إعادةُ البناء نفسها مقفولةٌ بدور Admin في الكنترولر لا بصلاحية، لأن
+                // من يمسح ساعاتٍ ويعيد حسابها يجب أن يملك القاعدة لا الشاشة فقط.
+                P("analytics.view", "لوحات التحليل والاستهلاك", "analytics"),
 
                 P("invoices.view", "عرض الفواتير", "accounting"),
                 P("invoices.create", "إنشاء فاتورة", "accounting"),
@@ -137,49 +193,96 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("reports.view", "عرض التقارير", "accounting"),
                 P("reports.financial", "التقارير المالية", "accounting"),
 
+                // المستودعات تُفتح من المحاسبة لا من الشبكة: الرقم المطلوب هنا رصيدٌ
+                // يُباع، لا عنوانُ IP.
+                P("warehouses.view", "عرض المستودعات", "stock"),
+                P("warehouses.manage", "إضافة وتعديل المستودعات", "stock"),
+                P("stock.view", "لوحة الأرصدة", "stock"),
+                P("stock.movements", "سجل حركة المادة", "stock"),
+                P("stock.transfer", "التحويل بين المستودعات", "stock"),
+                P("stock.reconcile", "ميزان الأرصدة والترميم", "stock"),
+
                 P("tickets.view", "عرض التذاكر", "support"),
                 P("tickets.manage", "إدارة التذاكر", "support"),
 
+                P("requests.view", "عرض طلبات العملاء", "support"),
+                P("requests.manage", "معالجة طلبات العملاء", "support"),
+
+                // الرسائلُ الخارجة سجلٌّ لا بريد: قراءتُه تعرف أرقامَ المشتركين وما
+                // قُرّر أن يُقال لهم، وإقرارُ الإرسال عملٌ إداريٌّ على ذمّة موظّفٍ باسمه.
+                P("messaging.view", "عرض صندوق الرسائل", "support"),
+                P("messaging.manage", "إقرار الرسائل وإعادة محاولتها", "support"),
+
+                P("hr.employees.view", "عرض الموظفين", "hr"),
+                P("hr.employees.manage", "إدارة الموظفين والورديات", "hr"),
+                P("hr.attendance.view", "عرض الدوام", "hr"),
+                P("hr.attendance.manage", "تعديل الدوام واستيراد البصمات", "hr"),
+                P("hr.payroll.view", "عرض مسير الرواتب", "hr"),
+                P("hr.payroll.manage", "توليد واعتماد المسير", "hr"),
+                P("hr.payroll.pay", "صرف الرواتب", "hr"),
+                P("hr.devices.view", "عرض أجهزة البصمة", "hr"),
+                P("hr.devices.manage", "إدارة أجهزة البصمة", "hr"),
+                P("hr.departments.view", "عرض الهيكل التنظيمي", "hr"),
+                P("hr.departments.manage", "إدارة الأقسام", "hr"),
+                P("hr.leaves.view", "عرض الإجازات والأرصدة", "hr"),
+                P("hr.leaves.manage", "تسجيل طلبات الإجازة وحذفها", "hr"),
+                P("hr.leaves.approve", "اعتماد الإجازات ورفضها", "hr"),
+
                 P("users.view", "عرض المستخدمين", "system"),
                 P("users.manage", "إدارة المستخدمين والصلاحيات", "system"),
+                P("audit.view", "عرض سجل التدقيق", "system"),
                 P("settings.manage", "إعدادات النظام", "system"),
                 P("backup.manage", "النسخ الاحتياطي", "system"),
                 P("dashboard.view", "لوحة التحكم", "system"),
             };
         }
 
-        private static void SeedRolePermissions(AppDbContext context)
+        /// <summary>
+        /// قالب صلاحيات كل دور. المصدر الوحيد للحقيقة، ويُطبَّق incrementally.
+        /// </summary>
+        private static Dictionary<string, string[]> DesiredRoleGrants() => new(StringComparer.OrdinalIgnoreCase)
         {
-            var map = context.Permissions.ToDictionary(p => p.Code, p => p.Id);
-
-            void Grant(string role, params string[] codes)
+            ["Employee"] = new[]
             {
-                foreach (var c in codes)
-                {
-                    if (!map.TryGetValue(c, out var id)) continue;
-                    context.RolePermissions.Add(new RolePermission { Role = role, PermissionId = id });
-                }
-            }
-
-            Grant("Employee",
                 "dashboard.view",
                 "clients.view", "clients.create", "clients.edit", "clients.renew",
                 "clients.speed", "clients.activate", "clients.status",
                 "clients.password.view", "clients.password.reset",
+                // من يُدخل العقد يوثّق هويته؛ الدمج قرار إدارة لا موظف نافذة
+                "clients.verify", "clients.duplicates",
                 "plans.view",
-                "tickets.view", "tickets.manage"
-            );
-
-            Grant("Support",
+                "tickets.view", "tickets.manage",
+                "requests.view", "requests.manage",
+                // النافذةُ هي التي ترحّب بالمشترك الجديد وتقرّر أنه أُرسلت له رسالة الانتهاء.
+                "messaging.view", "messaging.manage",
+                // نافذة البيع تسأل «كم بقي على الرف؟» قبل أن تعد، والتحويل بينها وبين
+                // المستودع الرئيسي عملٌ يومي — أما الترميم فلا.
+                "warehouses.view", "stock.view", "stock.movements", "stock.transfer",
+                // رفع السرعة يُباع في النافذة مثل التجديد، لكن فصل جلسة حيّة ليس قرارها.
+                "radius.view", "radius.boost", "ipam.view",
+            },
+            ["Support"] = new[]
+            {
                 "dashboard.view",
                 "clients.view", "clients.edit", "clients.renew", "clients.speed",
                 "clients.suspend", "clients.activate", "clients.status",
                 "clients.password.view", "clients.password.reset",
+                "clients.verify", "clients.duplicates",
                 "plans.view", "mikrotik.view",
-                "tickets.view", "tickets.manage"
-            );
-
-            Grant("Accountant",
+                "tickets.view", "tickets.manage",
+                "requests.view", "requests.manage",
+                // النافذةُ هي التي ترحّب بالمشترك الجديد وتقرّر أنه أُرسلت له رسالة الانتهاء.
+                "messaging.view", "messaging.manage",
+                // Support يعيش على «من متصل ولماذا»: يرى الجلسة ويفصلها، ولا يبيع رفعاً.
+                // ولوحة المرور هي «لماذا» حين يشتكي الجميع في وقتٍ واحد.
+                "radius.view", "radius.disconnect", "ipam.view", "network.monitor",
+                // «لماذا هذا البيت بلا إنترنت؟» تُجاب أحياناً بتردد القطاع لا بسجل الجلسة.
+                "radio.view",
+                // تاريخُ الاستهلاك هو «لماذا» بالأمس: من يرد على شكوى اليوم يرى منحنى أمس.
+                "analytics.view",
+            },
+            ["Accountant"] = new[]
+            {
                 "dashboard.view",
                 "clients.view",
                 "invoices.view", "invoices.create", "invoices.pay",
@@ -188,12 +291,67 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "expenses.view", "expenses.create",
                 "sales.view", "sales.manage",
                 "purchases.view", "purchases.manage",
+                "warehouses.view", "warehouses.manage",
+                "stock.view", "stock.movements", "stock.transfer",
+                // الترميم يُعيد كتابة أرصدةً بمئات الأسطر: قرار إدارة لا محاسب،
+                // ومنفذ /api/stock/reconcile مقفول على Admin كذلك.
                 "accounts.view", "accounts.manage",
                 "reports.view", "reports.financial",
-                "plans.view"
-            );
+                // الاستهلاكُ الملخّص قراءةٌ لا مال: يفسّر ذروةَ الشهر ولا يحرّك قيداً.
+                "analytics.view",
+                "plans.view",
+                // التحويل فاتورةً يمسّ المخزون والصندوق، وصلاحيات المبيعات موجودة أصلاً هنا
+                "requests.view", "requests.manage",
+                // الرواتب محصورة بالإدارة والمحاسب؛ أجهزة البصمة (بيانات دخولها) للأدمن فقط
+                "hr.employees.view", "hr.employees.manage",
+                "hr.attendance.view", "hr.attendance.manage",
+                "hr.payroll.view", "hr.payroll.manage", "hr.payroll.pay",
+                // الإجازة تكتب أياماً في الدوام فتحرّك المسير، فمن يمسك المسير يمسك القرار.
+                // الموظف العادي لا يرى إجازات زملائه: الطلبات تُدخل عبر إدارة الموظفين.
+                "hr.departments.view", "hr.departments.manage",
+                "hr.leaves.view", "hr.leaves.manage", "hr.leaves.approve",
+            },
+            // شاشات الشبكة مفتوحة للفني بالكيان ([Authorize(Roles=...)] في الأبراج
+            // والوصلات)، فهذه كودٌ لها لا بوابة جديدة: من يركب البرج هو من يسأل
+            // «كم سحباً على هذه الوصلة الآن».
+            // الفنيُّ يملك الهواء: يغيّر التردد ويفصل القطاع ويوصله في الميدان.
+            ["Technician"] = new[] { "network.monitor", "radio.view", "radio.manage" },
+        };
+
+        /// <summary>
+        /// يضيف أزواج (دور ↔ صلاحية) الناقصة فقط. لا يحذف ولا يُلغي أي منح موجود،
+        /// فيعمل بأمان على قاعدة إنتاجية بعد كل إضافة أكواد صلاحيات جديدة.
+        /// </summary>
+        private static void SyncRolePermissions(AppDbContext context)
+        {
+            var byCode = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in context.Permissions.ToList())
+            {
+                if (!string.IsNullOrWhiteSpace(p.Code)) byCode[p.Code.Trim()] = p.Id;
+            }
+
+            var existing = new HashSet<(string role, int permissionId)>(
+                context.RolePermissions.Select(r => new { r.Role, r.PermissionId }).ToList()
+                    .Select(x => ((x.Role ?? "").Trim(), x.PermissionId)));
+
+            var added = 0;
+            foreach (var (role, codes) in DesiredRoleGrants())
+            {
+                foreach (var code in codes)
+                {
+                    if (!byCode.TryGetValue(code, out var permissionId)) continue;
+                    if (existing.Contains((role, permissionId))) continue;
+
+                    context.RolePermissions.Add(new RolePermission { Role = role, PermissionId = permissionId });
+                    existing.Add((role, permissionId));
+                    added++;
+                }
+            }
+
+            if (added == 0) return;
 
             context.SaveChanges();
+            Console.WriteLine($"✅ صلاحيات معيّنة للأدوار: {added}");
         }
     }
 }

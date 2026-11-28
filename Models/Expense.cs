@@ -22,5 +22,10 @@ namespace ISPSystem.Models
         /// <summary>حساب من دليل التكاليف/المصروفات</summary>
         public int? AccountId { get; set; }
         public Account Account { get; set; }
+
+        /// <summary>المركز الذي دفع المصروف من صندوقه (إيجار فرع، وقود برج…).
+        ///null = مصروف مركزي على المالك، فلا يُنسب لفرع ولا يدخل ميزانيته.</summary>
+        public int? BranchId { get; set; }
+        public Branch Branch { get; set; }
     }
 }

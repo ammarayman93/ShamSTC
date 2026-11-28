@@ -1,7 +1,7 @@
-using System;
+ï»¿using System;
 using System.Collections.Generic;
 
-namespace ISPSystem.Models   // ÛíøÑ ÇáÜ namespace ÍÓÈ ãßÇä Çáãáİ ÚäÏß
+namespace ISPSystem.Models   // ØºÙŠÙ‘Ø± Ø§Ù„Ù€ namespace Ø­Ø³Ø¨ Ù…ÙƒØ§Ù† Ø§Ù„Ù…Ù„Ù Ø¹Ù†Ø¯Ùƒ
 {
     public class OnlineSessionInfo
     {
@@ -12,7 +12,7 @@ namespace ISPSystem.Models   // ÛíøÑ ÇáÜ namespace ÍÓÈ ãßÇä Çáãáİ ÚäÏß
         public string NasIp { get; set; } = string.Empty;
         public string SessionId { get; set; } = string.Empty;
 
-        // ÇÎÊíÇÑí — áæ ÊÍÊÇÌåã áÇÍŞÇğ
+        // Ø§Ø®ØªÙŠØ§Ø±ÙŠ â€” Ù„Ùˆ ØªØ­ØªØ§Ø¬Ù‡Ù… Ù„Ø§Ø­Ù‚Ø§Ù‹
         public long? SessionTime { get; set; }
         public long? InputOctets { get; set; }
         public long? OutputOctets { get; set; }

@@ -30,6 +30,13 @@ namespace ISPSystem.Models
 
         public decimal OpeningBalance { get; set; }
 
+        /// <summary>
+        /// الرصيد الجاري المحسوب من القيود الفعلية (يتحدّث مع كل ترحيل، ويُعاد احتسابه كاملاً عند الإقلاع).
+        /// طبيعته: مدينة للأصول والمصروفات، دائنة للخصوم وحقوق الملكية والإيرادات،
+        /// مع استثناء مضاد: 1302 مجمع الإهلاك (دائن) و4301 مردودات/خصم (مدين).
+        /// </summary>
+        public decimal CurrentBalance { get; set; }
+
         public int Level { get; set; } = 1;
 
         public int SortOrder { get; set; }

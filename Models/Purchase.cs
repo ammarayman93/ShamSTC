@@ -20,5 +20,8 @@ namespace ISPSystem.Models
         public DateTime Date { get; set; } = DateTime.Now;
         public string Notes { get; set; }
         public int? CreatedBy { get; set; }
+
+        /// <summary>المستودع الذي استلم الكمية. null = المستودع الرئيسي.</summary>
+        public int? WarehouseId { get; set; }
     }
 }

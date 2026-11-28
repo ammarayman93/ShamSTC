@@ -25,6 +25,12 @@ namespace ISPSystem
                 SeedCashBoxes(context);
                 Console.WriteLine("✅ Cash boxes seeded");
             }
+
+            // دليل الحسابات الموحّد (أكواد ShamTechPOS + إيرادات الاشتراكات) — upsert آمن للتكرار
+            var accounting = new Services.AccountingService(context);
+            accounting.InitializeDefaultChartOfAccountsAsync().GetAwaiter().GetResult();
+            accounting.RecalculateAccountBalancesAsync().GetAwaiter().GetResult();
+            Console.WriteLine("✅ Unified chart of accounts synchronized");
         }
 
         private static void SeedChartOfAccounts(AppDbContext context)

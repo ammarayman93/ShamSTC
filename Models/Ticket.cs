@@ -27,7 +27,15 @@ namespace ISPSystem.Models
     {
         public int Id { get; set; }
         public int TicketId { get; set; }
-        public int UserId { get; set; }
+
+        /// <summary>
+        /// null عندما يكتب صاحب الحساب نفسه من بوابة العميل (IsClient=true). كان العمود
+        /// مطلوباً مرتبطاً بجدول Users، فأي ردّ من العميل يكسر المفتاح الأجنبي — وهذا
+        /// السبب الذي منعه المشغّل من الردّ داخل تذكرته. هوية الكاتب تُشتقّ من التوكن
+        /// في Controller، لا من جسم الطلب.
+        /// </summary>
+        public int? UserId { get; set; }
+
         public string Message { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public bool IsClient { get; set; }
