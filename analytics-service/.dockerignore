@@ -1,0 +1,30 @@
+# سياقُ بناءُ هذه الصورة صغيرٌ بقصد: app/ + serve.py + requirements.txt فقط.
+# ما عداه أحمالٌ أو بقايا عملٌ لا كودٌ تعمل به الحاوية.
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+tests/
+venv/
+.venv/
+env/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# الأسرارُ لا تدخل الصورة: لا .env نسخةً ولا توكنَ مكرراً في ملفٍ جانبي.
+.env
+.env.*
+*.token
+
+# لا شأنَ له ببناءٍ يعمل داخل حاوية
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+*.md
+README*

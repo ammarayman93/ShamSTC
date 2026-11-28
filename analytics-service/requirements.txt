@@ -1,0 +1,8 @@
+# الاعتمادياتُ وقتَ التشغيل فقط. النسخُ معلّقةٌ على حدودٍ لا على أرقامٍ عمياء:
+# pandas 2→3 كسرَ سلوك groupby، وscikit-learn يرفع حدَّ numpy مع كل إصدار.
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30,<1.0
+pandas>=2.2,<4
+scikit-learn>=1.4,<2
+PyMySQL>=1.1,<2
+cryptography>=42

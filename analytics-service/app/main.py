@@ -1,0 +1,314 @@
+"""خدمةُ التحليلات المصاحبة — قراءةٌ إحصائيةٌ من طبقةِ التلخيص، بلا كتابةٍ ولا بوابة.
+
+لماذا بايثون إلى جانبِ ASP.NET؟ لأن الشغلَ هنا متّجهٌ لا قائمةُ أرقام: توزيعُ
+الاستهلاك وقنواتُه وقياسُ التشتّت تُكتب في سطرَين بـ pandas/scikit-learn، وتُكتب
+في طبقةِ تطبيقٍ واحدة بحسابٍ يدويٍّ يخطئ بصمت. أما القرارُ الأمني — من يرى ماذا —
+فيبقى حيث هو في .NET، وهذه الخدمة تنفّذ ما يصلها من نطاقٍ ولا تخترعه.
+
+الحدودُ كما هي مقصودة: توكنٌ داخلي إلزامي، لا CORS ولا جلسات، ومنفذٌ يُربَط على
+127.0.0.1 أو على شبكةٍ داخلية فقط، وقاعدةُ بياناتٍ لا تُكتب ولا يمكن أن تُكتب.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import hmac
+import logging
+from typing import Any
+
+import pandas as pd
+import pymysql
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+
+from .config import VERSION, ConfigError, Settings
+from .db import Database, ReadOnlyViolation
+from .scope import Scope
+
+SETTINGS_ENV = "ANALYTICS_SETTINGS"
+log = logging.getLogger("shamstc.analytics")
+
+
+def _err(status: int, message: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"ok": False, "message": message})
+
+
+class State:
+    """ما تُجهّزه الخدمةُ مرةً واحدة عند الإقلاع."""
+
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.db = Database(settings)
+        self.started_at = dt.datetime.now(dt.timezone.utc)
+
+
+def get_state(request: Request) -> State:
+    state = getattr(request.app.state, "analytics", None)
+    if state is None:
+        raise HTTPException(status_code=503, detail="خدمةُ التحليلات لم تُقلَع بإعداداتٍ صحيحة")
+    return state
+
+
+def require_token(request: Request) -> State:
+    """بوابةٌ واحدة: توكنٌ داخلي في ترويسةٍ أو في bearer.
+
+    المقارنةُ بـ compare_digest لا بـ «==» لأن زمنَ المقارنة المبكّر يسرّب طولَ
+    السرِّ لمن يقيس التجاوب. لا جلسةَ ولا كوكي هنا: المتصلُ الوحيد المفروض هو
+    طبقةُ .NET، وهي تحمل السرَّ نفسه من البيئة.
+    """
+    state = get_state(request)
+    supplied = request.headers.get("x-analytics-token") or ""
+    if not supplied:
+        auth = request.headers.get("authorization") or ""
+        if auth.lower().startswith("bearer "):
+            supplied = auth[7:].strip()
+    if not hmac.compare_digest(supplied, state.settings.token):
+        raise HTTPException(status_code=401, detail="توكنُ الخدمةِ الداخلية غيرُ مطابق")
+    return state
+
+
+def _parse_when(raw: str | None, end: bool = False) -> dt.datetime | None:
+    if not raw:
+        return None
+    text = raw.strip().replace("Z", "").replace("T", " ")
+    if len(text) == 10:
+        d = dt.datetime.fromisoformat(text)
+        return d + dt.timedelta(days=1) - dt.timedelta(seconds=1) if end else d
+    return dt.datetime.fromisoformat(text)
+
+
+def _window(request: Request, date_from: str | None, date_to: str | None,
+            default_hours: int) -> tuple[dt.datetime, dt.datetime]:
+    end = _parse_when(date_to) or dt.datetime.now()
+    start = _parse_when(date_from) or end - dt.timedelta(hours=default_hours)
+    if start >= end:
+        raise HTTPException(status_code=400, detail="بدايةُ المدة يجب أن تسبق نهايتها")
+    if (end - start) > dt.timedelta(days=366):
+        raise HTTPException(status_code=400, detail="المدةُ أوسع من سنةٍ في طلبٍ واحد")
+    return start, end
+
+
+def _scope_of(request: Request, unrestricted: bool, branch_ids: str | None) -> Scope:
+    try:
+        return Scope.parse(unrestricted, branch_ids)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+app = FastAPI(title="ShamSTC Analytics", version=VERSION, docs_url=None, redoc_url=None)
+
+
+@app.exception_handler(ConfigError)
+async def _config_error(_: Request, exc: ConfigError) -> JSONResponse:  # pragma: no cover
+    return _err(500, str(exc))
+
+
+@app.exception_handler(ReadOnlyViolation)
+async def _read_only_error(_: Request, exc: ReadOnlyViolation) -> JSONResponse:
+    return _err(403, str(exc))
+
+
+@app.exception_handler(Exception)
+async def _unexpected(_: Request, exc: Exception) -> JSONResponse:
+    # التفصيلُ لا يخرج: سلسلةُ الاتصال وأسمُ الجدول معلوماتٌ تكفي مهاجماً داخلياً،
+    # وتُستبدَل بجملةٍ عربيةٍ واحدة + سطرٍ في سجلِّ الخدمة.
+    return _err(500, "تعذّر إتمامُ الحساب التحليلي — راجع سجلَّ خدمة التحليلات")
+
+
+@app.get("/live")
+async def live() -> dict[str, Any]:
+    """خفةُ حركةٍ بلا سرٍّ ولا قاعدة: يكفي للمراقبة أن العمليةَ حيّة."""
+    return {"ok": True, "service": "shamstc-analytics", "version": VERSION}
+
+
+@app.get("/health")
+async def health(state: State = Depends(require_token)) -> JSONResponse:
+    s = state.settings
+    data: dict[str, Any] = {
+        "service": "shamstc-analytics",
+        "version": VERSION,
+        "readOnly": True,
+        "dsn": s.app_dsn.redacted(),
+        "uptimeSeconds": round((dt.datetime.now(dt.timezone.utc) - state.started_at).total_seconds()),
+        "limits": {"maxRows": s.max_rows, "queryTimeoutSec": s.query_timeout_sec},
+        "warnings": s.warnings(),
+        "db": {"reachable": False},
+    }
+    try:
+        row = state.db.one("SELECT VERSION() AS v")
+        data["db"] = {"reachable": True, "serverVersion": str(row.get("v", ""))}
+        for table, col in (("UsageHourly", "BucketAt"), ("UsageDaily", "Day")):
+            try:
+                stat = state.db.one(
+                    f"SELECT COUNT(*) AS rows_count, MIN(`{col}`) AS first_at, MAX(`{col}`) AS last_at "
+                    f"FROM `{table}`")
+                data["db"][table] = {
+                    "rows": int(stat.get("rows_count") or 0),
+                    "firstAt": _iso(stat.get("first_at")),
+                    "lastAt": _iso(stat.get("last_at")),
+                }
+            except Exception as table_exc:  # جدولٌ غيرُ موجود بعدُ ليس عطلاً في الخدمة
+                log.warning("جدولُ التلخيص %s غيرُ قابلٍ للقراءة: %s", table, table_exc)
+                data["db"][table] = {"rows": 0, "error": "الجدول غيرُ جاهز — فعّل Analytics:RollupsEnabled"}
+    except Exception as exc:
+        data["db"] = {"reachable": False, "error": _db_reason(exc)}
+        return _err(503, "قاعدةُ البيانات غيرُ reachable من خدمة التحليلات: " + data["db"]["error"])
+    return JSONResponse({"ok": True, "data": data})
+
+
+def _iso(value: Any) -> str | None:
+    # datetime يقبل الفاصل، وdate لا يقبله إطلاقاً: تمريرُ sep إليه يُسقط اللوحة
+    # اليومية بـ TypeError ويترك الساعية تعمل — ولا شيء في الاستجابة يقول لماذا.
+    if isinstance(value, dt.datetime):
+        return value.isoformat(sep=" ")
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    return None
+
+
+def _db_reason(exc: Exception) -> str:
+    text = str(exc)
+    if "Access denied" in text:
+        return "مرفوضٌ بالمستخدم أو كلمة السر"
+    if "Unknown database" in text:
+        return "قاعدةُ البيانات غيرُ موجودة"
+    if any(k in text for k in ("Connection refused", "Can't connect", "timed out")):
+        return "المنفذُ مرفوضٌ أو متأخر"
+    return "خطأُ اتصال"
+
+
+def _empty_stats() -> dict[str, Any]:
+    """الفراغُ شكلٌ له نفس شكل الممتلئ: أصفارٌ لا مفتاحٌ ناقص، وإلا صارت كلُّ لوحةٍ
+    تُقرأ «لا بيانات» عند أولِ موظفٍ مُقيَّدٍ لا يرى شيئاً."""
+    return {"buckets": [], "totals": {"bytes": 0, "onlineSeconds": 0, "sessions": 0,
+                                      "distinctClients": 0, "avgMbps": 0.0},
+            "distribution": {}}
+
+
+_MEASURES = ("client_id", "online_seconds", "bytes_in", "bytes_out", "sessions")
+
+
+def _series(sql: str, params: list[object], state: State, key: str) -> tuple[pd.DataFrame, bool]:
+    try:
+        rows, truncated = state.db.rows_capped(sql, params)
+    except pymysql.MySQLError as exc:
+        # رسالةٌ عربيةٌ واحدة تصل إلى المتصفّح: اللوحةُ الفارغةُ بصمتٍ تُقرأ «لا
+        # استهلاك»، والاتصالُ المعطّلُ يُقرأ «لا استهلاك» — والفرقُ قرارٌ لا صدفة.
+        raise HTTPException(status_code=503,
+                            detail="تعذّرت القراءةُ من قاعدة البيانات: " + _db_reason(exc)) from exc
+    frame = pd.DataFrame(rows)
+    if frame.empty:
+        return frame, truncated
+    frame[key] = pd.to_datetime(frame[key])
+    # SUM() يوصل من MySQL كـ Decimal، وعمودٌ من Decimal يبقى dtype من نوع object:
+    # أيُّ كمّيةٍ (quantile) عليه تنفجر في وجهِ اللوحة لا في وجهِ البيانات.
+    for column in _MEASURES:
+        if column in frame:
+            frame[column] = pd.to_numeric(frame[column], errors="coerce").fillna(0).astype("int64")
+    return frame, truncated
+
+
+def _stats(frame: pd.DataFrame, key: str) -> dict[str, Any]:
+    """ملخّصٌ إحصائيٌّ واحد لكل سلسلة: المجموعاتُ والقنواتُ والزمنُ المتوسّط."""
+    grouped = frame.groupby(key, as_index=False).agg(
+        online_seconds=("online_seconds", "sum"),
+        bytes_in=("bytes_in", "sum"),
+        bytes_out=("bytes_out", "sum"),
+        sessions=("sessions", "sum"),
+        clients=("client_id", "nunique"),
+    ).sort_values(key)
+    total_bytes = int(grouped["bytes_in"].sum() + grouped["bytes_out"].sum())
+    total_seconds = int(grouped["online_seconds"].sum())
+    bytes_series = grouped["bytes_in"] + grouped["bytes_out"]
+    peak = grouped.loc[bytes_series.idxmax()]
+    return {
+        "buckets": [
+            {
+                "at": _iso(row[key].to_pydatetime()),
+                "onlineSeconds": int(row["online_seconds"]),
+                "bytesIn": int(row["bytes_in"]),
+                "bytesOut": int(row["bytes_out"]),
+                "sessions": int(row["sessions"]),
+                "clients": int(row["clients"]),
+            }
+            for _, row in grouped.iterrows()
+        ],
+        "totals": {
+            "bytes": total_bytes,
+            "onlineSeconds": total_seconds,
+            "sessions": int(grouped["sessions"].sum()),
+            "distinctClients": int(frame["client_id"].nunique()),
+            "avgMbps": round(total_bytes * 8.0 / 1_000_000.0 / total_seconds, 3) if total_seconds else 0.0,
+        },
+        "distribution": {
+            "bytesP50": int(bytes_series.quantile(0.50)),
+            "bytesP95": int(bytes_series.quantile(0.95)),
+            "bytesP99": int(bytes_series.quantile(0.99)),
+            "bytesStd": int(bytes_series.std(ddof=0)) if len(bytes_series) > 1 else 0,
+            "meanAbsDeviation": int((bytes_series - bytes_series.mean()).abs().mean()),
+            "peakAt": _iso(peak[key].to_pydatetime()),
+            "peakBytes": int(peak["bytes_in"] + peak["bytes_out"]),
+        },
+    }
+
+
+@app.get("/v1/usage/hourly")
+async def usage_hourly(
+    request: Request,
+    date_from: str | None = Query(None, alias="from"),
+    date_to: str | None = Query(None, alias="to"),
+    unrestricted: bool = Query(False),
+    branch_ids: str | None = Query(None),
+    client_id: int | None = Query(None),
+    state: State = Depends(require_token),
+) -> JSONResponse:
+    start, end = _window(request, date_from, date_to, default_hours=48)
+    scope = _scope_of(request, unrestricted, branch_ids)
+    where, params = scope.where("u.ClientId")
+    if client_id is not None:
+        where += " AND u.ClientId = %s"
+        params = params + [client_id]
+    sql = (
+        "SELECT u.BucketAt AS bucket_at, u.ClientId AS client_id, "
+        "SUM(u.OnlineSeconds) AS online_seconds, SUM(u.BytesIn) AS bytes_in, "
+        "SUM(u.BytesOut) AS bytes_out, SUM(u.Sessions) AS sessions "
+        f"FROM UsageHourly u WHERE u.BucketAt >= %s AND u.BucketAt < %s AND {where} "
+        "GROUP BY u.BucketAt, u.ClientId"
+    )
+    params = [start, end] + params
+    frame, truncated = _series(sql, params, state, "bucket_at")
+    data = _stats(frame, "bucket_at") if not frame.empty else _empty_stats()
+    data.update({"from": _iso(start), "to": _iso(end), "grain": "hour",
+                 "scope": scope.describe(), "truncated": truncated})
+    return JSONResponse({"ok": True, "data": data,
+                         "meta": {"readOnly": True, "grain": "hour", "truncated": truncated}})
+
+
+@app.get("/v1/usage/daily")
+async def usage_daily(
+    request: Request,
+    days: int = Query(30, ge=1, le=366),
+    unrestricted: bool = Query(False),
+    branch_ids: str | None = Query(None),
+    client_id: int | None = Query(None),
+    state: State = Depends(require_token),
+) -> JSONResponse:
+    scope = _scope_of(request, unrestricted, branch_ids)
+    where, params = scope.where("d.ClientId")
+    if client_id is not None:
+        where += " AND d.ClientId = %s"
+        params = params + [client_id]
+    start = (dt.datetime.now() - dt.timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)
+    sql = (
+        "SELECT d.Day AS day, d.ClientId AS client_id, "
+        "SUM(d.OnlineSeconds) AS online_seconds, SUM(d.BytesIn) AS bytes_in, "
+        "SUM(d.BytesOut) AS bytes_out, SUM(d.Sessions) AS sessions "
+        f"FROM UsageDaily d WHERE d.Day >= %s AND {where} "
+        "GROUP BY d.Day, d.ClientId"
+    )
+    params = [start] + params
+    frame, truncated = _series(sql, params, state, "day")
+    data = _stats(frame, "day") if not frame.empty else _empty_stats()
+    data.update({"from": _iso(start), "days": days, "grain": "day",
+                 "scope": scope.describe(), "truncated": truncated})
+    return JSONResponse({"ok": True, "data": data,
+                         "meta": {"readOnly": True, "grain": "day", "truncated": truncated}})
