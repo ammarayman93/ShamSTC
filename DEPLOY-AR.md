@@ -330,13 +330,17 @@ bash Scripts/preflight.sh
 
 `git clone` ينشرُ آخرَ commitٍ لا عملَك الجاري: قارنْ قبلَها بـ
 `git status --short | wc -l`، فإن كانَ الرقمُ أكبرَ من صفرٍ فانسُ الشجرةَ كما هيَ من
-جهازِك بـ `bash Scripts/sync-to-vps.sh root@IP --apply` (لا يرسلُ `.env` ولا نسخِ
-القاعدةِ ولا `node_modules`، ولا يحذفُ شيئاً على السيرفر).
+جهازِك بـ `bash Scripts/sync-to-vps.sh root@IP --apply --setup` (لا يرسلُ `.env` ولا نسخِ
+القاعدةِ ولا `node_modules`، ولا يحذفُ شيئاً على السيرفر). مع `--setup` ينقلُ الشجرةَ ثم
+يشغّلُ `new-env.sh` و`vps-setup.sh --apply --drive` على السيرفرِ في الأمرِ نفسِه؛ وإن كانَ
+ بيدِك ملفُ نسخةٍ قديمٍ تُريدُ إقامتَها على الاستضافةِ الجديدةِ فأضِف `--seed نسخة.sql.gz`
+ فيرفعُها إلى `Backups/` ويستعيدُها ثم يعيدُ إقلاعَ الواجهةِ الخلفيةِ لتجريَ ترقيةُ المخطط (#162).
 
 ولقاعدةٍ بلا تشفيرٍ (نسخةُ `.sql` عاريةٌ من مجلدِ النسخِ أو من لوحةِ الاستضافة):
 
 ```bash
-gunzip -c backup_20261128_013000.sql.gz | docker compose exec -T mysql mysql -u root -p"$DB_ROOT_PASSWORD" "$DB_NAME"
+gunzip -c backup_20261128_013000.sql.gz | docker compose exec -T mysql sh -c \
+  'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -u root "$MYSQL_DATABASE"'
 ```
 
 ونفسُ النتيجةِ بأمرٍ واحدٍ يرتّبُ الخطواتِ بدلَ سطرٍ تُرتجلُ فيهِ — فحصٌ أولاً، ثم نسخةُ

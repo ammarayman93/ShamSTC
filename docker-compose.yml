@@ -20,6 +20,10 @@ services:
       - --innodb-redo-log-capacity=${INNODB_REDO_LOG_CAPACITY:-268435456}
       - --max-connections=${MYSQL_MAX_CONNECTIONS:-500}
       - --skip-name-resolve
+      # فعّلْ هذا السطرَ قبلَ أولِ تهيئةٍ للحجمِ فقط إن كنتَ ستستعيدُ نسخةً مأخوذةً من
+      # سيرفرِ ويندوزَ (#158): الأسماءُ هناك صغيرةٌ ولينكس يفرّقُ — §9.1 في DEPLOY-AR.md.
+      # على حجمٍ قائمٍ لن يقلعَ MySQL مع قيمةٍ غيرِ قيمتِهِ المُعنَّتة، فلا تفعّلْه لاحقاً.
+      # - --lower-case-table-names=1
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: ${DB_NAME:-isp_system}

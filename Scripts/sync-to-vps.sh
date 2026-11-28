@@ -6,6 +6,14 @@
 #   bash Scripts/sync-to-vps.sh root@203.0.113.9              # فحصٌ وخطةٌ (افتراضي)
 #   bash Scripts/sync-to-vps.sh root@203.0.113.9 --apply      # نفّذ
 #   bash Scripts/sync-to-vps.sh root@203.0.113.9 --dir /srv/ShamSTC --apply
+#   bash Scripts/sync-to-vps.sh root@203.0.113.9 --apply --setup
+#   bash Scripts/sync-to-vps.sh root@203.0.113.9 --apply --setup --seed نسخة.sql.gz
+#
+# --setup: بعدَ النقلِ مباشرةً ينفّذُ على السيرفرِ new-env.sh ثم vps-setup.sh
+#          --apply --drive — أي قاعدةٌ + راديوس + نسخةٌ يوميةٌ إلى Drive بأمرٍ واحد.
+# --seed:  ملفُ نسخةٍ (sql/sql.gz) بيدِك يُرفَعُ إلى السيرفرِ ويُستعادُ بعدَ الإقلاعِ
+#          بـ restore-dump.sh --apply، ثم يُعادُ تشغيلُ التطبيقِ حتى تجريَ ترقيةُ المخطط.
+#          لا يُرفَعُ تلقائياً مع النقلِ العاديّ (النسخُ مستثناةٌ منه قصداً).
 #
 # لماذا لا «git clone»؟ لأنَّ clone يأخذُ آخرَ commitٍ لا عملَك الجاري. قبلَ أيِّ
 # نشرٍ قارنْ: git -C . status --short | wc -l — إن كانَ أكبرَ من صفرٍ فالتنزيلُ
@@ -20,14 +28,20 @@
 # ============================================================================
 set -u
 TARGET="${1:-}"
+# --help قبلَ أيِّ شيءٍ: وإلا صارَ نصَّ الـ TARGET وفشلَ بفحصِ الصيغة
+case "$TARGET" in -h|--help) sed -n '2,30p' "$0"; exit 0 ;; esac
 [ $# -gt 0 ] && shift
 APPLY=0
 DIR="/root/ShamSTC"
+SETUP=0
+SEED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --apply) APPLY=1 ;;
     --dir)   DIR="${2:-/root/ShamSTC}"; shift ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --setup) SETUP=1 ;;
+    --seed)  SEED="${2:-}"; shift ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "؟ خيارٌ غيرُ معروف: $1 (انظر --help)"; exit 2 ;;
   esac
   shift
@@ -39,7 +53,11 @@ warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
 bad()  { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILS=$((FAILS + 1)); }
 head2(){ printf '\n\033[1m%s\033[0m\n' "$1"; }
 
-[ -n "$TARGET" ] || { sed -n '2,22p' "$0"; exit 2; }
+[ -n "$TARGET" ] || { sed -n '2,30p' "$0"; exit 2; }
+if [ -n "$SEED" ] && [ "$SETUP" = 0 ]; then
+  bad "--seed بلا معنى دون --setup (الاستعادةُ تجري بعدَ إقلاعِ القاعدةِ على السيرفر)"
+  exit 2
+fi
 case "$TARGET" in
   *@*) : ;;
   *) bad "الصيغةُ user@host (مثال: root@203.0.113.9)"; exit 2 ;;
@@ -103,8 +121,51 @@ fi
 printf '\n'
 if [ "$FAILS" -gt 0 ]; then printf '\033[31m✗ %s حاجز.\033[0m\n' "$FAILS"; exit 1; fi
 if [ "$APPLY" = 1 ]; then
-  printf '\033[32m✓ نُقلتِ الشجرةُ. التالي على السيرفر:\033[0m\n'
+  printf '\033[32m✓ نُقلتِ الشجرةُ.\033[0m\n'
+
+  if [ "$SETUP" = 1 ]; then
+    head2 "3) الإعدادُ على السيرفرِ (--setup)"
+    printf '  … new-env.sh ثم vps-setup.sh --apply --drive\n'
+    SETUP_OK=1
+    if ssh "$TARGET" "cd $DIR && bash Scripts/new-env.sh && bash Scripts/vps-setup.sh --apply --drive"; then
+      ok "قُلعتِ البنيةُ على السيرفرِ (mysql + radius + backend + نسخةٌ يوميةٌ إلى Drive)"
+    else
+      SETUP_OK=0
+      bad "لم يكتملِ الإعدادُ على السيرفرِ — راجعْ خروجهُ أعلاه، ثم أعدِ المحاولةَ من دونه: ssh $TARGET 'cd $DIR && bash Scripts/vps-setup.sh --apply'"
+    fi
+
+    if [ -n "$SEED" ] && [ "$SETUP_OK" = 1 ]; then
+      head2 "4) قاعدةُ البياناتِ القديمةِ (--seed)"
+      if [ ! -f "$SEED" ]; then
+        bad "لا ملفَ للنسخةِ عندَ: $SEED"
+      else
+        SEED_NAME="$(basename "$SEED")"
+        printf '  … أرفعُ %s → %s:%s/Backups/ وأستعيدُها هناك\n' "$SEED_NAME" "$TARGET" "$DIR"
+        if ssh "$TARGET" "mkdir -p $DIR/Backups" \
+           && scp -q "$SEED" "$TARGET:$DIR/Backups/$SEED_NAME" \
+           && ssh "$TARGET" "cd $DIR && bash Scripts/restore-dump.sh 'Backups/$SEED_NAME' --apply"; then
+          ok "استُعيدَتِ النسخةُ"
+          if ssh "$TARGET" "cd $DIR && docker compose restart backend" >/dev/null 2>&1; then
+            ok "أُعيدَ إقلاعُ الواجهةِ الخلفيةِ — جرتْ ترقيةُ المخططِ عندَ الإقلاعِ (#162)"
+          else
+            warn "أعدِ التشغيلَ يدوياً: ssh $TARGET 'cd $DIR && docker compose restart backend'"
+          fi
+          printf '  \033[36m➜\033[0m تحقّقْ بعدَ الاستعادةِ: ssh %s "cd %s && docker compose ps" ثم افتحْ شاشةَ المشتركين\n' "$TARGET" "$DIR"
+        else
+          bad "لم تُستعدِ النسخةُ — انظرْ ما طبعَ restore-dump.sh أعلاه؛ للخطةِ دونَ تنفيذٍ: ssh $TARGET 'cd $DIR && bash Scripts/restore-dump.sh Backups/$SEED_NAME'"
+        fi
+      fi
+    fi
+
+    printf '\n\033[33mبقيَ ربطُ أجهزةِ المايكروتيك (المخططُ في DEPLOY-AR.md §9): \033[0m\n'
+    printf '   1) نفقٌ (L2TP/WireGuard) بينَ كلِّ راوترٍ والسيرفرِ — MULTI_MIKROTIK_L2TP.md\n'
+    printf '   2) في الشاشةِ: أضفْ كلَّ راوترٍ بعنوانِ النفقِ وسرِّه، ثم «افحص» ثم «تسجيلٌ في nas»\n'
+    exit 0
+  fi
+
+  printf '\033[32mالتالي على السيرفر:\033[0m\n'
   printf "   ssh %s 'cd %s && bash Scripts/new-env.sh && bash Scripts/vps-setup.sh --apply --drive'\n" "$TARGET" "$DIR"
+  printf "   (أو أمرٌ واحدٌ من هنا: bash Scripts/sync-to-vps.sh %s --apply --setup [--seed نسخة.sql.gz])\n" "$TARGET"
 else
-  printf '\033[32m✓ الفحصُ نظيف. هذا خطةٌ لا تنفيذ — أضِف --apply للنقل.\033[0m\n'
+  printf '\033[32m✓ الفحصُ نظيف. هذا خطةٌ لا تنفيذ — أضِف --apply للنقلِ، و--setup معه للإعدادِ على السيرفرِ في الجلسةِ نفسِها.\033[0m\n'
 fi
