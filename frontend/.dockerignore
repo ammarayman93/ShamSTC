@@ -1,3 +1,5 @@
 node_modules
 dist
 .git
+# مشروع أندرويد المولَّد يُبنى على جهاز فيه Android SDK، ولا مكان له في صورة الويب.
+android

@@ -112,16 +112,21 @@ CREATE TABLE IF NOT EXISTS nas (
   KEY nasname (nasname)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
-INSERT INTO radcheck (username, attribute, op, value)
-SELECT 'test@sham.net', 'Cleartext-Password', ':=', 'test123'
-FROM DUAL
-WHERE NOT EXISTS (
-  SELECT 1 FROM radcheck WHERE username = 'test@sham.net' AND attribute = 'Cleartext-Password'
-);
-
-INSERT INTO radreply (username, attribute, op, value)
-SELECT 'test@sham.net', 'Mikrotik-Rate-Limit', ':=', '2M/2M'
-FROM DUAL
-WHERE NOT EXISTS (
-  SELECT 1 FROM radreply WHERE username = 'test@sham.net' AND attribute = 'Mikrotik-Rate-Limit'
-);
+-- حساب الفحص كان يُزرع هنا تلقائياً، فأي تنصيب جديد يفتح مدخلاً حيّاً
+-- بكلمة مرور معروفة (test@sham.net / test123) تمرّ من RADIUS للراوتر.
+-- أُبقي التعريف للنسخ اليدوي عند الحاجة، وأُلغي التنفيذ.
+-- الفحص الآن: POST /api/test/radius-connection (Admin فقط) — ينشئ اسماً عشوائياً يكنسه بعده.
+--
+-- INSERT INTO radcheck (username, attribute, op, value)
+-- SELECT 'test@sham.net', 'Cleartext-Password', ':=', '<ضعها أنت>'
+-- FROM DUAL
+-- WHERE NOT EXISTS (
+--   SELECT 1 FROM radcheck WHERE username = 'test@sham.net' AND attribute = 'Cleartext-Password'
+-- );
+--
+-- INSERT INTO radreply (username, attribute, op, value)
+-- SELECT 'test@sham.net', 'Mikrotik-Rate-Limit', ':=', '2M/2M'
+-- FROM DUAL
+-- WHERE NOT EXISTS (
+--   SELECT 1 FROM radreply WHERE username = 'test@sham.net' AND attribute = 'Mikrotik-Rate-Limit'
+-- );

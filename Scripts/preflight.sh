@@ -1,0 +1,314 @@
+#!/usr/bin/env bash
+# ============================================================================
+# فحص ما قبل الإقلاع على السيرفر (#71) — قراءة فقط: لا يُشغّل حاوية ولا يلمس ملفاً.
+#
+# الاستخدام، من جذر المستودع على السيرفر:
+#   bash Scripts/preflight.sh
+#
+# يوقف كل ما يجعل «docker compose up -d» يعمل لكن يعمل خطأ: سرّ فارغ، تعليق
+# تحوّل إلى كلمة مرور، منفذ مشغول، حجم InnoDB أكبر من الرام، أو CORS يُسقط تطبيق
+# APK. الفشل = رقم خروج غير صفري، والرسالة تقول المفتاح أو الأمر المعنيّ.
+#
+# لماذا سكربت بدل قائمة في الدليل: هذه النقاط بالذات مُقاسة سابقاً وهي التي
+# تُفشل الإقلاع بصمت (KEY=   # نص تعطي القيمة "# نص" و compose يسكت لأن :? اكتفت).
+# ============================================================================
+set -u
+cd "$(dirname "$0")/.."
+
+FAILS=0
+WARNS=0
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$1"; WARNS=$((WARNS + 1)); }
+fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILS=$((FAILS + 1)); }
+head2() { printf '\n\033[1m%s\033[0m\n' "$1"; }
+
+# قيمة مفتاح في ملف env، محذوفٍ منها الفراغ من الطرفين: compose يتجاهل الفراغ
+# نفسه، فسطر «KEY=   # نص» يعطي السرّ "# نص" وليس فراغاً.
+env_get() { sed -nE "s/^[[:space:]]*$2=//p" "$1" | tail -n1 | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/'; }
+
+# ============================================================================
+head2 "1) أدوات السيرفر"
+# ============================================================================
+if command -v docker >/dev/null 2>&1; then
+  if docker compose version >/dev/null 2>&1; then
+    ok "docker compose: $(docker compose version --short 2>/dev/null)"
+  else
+    fail "إضافة docker compose غير مثبتة (v2) — المركّب لن يعمل"
+  fi
+  if docker info >/dev/null 2>&1; then
+    ok "محرّك دوكر يستجيب"
+  else
+    fail "محرّك دوكر لا يستجيب (docker info فشل) — لا تُعِده قبل معرفة السبب، فإعادة تشغيله تُنزل RADIUS مع القاعدة"
+  fi
+else
+  fail "docker غير موجود على هذا الجهاز — §2 و§9 في DEPLOY-AR.md"
+fi
+command -v openssl >/dev/null 2>&1 && ok "openssl موجود" || warn "openssl مفقود (يلزمه Scripts/new-env.sh لتوليد الأسرار)"
+
+# ============================================================================
+head2 "2) ملف .env"
+# ============================================================================
+ENV_FILE="${ENV_FILE:-.env}"
+if [ ! -f "$ENV_FILE" ]; then
+  fail "$ENV_FILE غير موجود: bash Scripts/new-env.sh"
+else
+  perms="$(stat -c '%a' "$ENV_FILE" 2>/dev/null || echo '?')"
+  [ "$perms" = "600" ] && ok "صلاحية $ENV_FILE = 600" || warn "صلاحية $ENV_FILE = $perms (المستحسن 600: فيه أسرار)"
+
+  # المفاتيح المعلّمة بـ ⚑ في القالب: يجب أن تكون معبّأة في الملف الحقيقي
+  required="$(awk '/⚑/{flag=1;next} flag && /^[A-Z0-9_]+/{print $0; flag=0} /^[^#A-Z]/{flag=0}' .env.example | cut -d= -f1 | sort -u)"
+  [ -n "$required" ] || fail "لم تُقرأ مفاتيح ⚑ من .env.example — تغيّر شكل القالب؟"
+  for k in $required; do
+    # مفتاحان مشروطان: لا يُسأل عنهما إلا حين يُفعَّل ما يعتمد عليهما
+    case "$k" in
+      BACKUP_ENCRYPTION_PASSPHRASE) [ "$(env_get "$ENV_FILE" BACKUP_ENCRYPT)" = "true" ] || continue ;;
+      DP_CERT_PASSWORD) [ -n "$(env_get "$ENV_FILE" DP_CERT_PATH)" ] || continue ;;
+      # طبقةُ التحليلات اختياريةٌ بالـ profile: سرّاها لا يُسأل عنهما إلا حين تُفعَّل،
+      # وإلا صار كلُّ من لم يرفعها يفشل عنده الفحصُ بسبب مفتاحٍ لا يخصّه.
+      ANALYTICS_INTERNAL_TOKEN|ANALYTICS_DB_PASSWORD)
+        [ "$(env_get "$ENV_FILE" ANALYTICS_SERVICE_ENABLED)" = "true" ] || continue ;;
+      ANALYTICS_SERVICE_ENABLED) continue ;;   # قيمةٌ لا سرّ، وawk القالب يلتقطها
+    esac
+    v="$(env_get "$ENV_FILE" "$k")"
+    if [ -z "$v" ]; then
+      fail "$k فارغ في $ENV_FILE — docker compose سيفشل عليه (أو الأسوأ: قيمة من تعليق)"
+    elif [ "${v#\#}" != "$v" ]; then
+      fail "$k قيمته تبدأ بـ '#' — تعليقٌ في آخر السطر صار هو السرّ. اكتب القيمة عارية بلا اقتباس وبلا تعليق في السطر"
+    fi
+  done
+
+  jwt="$(env_get "$ENV_FILE" JWT_KEY)"
+  if [ -n "$jwt" ] && [ "${#jwt}" -lt 32 ]; then
+    fail "JWT_KEY طوله ${#jwt} حرفاً — التطبيق يرفض الأقل من 32 عند الإقلاع"
+  elif [ -n "$jwt" ]; then ok "JWT_KEY بطول ${#jwt}"; fi
+
+  # نفس الحارس الموجود في كود بايثون: أقصرُ من 32 يرفض الإقلاع، فالأفضل أن يُقال
+  # هنا قبل أن يُرى حاويةٌ في restart loop وسببُها في سجلٍّ لا يفتحه أحد.
+  if [ "$(env_get "$ENV_FILE" ANALYTICS_SERVICE_ENABLED)" = "true" ]; then
+    at="$(env_get "$ENV_FILE" ANALYTICS_INTERNAL_TOKEN)"
+    if [ "${#at}" -lt 32 ]; then
+      fail "ANALYTICS_INTERNAL_TOKEN بطول ${#at} — خدمةُ التحليلات ترفض الأقل من 32 حرفاً ولا تُقلع"
+    else
+      ok "ANALYTICS_INTERNAL_TOKEN بطول ${#at}"
+    fi
+  fi
+  rs="$(env_get "$ENV_FILE" RADIUS_SHARED_SECRET)"
+
+  if [ -n "$rs" ]; then
+    case "$rs" in *" "*|*'"'*|*"'"*) fail "RADIUS_SHARED_SECRET فيه مسافة أو اقتباس — الراوتر وFreeRADIUS سيختلفان على الكلمة" ;; *) ok "RADIUS_SHARED_SECRET خالٍ من الفراغات" ;; esac
+  fi
+
+  bp="$(env_get "$ENV_FILE" DB_PASSWORD)"
+  case "$bp" in *" "*|*'"'*|*"'"*) [ -n "$bp" ] && warn "DB_PASSWORD فيه مسافة/اقتباس: سلسلة الاتصال قد تنكسر" ;; esac
+
+  # القيم القديمة ما زالت في تاريخ git العام
+  if git log --oneline -n1 >/dev/null 2>&1; then
+    warn "أسرار هذا الملف القديمة موجودة في تاريخ git — دوّرها بعد أول إقلاع (§5 في DEPLOY-AR.md)"
+  fi
+fi
+
+# ============================================================================
+head2 "3) عقد المتغيّرات مع docker-compose.yml"
+# ============================================================================
+if [ -f "$ENV_FILE" ] && docker compose --env-file "$ENV_FILE" config --quiet 2>/dev/null; then
+  ok "docker compose config: كل المفاتيح موجودة والملف يُفسَّر نظيفاً"
+elif [ -f "$ENV_FILE" ]; then
+  fail "docker compose config رفض الملف — هذا هو فشل الإقلاع نفسه؛ التفاصيل:"
+  docker compose --env-file "$ENV_FILE" config >/dev/null
+fi
+
+cors0="$(env_get "$ENV_FILE" CORS_ORIGIN_0)"
+cors1="$(env_get "$ENV_FILE" CORS_ORIGIN_1)"
+if [ -n "$cors0" ] && ! printf '%s' "$cors0$cors1" | grep -q 'https://localhost'; then
+  warn "CORS_ORIGIN_0 مضبوط بلا https://localhost — ضبط الأصول يستبدل قائمة localhost، فتُرفض نداءات تطبيق APK عند preflight (§8)"
+fi
+mit="$(env_get "$ENV_FILE" MIKROTIK_ENABLED)"
+[ "$mit" = "true" ] && warn "MIKROTIK_ENABLED=true: المنصة ستكتب على الراوتر وتفصل المنتهين — بعد تسجيل أجهزته ومعاينة «من على الشبكة الآن» فقط" || ok "MIKROTIK_ENABLED=$mit (الراوتر مقفل عن الكتابة)"
+rad="$(env_get "$ENV_FILE" RADIO_CONTROL_ENABLED)"
+[ "$rad" = "true" ] && warn "RADIO_CONTROL_ENABLED=true: تردد وقدرة وفصل ووصل تُكتب على الهواء من شاشة أجهزة الراديو — وقت الصيانة فقط ثم أطفئه" || ok "RADIO_CONTROL_ENABLED=$rad (الشاشة تقرأ ولا تمسّ الهواء)"
+lb="$(env_get "$ENV_FILE" RADIO_ALLOW_LOOPBACK_TARGETS)"
+[ "$lb" = "true" ] && warn "RADIO_ALLOW_LOOPBACK_TARGETS=true: بطاقةٌ بعنوان 127.x تُقرع عندها المنصة نفسها — للتجربة على علبةٍ وهمية، لا للتشغيل" || ok "RADIO_ALLOW_LOOPBACK_TARGETS=$lb (لا بطاقاتٍ على حلقة الإرجاع)"
+# الأتمتةُ التي تعمل ما لم تُطفأ: أخطرها على نسخةٍ جرّبية فوق نسخةٍ من القاعدة الحيّة.
+sch="$(env_get "$ENV_FILE" SCHEDULING_ENABLED)"
+[ "$sch" = "false" ] && ok "SCHEDULING_ENABLED=false (لا فصلَ للمنتهين من هذه النسخة)" || warn "SCHEDULING_ENABLED=$sch: كل دورة تفصل المنتهين (radcheck + CoA) — أطفئه إن كانت هذه قاعدةً منسوخة عن الحيّة"
+dem="$(env_get "$ENV_FILE" SEED_ALLOW_DEMO_ACCOUNTS)"
+[ "$dem" = "true" ] && fail "SEED_ALLOW_DEMO_ACCOUNTS=true: الإقلاع سينشئ admin/admin123 وعملاءَ تجربيين — لا تُبقِه على السيرفر الحيّ" || ok "SEED_ALLOW_DEMO_ACCOUNTS=$dem (لا حساباتٍ تجريبية عند الإقلاع)"
+snmpc="$(env_get "$ENV_FILE" TELEMETRY_SNMP_COMMUNITY)"
+if [ "$(env_get "$ENV_FILE" TELEMETRY_ENABLED)" = "true" ] && { [ -z "$snmpc" ] || [ "$snmpc" = "public" ]; }; then
+  warn "TELEMETRY_SNMP_COMMUNITY=${snmpc:-public}: مجتمع افتراضي يعرفه كل جهاز — غيّره على الأبراج أولاً ثم هنا"
+fi
+# بابٌ صامتٌ بخطره: إن كبر جداً صارت نسخةٌ ليليةٌ ميتةٌ لا تُنذِر أحداً.
+bha="$(env_get "$ENV_FILE" BACKUP_HEALTH_MAX_AGE_HOURS)"
+if [ -n "$bha" ] && [ "$bha" -gt 72 ] 2>/dev/null; then
+  warn "BACKUP_HEALTH_MAX_AGE_HOURS=$bha: /health لن يشتكي قبل ثلاثة أيام من الصمت — النسخة الليلية قد تتوقّف ولا يدري أحد"
+fi
+# الوصلاتُ المتوازيةُ على راوترٍ واحد أثقلُ مما يبدو: كلٌّ منها انتظارٌ لشاشةٍ تنتظرها.
+mtp="$(env_get "$ENV_FILE" MIKROTIK_MAX_PARALLEL)"
+if [ "$mit" = "true" ] && [ -n "$mtp" ] && [ "$mtp" -gt 12 ] 2>/dev/null; then
+  warn "MIKROTIK_MAX_PARALLEL=$mtp: ضغطٌ على الراوتر المركزي؛ شاشة العمليات تنتظر أبطأ وصلة"
+fi
+
+# ============================================================================
+head2 "4) المنافذ على المضيف"
+# ============================================================================
+# RADIUS على شبكة المضيف (UDP) ومنافذ النشر من .env
+if command -v ss >/dev/null 2>&1; then
+  busy_tcp() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
+  for p in 1812 1813 3799; do
+    if ss -lun 2>/dev/null | grep -qE "[:.]$p\b"; then
+      fail "UDP $p مشغول — FreeRADIUS على شبكة المضيف ولن يسمع، فلا يدخل أحد"
+    else ok "UDP $p حرّ"; fi
+  done
+  for p in "$(env_get "$ENV_FILE" WEB_PUBLISH_PORT)" "$(env_get "$ENV_FILE" MYSQL_PUBLISH_PORT)"; do
+    [ -n "$p" ] || continue
+    busy_tcp "$p" && fail "TCP $p مشغول مسبقاً على المضيف" || ok "TCP $p حرّ"
+  done
+else
+  warn "ss غير موجود — تحقّق يدوياً من 1812/1813/3799 UDP و80/443 TCP"
+fi
+# القاعدة و Redis والباكند: لا تخرج على واجهات السيرفر العامة. أي تعديل يزيل
+# 127.0.0.1 من سطر النشر يفتحها كلها على الإنترنت بلا كلمة مرور إضافية.
+for k in MYSQL_PUBLISH_PORT REDIS_PUBLISH_PORT BACKEND_PUBLISH_PORT; do
+  line="$(grep -m1 "$k" docker-compose.yml || true)"
+  [ -n "$line" ] || continue
+  case "$line" in
+    *127.0.0.1*) ok "$k مربوط بالحزمة المحلية" ;;
+    *) fail "سطر نشر $k ('$line') بلا 127.0.0.1 — المنفذ يخرج على كل واجهات السيرفر" ;;
+  esac
+done
+
+# ============================================================================
+head2 "5) الرام والقرص"
+# ============================================================================
+buf="$(env_get "$ENV_FILE" INNODB_BUFFER_POOL_SIZE)"
+if [ -n "$buf" ] && command -v free >/dev/null 2>&1; then
+  ram_kb="$(awk '/^MemTotal:/{print $2}' /proc/meminfo 2>/dev/null)"
+  if [ -n "$ram_kb" ]; then
+    ram_b=$((ram_kb * 1024))
+    if [ "$buf" -gt "$ram_b" ]; then
+      fail "INNODB_BUFFER_POOL_SIZE ($buf بايت) أكبر من الرام كلها ($ram_b بايت) — mysqld سيُقتل بـ OOM"
+    elif [ "$buf" -gt $((ram_b * 7 / 10)) ]; then
+      warn "حجم InnoDB ${buf} بايت من رام ${ram_b} بايت: أكثر من 70% — الباكند وFreeRADIUS يحتاجان نصيبهما (المستحسن ~50%)"
+    else
+      ok "InnoDB buffer = $((buf / 1024 / 1024))M من $((ram_b / 1024 / 1024))M رام"
+    fi
+  fi
+else
+  warn "لم تُقارن الرام بحجم InnoDB (free غير متاح أو المفتاح فارغ)"
+fi
+if command -v df >/dev/null 2>&1; then
+  free_gib="$(df -BG --output=avail /var/lib/docker 2>/dev/null | tail -n1 | tr -dc '0-9')"
+  [ -n "$free_gib" ] || free_gib="$(df -BG / 2>/dev/null | awk 'NR==2{print $4}' | tr -dc '0-9')"
+  if [ -n "$free_gib" ]; then
+    if [ "$free_gib" -lt 10 ]; then fail "متبقٍ ${free_gib}G فقط على قرص دوكر: الصور + أحجام radacct ستملأه"
+    elif [ "$free_gib" -lt 40 ]; then warn "متبقٍ ${free_gib}G — يكفي اليوم، لكن radacct يكبر: راجع §6 retention"
+    else ok "متبقٍ ${free_gib}G على قرص الحاويات"; fi
+  fi
+fi
+
+# ============================================================================
+head2 "6) HTTPS (إن استُعمل --profile tls)"
+# ============================================================================
+site="$(env_get "$ENV_FILE" SITE_DOMAIN)"
+if [ -n "$site" ]; then
+  ok "SITE_DOMAIN=$site"
+  case "$site" in
+    *.*|localhost) : ;;
+    *) fail "SITE_DOMAIN ('$site') ليس اسماً بنقطة فيه" ;;
+  esac
+  [ -f infra/caddy/Caddyfile ] && ok "infra/caddy/Caddyfile موجود" || fail "SITE_DOMAIN مضبوط لكن infra/caddy/Caddyfile مفقود — حاوية caddy ترفض الإقلاع"
+  for p in 80 443; do
+    if command -v ss >/dev/null 2>&1 && ss -ltn 2>/dev/null | grep -qE "[:.]$p\$"; then
+      fail "TCP $p مشغول — caddy لن يستطيع أخذ الشهادة (أوقف apache/nginx المضيف مؤقتاً)"
+    fi
+  done
+  warn "أول طلب شهادة يحتاج 80 مفتوحاً للإنترنت؛ تحقّق بعد الإقلاع من: docker compose logs --tail=40 caddy"
+else
+  wp="$(env_get "$ENV_FILE" WEB_PUBLISH_PORT)"; [ -n "$wp" ] || wp=8080
+  ok "SITE_DOMAIN فارغ → بدون HTTPS؛ الواجهة على http://<SERVER>:$wp (الشكل المقبول داخلياً فقط)"
+fi
+
+# ============================================================================
+head2 "7) الدفعُ الخارجي (نسخةُ Google Drive اليومية)"
+# ============================================================================
+off="$(env_get "$ENV_FILE" BACKUP_OFFSITE)"
+enc="$(env_get "$ENV_FILE" BACKUP_ENCRYPT)"
+oremote="$(env_get "$ENV_FILE" BACKUP_OFFSITE_REMOTE)"
+rname=""
+if [ "$off" = "true" ]; then
+  # الكودُ يربط الدفعَ بالتشفير (OffsiteEnabled = EncryptionEnabled && Offsite) —
+  # فمن رفع هذا ونسي ذاك يظن أن نسخه في الخارج وهي ليست هناك، ولا رسالة في مكان.
+  if [ "$enc" = "true" ]; then
+    ok "التشفيرُ يعمل: الدفعُ الخارجي غيرُ معطّلٍ ضمنيّاً"
+  else
+    fail "BACKUP_OFFSITE=true مع BACKUP_ENCRYPT=false — لن يُرفع شيءٌ إلى الوجهة أبداً (لا تُدفع نسخةٌ صريحة). فعّل التشفير أو أطفئ Offsite"
+  fi
+  if [ -z "$oremote" ]; then
+    fail "BACKUP_OFFSITE_REMOTE فارغ: اكتب drive:shamstc-backups (أو الاسمَ الذي أنشأته في rclone)"
+  else
+    case "$oremote" in
+      *:*) ok "الوجهة $oremote" ;;
+      *) fail "BACKUP_OFFSITE_REMOTE='$oremote' بلا اسمِ وجهةٍ ونقطة — rclone لا يفهمها" ;;
+    esac
+    # اسمُ الوجهةِ في rclone يجب أن يطابقَ بادئةَ المتغيّراتِ RCLONE_CONFIG_<اسم>_*
+    rname="${oremote%%:*}"
+    # rclone يقرأ متغيّراتِ الوجهةِ من البيئة قبل ملفّه: نُصدِّرها للفحصِ وحده،
+    # وإلا قال «didn't find section» عمن تعريفُه كلُّه في .env بلا ملفّ.
+    while read -r _kv; do
+      _k="${_kv%%=*}"; _v="${_kv#*=}"
+      _k="$(printf '%s' "$_k" | tr -d '[:space:]')"
+      _v="$(printf '%s' "$_v" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+      case "$_k" in RCLONE_CONFIG_*) export "$_k=$_v" ;; esac
+    done < <(grep -E '^[[:space:]]*RCLONE_CONFIG_[A-Za-z0-9]+_[A-Za-z_]+=' "$ENV_FILE" 2>/dev/null || true)
+    to=""; command -v timeout >/dev/null 2>&1 && to="timeout 25"
+    if command -v rclone >/dev/null 2>&1; then
+      if $to rclone lsf "$rname:" >/dev/null 2>&1; then
+        ok "rclone يرى الوجهة '$rname' ويثِق أنها تعمل"
+      else
+        fail "الوجهة '$rname' معرّفةٌ في .env لكن rclone لا يثِق بها — bash Scripts/drive-setup.sh --test"
+      fi
+    else
+      warn "rclone غيرُ مثبتةٍ على المضيف: ارفعها بـ bash Scripts/drive-setup.sh --install، واركبها بالطبقة infra/rclone/docker-compose.offsite.yml"
+    fi
+  fi
+  rconf="$(env_get "$ENV_FILE" RCLONE_CONFIG_DIR)"; rconf="${rconf%/}/rclone.conf"
+  if [ "$rname" = "drive" ] && [ -z "$(env_get "$ENV_FILE" RCLONE_CONFIG_DRIVE_TOKEN)" ] \
+     && [ ! -f "${rconf:-$HOME/.config/rclone/rclone.conf}" ]; then
+    warn "وجهةُ drive بلا توكنٍ في البيئة وبلا ملفّ rclone.conf — الرفعُ سيفشل عند أول نسخة"
+  fi
+  [ "$(env_get "$ENV_FILE" BACKUP_CREATE_DAILY)" = "true" ] \
+    && ok "النسخةُ المجدولةُ عاملة (كل 24 ساعة) والرفعُ بعدها مباشرة" \
+    || warn "BACKUP_CREATE_DAILY=$(env_get "$ENV_FILE" BACKUP_CREATE_DAILY): لا دورةَ ليلية، فلن يُرفع شيءٌ حتى تنادي POST /api/backup/run"
+else
+  ok "BACKUP_OFFSITE=$off — النسخُ محليةٌ فقط (لا وجهَةَ خارجيةً تُفحص)"
+fi
+
+# ============================================================================
+head2 "8) حالةُ أسماءِ الجداولِ في حاويةِ القاعدةِ (نقلُ نسخةٍ بين نظامَين)"
+# ============================================================================
+# الفرقُ صامتٌ حتى أولِ نداء: ويندوز يخزّنُ الأسماءَ صغيرةً ولا يفرّقُ الكبيرةَ
+# (lower_case_table_names=1)، ولينكس يفرّقُ. نسخةٌ مأخوذةٌ من هذا تُستعادُ على ذاك
+# فتكونُ الجداولُ «موجودةً» بأسماءٍ لا يطابقُها ما يولّدُهُ التطبيقَ من PascalCase،
+# فيُظنَّ أن الاستعادةَ فشلتْ وهي ناجحةٌ بالحرفِ إلا في الحالةِ.
+if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2>/dev/null | grep -q isp_mysql; then
+  lctn="$(docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B -e "SELECT @@lower_case_table_names"' 2>/dev/null | tr -d '[:space:]')"
+  if [ -z "$lctn" ]; then
+    warn "لم يُقرأَ @@lower_case_table_names من الحاوية — ادخلها: docker compose exec mysql mysql -N -e 'SELECT @@lower_case_table_names'"
+  else
+    case "$lctn" in
+      0) warn "lower_case_table_names=0: الأسماءُ حسّاسةٌ للكبيرِ والصغيرِ — نسخةٌ من سيرفرٍ ويندوزيٍّ لا تُقرأُ جداولُها بعدَ الاستعادة (§9.1 في DEPLOY-AR.md)" ;;
+      1) ok "lower_case_table_names=1: النقلُ بين ويندوز ولينكس لا يكسرُ أسماءَ الجداولِ" ;;
+      *) ok "lower_case_table_names=$lctn" ;;
+    esac
+  fi
+else
+  ok "حاويةُ القاعدةِ لم تُقلعْ بعدَ — على حجمٍ جديدٍ أضِف --lower-case-table-names=1 إلى command في mysql قبلَ أولِ up إن كنتَ ستستعيدُ نسخةً من نظامٍ آخر (على حجمٍ قائمٍ لن يقلعَ MySQL مع قيمةٍ غيرِ قيمتِهِ المُعنَّتة)"
+fi
+
+# ============================================================================
+printf '\n'
+if [ "$FAILS" -gt 0 ]; then
+  printf '\033[31m✗ %s حاجز و %s تحذير — لا تُقلاع قبل إصلاح الحواجز (فشل الإقلاع نفسه أو كسر صامت بعد نصف ساعة).\033[0m\n' "$FAILS" "$WARNS"
+  exit 1
+fi
+printf '\033[32m✓ لا حواجز.%s\033[0m  التالي: docker compose up -d --build  ثم §3 في DEPLOY-AR.md\n' "$( [ "$WARNS" -gt 0 ] && printf ' (%s تحذير اقرأه)' "$WARNS" )"

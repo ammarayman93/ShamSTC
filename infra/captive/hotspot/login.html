@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>بوابة الإنترنت — تسجيل الدخول</title>
+    <!--
+        صفحة hotspot/HotSpot login لمايكروتيك. تُرفع على الراوتر نفسه وتُقرأ منه،
+        لذلك لا موارد خارجية إطلاقاً (لا CDN ولا خطوط) — كل شيء inline.
+        المتغيرات $(...) يستبدلها RouterOS قبل إرسال الصفحة، ولا نطبع أي سر فيها.
+    -->
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; min-height: 100vh; padding: 16px;
+            display: flex; align-items: center; justify-content: center;
+            font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+            background: linear-gradient(160deg, #0f172a 0%, #1e293b 60%, #0b3b5c 100%);
+            color: #0f172a;
+        }
+        .card {
+            width: 100%; max-width: 420px; background: #fff; border-radius: 18px;
+            padding: 26px 22px; box-shadow: 0 18px 50px rgba(2, 6, 23, .45);
+        }
+        .brand { text-align: center; margin-bottom: 14px; }
+        .brand .logo {
+            width: 58px; height: 58px; margin: 0 auto 10px; border-radius: 16px;
+            background: #2563eb; color: #fff; display: flex; align-items: center;
+            justify-content: center; font-size: 26px; font-weight: 800;
+        }
+        .brand h1 { font-size: 20px; margin: 0 0 4px; }
+        .brand p { margin: 0; font-size: 13px; color: #64748b; }
+        label { display: block; font-size: 13px; font-weight: 700; margin: 14px 0 6px; }
+        input[type=text], input[type=password] {
+            width: 100%; padding: 12px 14px; font-size: 15px; border: 1px solid #cbd5e1;
+            border-radius: 12px; background: #f8fafc; direction: ltr; text-align: left;
+        }
+        input:focus { outline: 2px solid #2563eb; border-color: #2563eb; background: #fff; }
+        .btn {
+            width: 100%; margin-top: 20px; padding: 13px; border: 0; border-radius: 12px;
+            background: #2563eb; color: #fff; font-size: 16px; font-weight: 800; cursor: pointer;
+        }
+        .btn:active { transform: translateY(1px); }
+        .err {
+            margin-top: 16px; padding: 11px 13px; border-radius: 12px; background: #fef2f2;
+            border: 1px solid #fecaca; color: #b91c1c; font-size: 14px;
+        }
+        .note {
+            margin-top: 18px; padding: 12px; border-radius: 12px; background: #f1f5f9;
+            font-size: 12.5px; color: #475569; line-height: 1.9;
+        }
+        .note b { color: #0f172a; }
+        .meta { display: flex; justify-content: space-between; font-size: 11.5px; color: #94a3b8; margin-top: 14px; }
+        .ltr { direction: ltr; unicode-bidi: embed; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <div class="brand">
+        <div class="logo">S</div>
+        <h1>$(identity)</h1>
+        <p>مرحباً — سجّل بيانات اشتراكك للدخول إلى الإنترنت</p>
+    </div>
+
+    <!-- سبب الرفض من الراوتر — يُقرأ من نص الصفحة ولا يُطبع خاماً للمشترك -->
+    <div class="err hidden" id="errbox"></div>
+    <script type="text/plain" id="rawerr">$(error)</script>
+
+    <form action="$(link-login-only)" method="post" autocomplete="on">
+        <input type="hidden" name="dst" value="$(link-orig)">
+        <input type="hidden" name="popup" value="true">
+
+        <label for="username">اسم المستخدم</label>
+        <input id="username" name="username" type="text" value="$(username)" placeholder="مثال: ammar_01" required>
+
+        <label for="password">كلمة المرور</label>
+        <input id="password" name="password" type="password" placeholder="••••••••" required>
+
+        <button class="btn" type="submit">اتصل بالإنترنت</button>
+    </form>
+
+    <div class="note">
+        نسيت كلمة المرور أو انتهى اشتراكك؟ تواصل مع الدعم على الرقم
+        <b class="ltr">0900 000 000</b><br>
+        التجديد يتم عند الموزّع المسؤول عنك أو من نظام الإدارة.
+    </div>
+
+    <div class="meta">
+        <span>جهازك: <span class="ltr">$(mac)</span></span>
+        <span>IP: <span class="ltr">$(ip)</span></span>
+    </div>
+</div>
+
+<script>
+    // RouterOS يستبدل $(error) داخل وسم text/plain أعلاه.
+    // نطبع رسالة عربية من جدول ثابت، وأي رسالة غير معروفة تصبح نصاً عاماً
+    // بدل عرض النص الإنجليزي الخام أو أي محتوى قد يحمله المتصفح.
+    (function () {
+        var node = document.getElementById('rawerr');
+        var raw = node ? (node.textContent || '').trim() : '';
+        if (!raw) return;
+
+        var map = {
+            'invalid account name or password': 'اسم المستخدم أو كلمة المرور غير صحيحة.',
+            'invalid account': 'اسم المستخدم أو كلمة المرور غير صحيحة.',
+            'no such account': 'حساب غير موجود — تحقق من اسم المستخدم.',
+            'account expired': 'انتهت مدة اشتراكك — الرجاء التجديد.',
+            'expired on time': 'انتهت مدة الاشتراك المسموحة.',
+            'expired on traffic': 'انتهت الكمية المتاحة من الاستهلاك.',
+            'too many connections': 'حسابك متصل من جهاز آخر بالفعل — اقطع الاتصال أولاً.',
+            'access restriction': 'الوصول محظور على هذا الحساب.',
+            'radius connect failed': 'تعذّر التحقق من الحساب مؤقتاً — أعد المحاولة بعد لحظة.',
+            'idle timeout': 'انتهت مهلة عدم الاستخدام، أعد تسجيل الدخول.',
+            'session timeout reached': 'انتهت مدة الجلسة، أعد تسجيل الدخول.',
+            'already logged in with this ip': 'أنت مسجّل بالفعل على هذا الجهاز.',
+            'not enough privilege': 'الحساب لا يملك صلاحية الدخول من هذا الموقع.'
+        };
+
+        var key = raw.toLowerCase();
+        var msg = map[key];
+        if (!msg) {
+            for (var k in map) {
+                if (key.indexOf(k) !== -1) { msg = map[k]; break; }
+            }
+        }
+
+        var box = document.getElementById('errbox');
+        box.textContent = msg || 'تعذّر تسجيل الدخول — تحقق من البيانات أو تواصل مع الدعم.';
+        box.classList.remove('hidden');
+        document.getElementById('password').value = '';
+        document.getElementById('password').focus();
+    })();
+</script>
+</body>
+</html>

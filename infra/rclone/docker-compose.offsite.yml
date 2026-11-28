@@ -1,0 +1,38 @@
+# ============================================================================
+# طبقةُ الدفعِ الخارجي (Google Drive / any rclone remote) — ملفُّ تجاوزٍ اختياري.
+#
+# لا يؤثر في شيءٍ حتى تُسمّيه صراحةً، فلا يُفاجأ من لا يرفع نسخه إلى الخارج:
+#
+#   docker compose -f docker-compose.yml -f infra/rclone/docker-compose.offsite.yml up -d
+#
+# ولمن يجعل التركيبةِ نفسها قاعدةً يومية (cron/systemd) بدل الإقلاع اليدوي:
+#   بنفس -f أضف  run --rm backend sh -c '...'  — والأبسطُ أن تُبقي الخلفيةَ تعمل:
+#   فـ BackupMaintenanceService ينسخ كل 24 ساعة ويدفع بعد كل نسخةٍ تلقائياً.
+#
+# لماذا لا تُثبَّت rclone داخل الصورة؟ لأن بناءَها حينها صار يحتاج الإنترنت،
+# ولمن لا يرفع نسخةً خارجيةً لا حاجةُ له في 60 ميغابايت. الراكبُ من المضيف يفي.
+# ============================================================================
+
+services:
+  backend:
+    volumes:
+      # الأداةُ نفسها: rclone ملفٌّ واحدٌ ثابت (Go)، يمشي داخل صورة aspnet بلا مكتبات.
+      # ضعَه على المضيف في /usr/local/bin/rclone أو عدّل RCLONE_BIN في .env.
+      - ${RCLONE_BIN:-/usr/local/bin/rclone}:/usr/local/bin/rclone:ro
+      # ملفُ remote إن أُنشئ بـ `rclone config`. يُستغنى عنه بتعريفِ الوجهةِ بالمتغيّرات
+      # تحت (RCLONE_CONFIG_DRIVE_*)، فيبقى المجلدُ فارغاً ولا يضرّ.
+      - ${RCLONE_CONFIG_DIR:-/root/.config/rclone}:/root/.config/rclone:ro
+    environment:
+      # لا سرَّ في هذا الملف: القيمُ كلها من .env (وهو خارج git بصفحته 600).
+      # rclone يقرأ أيَّ remote من البيئة وحدها بلا ملفٍ إطلاقاً، فالتوكنُ لا يُكتب
+      # في_VOLUME_ ولا في الطبقة. اسمُ الوجهة هنا drive مطابقٌ لبادئة
+      # BACKUP_OFFSITE_REMOTE=drive:shamstc-backups — غيّر الاثنين معاً إن غيّرته.
+      RCLONE_CONFIG: /root/.config/rclone/rclone.conf
+      RCLONE_CONFIG_DRIVE_TYPE: ${RCLONE_CONFIG_DRIVE_TYPE:-drive}
+      RCLONE_CONFIG_DRIVE_SCOPE: ${RCLONE_CONFIG_DRIVE_SCOPE:-drive}
+      RCLONE_CONFIG_DRIVE_TOKEN: ${RCLONE_CONFIG_DRIVE_TOKEN:-}
+      # لمن يفضّل خدمةَ حسابات Google على سيرفرَ بلا متصفح: املأ المسارَ في .env
+      # وأضف سطراً تحتَه في volumes يركّب الملفَ للقراءة فقط.
+      RCLONE_CONFIG_DRIVE_SERVICE_ACCOUNT_FILE: ${RCLONE_CONFIG_DRIVE_SERVICE_ACCOUNT_FILE:-}
+      # أن يُلغيَ الخِيارُ القديمُ بعضَهُ: الدفعُ بلا صلاحياتِ عرضٍ لا يعني شيئاً.
+      RCLONE_CONFIG_DRIVE_ROOT_FOLDER_ID: ${RCLONE_CONFIG_DRIVE_ROOT_FOLDER_ID:-}

@@ -1,0 +1,17 @@
+# HTTPS أمام الواجهة (#104) — يُفعَّل بـ: docker compose --profile tls up -d
+#
+# النطاق لا يُكتب هنا: يُقرأ من SITE_DOMAIN في .env (compose يمرّره للحاوية).
+# caddy يطلب الشهادة ويجدّدها ويعيد توجيه 80 إلى 443 من نفسه — لا بريد ولا certbot.
+#
+# ما بعد النطاق: افتح 80 و443 على السيرفر، ثم CORS_ORIGIN_0=https://نطاقك في .env
+# (لا يلزم إن بقيت الواجهة والـ API من أصل واحد خلف هذا الملف، وهي كذلك الآن).
+# إن نسيت SITE_DOMAIN في .env: السطر الأول يتحول إلى «{» وحدها، فيرفض caddy التحميل
+# بخطأ تحليل في هذا الملف — اضبط النطاق ثم  docker compose --profile tls up -d.
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	reverse_proxy frontend:8080 {
+		# جرس SignalR والتقارير الطويلة: أرسل كما يصل، لا تجمع حتى ينتهي الرد.
+		flush_interval -1
+	}
+}

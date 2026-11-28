@@ -22,15 +22,18 @@ RUN dotnet publish "ISPSystem.csproj" -c Release -o /app/publish /p:UseAppHost=f
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS runtime
 WORKDIR /app
 
-# مطلوب لنسخ/استعادة قواعد البيانات
+# مطلوب لنسخ/استعادة قواعد البيانات + curl لصحّة الحاوية (healthcheck)
+# fontconfig + fonts-noto-core: صورة aspnet الرسمية لا تحمل أي خط، وSkia التي
+# ترسم بها QuestPDF تبحث عن الخط في النظام. بلا خط عربي كانت كل فواتير PDF
+# في الإنتاج تخرج كمربّعات فارغة بدل النص (على Windows يظهر Arial فيُخفى العيب).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends default-mysql-client \
+    && apt-get install -y --no-install-recommends default-mysql-client curl fontconfig fonts-noto-core \
     && rm -rf /var/lib/apt/lists/*
 
-# متغيرات البيئة
+# متغيرات البيئة — الإنتاج هو الافتراضي، ولا يُقلب إلى Development من داخل الصورة
 ENV DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true
 ENV ASPNETCORE_HTTP_PORTS="5000"
-ENV ASPNETCORE_ENVIRONMENT=Development
+ENV ASPNETCORE_ENVIRONMENT=Production
 
 EXPOSE 5000
 

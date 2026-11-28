@@ -1,106 +1,382 @@
-version: "3.9"
+# ============================================================================
+# ShamSTC — Production stack
+#
+# لا يحتوي هذا الملف على أي سر. كل قيمة سرية تُقرأ من ملف .env المجاور
+# (انسخ .env.example إلى .env واملأ القيم، ثم docker compose up -d).
+#
+# ملاحظات أمنية مطبّقة هنا:
+#   - MySQL و Redis مكشوفان على 127.0.0.1 فقط، لا على واجهة الإنترنت.
+#   - FreeRADIUS على network_mode: host لتفادي اختناق NAT على UDP 1812/1813.
+#   - API يستمع داخل الشبكة فقط؛ المتصفح يمر عبر Nginx الخاص بالواجهة.
+#   - ASPNETCORE_ENVIRONMENT=Production (Swagger معطّل تلقائياً في الكود).
+# ============================================================================
+
 services:
-  mysql:
-    image: mysql:8.0
-    container_name: isp_mysql
-    environment:
-      MYSQL_ROOT_PASSWORD: RootP@ssw0rd2026!
-      MYSQL_DATABASE: isp_system
-      MYSQL_USER: isp_user
-      MYSQL_PASSWORD: SecureP@ssw0rd2026!
-    ports:
-      - "3309:3306"
-    volumes:
-      - mysql_data:/var/lib/mysql
-    networks:
-      - isp_network
-    healthcheck:
-      test: ["CMD","mysqladmin","ping","-h","localhost"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-  redis:
-    image: redis:7-alpine
-    container_name: isp_redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
-    networks:
-      - isp_network
-    restart: unless-stopped
-  radius:
-    build:
-      context: ./radius
-      dockerfile: Dockerfile
-    container_name: isp_radius
-    depends_on:
-      mysql:
-        condition: service_started
-    ports:
-      - "1812:1812/udp"
-      - "1813:1813/udp"
-    networks:
-      - isp_network
-    restart: unless-stopped
-  backend:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: isp_backend
-    depends_on:
-      mysql:
-        condition: service_healthy
-      redis:
-        condition: service_started
-      radius:
-        condition: service_started
-    ports:
-      - "5000:5000"
-    environment:
-      ASPNETCORE_ENVIRONMENT: Development
-      ASPNETCORE_URLS: http://+:5000
-      ConnectionStrings__DefaultConnection: Server=mysql;Port=3306;Database=isp_system;User=root;Password=RootP@ssw0rd2026!
-      ConnectionStrings__RadiusConnection: Server=mysql;Port=3306;Database=isp_system;User=root;Password=RootP@ssw0rd2026!
-      Redis__ConnectionString: redis:6379
-      RadiusServer__Host: isp_radius
-      RadiusServer__Port: 1812
-      RadiusServer__Secret: Sham@mm@r!1993#Riad#1991
-      Jwt__Key: SuperSecureSecretKeyForISPSystem2026WithMoreThan256BitsOfLength!
-      Jwt__Issuer: ISPSystem
-      Jwt__Audience: ISPSystemFrontend
-      Logging__LogLevel__Default: Debug
-      Logging__LogLevel__Microsoft.AspNetCore: Information
+  mysql:
+    image: mysql:8.0
+    container_name: isp_mysql
+    command:
+      - --innodb-buffer-pool-size=${INNODB_BUFFER_POOL_SIZE:-1073741824}
+      - --innodb-redo-log-capacity=${INNODB_REDO_LOG_CAPACITY:-268435456}
+      - --max-connections=${MYSQL_MAX_CONNECTIONS:-500}
+      - --skip-name-resolve
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: ${DB_NAME:-isp_system}
+      MYSQL_USER: ${DB_USER:-isp_user}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+      # يُستهلك في infra/mysql/01-radius-user.sh عند أول تهيئة للحجم فقط.
+      MYSQL_RADIUS_USER: ${RADIUS_DB_USER:-radius_user}
+      MYSQL_RADIUS_PASSWORD: ${RADIUS_DB_PASSWORD:-}
+      MYSQL_RADIUS_DB: ${DB_NAME:-isp_system}
+      # مستخدمُ القراءة فقط لخدمة التحليلات (#122) — يُستهلك في 02-analytics-user.sh
+      # عند أول تهيئة للحجم فقط. بلا كلمة مرور يتخطّى السكربتُ العمل ويقول لماذا.
+      MYSQL_ANALYTICS_USER: ${ANALYTICS_DB_USER:-analytics_ro}
+      MYSQL_ANALYTICS_PASSWORD: ${ANALYTICS_DB_PASSWORD:-}
+      MYSQL_ANALYTICS_DB: ${DB_NAME:-isp_system}
+    ports:
+      - "127.0.0.1:${MYSQL_PUBLISH_PORT:-3309}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      # مستخدم RADIUS بلا صلاحيات admin (يُنفَّذ مرة واحدة عند إنشاء القاعدة)
+      - ./infra/mysql:/docker-entrypoint-initdb.d:ro
+    networks:
+      - isp_network
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${DB_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    shm_size: 256mb
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: isp_redis
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-256mb}
+      - --maxmemory-policy
+      - allkeys-lru
+      - --appendonly
+      - "yes"
+    ports:
+      - "127.0.0.1:${REDIS_PUBLISH_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - isp_network
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "--no-auth-warning", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  # network_mode: host — لا NAT لحزم RADIUS، ومنفذ CoA 3799 متاح مباشرة.
+  # لذلك لا ports: ولا networks: هنا (Docker يرفضهما مع host).
+  radius:
+    build:
+      context: ./radius
+      dockerfile: Dockerfile
+    container_name: isp_radius
+    network_mode: host
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # الاتصال بـ MySQL يتم عبر منفذ localhost المطبوع على المضيف
+      RADIUS_SQL_HOST: 127.0.0.1
+      RADIUS_SQL_PORT: ${MYSQL_PUBLISH_PORT:-3309}
+      RADIUS_SQL_USER: ${RADIUS_DB_USER:-radius_user}
+      # لم يعد root: حاوية RADIUS تسمع على شبكة الراوترات، فلا يجوز أن تحمل
+      # صلاحيات إدارة القاعدة. أنشئ هذا المستخدم أولاً (infra/mysql أعلاه).
+      RADIUS_SQL_PASSWORD: ${RADIUS_DB_PASSWORD:?Set RADIUS_DB_PASSWORD in .env}
+      RADIUS_SQL_DB: ${DB_NAME:-isp_system}
+      RADIUS_SHARED_SECRET: ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in .env}
+      # شبكات الراوترات المسموح لها فقط مخاطبة RADIUS — لا 0.0.0.0/0
+      RADIUS_ALLOWED_CLIENTS: ${RADIUS_ALLOWED_CLIENTS:-10.50.0.0/24 127.0.0.1}
+      RADIUS_DEBUG: "no"
+      RADIUS_LISTEN_IP: ${RADIUS_LISTEN_IP:-*}
+    volumes:
+      - radius_logs:/var/log/freeradius
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: shamstc-api:latest
+    container_name: isp_backend
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      radius:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${BACKEND_PUBLISH_PORT:-5000}:5000"
+    extra_hosts:
+      # مطلوب لأن radius يعمل على شبكة المضيف
+      - "host.docker.internal:host-gateway"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ASPNETCORE_URLS: http://+:5000
+      ConnectionStrings__DefaultConnection: Server=mysql;Port=3306;Database=${DB_NAME:-isp_system};User=${DB_USER:-isp_user};Password=${DB_PASSWORD:?Set DB_PASSWORD in .env};
+      ConnectionStrings__RadiusConnection: Server=mysql;Port=3306;Database=${DB_NAME:-isp_system};User=${DB_USER:-isp_user};Password=${DB_PASSWORD:?Set DB_PASSWORD in .env};
+      Redis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      # خادمُ RADIUS في هذه الحزمة على شبكة المضيف (network_mode: host) فالوصول إليه
+      # من المضيف نفسه. من يرفع FreeRADIUS في حاويةٍ على شبكة isp_network — كما في
+      # appsettings — يضبط RADIUS_HOST=isp_radius ولا يغيّر شيئاً غيره.
+      RadiusServer__Host: ${RADIUS_HOST:-host.docker.internal}
+      RadiusServer__Port: ${RADIUS_AUTH_PORT:-1812}
+      RadiusServer__CoAPort: ${RADIUS_COA_PORT:-3799}
+      # منفذُ المحاسبة لا يُقرَع — تُقرأ الجلسات من القاعدة — لكنه مذكورٌ كي لا
+      # يبقى وحده بلا بابٍ حين تتغيّر خرائط المنافذ على السيرفر.
+      RadiusServer__AcctPort: ${RADIUS_ACCT_PORT:-1813}
+      RadiusServer__Secret: ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in .env}
+      # كم تنتظرُ المنصة ردَّ خادم RADIUS على فصلٍ أو CoA، وكم تكرّر. رفعُ المهلة
+      # يعني أن زرّ «افصل» يبقى دورانه ثوانٍ إضافية على خادمٍ بطيء؛ خفضُها يكسر
+      # أوامرَ فصلٍ صحيحة على خادمٍ مشغول. الافتراضيان هما ما في appsettings.
+      RadiusServer__Timeout: ${RADIUS_TIMEOUT_SECONDS:-5}
+      RadiusServer__Retries: ${RADIUS_RETRIES:-3}
+      Jwt__Key: ${JWT_KEY:?Set JWT_KEY in .env}
+      Jwt__Issuer: ${JWT_ISSUER:-ISPSystem}
+      Jwt__Audience: ${JWT_AUDIENCE:-ISPClients}
+      DataProtection__KeyPath: /root/.aspnet/DataProtection-Keys
+      # اختيارية: تشفير ملفات حلقة المفاتيح نفسها على القرص بـ X509 (.pfx فيه المفتاح الخاص)
+      DataProtection__Certificate__Path: ${DP_CERT_PATH:-}
+      DataProtection__Certificate__Password: ${DP_CERT_PASSWORD:-}
+      Logging__LogLevel__Default: Information
+      Logging__LogLevel__Microsoft.AspNetCore: Warning
+      # أصول الـ API من المتصفح. مفهرَسة حصراً: ASP.NET لا يقسّم سلسلة بفواصل إلى
+      # مصفوفة (مُثبت بالقياس على التطبيق الحيّ، لا بالاستنتاج). فارغة = localhost فقط
+      # مع تحذير في السجل — وهو ما يصلح للتطوير لا للإنتاج.
+      Cors__Origins__0: ${CORS_ORIGIN_0:-}
+      Cors__Origins__1: ${CORS_ORIGIN_1:-}
+      Cors__Origins__2: ${CORS_ORIGIN_2:-}
+      # افتراضيات الراوتر المركزي؛ السجلات المخزنة في قاعدة البيانات تتجاوزها.
+      # false كما في التطبيق: لا تُفتح بوابة الراوتر قبل تسجيل أجهزته.
+      MikroTik__Enabled: ${MIKROTIK_ENABLED:-false}
       MikroTik__Ip: ${MIKROTIK_IP:-10.50.0.2}
       MikroTik__ApiPort: ${MIKROTIK_API_PORT:-8728}
-      MikroTik__User: admin
-      MikroTik__Pass: sham@#$
-      MikroTik__Enabled: "true"
-    volumes:
-      - dataprotection_keys:/root/.aspnet/DataProtection-Keys
+      MikroTik__User: ${MIKROTIK_USER:?Set MIKROTIK_USER in .env}
+      MikroTik__Pass: ${MIKROTIK_PASS:?Set MIKROTIK_PASS in .env}
+      # صبرُ المنصة على الراوتر: كم تنتظر، كم تحاول، كم وصلةً تفتح في آنٍ، ومتى
+      # تقول «هذا الراوتر ميت» وكم تبقى ساكتةً عنه. الأرقامُ هي افتراضيات
+      # appsettings حرفياً — لا يتغيّر شيءٌ لمن لا يضبطها، ومن ضبطها يضبط سلوك
+      # شبكةٍ لا زينة: تسهيلُ القاطع يفصلُ البرجَ عن الإدارة لأتفه زلّة، وتثقيله
+      # يجعل كل برجٍ ساقطٍ يوقف شاشة العمليات بأكملها.
+      MikroTik__Timeout: ${MIKROTIK_TIMEOUT_MS:-10000}
+      MikroTik__ConnectTimeout: ${MIKROTIK_CONNECT_TIMEOUT_MS:-5000}
+      MikroTik__Attempts: ${MIKROTIK_ATTEMPTS:-2}
+      MikroTik__MaxParallel: ${MIKROTIK_MAX_PARALLEL:-6}
+      MikroTik__FailThreshold: ${MIKROTIK_FAIL_THRESHOLD:-3}
+      MikroTik__BreakSeconds: ${MIKROTIK_BREAK_SECONDS:-60}
+      # أجهزةُ الراديو (#148–#150): false افتراضياً — الشاشة تقرأ ولا تكتب. القراءةُ
+      # تعمل بلا هذا المفتاح، وأما الكتابة إلى الهواء (تردد/قدرة/فصل ووصل) فموقوفةٌ
+      # حتى ترفعه وقت الصيانة ثم تُطفئه. لا أسرارَ هنا: كلمات أجهزة الراديو مشفّرة في القاعدة.
+      Radio__Control__Enabled: ${RADIO_CONTROL_ENABLED:-false}
+      Radio__TimeoutSeconds: ${RADIO_TIMEOUT_SECONDS:-12}
+      Radio__AllowInsecureHttp: ${RADIO_ALLOW_INSECURE_HTTP:-true}
+      # عنوان 127.x في بطاقة جهازٍ يعني أن المنصة ستقرع باب نفسها: لا راديو خلفه.
+      # للتجربة على علبةٍ وهمية في حاويةٍ أخرى — وأبقِها false على السيرفر الحيّ.
+      Radio__AllowLoopbackTargets: ${RADIO_ALLOW_LOOPBACK_TARGETS:-false}
+      # جسرُ التحليلات (#122): false افتراضياً — لا قراءةَ من حاويةٍ لم تُطلب.
+      # التوكنُ من البيئة لا من appsettings؛ الـ :- مقصودة حتى لا يفشل الإقلاع
+      # عند من لا يستخدم الطبقة، وعندها يقول /api/analytics/service لماذا هو معطّل.
+      Analytics__Service__Enabled: ${ANALYTICS_SERVICE_ENABLED:-false}
+      Analytics__Service__BaseUrl: ${ANALYTICS_SERVICE_URL:-http://analytics:8000}
+      Analytics__Service__TimeoutSeconds: ${ANALYTICS_SERVICE_TIMEOUT:-15}
+      ANALYTICS_INTERNAL_TOKEN: ${ANALYTICS_INTERNAL_TOKEN:-}
+      # فهارس المسارات المالية (#137): مطفأةٌ افتراضياً كما في appsettings — بناء الفهرس
+      # على جدولٍ قائم يقفله لحظةً وقد يطول، فلا يُفعَّل على قاعدة الإنتاج إلا صراحةً
+      # بعد إثباته على قاعدةٍ رمية: اضبط PERF_MONEY_INDEXES_ENABLED=true في وقتٍ هادئ.
+      Perf__MoneyIndexesEnabled: ${PERF_MONEY_INDEXES_ENABLED:-false}
+      # توحيدُ أعمدة المال على DECIMAL(18,2): هي إعادةُ بناءِ جدولٍ أيضاً، وتُتركُ أيُّ
+      # قيمةٍ لا تسعُها الوعاءُ الجديدُ مع شكوىً في /api/schema/status بدلَ أن تُبتر.
+      Perf__MoneyColumnsNormalized: ${PERF_MONEY_COLUMNS_NORMALIZED:-false}
+      # ===== أتمتةٌ كانت ثابتةً في الصورة =====
+      # مفاتيح يقرؤها الكود ولا بابَ لها في النشر: من يريد إيقاف فصل المنتهين عن
+      # نسخةٍ جرّبية، أو إبطاء SNMP، أو بناء التلخيصات صراحةً لا كان عليه إعادةُ بناء
+      # الصورة. القيمُ أدناه هي افتراضيات appsettings حرفياً — لا سلوك يتغيّر لمن
+      # لا يضبط شيئاً، ويصير لكلٍّ منها بابٌ في .env.
+      Scheduling__Enabled: ${SCHEDULING_ENABLED:-true}
+      Billing__Enabled: ${BILLING_ENABLED:-true}
+      Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
+      Telemetry__SnmpCommunity: ${TELEMETRY_SNMP_COMMUNITY:-public}
+      # إيقاعُ القياس: دورةُ السبر ومهلته. الدورةُ القصيرة تُظهر الساقطَ أسرع مقابل
+      # ضغطٍ على الراوترات؛ المهلةُ الطويلة تُبطئ الحلقةَ كلها حين يصمت جهاز.
+      Telemetry__IntervalSeconds: ${TELEMETRY_INTERVAL_SECONDS:-45}
+      Telemetry__SnmpTimeoutMs: ${TELEMETRY_SNMP_TIMEOUT_MS:-1500}
+      # كم دورةً بين سبرِ أجهزة المشتركين (الأثقل عدداً) وجلبِ عدد الجلسات: رفعُهما
+      # يريح الراوتر ويُبطئ الصورة، وخفضُهما يعمّق الضغط كل دورة.
+      Telemetry__PollCpeEveryCycles: ${TELEMETRY_POLL_CPE_EVERY_CYCLES:-4}
+      Telemetry__PollSessionsEveryCycles: ${TELEMETRY_POLL_SESSIONS_EVERY_CYCLES:-3}
+      MikroTikDiscovery__Enabled: ${MIKROTIK_DISCOVERY_ENABLED:-false}
+      MikroTikDiscovery__IntervalMinutes: ${MIKROTIK_DISCOVERY_INTERVAL_MINUTES:-5}
+      # كم راوتراً يُسأل عن جيرانه في آنٍ واحد — المسحُ ثقيلٌ على الراوتر المركزي.
+      MikroTikDiscovery__MaxParallelRouters: ${MIKROTIK_DISCOVERY_MAX_PARALLEL:-3}
+      Analytics__RollupsEnabled: ${ANALYTICS_ROLLUPS_ENABLED:-false}
+      Radacct__IndexesEnabled: ${RADACCT_INDEXES_ENABLED:-true}
+      Radacct__PartitioningEnabled: ${RADACCT_PARTITIONING_ENABLED:-false}
+      Seed__AllowDemoAccounts: ${SEED_ALLOW_DEMO_ACCOUNTS:-false}
+      Jwt__SessionHours: ${JWT_SESSION_HOURS:-5}
+      Radio__MaxParallelReads: ${RADIO_MAX_PARALLEL_READS:-6}
+      # رسائلُ المشتركين الخارجة (#140): القناةُ رابطُ واتساب ما لم تُعلَّم بوابةٌ في
+      # البيئة، فلا طلبَ خروجٍ إلى طرفٍ ثالث إطلاقاً ما داما فارغَين. القيمةُ السرّية
+      # تُملأ هنا لا في الملفات المتتبَّعة في git، ولا تظهر في أي ردّ API.
+      Messaging__Http__Url: ${MESSAGING_HTTP_URL:-}
+      Messaging__Http__ApiKey: ${MESSAGING_HTTP_API_KEY:-}
+      Backup__Directory: /app/Backups
+      Backup__RetentionDays: ${BACKUP_RETENTION_DAYS:-30}
+      Backup__CreateDaily: ${BACKUP_CREATE_DAILY:-true}
+      # بعد كم ساعةٍ من الصمت تعتبرُ صحةُ النظام أن النسخ توقّفت. هو الباب الذي
+      # يُبقي /health صادقاً على نسخةٍ ليليةٍ بطيئة دون أن يُنذِر كل ساعتين.
+      Backup__HealthMaxAgeHours: ${BACKUP_HEALTH_MAX_AGE_HOURS:-36}
+      Backup__MinIntervalHours: ${BACKUP_MIN_INTERVAL_HOURS:-20}
+      Backup__EncryptedKeepCount: ${BACKUP_ENCRYPTED_KEEP_COUNT:-30}
+      Backup__IncludeKeyRing: ${BACKUP_INCLUDE_KEYRING:-true}
+      Backup__DeletePlainAfterEncrypt: ${BACKUP_DELETE_PLAIN:-false}
+      Backup__Encryption__Enabled: ${BACKUP_ENCRYPT:-false}
+      Backup__Encryption__Verify: ${BACKUP_VERIFY:-true}
+      Backup__Encryption__Passphrase: ${BACKUP_ENCRYPTION_PASSPHRASE:-}
+      # بديلٌ لمن لا يريد كلمة التشفير في البيئة ولا في قائمة عمليات السيرفر: ملفٌ
+      # خارج git على المضيف تُركَّب عليه الحاوية للقراءة فقط، ويُقرأ أولُ سطرٍ فيه.
+      # المقدَّمُ هو السطر السابق: إن كانت PASSPHRASE مضبوطة فلا يُفتح هذا الملف.
+      Backup__Encryption__PassphraseFile: ${BACKUP_ENCRYPTION_PASSPHRASE_FILE:-}
+      Backup__Offsite__Enabled: ${BACKUP_OFFSITE:-false}
+      Backup__Offsite__Remote: ${BACKUP_OFFSITE_REMOTE:-}
+      Backup__Offsite__KeepCount: ${BACKUP_OFFSITE_KEEP:-30}
+      Backup__Offsite__Tool: ${BACKUP_OFFSITE_TOOL:-rclone}
+      TZ: Asia/Damascus
+    volumes:
+      - dataprotection_keys:/root/.aspnet/DataProtection-Keys
       - backend_backups:/app/Backups
-    networks:
-      - isp_network
-    restart: unless-stopped
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: isp_frontend
-    depends_on:
-      backend:
-        condition: service_started
-    ports:
-      - "8080:8080"
-    networks:
-      - isp_network
-    restart: unless-stopped
+      # للدفع الخارجي بلا إعادة بناء الصورة: لا تفتح هذين السطرين — استخدم الطبقة
+      # الجاهزة، فيها الأداةُ ومجلدُ remote ومتغيّراتُ الوجهة من .env:
+      #   docker compose -f docker-compose.yml -f infra/rclone/docker-compose.offsite.yml up -d
+      # - /usr/local/bin/rclone:/usr/local/bin/rclone:ro
+    networks:
+      - isp_network
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    restart: unless-stopped
+
+  # خدمةُ التحليلات المصاحبة (#122): بايثون تقرأ التلخيصَ الساعي/اليومي وتحسب
+  # التوزيعَ الإحصائيّ، و.NET يبقى البوابةَ التي تعرف مَن المتكلّم.
+  #
+  # لا ports: هنا أبداً — لا سبيلَ إلى المنفذ 8000 من خارج الشبكة الداخلية،
+  # والمتصفحُ لا يناديها مباشرةً إطلاقاً (ينادي /api/analytics/service…).
+  # لا تُقلَع إلا صراحةً:  docker compose --profile analytics up -d
+  # والجسرُ في الخلفية معطّلٌ افتراضياً (Analytics:Service:Enabled=false) حتى
+  # تُرفعه في .env، فطبقةٌ لم تُطلب لا تُبطئ أحداً.
+  analytics:
+    build:
+      context: ./analytics-service
+      dockerfile: Dockerfile
+    image: shamstc-analytics:latest
+    container_name: isp_analytics
+    profiles: ["analytics"]
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      # :- لا :? لأن compose يفحص مفاتيح الخدمات المستبعدة بالـ profile أيضاً
+      # (نفس ما كسر SITE_DOMAIN أعلاه). بلا توكن ترفض الحاويةُ الإقلاع برسالةٍ
+      # عربيةٍ في السجل — وهذا هو السلوكُ المقصود، لا إقلاعٌ يرفض كلَّ طلبٍ بصمت.
+      ANALYTICS_INTERNAL_TOKEN: ${ANALYTICS_INTERNAL_TOKEN:-}
+      ANALYTICS_DB_HOST: mysql
+      ANALYTICS_DB_PORT: 3306
+      ANALYTICS_DB_NAME: ${DB_NAME:-isp_system}
+      ANALYTICS_DB_USER: ${ANALYTICS_DB_USER:-analytics_ro}
+      ANALYTICS_DB_PASSWORD: ${ANALYTICS_DB_PASSWORD:-}
+      # 0.0.0.0 داخل الحاوية لا على المضيف: الخلفيةُ تصلها باسمِ الخدمة عبر
+      # isp_network، ولا منفذَ منشوراً فالمساحةُ كلها الشبكةُ الداخلية.
+      # /health سيعلن تحذيرَ «مفتوحةٌ على كل الواجهات» — متوقَّعٌ هنا ولا يعني خطراً.
+      ANALYTICS_BIND_HOST: 0.0.0.0
+      ANALYTICS_BIND_PORT: 8000
+      ANALYTICS_MAX_ROWS: ${ANALYTICS_MAX_ROWS:-20000}
+      ANALYTICS_QUERY_TIMEOUT_SEC: ${ANALYTICS_QUERY_TIMEOUT_SEC:-30}
+      TZ: Asia/Damascus
+    networks:
+      - isp_network
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    cpus: 1.0
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    image: shamstc-web:latest
+    container_name: isp_frontend
+    depends_on:
+      backend:
+        condition: service_started
+    ports:
+      # خلف caddy (--profile tls) اجعل WEB_PUBLISH_BIND=127.0.0.1 فلا تخرج الواجهة
+      # على HTTP صريح إلى جوار HTTPS.
+      - "${WEB_PUBLISH_BIND:-0.0.0.0}:${WEB_PUBLISH_PORT:-8080}:8080"
+    environment:
+      TZ: Asia/Damascus
+    networks:
+      - isp_network
+    restart: unless-stopped
+
+  # HTTPS تلقائي (شهادة + تجديد بلا بريد ولا يد) أمام الواجهة. اختياري بالكامل:
+  #   docker compose --profile tls up -d
+  # يلزم SITE_DOMAIN في .env، ومعه CORS_ORIGIN_0=https://نطاقك إن نادى المتصفح
+  # الـ API من أصل مختلف (خلف nginx المضمّن النداءات نفسية الأصل فلا يلزم).
+  # الراوترات لا تمرّ من هنا: RADIUS على UDP 1812/1813/3799 مباشرة إلى المضيف.
+  caddy:
+    image: caddy:2-alpine
+    container_name: isp_caddy
+    profiles: ["tls"]
+    depends_on:
+      - frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    environment:
+      TZ: Asia/Damascus
+      # بلا `:?`: compose يفحص مفاتيح الخدمات المستبعدة بالـ profile أيضاً، فكان
+      # emptied SITE_DOMAIN يوقف كل إقلاع حتى لمن لا يستخدم HTTPS.
+      SITE_DOMAIN: ${SITE_DOMAIN:-}
+    networks:
+      - isp_network
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:2019/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
 networks:
-  isp_network:
-    driver: bridge
+  isp_network:
+    driver: bridge
+
 volumes:
-  mysql_data:
-  redis_data:
-  dataprotection_keys:
+  mysql_data:
+  redis_data:
+  radius_logs:
+  dataprotection_keys:
   backend_backups:
+  # تخزين مؤقّت لشهادات caddy وإعدادها (--profile tls)
+  caddy_data:
+  caddy_config:

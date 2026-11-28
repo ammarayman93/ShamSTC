@@ -1,0 +1,29 @@
+# ============================================================================
+# سيرفر WireGuard المركزي — Hostinger VPS
+# شبكة النفق: 10.200.0.0/24 — السيرفر = 10.200.0.1، كل CCR2004 = 10.200.0.x
+#
+# host network عمداً: الحاوية هي راوتر فعلي — حزم الـ peers تصل بـ IP مصدر حقيقي،
+# والتوجيه بين wg0 وشبكات الحاويات الأخرى يتم على مستوى المضيف مباشرة.
+#
+# التشغيل الأول:
+#   docker compose -f infra/wireguard/docker-compose.wireguard.yml up -d
+#   ثم أنشئ wg0.conf عبر:  ./infra/wireguard/add-peer.sh <اسم> <ip> [vlans]
+# ============================================================================
+
+services:
+  wireguard:
+    image: lscr.io/linuxserver/wireguard:latest
+    container_name: shamstc-wireguard
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./config:/config
+      - /lib/modules:/lib/modules:ro
+    environment:
+      - PUID=1000
+      - PGID=1000
+      - TZ=${TZ:-Asia/Damascus}
+      # الصورة ستستخدم wg0.conf الموجود في /config كما هو، ولن تولّد غيره
+      - SERVERPORT=${WG_LISTEN_PORT:-51820}

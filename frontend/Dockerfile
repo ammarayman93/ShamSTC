@@ -1,28 +1,33 @@
+# ============================================================================
+# ูุงุฌูุฉ ShamSTC: ุจูุงุก Vite ุซู… ุชูุฏูู… ุซุงุจุช ู…ู Nginx.
+# ูู ุงูุฅูุชุงุฌ ุงูู…ุณุงุฑุงุช ูุณุจูุฉ (/api ู /hubs) ููุง ุญุงุฌุฉ ูุฃู ู…ุชุบูุฑ ุจูุงุก โ€” ุงูุธุฑ nginx.conf.
+# ============================================================================
+
 # Stage 1: Build
-FROM node:18-alpine AS builder
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-# ไำฮ ใแÝวส วแสฺัํÝ
-COPY package*.json ./
+# ูุณุฎ ู…ููุงุช ุงูุชุนุฑูู
+COPY package.json package-lock.json ./
 
-# สหศํส ฬใํฺ วแอาใ (ศใว Ýํ ะแ฿ devDependencies)
-RUN npm install
+# package-lock.json ู…ุชุชุจูู‘ุนุ ูุฐุง npm ci ูุง npm install: ุงูุจูุงุก ูุทุงุจู ู…ุง ุทููู‘ุฑ ุนููู ุญุฑููุงู
+RUN npm ci --no-audit --no-fund
 
-# ไำฮ ศวÞํ ใแÝวส วแใิัๆฺ
+# ูุณุฎ ุจุงูู ู…ููุงุช ุงูู…ุดุฑูุน
 COPY . .
 
-# สไÝํะ วแศไวม
+# ุชูููุฐ ุงูุจูุงุก
 RUN npm run build
 
 # Stage 2: Serve
-FROM nginx:alpine
-# ไำฮ ใแÝวส วแใๆÞฺ
+FROM nginx:1.27-alpine
+
+# ูุณุฎ ู…ููุงุช ุงูู…ููุน
 COPY --from=builder /app/dist /usr/share/nginx/html
-# สร฿ฯ ใไ ลึวÝษ ๅะว วแำุั (Þใ ศสฺฯํแ วำใ วแใแÝ ละว ฿ไส สำใํๅ ศวำใ ยฮั)
 COPY nginx.conf /etc/nginx/nginx.conf
 
-# สอฯํห ใแÝ วแลฺฯวฯวส วแวÝสัวึํ แํีศอ 8080 ศฯแว๐ ใไ 80
+# ุฅุนุฏุงุฏ ุงูุตูุฑุฉ ุงูุงูุชุฑุงุถู ูุณุชู…ุน ุนูู 80ุ ุงูู…ูุตุฉ ุชุฎุฑุฌ ุนูู 8080 (ู…ููุฐ ุงููุงุฌูุฉ ูู compose)
 RUN sed -i 's/listen       80;/listen       8080;/g' /etc/nginx/conf.d/default.conf
 
 EXPOSE 8080

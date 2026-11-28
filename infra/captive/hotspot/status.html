@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>بوابة الإنترنت — حالة الاتصال</title>
+    <!--
+        صفحة حالة جلسة الـ hotspot (تُفتح تلقائياً بعد نجاح الدخول أو من قائمة الاتصال).
+        كل المتغيرات هنا موثّقة في RouterOS: identity, username, mac, ip, uptime(+secs),
+        session-time-left(+secs), session-timeout(+secs), bytes-in/out(-nice), link-logout, link-status.
+    -->
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; min-height: 100vh; padding: 16px;
+            display: flex; align-items: center; justify-content: center;
+            font-family: "Segoe UI", Tahoma, Arial, sans-serif;
+            background: linear-gradient(160deg, #0f172a 0%, #1e293b 60%, #0b3b5c 100%);
+        }
+        .card {
+            width: 100%; max-width: 460px; background: #fff; border-radius: 18px;
+            padding: 24px 22px; box-shadow: 0 18px 50px rgba(2, 6, 23, .45); color: #0f172a;
+        }
+        h1 { font-size: 19px; margin: 0 0 2px; text-align: center; }
+        .sub { text-align: center; font-size: 13px; color: #64748b; margin-bottom: 18px; }
+        .row {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 11px 0; border-bottom: 1px dashed #e2e8f0; font-size: 14px;
+        }
+        .row:last-of-type { border-bottom: 0; }
+        .row .k { color: #64748b; }
+        .row .v { font-weight: 700; direction: ltr; unicode-bidi: embed; }
+        .bar { height: 9px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin: 6px 0 4px; }
+        .bar > span { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #22c55e, #2563eb); transition: width .4s; }
+        .barlabel { font-size: 11.5px; color: #94a3b8; margin-bottom: 10px; }
+        .btns { display: flex; gap: 10px; margin-top: 20px; }
+        .btn {
+            flex: 1; padding: 12px; border-radius: 12px; border: 0; font-size: 15px;
+            font-weight: 800; cursor: pointer; text-align: center; text-decoration: none; display: block;
+        }
+        .primary { background: #2563eb; color: #fff; }
+        .danger { background: #fee2e2; color: #b91c1c; }
+        .foot { margin-top: 16px; font-size: 11.5px; color: #94a3b8; text-align: center; line-height: 1.9; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>أنت متصل الآن</h1>
+    <div class="sub">$(identity) — الحساب: <b>$(username)</b></div>
+
+    <div class="row"><span class="k">الوقت المتبقي للجلسة</span><span class="v" id="left">$(session-time-left)</span></div>
+    <div class="bar"><span id="barfill"></span></div>
+    <div class="barlabel" id="barlabel">مدة الجلسة كاملة: $(session-timeout)</div>
+
+    <div class="row"><span class="k">زمن الاتصال</span><span class="v">$(uptime)</span></div>
+    <div class="row"><span class="k">عنوان IP</span><span class="v">$(ip)</span></div>
+    <div class="row"><span class="k">MAC</span><span class="v">$(mac)</span></div>
+    <div class="row"><span class="k">تنزيل</span><span class="v">$(bytes-in-nice)</span></div>
+    <div class="row"><span class="k">رفع</span><span class="v">$(bytes-out-nice)</span></div>
+
+    <div class="btns">
+        <a class="btn primary" href="$(link-status)">تحديث الحالة</a>
+        <a class="btn danger" href="$(link-logout)?erase-cookie=on">قطع الاتصال</a>
+    </div>
+
+    <div class="foot">
+        للتجديد أو الدعم اتصل بموزّع الاشتراك المسؤول عنك.<br>
+        تُغلق هذه النافذة تلقائياً عند فتح أي صفحة أخرى.
+    </div>
+</div>
+
+<script>
+    // عدّاد تنازلي + شريط نسبة الوقت المتبقي، من المتغيّرين *_secs
+    (function () {
+        var left = parseInt('$(session-time-left-secs)', 10);
+        var total = parseInt('$(session-timeout-secs)', 10);
+        var el = document.getElementById('left');
+        var fill = document.getElementById('barfill');
+        var label = document.getElementById('barlabel');
+
+        if (isNaN(left)) return;
+
+        function fmt(s) {
+            if (s < 0) s = 0;
+            var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+            return (h > 0 ? h + ':' : '') + (m < 10 && h > 0 ? '0' : '') + m + ':' + (sec < 10 ? '0' : '') + sec;
+        }
+
+        function tick() {
+            el.textContent = left <= 0 ? 'انتهت المدة' : fmt(left);
+            if (!isNaN(total) && total > 0) {
+                var pct = Math.max(0, Math.min(100, (left / total) * 100));
+                fill.style.width = pct.toFixed(1) + '%';
+                fill.style.background = pct < 15
+                    ? 'linear-gradient(90deg,#ef4444,#f59e0b)'
+                    : 'linear-gradient(90deg,#22c55e,#2563eb)';
+            }
+            if (left > 0) left--;
+        }
+
+        if (isNaN(total) || total <= 0) {
+            label.textContent = 'لا توجد مدة ثابتة للجلسة على هذا الحساب';
+        }
+        tick();
+        setInterval(tick, 1000);
+    })();
+</script>
+</body>
+</html>
