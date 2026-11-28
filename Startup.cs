@@ -1,16 +1,23 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
+using MySql.Data.MySqlClient;
 using ISPSystem.Data;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Mvc;
+using ISPSystem.Helpers;
 using Microsoft.IdentityModel.Tokens;
 using AspNetCoreRateLimit;
 using ISPSystem.Repositories;
@@ -18,21 +25,66 @@ using ISPSystem.Middleware;
 using ISPSystem.Hubs;
 using ISPSystem.Models;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using System.Net;
+using System.Net.Sockets;
+using System.Text.Json.Serialization;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Logging;
 
 namespace ISPSystem
 {
     public class Startup
     {
-        public Startup(IConfiguration configuration)
+        /// <summary>
+        /// تحذيرات تُجمع هنا وتُطبع في Configure: المِضيف يُنشئ Startup قبل أن تُبنى حاوية
+        /// الخدمات الخاصة به، فـ ILoggerFactory لا تُطلب في البنّاء (تجربتها تُفشل الإقلاع).
+        /// </summary>
+        private readonly List<string> _startupWarnings = new List<string>();
+
+        public Startup(IConfiguration configuration, IWebHostEnvironment env)
         {
             Configuration = configuration;
+            Env = env;
         }
 
         public IConfiguration Configuration { get; }
 
+        /// <summary>تفرّق بين بيئة التطوير والإنتاج في تحذيرات الإعداد الصامتة.</summary>
+        private readonly IWebHostEnvironment Env;
+
         public void ConfigureServices(IServiceCollection services)
         {
-            services.AddControllers();
+            // كثير من الـ controllers يعيد كيانات EF مباشرة، ومعها مراجع الذهاب-الإياب
+            // (subscription.client.subscriptions...) فيصل عمق التداخل إلى حد .NET
+            // (32 مستوى) فتتضخّم الاستجابة إلى ميغابايتات أو يرفض المُسلسِل الدورة
+            // ويقطع الاتصال. تجاهل المرجع الراجع يحصر الحجم ويبقي الحقل الأمامي كما هو.
+            services.AddControllers()
+                .AddJsonOptions(options =>
+                    options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles)
+                // التحقق بالـ attributes (Required/MaxLength/Range) كان يقطع الطلب قبل الـ controller
+                // ويعيد ValidationProblemDetails بلا حقل message، فتكتفي الواجهة برسالتها العامة
+                // بدل العربية المكتوبة في الـ DTO نفسه («اسم الموظف مطلوب»).
+                .ConfigureApiBehaviorOptions(options =>
+                {
+                    options.InvalidModelStateResponseFactory = ctx =>
+                    {
+                        var first = ctx.ModelState
+                            .Where(kv => kv.Value != null)
+                            .SelectMany(kv => kv.Value.Errors)
+                            .Select(e => e.ErrorMessage)
+                            .FirstOrDefault(m => !string.IsNullOrWhiteSpace(m))
+                            ?? "بيانات الطلب غير صالحة";
+                        return new BadRequestObjectResult(ApiResponse<string>.Fail(first));
+                    };
+                });
+
+            // ========================================
+            // Data Protection — حلقة مفاتيح دائمة لتشفير أسرار الأجهزة في قاعدة البيانات.
+            // المجلد محفوظ في volume (dataprotection_keys) فلا تضيع المفاتيح بإعادة بناء الحاوية.
+            // ========================================
+            // حلقة المفاتيح + حمايتها الاختيارية بشهادة X509 (انظر Services/DataProtectionSetup.cs)
+            services.AddPersistentKeyRing(Configuration);
+            services.AddSingleton<SecretProtector>();
 
             // ========================================
             // ✅ إعدادات MySQL - متوافقة مع Docker
@@ -46,11 +98,27 @@ namespace ISPSystem
 
             try
             {
-                var serverVersion = ServerVersion.AutoDetect(connectionString);
+                // AutoDetect يفتح اتصالاً فعلياً: قاعدة ميتة أو بطيئة كانت ترمي من داخل
+                // ConfigureServices أي قبل try في Program.cs، فتموت العملية بلا أي نقطة تُقرأ.
+                // هنا نثبّت على 8.0 ونبقي الإقلاع، والفشل يُعلَن في GET /api/schema/status.
+                ServerVersion serverVersion;
+                try
+                {
+                    serverVersion = ServerVersion.AutoDetect(connectionString);
+                }
+                catch (Exception detectEx)
+                {
+                    serverVersion = ServerVersion.Parse("8.0.0");
+                    DatabaseUpgrader.RecordStartupFailure(detectEx);
+                    Console.WriteLine($"⚠️ تعذّر اكتشاف إصدار MySQL ({detectEx.GetType().Name}) — تثبيت 8.0.0 والمتابعة");
+                }
+
                 services.AddDbContext<AppDbContext>(options =>
                     options.UseMySql(connectionString, serverVersion));
 
-                Console.WriteLine($"✅ MySQL Connection Successful: {connectionString}");
+                // بدون طباعة نص الاتصال: كان يطبع كلمة المرور في اللوجات
+                var safeServer = new MySqlConnectionStringBuilder(connectionString).Server;
+                Console.WriteLine($"✅ MySQL configured (server={safeServer})");
             }
             catch (Exception ex)
             {
@@ -64,10 +132,25 @@ namespace ISPSystem
 
             // Hosted Services
             services.AddHostedService<ExpirationService>();
+            services.AddHostedService<BackupMaintenanceService>();
+            services.AddHostedService<TowerTelemetryWorker>();
+            // اكتشافُ أجهزة المايكروتيك الجديدة: مُطفأٌ افتراضاً، فكل دورةٍ تسأل
+            // كلَّ راوترٍ عن جيرانه — سلوكُ شبكةٍ يُدار صراحةً لا ضريبةٌ صامتة.
+            services.AddHostedService<MikroTikDiscoveryWorker>();
+            services.AddHostedService<BillingAutomationJob>();
+services.AddHostedService<RadacctMaintenanceService>();
+// التلخيص التحليلي: يعمل فقط حين يُفعَّل صراحةً — أولُ بناءٍ يمسح نافذةً كاملة من الساعات.
+// مسجَّلٌ singleton ثم مضيفاً من نفس النسخة: /api/analytics/rebuild يستدعي العامل نفسه،
+// وإلا كان للوحة نسخةٌ ثانيةُ الحالةٍ عن الحلقة الخلفية.
+services.AddSingleton<UsageRollupService>();
+services.AddHostedService(sp => sp.GetRequiredService<UsageRollupService>());
 
             // Singleton Services
             services.AddSingleton<JwtService>();
             services.AddSingleton<PdfService>();
+            // singleton لا scoped: يقرؤه عاملُ الفواتير واللوحة في كل طلب، ففتحه نطاقاً
+            // جديداً لكل سطرٍ منه رحلةَ DbContext زائدة. هو نفسه يجلب نطاقه عند الحاجة.
+            services.AddSingleton<SystemSettingService>();
             services.AddScoped<MikroTikService>();
             services.AddSingleton<PasswordService>();
 
@@ -85,12 +168,92 @@ namespace ISPSystem
             services.AddScoped<ProductService>();
             services.AddScoped<PurchaseService>();
             services.AddScoped<MikroTikDeviceService>();
+            // القوالبُ والاكتشافُ فوق طبقة الأجهزة نفسها: البطاقةُ تُنشأ بمسارها
+            // الواحد فيُزامَن جدول nas، لا بنسخةٍ ثانيةٍ من منطق الحفظ.
+            services.AddScoped<MikroTikProvisionService>();
+            services.AddScoped<MikroTikDiscoveryService>();
             services.AddScoped<AccountService>();
+            services.AddScoped<AccountingService>();
+            services.AddScoped<LedgerImportService>();
             services.AddScoped<CashBoxService>();
+            services.AddScoped<SettlementService>();
+            services.AddScoped<StockService>();
             services.AddScoped<PermissionService>();
             services.AddScoped<MaterialService>();
+            services.AddScoped<PosImportService>();
+            services.AddScoped<ExpenseService>();
             services.AddScoped<PurchaseInvoiceService>();
             services.AddScoped<SalesInvoiceService>();
+            // نطاق المراكز: تُحلّ مرةً واحدة لكل طلب وتُخبَّأ، فتقرأها الخدمات والكنترولرات معاً.
+            services.AddScoped<BranchScopeService>();
+            services.AddScoped<DeviceControlService>();
+            services.AddSingleton<RadiusCoaService>();
+            // قاطع الدائرة حالةٌ مشتركة بين الطلبات: راوترٌ ميت يُستثنى مرة، لا يُعاد
+            // طرق بابه في كل طلب من كل مستخدم.
+            services.AddSingleton<RouterCircuitBreaker>();
+            services.AddSingleton<RadiusNasRegistry>();
+            services.Configure<TelemetryOptions>(Configuration.GetSection("Telemetry"));
+            services.Configure<MikroTikDiscoveryOptions>(Configuration.GetSection("MikroTikDiscovery"));
+            services.Configure<BillingOptions>(Configuration.GetSection("Billing"));
+services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"));
+            services.Configure<AnalyticsOptions>(Configuration.GetSection("Analytics"));
+            // جسرُ خدمة التحليلات المصاحبة (Python): معطّلٌ حتى يقول المشغّلُ غير ذلك،
+            // والتوكنُ من البيئة لا من هذا الملف — سرٌّ في git يساوي سرّاً منشوراً.
+            services.Configure<AnalyticsServiceOptions>(Configuration.GetSection("Analytics:Service"));
+            services.AddHttpClient<AnalyticsServiceClient>((sp, http) =>
+            {
+                var o = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AnalyticsServiceOptions>>().Value;
+                http.Timeout = TimeSpan.FromSeconds(o.TimeoutSeconds < 1 ? 15 : o.TimeoutSeconds);
+            });
+            services.AddScoped<IpamService>();
+            services.AddScoped<RadiusSessionService>();
+            services.AddScoped<SpeedBoostService>();
+            services.AddScoped<ResellerService>();
+            services.AddScoped<NetworkInventoryService>();
+            services.AddScoped<NetworkTrafficService>();
+            services.AddScoped<TowerReportService>();
+            services.AddScoped<PtpLinkService>();
+            // مشغّلات الراديو: كائنٌ لكل ماركة، بلا حالةٍ تُذكر غير مهلةٍ واحدة تُقرأ
+            // مرةً من الإعدادات. قالبُ الأوامر آخرُ القائمة لأنه يقبل كل ماركة، فيكون
+            // ملجأً لمن لا مشغّل له لا بديلاً عمن له مشغّل.
+            services.AddSingleton<IRadioDriver[]>(sp =>
+            {
+                var timeout = TimeSpan.FromSeconds(
+                    Math.Clamp(sp.GetRequiredService<IConfiguration>().GetValue<int?>("Radio:TimeoutSeconds") ?? 12, 2, 120));
+                return new IRadioDriver[]
+                {
+                    new RadioRouterOsDriver(timeout),
+                    new RadioAirOsDriver(timeout),
+                    new RadioMimosaDriver(timeout),
+                    new RadioTemplateDriver(timeout)
+                };
+            });
+            services.AddScoped<RadioControlService>();
+            services.AddScoped<OpsBoardService>();
+            services.AddScoped<TaskBoardService>();
+            services.AddScoped<HrService>();
+            // القفل + روابط التفعيل + إعادة تعيين كلمة الزبون بمسار واحد
+            services.AddScoped<AuthSecurityService>();
+
+            // بوابة العميل: طلبات شراء وتركيب (تُقرأ من كيان مستقل لا من فاتورة)
+            services.AddScoped<ClientOrderService>();
+            services.AddScoped<InstallationRequestService>();
+            services.AddScoped<QuotationService>();
+            // سداد شام كاش من البوابة: السطر وعدٌ معلَّق لا قبض، وتأكيدُه يمرّ بالمسارَين
+            // اللذَين تعرفهما الدفاتر (تجديد الاشتراك وتحويل الطلب) لا بمحرّك مالٍ ثالث.
+            services.AddScoped<ShamCashPaymentService>();
+            // دليل العملاء: توثيق الهوية + كشف المكرّرين ودمجهم (الدمجة قابلة للتراجع)
+            services.AddScoped<ClientDirectoryService>();
+
+            // صندوق الرسائل الخارجة (واتساب): يفتح نطاقه بنفسه ولا يشارك أحدًا DbContext،
+            // لأن رسالةَ ترحيبٍ تُكتب بعد حفظ العميل لا داخل معاملته. اسمُ الـ HttpClient
+            // لا يُضبط فيه إلا المهلة — والمهلةُ في الخدمة نفسها.
+            services.AddScoped<MessagingService>();
+            services.AddHttpClient("messaging");
+
+            // التنبيهات الداخلية (خلل الأبراج): كالرسائل تفتح نطاقها بنفسها، فالحلقةُ
+            // الخلفية تُناديها بعد حفظ الحالة ولا تُشارِكُها DbContext الدورة.
+            services.AddScoped<AlertService>();
 
             // SignalR
             services.AddSignalR();
@@ -109,21 +272,63 @@ namespace ISPSystem
                 Configuration.GetSection("RadiusServer"));
 
             // CORS
+            // قائمة localhost المضمّنة كانت كل شيء: بوابة على نطاق حقيقي أو WebView التطبيق
+            // كانا يُرفضان بصمتٍ بعد preflight. أصل WebView التطبيق https://localhost لا http://
+            // (Capacitor يخدم حزمتَه المحلية بمخطط https واسم مضيف localhost)، فهو أصل مستقل
+            // عن نطاق السيرفر ويُسجَّل صراحة. الأصول من Cors:Origins —
+            // منفصلة بالبيئة (Cors__Origins__0=https://…) بلا إعادة بناء.
+            var corsOrigins = (Configuration.GetSection("Cors:Origins").Get<string[]>() ?? new string[0])
+                .Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim()).ToArray();
+
+            if (corsOrigins.Length == 0)
+            {
+                corsOrigins = new[]
+                {
+                    "http://localhost:5173", "http://localhost:5174", "http://localhost:3000",
+                    "http://localhost:4200", "http://localhost:5000", "http://localhost:8080",
+                    "http://localhost:80", "http://localhost", "https://localhost",
+                    // «localhost» و«127.0.0.1» مضيفان مختلفان عند المتصفح: من يفتح
+                    // الواجهة على 127.0.0.1:5173 وهو يظنها بوابة التطوير تُرفض طلباته
+                    // بصمتٍ بعد preflight، فلا سطر خطأ في الواجهة ولا في السيرفر.
+                    "http://127.0.0.1:5173", "http://127.0.0.1:5174", "http://127.0.0.1:3000",
+                    "http://127.0.0.1:4200", "http://127.0.0.1:5000", "http://127.0.0.1:8080",
+                    "http://127.0.0.1", "https://127.0.0.1",
+                };
+                if (!Env.IsDevelopment())
+                    _startupWarnings.Add(
+                        "Cors:Origins غير مضبوط — المسموح عناوين localhost فقط، فأي بوابة على نطاق "
+                        + "حقيقي أو تطبيق APK سيُرفض عند preflight. أضف Cors__Origins__0=https://نطاقك");
+            }
+
+            // الدفعُ الخارجي لا يعمل إلا فوق نسخةٍ مشفّرة — ملفٌّ صريحٌ في Google Drive
+            // يساوي قاعدةَ البيانات كلَّها بيد من سرق التوكن. فمن رفع Offsite ونسي
+            // Encryption يرى «نسخة ناجحة» كلَّ ليلة بلا رفعٍ ولا شكوى أبداً.
+            if (Configuration.GetValue("Backup:Offsite:Enabled", false) &&
+                !Configuration.GetValue("Backup:Encryption:Enabled", false))
+                _startupWarnings.Add(
+                    "Backup:Offsite:Enabled=true مع Backup:Encryption:Enabled=false — لن يُدفع شيء "
+                    + "إلى الوجهة الخارجية (النسخ الصريحة لا تُرفع). فعّل Backup__Encryption__Enabled "
+                    + "ومعها Passphrase، أو أطفئ Offsite");
+
             services.AddCors(options =>
             {
                 options.AddPolicy("AllowFrontend", builder =>
                 {
-                    builder.WithOrigins(
-                            "http://localhost:5173",
-                            "http://localhost:3000",
-                            "http://localhost:4200",
-                            "http://localhost:5000",
-                            "http://localhost:8080",
-                            "http://localhost:80"
-                        )
-                        .AllowAnyHeader()
-                        .AllowAnyMethod()
-                        .AllowCredentials();
+                    // AllowAnyOrigin + AllowCredentials غير قانونين في ASP.NET، ومن يختار *
+                    // يفعلها عن علم (لا كوكيز في هذا النظام: التوكن في Authorization header).
+                    if (corsOrigins.Contains("*"))
+                    {
+                        builder.AllowAnyOrigin().AllowAnyHeader().AllowAnyMethod();
+                        if (!Env.IsDevelopment())
+                            _startupWarnings.Add("Cors:Origins = * — أي موقع يستطيع نداء الـ API. لا يُنصح به على الإنتاج");
+                    }
+                    else
+                    {
+                        builder.WithOrigins(corsOrigins)
+                            .AllowAnyHeader()
+                            .AllowAnyMethod()
+                            .AllowCredentials();
+                    }
                 });
             });
 
@@ -131,8 +336,12 @@ namespace ISPSystem
             var jwtKey = Configuration["Jwt:Key"];
             if (string.IsNullOrEmpty(jwtKey))
             {
-                jwtKey = "YourSuperSecretKeyHereWithAtLeast32CharactersForJWT2026!";
-                Console.WriteLine("⚠️ Using default JWT Key");
+                throw new InvalidOperationException(
+                    "Jwt:Key غير معرّف. ضع JWT_KEY في ملف .env (قيمة عشوائية 32+ حرفاً) — لا يوجد مفتاح افتراضي مضمّن.");
+            }
+            if (jwtKey.Length < 32)
+            {
+                throw new InvalidOperationException("Jwt:Key يجب أن يكون 32 حرفاً على الأقل.");
             }
 
             var key = Encoding.UTF8.GetBytes(jwtKey);
@@ -149,8 +358,8 @@ namespace ISPSystem
                     ValidateAudience = true,
                     ValidateLifetime = true,
                     ValidateIssuerSigningKey = true,
-                    ValidIssuer = Configuration["Jwt:Issuer"] ?? "ISPSystem",
-                    ValidAudience = Configuration["Jwt:Audience"] ?? "ISPClients",
+                    ValidIssuer = JwtService.ResolveIssuer(Configuration["Jwt:Issuer"]),
+                    ValidAudience = JwtService.ResolveAudience(Configuration["Jwt:Audience"]),
                     IssuerSigningKey = new SymmetricSecurityKey(key),
                     ClockSkew = TimeSpan.Zero
                 };
@@ -170,30 +379,78 @@ namespace ISPSystem
                 };
             });
 
-            services.AddSingleton(new BackupService(connectionString));
+            services.AddSingleton(new BackupService(
+                connectionString,
+                Configuration["Backup:Directory"],
+                Configuration.GetValue("Backup:RetentionDays", 30)));
+            services.AddSingleton<EncryptedBackupService>();
 
             // Authorization Policies
             services.AddAuthorization(options =>
             {
                 options.AddPolicy("AdminOnly", policy => policy.RequireRole("Admin"));
                 options.AddPolicy("AccountantOnly", policy => policy.RequireRole("Admin", "Accountant"));
+
+                // توكن بوابة العميل يحمل ClaimTypes.Role="Client" فيرضي [Authorize] الخالي
+                // من الأدوار: قياساً وصل توكن عميل واحد إلى 39 نقطة موظفين منها /api/clients
+                // و/api/users/{id} و/api/mikrotik-devices. سياسة Staff تشترط نوع الموظف في
+                // التوكن نفسه، فلا تنفع لعبة الأدوار ولا تتأثر بإضافة أدوار جديدة لاحقاً.
+                options.AddPolicy("Staff", policy => policy.RequireClaim("Type", "employee"));
             });
 
             // Rate Limiting
             services.AddMemoryCache();
+
+            // واجهة nginx أمامية تمرر X-Forwarded-For (frontend/nginx.conf). بدون قبولها
+            // تُنسب كل طلبات الموظفين والعملاء إلى عنوان الحاوية نفسها، فيصبح الحد أدناه
+            // حداً واحداً مشتركاً على كل النظام. الثقة تُمنع لعناوين الشبكة الخاصة فقط
+            // (منفذ الباكوند منشور على 127.0.0.1 في docker-compose فلا يصله متصفح مباشرة).
+            services.Configure<ForwardedHeadersOptions>(options =>
+            {
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                options.KnownProxies.Clear();
+                options.KnownNetworks.Clear();
+                options.KnownProxies.Add(IPAddress.Loopback);
+                options.KnownProxies.Add(IPAddress.IPv6Loopback);
+                foreach (var range in new[] { "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16" })
+                {
+                    var parts = range.Split('/');
+                    options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(
+                        IPAddress.Parse(parts[0]), int.Parse(parts[1])));
+                }
+            });
+
             services.Configure<IpRateLimitOptions>(options =>
             {
+                // الواجهة تستهلك أكثر من 100 طلب/دقيقة في تصفّح عادي (كل صفحة تجلب
+                // عدّة نقاط API)، فالحد السابق كان يقصّ المستخدم الشرعي بالخطأ 429.
+                // حدّ تسجيل الدخول يبقى ضيقاً لأنه الحاجز ضد تجربة الكلمات السرية.
+                // بدون هذا المفتاح تتجاهل المكتبة أي قاعدة مرتبطة بمسار معيّن:
+                // قياساً، 20 محاولة دخول خاطئة أعطت 401 عشراً من دون 429. مع تفعيله
+                // تُطبق قاعدة الـ 5/دقيقة ويبقى حدّ الـ 600 عاماً على كل المسارات.
+                options.EnableEndpointRateLimiting = true;
                 options.GeneralRules = new List<RateLimitRule>
                 {
-                    new RateLimitRule { Endpoint = "*", Limit = 100, Period = "1m" },
-                    new RateLimitRule { Endpoint = "*/api/auth/login", Limit = 5, Period = "1m" }
+                    new RateLimitRule { Endpoint = "*", Limit = 600, Period = "1m" },
+                    new RateLimitRule { Endpoint = "*/api/auth/login", Limit = 5, Period = "1m" },
+                    // دخول بوابة العميل بوابة تخمين ثانية، وبلا قاعدته الخاصة يخضع
+                    // للحد العام 600/دقيقة فقط فيُقاس الفرق بعشرين محاولة لا واحدة.
+                    new RateLimitRule { Endpoint = "*/api/auth/client/login", Limit = 5, Period = "1m" },
+                    // توكن مسروق + بلا حدّ = تخمين كلمة المرور الحالية على مهل، والنجاح
+                    // هنا يبدّل Cleartext-Password في RADIUS أي كلمة الإنترنت نفسها.
+                    new RateLimitRule { Endpoint = "*/api/client-portal/change-password", Limit = 5, Period = "5m" },
+                    // رابط التفعيل مفتوح بلا دخول: توكنه 48 حرفاً عشوائياً فلا يُخمَن،
+                    // والحدّ بهذا السقف لا يُبطئ صاحب الرابط وهو يخطئ في كلمة مروره.
+                    new RateLimitRule { Endpoint = "*/api/client-portal/activation", Limit = 20, Period = "5m" }
                 };
             });
             services.AddInMemoryRateLimiting();
             services.AddSingleton<IRateLimitConfiguration, RateLimitConfiguration>();
 
-            // Health Checks
-            services.AddHealthChecks();
+            // Health Checks: /health = حياة (قاعدة البيانات)، /health/backup = النسخ
+            services.AddHealthChecks()
+                .AddCheck<DatabaseHealthCheck>("database", tags: new[] { "live" })
+                .AddCheck<BackupHealthCheck>("backup", tags: new[] { "backup" }, timeout: TimeSpan.FromSeconds(5));
 
             // Swagger
             services.AddSwaggerGen(c =>
@@ -249,9 +506,15 @@ namespace ISPSystem
             // 2. محاولة قراءة من متغيرات البيئة (Docker)
             var host = Environment.GetEnvironmentVariable("DB_HOST") ?? "mysql";
             var database = Environment.GetEnvironmentVariable("DB_NAME") ?? "isp_system";
-            var user = Environment.GetEnvironmentVariable("DB_USER") ?? "root";
-            var password = Environment.GetEnvironmentVariable("DB_PASSWORD") ?? "RootP@ssw0rd2026!";
+            var user = Environment.GetEnvironmentVariable("DB_USER") ?? "isp_user";
+            var password = Environment.GetEnvironmentVariable("DB_PASSWORD");
             var port = Environment.GetEnvironmentVariable("DB_PORT") ?? "3306";
+
+            if (string.IsNullOrEmpty(password))
+            {
+                throw new InvalidOperationException(
+                    "DB_PASSWORD غير مضبوط ولا توجد ConnectionStrings:DefaultConnection في الإعدادات.");
+            }
 
             connectionString = $"Server={host};Port={port};Database={database};User={user};Password={password};";
             Console.WriteLine($"✅ Using connection string from environment variables");
@@ -260,36 +523,65 @@ namespace ISPSystem
 
         public void Configure(IApplicationBuilder app, IWebHostEnvironment env)
         {
+            foreach (var warning in _startupWarnings)
+            {
+                app.ApplicationServices.GetRequiredService<ILoggerFactory>()
+                    .CreateLogger("ISPSystem.Startup").LogWarning("{StartupWarning}", warning);
+            }
+
+            // يجب أن يسبق أي وسيط يعتمد على عنوان العميل (الحدّ من الطلبات وسجل التدقيق).
+            app.UseForwardedHeaders();
+
             if (env.IsDevelopment())
             {
                 app.UseDeveloperExceptionPage();
             }
             else
             {
-                app.UseExceptionHandler("/error");
+                // لا معالج /error: الاستثناءات يعالجها ExceptionMiddleware ويسجّلها،
+                // وإعادة التنفيذ على مسار غير موجود كانت تبدّل الخطأ الحقيقي بـ 404.
                 app.UseHsts();
             }
 
             app.UseMiddleware<ExceptionMiddleware>();
             app.UseRouting();
             app.UseCors("AllowFrontend");
+            // قبل الوسيط المقيِّد لا بعده: حين يقطع الحدّ الطلبَ لا ينزل لأسفل، فأي
+            // سجلٍّ موصولٍ بعده لا يُستدعى — وكان الطوفان يمرّ بلا أثر.
+            app.UseMiddleware<ThrottleAuditMiddleware>();
+            // بعد CORS حتى تصل أخطاء 429 إلى الواجهة كرمز مفهوم بدل "شبكة غير معروفة".
+            app.UseIpRateLimiting();
             app.UseAuthentication();
             app.UseAuthorization();
-            app.UseIpRateLimiting();
+            // يسجّل 401/403 في سجل التدقيق بعد أن تقرر الإذن/التوكن، وقبل أن يقرأها أحد
+            app.UseMiddleware<SecurityAuditMiddleware>();
 
-            app.UseSwagger();
-            app.UseSwaggerUI(c =>
+            // Swagger: في التطوير فقط. في الإنتاج يبقى مغلقاً حتى لا تُنشر خريطة الـ API كاملة.
+            if (env.IsDevelopment())
             {
-                c.SwaggerEndpoint("/swagger/v1/swagger.json", "ISP System API V2");
-                c.RoutePrefix = "swagger";
-                c.DocExpansion(Swashbuckle.AspNetCore.SwaggerUI.DocExpansion.None);
-            });
+                app.UseSwagger();
+                app.UseSwaggerUI(c =>
+                {
+                    c.SwaggerEndpoint("/swagger/v1/swagger.json", "ISP System API V2");
+                    c.RoutePrefix = "swagger";
+                    c.DocExpansion(Swashbuckle.AspNetCore.SwaggerUI.DocExpansion.None);
+                });
+            }
 
             app.UseEndpoints(endpoints =>
             {
-                endpoints.MapHealthChecks("/health");
+                endpoints.MapHealthChecks("/health", new HealthCheckOptions
+                {
+                    Predicate = r => r.Tags?.Contains("live") == true
+                });
+                endpoints.MapHealthChecks("/health/backup", new HealthCheckOptions
+                {
+                    Predicate = r => r.Tags?.Contains("backup") == true
+                });
                 endpoints.MapControllers();
-                endpoints.MapHub<NotificationHub>("/notificationHub");
+                // كان المسار "/notificationHub" بينما خدمة SignalR في الواجهة تتصل بـ
+                // "/hubs/notifications": لو وُصّلت الجرس اليوم فكل اتصال يرفضه السيرفر 404.
+                endpoints.MapHub<NotificationHub>("/hubs/notifications");
             });
         }
     }
