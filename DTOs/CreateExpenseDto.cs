@@ -22,5 +22,8 @@ namespace ISPSystem.DTOs
         public int? CashBoxId { get; set; }
 
         public int? AccountId { get; set; }
+
+        /// <summary>اختياري — null = مركز الصندوق ثم فرع الموظّف</summary>
+        public int? BranchId { get; set; }
     }
 }

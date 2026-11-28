@@ -10,7 +10,7 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/products")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class ProductsController : ControllerBase
     {
         private readonly ProductService _service;
@@ -32,7 +32,7 @@ namespace ISPSystem.Controllers
         {
             var product = await _service.GetById(id);
             if (product == null)
-                return NotFound(ApiResponse<string>.Fail("ÇáãäÊÌ ÛíÑ ãæÌæÏ"));
+                return NotFound(ApiResponse<string>.Fail("Ø§Ù„Ù…Ù†ØªØ¬ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯"));
 
             return Ok(ApiResponse<object>.Ok(product));
         }
@@ -44,7 +44,7 @@ namespace ISPSystem.Controllers
             try
             {
                 var product = await _service.Create(dto);
-                return Ok(ApiResponse<object>.Ok(product, "Êã ÅÖÇİÉ ÇáãäÊÌ ÈäÌÇÍ"));
+                return Ok(ApiResponse<object>.Ok(product, "ØªÙ… Ø¥Ø¶Ø§ÙØ© Ø§Ù„Ù…Ù†ØªØ¬ Ø¨Ù†Ø¬Ø§Ø­"));
             }
             catch (Exception ex)
             {
@@ -59,7 +59,7 @@ namespace ISPSystem.Controllers
             try
             {
                 var product = await _service.Update(id, dto);
-                return Ok(ApiResponse<object>.Ok(product, "Êã ÊÍÏíË ÇáãäÊÌ ÈäÌÇÍ"));
+                return Ok(ApiResponse<object>.Ok(product, "ØªÙ… ØªØ­Ø¯ÙŠØ« Ø§Ù„Ù…Ù†ØªØ¬ Ø¨Ù†Ø¬Ø§Ø­"));
             }
             catch (Exception ex)
             {
@@ -73,9 +73,9 @@ namespace ISPSystem.Controllers
         {
             var result = await _service.Delete(id);
             if (!result)
-                return NotFound(ApiResponse<string>.Fail("ÇáãäÊÌ ÛíÑ ãæÌæÏ"));
+                return NotFound(ApiResponse<string>.Fail("Ø§Ù„Ù…Ù†ØªØ¬ ØºÙŠØ± Ù…ÙˆØ¬ÙˆØ¯"));
 
-            return Ok(ApiResponse<string>.Ok("Êã ÍĞİ/ÊÚØíá ÇáãäÊÌ ÈäÌÇÍ"));
+            return Ok(ApiResponse<string>.Ok("ØªÙ… Ø­Ø°Ù/ØªØ¹Ø·ÙŠÙ„ Ø§Ù„Ù…Ù†ØªØ¬ Ø¨Ù†Ø¬Ø§Ø­"));
         }
     }
 }

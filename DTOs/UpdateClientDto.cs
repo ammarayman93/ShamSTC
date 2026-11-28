@@ -35,5 +35,16 @@ namespace ISPSystem.DTOs
         public string? IdBackImage { get; set; }
         public string? ContractFrontImage { get; set; }
         public string? ContractBackImage { get; set; }
+
+        /// <summary>الفرع؛ 0 = إلغاء الالتحاق (null وحدها لا تكفي، فالحقول تُقرأ «لم تُمَسّ»)</summary>
+        public int? BranchId { get; set; }
+
+        /// <summary>نقطة الاستقبال: Dish | Box — null = لا تغيير، "" = تركها بلا تحديد</summary>
+        public string? ReceiveType { get; set; }
+        public string? DishIp { get; set; }
+
+        /// <summary>نقطة التوزيع؛ 0 = فصل العميل عن نقطته</summary>
+        public int? DistributionPointId { get; set; }
+        public string? BoxNumber { get; set; }
     }
 }

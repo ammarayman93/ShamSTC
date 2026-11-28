@@ -26,5 +26,11 @@ namespace ISPSystem.DTOs
 
         public string Status { get; set; } = "Active";
         public string Role { get; set; } = "Employee";
+
+        /// <summary>مركز الموظّف عند الإنشاء؛ null = بلا مركز (يرى الكل حتى يُقيَّد).</summary>
+        public int? BranchId { get; set; }
+
+        /// <summary>All | Assigned — التقييد قرار صريح لا نتيجة لوجود فرع.</summary>
+        public string BranchScope { get; set; }
     }
 }

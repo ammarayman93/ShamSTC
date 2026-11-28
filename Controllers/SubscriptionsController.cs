@@ -15,7 +15,7 @@ namespace ISPSystem.backend.Controllers
 {
     [ApiController]
     [Route("api/subscriptions")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class SubscriptionsController : ControllerBase
     {
         private readonly SubscriptionService _service;
@@ -24,6 +24,8 @@ namespace ISPSystem.backend.Controllers
         private readonly MikroTikService _mikroTik;
         private readonly CashBoxService _cashBoxes;
         private readonly AuditService _audit;
+        private readonly BranchScopeService _branches;
+        private readonly MessagingService _messaging;
 
         public SubscriptionsController(
             SubscriptionService service,
@@ -31,7 +33,9 @@ namespace ISPSystem.backend.Controllers
             RadiusService radius,
             MikroTikService mikroTik,
             CashBoxService cashBoxes,
-            AuditService audit)
+            AuditService audit,
+            BranchScopeService branches,
+            MessagingService messaging)
         {
             _service = service;
             _context = context;
@@ -39,6 +43,17 @@ namespace ISPSystem.backend.Controllers
             _mikroTik = mikroTik;
             _cashBoxes = cashBoxes;
             _audit = audit;
+            _branches = branches;
+            _messaging = messaging;
+        }
+
+        private int? ActorId
+        {
+            get
+            {
+                var raw = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                return int.TryParse(raw, out var id) ? id : (int?)null;
+            }
         }
 
         /// <summary>
@@ -56,6 +71,10 @@ namespace ISPSystem.backend.Controllers
                 var client = await _context.Clients.FindAsync(dto.UserId);
                 if (client == null)
                     return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+
+                // التفعيل مالٌ في صندوق + دورة اشتراك: لا يُفتح على عميلٍ خارج مراكز
+                // الموظّف، والحارس قبل Renew لأن التجديد يمسّ الاشتراك نفسه.
+                _branches.EnsureVisible(await _branches.CurrentAsync(), client.BranchId, "العميل");
 
                 var plan = await _context.Plans.FindAsync(dto.PlanId);
                 if (plan == null)
@@ -93,11 +112,18 @@ namespace ISPSystem.backend.Controllers
 
                 // صندوق التفعيلات
                 decimal amount = plan.Price;
+                // مثل مسار التجديد: أربع حفظات متتالية بلا معاملة، وغياب ACT كان يعني
+                // فاتورة ودفعة بلا أي قبض في الصندوق — خطأ صامت في الدفتر.
+                using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
+                    var actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
+                    if (actBox == null)
+                        throw new Exception("صندوق التفعيلات (ACT) غير موجود — أعد تهيئة المحاسبة");
+
                     var invoice = new Invoice
                     {
-                        InvoiceNumber = $"INV-ACT-{DateTime.Now:yyyyMMddHHmmss}-{client.Id}",
+                        InvoiceNumber = await InvoiceService.NextNumber(_context, "INV-ACT", client.Id),
                         ClientId = client.Id,
                         SubscriptionId = sub.Id,
                         SubTotal = amount,
@@ -113,7 +139,6 @@ namespace ISPSystem.backend.Controllers
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();
 
-                    var actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
                     var payment = new Payment
                     {
                         ClientId = client.Id,
@@ -124,31 +149,30 @@ namespace ISPSystem.backend.Controllers
                         PaymentMethod = "Cash",
                         Status = "Completed",
                         Notes = $"تفعيل/تجديد — {plan.Name} — {plan.Speed}",
-                        CashBoxId = actBox?.Id
+                        CashBoxId = actBox.Id
                     };
                     _context.Payments.Add(payment);
                     await _context.SaveChangesAsync();
 
-                    if (actBox != null)
-                    {
-                        var revenueAccount = await _context.Accounts
-                            .FirstOrDefaultAsync(a => a.Code == "4-1-2" && a.IsActive);
-                        await _cashBoxes.PostReference(
-                            actBox.Id,
-                            "In",
-                            amount,
-                            revenueAccount?.Id ?? actBox.AccountId,
-                            "Activation",
-                            sub.Id,
-                            $"تفعيل اشتراك — {client.FullName ?? client.Username} — {plan.Name} ({plan.Speed})",
-                            null);
-                    }
+                    var revenueAccount = await _context.Accounts
+                        .FirstOrDefaultAsync(a => a.Code == "4103" && a.IsActive);
+                    await _cashBoxes.PostReference(
+                        actBox.Id,
+                        "In",
+                        amount,
+                        revenueAccount?.Id ?? actBox.AccountId,
+                        "Activation",
+                        sub.Id,
+                        $"تفعيل اشتراك — {client.FullName ?? client.Username} — {plan.Name} ({plan.Speed})",
+                        null);
                 }
 
                 client.Status = "Active";
                 client.PaymentStatus = amount > 0 ? "Paid" : client.PaymentStatus;
                 await _context.SaveChangesAsync();
+                tx.Commit();
                 await _audit.Log("Activate/Renew", "Subscription", sub.Id);
+                await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
@@ -161,6 +185,7 @@ namespace ISPSystem.backend.Controllers
                     cashBox = "صندوق التفعيلات"
                 }));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -171,15 +196,9 @@ namespace ISPSystem.backend.Controllers
         [Authorize(Roles = "Admin,Support,Accountant")]
         public async Task<IActionResult> GetAll()
         {
-            try
-            {
-                var subscriptions = await _service.GetAll();
-                return Ok(ApiResponse<IEnumerable<Subscription>>.Ok(subscriptions));
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
-            }
+            var scope = await _branches.CurrentAsync();
+            var subscriptions = await _service.GetAll(scope);
+            return Ok(ApiResponse<IEnumerable<Subscription>>.Ok(subscriptions));
         }
 
         [HttpGet("{id}")]
@@ -188,6 +207,9 @@ namespace ISPSystem.backend.Controllers
             var sub = await _service.GetById(id);
             if (sub == null)
                 return NotFound(ApiResponse<string>.Fail("الاشتراك المطلوب غير موجود في النظام"));
+
+            // الاشتراك يكشف صاحبَه وعناوينه وجلساته: مركز العميل هو الحارس.
+            _branches.EnsureVisible(await _branches.CurrentAsync(), sub.Client?.BranchId, "الاشتراك");
 
             return Ok(ApiResponse<Subscription>.Ok(sub));
         }
@@ -199,6 +221,19 @@ namespace ISPSystem.backend.Controllers
             if (dto == null)
                 return BadRequest(ApiResponse<string>.Fail("بيانات التحديث المرسلة فارغة"));
 
+            var scope = await _branches.CurrentAsync();
+            var existing = await _context.Subscriptions.AsNoTracking()
+                .Where(s => s.Id == id)
+                .Select(s => new { s.ClientId }).FirstOrDefaultAsync();
+            if (existing == null)
+                return NotFound(ApiResponse<string>.Fail("الاشتراك المطلوب غير موجود لتحديثه"));
+
+            // الحارسان معاً: الاشتراك الحالي يجب أن يكون في مراكزه، والعميل الذي
+            // يُنقل إليه كذلك — وإلا صار التحديث تهريب سجلٍّ من مركز إلى آخر.
+            await _branches.EnsureClientVisible(scope, existing.ClientId, "الاشتراك");
+            if (dto.UserId > 0 && dto.UserId != existing.ClientId)
+                await _branches.EnsureClientVisible(scope, dto.UserId, "العميل المنقول إليه");
+
             try
             {
                 var sub = await _service.Update(id, dto);
@@ -207,6 +242,7 @@ namespace ISPSystem.backend.Controllers
 
                 return Ok(ApiResponse<Subscription>.Ok(sub));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));

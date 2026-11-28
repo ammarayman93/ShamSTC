@@ -51,7 +51,22 @@ namespace ISPSystem.DTOs
         public string FreeSpeed { get; set; } = "2M/2M";
         public int FreeDays { get; set; } = 30;
 
-        /// <summary>معرف سيرفر MikroTik (الفرع) الذي يخدم هذا العميل</summary>
+        /// <summary>معرف سيرفر MikroTik الذي يخدم هذا العميل (جهاز، لا فرع إداري)</summary>
         public int? MikroTikServerId { get; set; }
+
+        /// <summary>الفرع الذي يتبع له العميل (من شاشة الفروع)</summary>
+        public int? BranchId { get; set; }
+
+        /// <summary>Dish | Box — كيف يصل البث إلى المشترك (فارغ = لم تُحدَّد بعد)</summary>
+        public string ReceiveType { get; set; }
+
+        /// <summary>عنوان IP الصحن المستقبِل (لنوع Dish)</summary>
+        public string DishIp { get; set; }
+
+        /// <summary>نقطة التوزيع (لنوع Box)</summary>
+        public int? DistributionPointId { get; set; }
+
+        /// <summary>رقم العلبة داخل النقطة (لنوع Box)</summary>
+        public string BoxNumber { get; set; }
     }
 }

@@ -9,5 +9,8 @@ namespace ISPSystem.DTOs
         public string ClientName { get; set; }
         public string SerialNumber { get; set; }
         public string Notes { get; set; }
+
+        /// <summary>null = المستودع الرئيسي</summary>
+        public int? WarehouseId { get; set; }
     }
 }

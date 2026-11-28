@@ -27,7 +27,18 @@ namespace ISPSystem.DTOs
         public decimal Discount { get; set; }
         public string PaymentStatus { get; set; } = "Paid";
         public decimal? PaidAmount { get; set; }
+        public string Currency { get; set; }
+        public decimal ExchangeRate { get; set; }
+        public string PaymentChannel { get; set; }
+        public string PaymentReference { get; set; }
         public int? CashBoxId { get; set; }
+
+        /// <summary>الرفّ الذي يُصرف منه البيع؛ null = رفّ المركز ثم الرئيسي</summary>
+        public int? WarehouseId { get; set; }
+
+        /// <summary>مركز الفاتورة؛ null = مركز العميل ثم فرع الموظّف</summary>
+        public int? BranchId { get; set; }
+
         public string Notes { get; set; }
 
         [Required, MinLength(1)]
@@ -43,7 +54,12 @@ namespace ISPSystem.DTOs
         public decimal Total { get; set; }
         public decimal PaidAmount { get; set; }
         public string PaymentStatus { get; set; }
+        public string Currency { get; set; }
+        public decimal ExchangeRate { get; set; }
+        public decimal TotalBase { get; set; }
+        public string PaymentChannel { get; set; }
         public string CashBoxName { get; set; }
+        public int? BranchId { get; set; }
         public int ItemsCount { get; set; }
     }
 
@@ -61,8 +77,18 @@ namespace ISPSystem.DTOs
         public decimal Total { get; set; }
         public decimal PaidAmount { get; set; }
         public string PaymentStatus { get; set; }
+        public string Currency { get; set; }
+        public decimal ExchangeRate { get; set; }
+        public decimal TotalBase { get; set; }
+        public decimal PaidBase { get; set; }
+        public string PaymentChannel { get; set; }
+        public string PaymentChannelLabel { get; set; }
+        public string PaymentReference { get; set; }
         public int? CashBoxId { get; set; }
         public string CashBoxName { get; set; }
+        public int? WarehouseId { get; set; }
+        public string WarehouseName { get; set; }
+        public int? BranchId { get; set; }
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; }
         public List<SalesInvoiceItemDetailDto> Items { get; set; }

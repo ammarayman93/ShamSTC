@@ -16,7 +16,7 @@ namespace ISPSystem.DTOs
 
     public class AddReplyDto
     {
-        public int UserId { get; set; }
+        public int? UserId { get; set; }
         public string Message { get; set; }
         public bool IsClient { get; set; }
     }

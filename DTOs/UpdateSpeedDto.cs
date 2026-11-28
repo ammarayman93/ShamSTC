@@ -1,10 +1,10 @@
-using System.ComponentModel.DataAnnotations;
+ï»¿using System.ComponentModel.DataAnnotations;
 
 namespace ISPSystem.DTOs
 {
     public class UpdateSpeedDto
     {
-        [Required(ErrorMessage = "ÇáÓÑÚÉ ãØáæÈÉ")]
-        public string Speed { get; set; }  // ãËÇá: "10M/10M" Ãæ "20M/5M"
+        [Required(ErrorMessage = "Ø§Ù„Ø³Ø±Ø¹Ø© Ù…Ø·Ù„ÙˆØ¨Ø©")]
+        public string Speed { get; set; }  // Ù…Ø«Ø§Ù„: "10M/10M" Ø£Ùˆ "20M/5M"
     }
 }

@@ -12,14 +12,32 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/mikrotik")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class MikroTikController : ControllerBase
     {
         private readonly MikroTikService _mikroTik;
+        private readonly BranchScopeService _branches;
 
-        public MikroTikController(MikroTikService mikroTik)
+        public MikroTikController(MikroTikService mikroTik, BranchScopeService branches)
         {
             _mikroTik = mikroTik;
+            _branches = branches;
+        }
+
+        /// <summary>
+        /// اسمُ المستخدم مفتاحُ بطاقةِ مشتركٍ في مركزٍ ما: موظفُ دعمٍ في مركزٍ كان يستطيع
+        /// — باسمٍ يكتبه في المسار — أن يُعطّل حسابَ جارِه أو يفصل جلستَه أو يرفع سرعتَه
+        /// بلا أن يلمسَ بطاقةً واحدة ولا أن يراها. الحارسُ يسبقُ الاتصالَ بالجهاز، فرفضُ
+        /// الطلب لا يفتح مقبساً ولا يرسل أمراً. أما الحظرُ بعنوانٍ والبروفايلات وقوائمُ
+        /// الجلساتِ من الجهازِ فسعةٌ مشتركةٌ لا هويةُ مشترك، فتبقى على مستوى الشركة؛
+        /// الهويَّةُ محروسةٌ حيث تُقرأ من القاعدة: /radius/sessions و /traffic/top.
+        /// </summary>
+        private async Task GuardSubscriber(string username, string what)
+        {
+            var scope = await _branches.CurrentAsync();
+            if (scope == null || scope.Unrestricted) return;
+            await _branches.EnsureClientVisible(scope,
+                await _branches.ClientIdByUsernameAsync(username), what);
         }
 
         /// <summary>
@@ -87,6 +105,7 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> DisableUser(string username, [FromQuery] int? deviceId = null)
         {
+            await GuardSubscriber(username, "تعطيل حساب");
             bool result;
             if (deviceId.HasValue && deviceId.Value > 0)
                 result = await _mikroTik.DisablePppUserByDeviceId(username, deviceId.Value);
@@ -103,6 +122,7 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> EnableUser(string username, [FromQuery] int? deviceId = null)
         {
+            await GuardSubscriber(username, "تفعيل حساب");
             bool result;
             if (deviceId.HasValue && deviceId.Value > 0)
                 result = await _mikroTik.EnablePppUserByDeviceId(username, deviceId.Value);
@@ -119,6 +139,7 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> DeleteUser(string username, [FromQuery] int? deviceId = null)
         {
+            await GuardSubscriber(username, "حذف حساب");
             bool result;
             if (deviceId.HasValue && deviceId.Value > 0)
                 result = await _mikroTik.RemovePppUserByDeviceId(username, deviceId.Value);
@@ -137,6 +158,10 @@ namespace ISPSystem.Controllers
         {
             if (request == null || string.IsNullOrEmpty(request.Username))
                 return BadRequest(ApiResponse<string>.Fail("بيانات طلب إضافة مستخدم غير صالحة"));
+
+            // اسمٌ لا بطاقةَ عميلٍ له ليس قرارَ مركز: يُنشئُه المالك وحده، وإلا صار
+            // كلُّ موظّفٍ يسمّي ما شاء على حساباتِ الجار.
+            await GuardSubscriber(request.Username, "إنشاء حساب");
 
             bool result;
             if (request.DeviceId.HasValue && request.DeviceId.Value > 0)
@@ -157,6 +182,8 @@ namespace ISPSystem.Controllers
         {
             if (request == null || string.IsNullOrEmpty(request.Profile))
                 return BadRequest(ApiResponse<string>.Fail("البروفايل المختار غير صالح"));
+
+            await GuardSubscriber(username, "رفع سرعة");
 
             var id = deviceId ?? request.DeviceId;
             bool result;
@@ -225,6 +252,7 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> KickUser(string username, [FromQuery] int? deviceId = null)
         {
+            await GuardSubscriber(username, "فصل جلسة");
             bool result;
             if (deviceId.HasValue && deviceId.Value > 0)
                 result = await _mikroTik.KickActiveUserByDeviceId(username, deviceId.Value);

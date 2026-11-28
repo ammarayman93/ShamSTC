@@ -7,6 +7,10 @@ using System.Threading.Tasks;
 
 namespace ISPSystem.backend.Controllers
 {
+    // نقطة فحصٍ لم تعد لها حاجة: كان radius-connection ينشئ حساباً حقيقياً باسم
+    // test_user_XXXX وكلمة المرور معروفة («test_pass_123») ثم يحذفه — فإن فشل الحذف
+    // بقي حسابٌ يُتصل به على الشبكة. البديل الآمن هو POST /api/radius/test: لا يكتب شيئاً.
+    [NonController]
     [ApiController]
     [Route("api/test")]
     [Authorize(Roles = "Admin")] // 🔐 حماية كاملة للـ Controller لمنع كشف حالة السيرفرات لأي مستخدم عادي

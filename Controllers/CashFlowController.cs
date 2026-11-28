@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Helpers;
+using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,22 +15,27 @@ namespace ISPSystem.Controllers
     /// </summary>
     [ApiController]
     [Route("api/cash-flow")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class CashFlowController : ControllerBase
     {
         private readonly AppDbContext _context;
+        private readonly BranchScopeService _branches;
 
-        public CashFlowController(AppDbContext context)
+        public CashFlowController(AppDbContext context, BranchScopeService branches)
         {
             _context = context;
+            _branches = branches;
         }
 
         /// <summary>أرصدة كل الصناديق + إجمالي</summary>
         [HttpGet("summary")]
         public async Task<IActionResult> Summary()
         {
-            var boxes = await _context.CashBoxes
-                .Where(c => c.IsActive)
+            var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
+            var query = _context.CashBoxes.Where(c => c.IsActive);
+            if (visible != null) query = query.Where(c => visible.Contains(c.Id));
+
+            var boxes = await query
                 .OrderBy(c => c.Id)
                 .Select(c => new
                 {
@@ -40,6 +46,8 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
+            // الإجمالي من الصفوف المعروضة: رقمٌ خلفه صناديقُ لا يراها صاحبُ الشاشة
+            // كسرٌ لا ميزان — يوازيه ما في الأعلى حرفياً.
             return Ok(ApiResponse<object>.Ok(new
             {
                 boxes,
@@ -51,12 +59,16 @@ namespace ISPSystem.Controllers
         [HttpGet("daily")]
         public async Task<IActionResult> Daily([FromQuery] DateTime? date = null)
         {
-            var day = (date ?? DateTime.Today).Date;
+            var day = BusinessDates.Local(date ?? DateTime.Today).Date;
             var next = day.AddDays(1);
+            var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
 
-            var txs = await _context.CashBoxTransactions
+            var q = _context.CashBoxTransactions
                 .Include(t => t.CashBox)
-                .Where(t => t.Date >= day && t.Date < next)
+                .Where(t => t.Date >= day && t.Date < next);
+            if (visible != null) q = q.Where(t => visible.Contains(t.CashBoxId));
+
+            var txs = await q
                 .OrderByDescending(t => t.Date)
                 .Select(t => new
                 {
@@ -86,12 +98,15 @@ namespace ISPSystem.Controllers
             }));
         }
 
-        /// <summary>آخر الحركات على كل الصناديق</summary>
+        /// <summary>آخر الحركات على صناديقه</summary>
         [HttpGet("recent")]
         public async Task<IActionResult> Recent([FromQuery] int take = 30)
         {
-            var txs = await _context.CashBoxTransactions
-                .Include(t => t.CashBox)
+            var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
+            var q = _context.CashBoxTransactions.Include(t => t.CashBox).AsQueryable();
+            if (visible != null) q = q.Where(t => visible.Contains(t.CashBoxId));
+
+            var txs = await q
                 .OrderByDescending(t => t.Date)
                 .Take(Math.Min(take, 100))
                 .Select(t => new

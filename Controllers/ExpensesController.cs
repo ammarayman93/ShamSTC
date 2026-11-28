@@ -15,18 +15,18 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/expenses")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class ExpensesController : ControllerBase
     {
         private readonly AppDbContext _context;
-        private readonly AuditService _audit;
-        private readonly CashBoxService _cashBoxes;
+        private readonly ExpenseService _expenses;
+        private readonly BranchScopeService _branches;
 
-        public ExpensesController(AppDbContext context, AuditService audit, CashBoxService cashBoxes)
+        public ExpensesController(AppDbContext context, ExpenseService expenses, BranchScopeService branches)
         {
             _context = context;
-            _audit = audit;
-            _cashBoxes = cashBoxes;
+            _expenses = expenses;
+            _branches = branches;
         }
 
         private int? UserId
@@ -39,13 +39,24 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20,
+            [FromQuery] int? branchId = null)
         {
-            var total = await _context.Expenses.CountAsync();
-            var data = await _context.Expenses
+            // العدّ بعد التصفية: «42 سنداً» لموظّفٍ يرى أربعة منها يموّل زرّ «تصدير
+            // الكل» بأرقامٍ لا يملكها.
+            var scope = await _branches.ResolveAsync(User);
+            var denied = _branches.Deny(scope, branchId, "هذا الفرع");
+            if (denied != null) return denied;
+
+            var rows = _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId);
+            if (branchId.HasValue) rows = rows.Where(e => e.BranchId == branchId);
+
+            var total = await rows.CountAsync();
+            var data = await rows
                 .Include(e => e.CashBox)
                 .Include(e => e.Account)
                 .OrderByDescending(e => e.Date)
+                .ThenByDescending(e => e.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(e => new
@@ -57,10 +68,13 @@ namespace ISPSystem.Controllers
                     e.Date,
                     e.ReferenceNumber,
                     e.Notes,
+                    // من أدخل السند؟ المحاسب يسأل هذا حين لا يتوازن الصندوق
+                    e.CreatedBy,
                     e.CashBoxId,
                     CashBoxName = e.CashBox != null ? e.CashBox.Name : null,
                     e.AccountId,
-                    AccountName = e.Account != null ? e.Account.Name : null
+                    AccountName = e.Account != null ? e.Account.Name : null,
+                    e.BranchId
                 })
                 .ToListAsync();
 
@@ -71,52 +85,14 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Accountant,Employee")]
         public async Task<IActionResult> Add([FromBody] CreateExpenseDto dto)
         {
-            if (dto == null)
-                return BadRequest(ApiResponse<string>.Fail("بيانات المصروف غير صالحة"));
-
             try
             {
-                int? cashBoxId = dto.CashBoxId;
-                if (cashBoxId == null)
-                {
-                    var expBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "EXP" && c.IsActive);
-                    cashBoxId = expBox?.Id;
-                }
-
-                var expense = new Expense
-                {
-                    Amount = dto.Amount,
-                    Reason = dto.Reason,
-                    Category = dto.Category,
-                    ReferenceNumber = dto.ReferenceNumber,
-                    Notes = dto.Notes,
-                    Date = DateTime.Now,
-                    CreatedAt = DateTime.Now,
-                    CreatedBy = UserId,
-                    CashBoxId = cashBoxId,
-                    AccountId = dto.AccountId
-                };
-
-                _context.Expenses.Add(expense);
-                await _context.SaveChangesAsync();
-
-                // خصم من صندوق المصاريف
-                if (cashBoxId.HasValue)
-                {
-                    await _cashBoxes.PostReference(
-                        cashBoxId.Value,
-                        "Out",
-                        dto.Amount,
-                        dto.AccountId,
-                        "Expense",
-                        expense.Id,
-                        $"مصروف: {dto.Reason} ({dto.Category})",
-                        UserId);
-                }
-
-                await _audit.Log("Create", "Expense", expense.Id);
+                var expense = await _expenses.Create(dto, UserId);
                 return Ok(ApiResponse<object>.Ok(expense, "تم تسجيل المصروف وخصمه من الصندوق"));
             }
+            // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود
+            // الصحيح، ولفّها في 400 توحي للموظّف أن يقلّل المبلغ لا أن يطلب تفويضاً.
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -130,32 +106,32 @@ namespace ISPSystem.Controllers
             if (dto == null)
                 return BadRequest(ApiResponse<string>.Fail("البيانات المرسلة فارغة"));
 
-            var expense = await _context.Expenses.FindAsync(id);
-            if (expense == null)
-                return NotFound(ApiResponse<string>.Fail("المصروف المطلوب غير موجود"));
+            try
+            {
+                var expense = await _expenses.Update(id, dto.Amount, dto.Reason, dto.Category);
+                if (expense == null)
+                    return NotFound(ApiResponse<string>.Fail("المصروف المطلوب غير موجود"));
 
-            // ملاحظة: تعديل المبلغ لا يعكس حركة الصندوق تلقائياً — يُفضّل حذف وإعادة إدخال
-            expense.Amount = dto.Amount;
-            expense.Reason = dto.Reason;
-            expense.Category = dto.Category;
-
-            await _context.SaveChangesAsync();
-            await _audit.Log("Update", "Expense", id);
-            return Ok(ApiResponse<object>.Ok(expense));
+                return Ok(ApiResponse<object>.Ok(expense,
+                    "تم تعديل السند — ما خُصم من الصندوق لا يتغيّر، ولتصحيح المبلغ احذف السند وأعد إدخاله"));
+            }
+            // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود
+            // الصحيح، ولفّها في 400 توحي للموظّف أن يقلّل المبلغ لا أن يطلب تفويضاً.
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
         }
 
         [HttpDelete("{id}")]
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> Delete(int id)
         {
-            var expense = await _context.Expenses.FindAsync(id);
-            if (expense == null)
+            if (!await _expenses.Delete(id))
                 return NotFound(ApiResponse<string>.Fail("غير موجود"));
 
-            _context.Expenses.Remove(expense);
-            await _context.SaveChangesAsync();
-            await _audit.Log("Delete", "Expense", id);
-            return Ok(ApiResponse<string>.Ok("تم الحذف"));
+            return Ok(ApiResponse<string>.Ok("تم الحذف", "تم حذف السند — حركة الصندوق لا تُعكس تلقائياً"));
         }
     }
 }

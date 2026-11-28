@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ISPSystem.Data;
@@ -14,7 +14,7 @@ namespace ISPSystem.backend.Controllers
 {
     [ApiController]
     [Route("api/plans")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class PlansController : ControllerBase
     {
         private readonly AppDbContext _context;

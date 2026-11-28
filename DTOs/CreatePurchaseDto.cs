@@ -11,5 +11,8 @@ namespace ISPSystem.DTOs
         public string InvoiceNumber { get; set; }
         public string Notes { get; set; }
         public bool UpdateProductCostPrice { get; set; } = true;
+
+        /// <summary>null = المستودع الرئيسي</summary>
+        public int? WarehouseId { get; set; }
     }
 }

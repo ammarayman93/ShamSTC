@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
@@ -10,7 +11,11 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/accounts")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
+    // دفترُ الحساباتِ كلُّه أرقامٌ شركةٌ لا مركزية: بصلاحيته (accounts.view) يقرأُ شجرةً
+    // فيها أرصدةُ الصناديقِ والبنوكِ والذممُ، و«Staff» وحدها كانت تفتحُ ذلك لنافذةِ البيع.
+    // الكتابةُ كما هي مقيدةٌ بالأدوارِ أدناه، فلا صفحةَ شجرةِ الحساباتِ تأثّرت.
+    [HasPermission("accounts.view")]
     public class AccountsController : ControllerBase
     {
         private readonly AccountService _service;
@@ -19,6 +24,8 @@ namespace ISPSystem.Controllers
         {
             _service = service;
         }
+
+        private string UserName => User.Identity?.Name ?? "unknown";
 
         /// <summary>شجرة الحسابات الكاملة</summary>
         [HttpGet("tree")]
@@ -33,7 +40,13 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> GetAll()
         {
             var list = await _service.GetAllFlat();
-            return Ok(ApiResponse<object>.Ok(list));
+            // الكيان فيه Parent + Children، وكل الحسابات متتبَّعة معاً → System.Text.Json يقع
+            // في دور ويخرج 500، فتسقط صفحة شجرة الحسابات كلها مع أن /tree سليمة.
+            return Ok(ApiResponse<object>.Ok(list.Select(a => new
+            {
+                a.Id, a.Code, a.Name, a.Type, a.ParentId, a.IsPostable, a.IsActive,
+                a.OpeningBalance, a.CurrentBalance, a.Level, a.SortOrder
+            })));
         }
 
         /// <summary>حسابات قابلة للتقييد (للقوائم المنسدلة)</summary>
@@ -41,7 +54,11 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> GetPostable([FromQuery] string type = null)
         {
             var list = await _service.GetPostable(type);
-            return Ok(ApiResponse<object>.Ok(list));
+            return Ok(ApiResponse<object>.Ok(list.Select(a => new
+            {
+                a.Id, a.Code, a.Name, a.Type, a.ParentId, a.IsPostable, a.IsActive,
+                a.OpeningBalance, a.CurrentBalance, a.Level, a.SortOrder
+            })));
         }
 
         [HttpGet("{id}")]
@@ -59,7 +76,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var account = await _service.Create(dto);
+                var account = await _service.Create(dto, UserName);
                 return Ok(ApiResponse<object>.Ok(account, "تم إنشاء الحساب"));
             }
             catch (Exception ex)
@@ -72,10 +89,17 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateAccountDto dto)
         {
-            var account = await _service.Update(id, dto);
-            if (account == null)
-                return NotFound(ApiResponse<string>.Fail("الحساب غير موجود"));
-            return Ok(ApiResponse<object>.Ok(account, "تم التحديث"));
+            try
+            {
+                var account = await _service.Update(id, dto, UserName);
+                if (account == null)
+                    return NotFound(ApiResponse<string>.Fail("الحساب غير موجود"));
+                return Ok(ApiResponse<object>.Ok(account, "تم التحديث"));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
         }
 
         [HttpDelete("{id}")]

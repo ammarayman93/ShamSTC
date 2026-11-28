@@ -17,6 +17,18 @@ namespace ISPSystem.DTOs
 
         public decimal OpeningBalance { get; set; }
 
+        /// <summary>
+        /// مركز الصندوق: null يبقى صندوقاً مشتركاً لا تُعرف له تصفية، وله مركزٌ يُصفّى
+        /// نقدُه إلى الرئيسي.
+        /// </summary>
+        public int? BranchId { get; set; }
+
+        /// <summary>عهدةُ موظّف: الصندوق في يد حامله لا في فرعٍ.</summary>
+        public int? CustodianUserId { get; set; }
+
+        /// <summary>صندوق الشركة الرئيسي — واحدٌ فقط، وهو وجهّة كل تصفية.</summary>
+        public bool IsMain { get; set; }
+
         public string Notes { get; set; }
     }
 
@@ -29,6 +41,12 @@ namespace ISPSystem.DTOs
         public int? AccountId { get; set; }
 
         public bool IsActive { get; set; }
+
+        /// <summary>العهدة تنتقل بيدٍ جديدة: تُحدَّث هنا لأن الموظّف قد يستقيل ويبقى
+        /// الصندوق. أمّا مركزُ الصندوق فلا يُنقل، لأن التصفيات المكتوبة باسمه تُقرأ به.</summary>
+        public int? CustodianUserId { get; set; }
+
+        public bool IsMain { get; set; }
 
         public string Notes { get; set; }
     }
@@ -71,6 +89,16 @@ namespace ISPSystem.DTOs
         public string Name { get; set; }
         public int? AccountId { get; set; }
         public string AccountName { get; set; }
+
+        /// <summary>مركز الصندوق — null يعني مشتركاً لم يُقسَّم بعد.</summary>
+        public int? BranchId { get; set; }
+        public string BranchName { get; set; }
+        public bool IsMain { get; set; }
+
+        /// <summary>العهدَة في يد موظّف بعينه، لا في فرع.</summary>
+        public int? CustodianUserId { get; set; }
+        public string CustodianName { get; set; }
+
         public decimal Balance { get; set; }
         public bool IsActive { get; set; }
         public string Notes { get; set; }

@@ -1,0 +1,189 @@
+using System;
+using System.Collections.Generic;
+
+namespace ISPSystem.DTOs
+{
+    // ==================== المستودعات ====================
+
+    public class WarehouseDto
+    {
+        public int Id { get; set; }
+        public string Code { get; set; }
+        public string Name { get; set; }
+        public int? BranchId { get; set; }
+        public string BranchName { get; set; }
+        public bool IsMain { get; set; }
+        public bool IsActive { get; set; }
+        public string Notes { get; set; }
+        public DateTime CreatedAt { get; set; }
+
+        /// <summary>عدد المواد التي لها رصيد في هذا المستودع.</summary>
+        public int ProductCount { get; set; }
+        public int TotalUnits { get; set; }
+
+        /// <summary>قيمة المخزون بسعر التكلفة، لتُقرأ من الشاشة لا من تقرير.</summary>
+        public decimal StockValue { get; set; }
+    }
+
+    public class CreateWarehouseDto
+    {
+        public string Code { get; set; }
+        public string Name { get; set; }
+        public int? BranchId { get; set; }
+        public string Notes { get; set; }
+    }
+
+    public class UpdateWarehouseDto
+    {
+        public string Name { get; set; }
+        public int? BranchId { get; set; }
+        public bool? IsActive { get; set; }
+        public string Notes { get; set; }
+    }
+
+    // ==================== لوحة الأرصدة ====================
+
+    public class WarehouseQtyDto
+    {
+        public int WarehouseId { get; set; }
+        public string WarehouseName { get; set; }
+        public int Quantity { get; set; }
+    }
+
+    public class StockLineDto
+    {
+        public int ProductId { get; set; }
+        public string Code { get; set; }
+        public string Name { get; set; }
+        public string Unit { get; set; }
+        public string Category { get; set; }
+        public bool HasImage { get; set; }
+
+        /// <summary>الكمية في بطاقة المادة — الإجمالي عبر كل المستودعات.</summary>
+        public int Total { get; set; }
+
+        public int? MinStockAlert { get; set; }
+        public bool IsLowStock { get; set; }
+        public decimal CostPrice { get; set; }
+        public decimal SellPrice { get; set; }
+
+        /// <summary>مجموع أرصدة المستودعات. يختلف عن Total عند انحرافٍ لم يُردَم بعد.</summary>
+        public int Allocated { get; set; }
+
+        public bool HasDrift { get; set; }
+        public List<WarehouseQtyDto> Stocks { get; set; } = new();
+    }
+
+    // ==================== سجل الحركة ====================
+
+    public class MovementDto
+    {
+        public int Id { get; set; }
+        public int ProductId { get; set; }
+        public string ProductName { get; set; }
+        public string ProductCode { get; set; }
+        public string Unit { get; set; }
+        public int WarehouseId { get; set; }
+        public string WarehouseName { get; set; }
+        public string Direction { get; set; }
+        public int Quantity { get; set; }
+        public int BalanceAfter { get; set; }
+        public string ReferenceType { get; set; }
+
+        /// <summary>عربي مختصر يُطبع بدل الرمز التقني.</summary>
+        public string ReferenceLabel { get; set; }
+
+        public int? ReferenceId { get; set; }
+        public decimal? UnitCost { get; set; }
+        public DateTime Date { get; set; }
+        public string Notes { get; set; }
+        public int? CreatedBy { get; set; }
+        public string CreatedByName { get; set; }
+    }
+
+    /// <summary>وارد/صادر يدوي — للجرّات التالفة والعهد والهدايا، لا للفواتير.</summary>
+    public class ManualStockDto
+    {
+        public int ProductId { get; set; }
+        public int? WarehouseId { get; set; }
+
+        /// <summary>In | Out</summary>
+        public string Direction { get; set; } = "In";
+
+        public int Quantity { get; set; }
+        public decimal? UnitCost { get; set; }
+        public string Notes { get; set; }
+    }
+
+    // ==================== التحويل بين المستودعات ====================
+
+    public class TransferLineDto
+    {
+        public int ProductId { get; set; }
+        public int Quantity { get; set; }
+    }
+
+    public class TransferStockDto
+    {
+        public int FromWarehouseId { get; set; }
+        public int ToWarehouseId { get; set; }
+        public List<TransferLineDto> Items { get; set; }
+        public string Notes { get; set; }
+    }
+
+    public class TransferDto
+    {
+        public int Id { get; set; }
+        public int FromWarehouseId { get; set; }
+        public string FromWarehouseName { get; set; }
+        public int ToWarehouseId { get; set; }
+        public string ToWarehouseName { get; set; }
+        public string Notes { get; set; }
+        public string Status { get; set; }
+        public int? CreatedBy { get; set; }
+        public string CreatedByName { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? UndoneAt { get; set; }
+        public string UndoneBy { get; set; }
+
+        /// <summary>عدد الأسطر المنقولة ومجموع الوحدات.</summary>
+        public int LineCount { get; set; }
+        public int TotalUnits { get; set; }
+        public List<MovementDto> Movements { get; set; } = new();
+    }
+
+    // ==================== الميزان ====================
+
+    /// <summary>مادةٌ واحدة لا يتساوى فيها رقم البطاقة مع مجموع مستودعاتها مع صافي سجلها.</summary>
+    public class DriftLine
+    {
+        public int ProductId { get; set; }
+        public string ProductName { get; set; }
+
+        /// <summary>الكمية في بطاقة المادة — ما تبيعه الشاشة.</summary>
+        public int CardQuantity { get; set; }
+
+        /// <summary>مجموع الأرصدة في المستودعات.</summary>
+        public int Allocated { get; set; }
+
+        /// <summary>وارد السجل ناقص صادره.</summary>
+        public int LedgerNet { get; set; }
+
+        public int StockGap { get; set; }
+        public int LedgerGap { get; set; }
+    }
+
+    public class ReconcileReport
+    {
+        public int Scanned { get; set; }
+        public int Drifted { get; set; }
+        public int Repaired { get; set; }
+        public bool Applied { get; set; }
+
+        /// <summary>هل أُوقِف الفحص عند السقف — قد يكون وراءه انحرافٌ لم يُرَ.</summary>
+        public bool CapReached { get; set; }
+
+        public List<DriftLine> Sample { get; set; } = new();
+        public string Message { get; set; }
+    }
+}

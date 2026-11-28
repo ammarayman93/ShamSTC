@@ -22,12 +22,17 @@ namespace ISPSystem.backend.Controllers
         private readonly InvoiceService _invoiceService;
         private readonly PdfService _pdfService;
         private readonly AppDbContext _context;
+        private readonly BranchScopeService _branches;
+        private readonly SystemSettingService _settings;
 
-        public InvoicesController(InvoiceService invoiceService, PdfService pdfService, AppDbContext context)
+        public InvoicesController(InvoiceService invoiceService, PdfService pdfService,
+            AppDbContext context, BranchScopeService branches, SystemSettingService settings)
         {
             _invoiceService = invoiceService;
             _pdfService = pdfService;
             _context = context;
+            _branches = branches;
+            _settings = settings;
         }
 
         private int? UserId
@@ -39,11 +44,30 @@ namespace ISPSystem.backend.Controllers
             }
         }
 
+        // NameIdentifier يحمل Id العميل فقط عندما يكون التوكن صادراً لبوابة العميل
+        // (JwtService.GenerateToken(client) يضع Type=client). توكن الموظف يحمل Id مستخدم
+        // من جدول Users، ومطابقته مع ClientId كانت تُظهر فواتير عميل آخر.
+        private int? ClientAccountId
+        {
+            get
+            {
+                var type = User.FindFirstValue("Type");
+                if (!string.Equals(type, "client", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                return UserId;
+            }
+        }
+
         [HttpGet("{id}")]
         public async Task<IActionResult> GetInvoiceById(int id)
         {
             var invoice = await _invoiceService.GetById(id);
             if (invoice == null)
+                return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
+
+            // بلا هذا الحاجز يغيّر أي عميل الرقم في المتصفح إلى فاتورة جاره.
+            var ownClientId = ClientAccountId;
+            if (ownClientId.HasValue && invoice.ClientId != ownClientId.Value)
                 return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
 
             // تفاصيل الصندوق عبر الدفعات
@@ -81,22 +105,52 @@ namespace ISPSystem.backend.Controllers
             if (invoice == null)
                 return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
 
-            if (invoice.Client == null || invoice.Subscription == null || invoice.Subscription.Plan == null)
+            // pdf يحمل اسم العميل وهاتفه وعنوانه ومبلغ الفاتورة — لصاحبها ولموظفين فقط.
+            var ownPdfClientId = ClientAccountId;
+            if (ownPdfClientId.HasValue && invoice.ClientId != ownPdfClientId.Value)
+                return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
+
+            // وموظّف المركز لا يُصدّر pdf جاره: الحارس على القراءة وحدها كان يترك
+            // المستخرج الورقي بكل بياناته خارج النطاق.
+            await _branches.EnsureClientVisible(await _branches.CurrentAsync(), invoice.ClientId, "الفاتورة");
+
+            // الاشتراكُ اختياريٌّ في الفاتورة لا في العميل: رسومُ تركيبٍ أو بندٌ يدويٌّ مستندٌ
+            // رسميٌّ كاملٌ بنفسه، فكان شرطُ الباقةِ يرمي 400 في وجهِ الموظفِ على ثلثِ الفواتير.
+            if (invoice.Client == null)
                 return BadRequest(ApiResponse<string>.Fail("بيانات الفاتورة أو العميل المرتبط بها غير مكتملة في النظام"));
 
-            var pdf = _pdfService.GenerateInvoicePdf(invoice, invoice.Client, invoice.Subscription, invoice.Subscription.Plan);
+            var brand = await _settings.GetBrandAsync();
+            var pdf = _pdfService.GenerateInvoicePdf(invoice, invoice.Client, invoice.Subscription,
+                invoice.Subscription?.Plan, brand);
             return File(pdf, "application/pdf", $"Invoice_{invoice.InvoiceNumber}.pdf");
         }
 
         /// <summary>
-        /// قائمة فواتير الاشتراك مع ربط صندوق التفعيلات
+        /// قائمة فواتير الاشتراك مع ربط صندوق التفعيلات — صفحة واحدة + خلاصتها.
+        /// الشكل كبقية القوائم المرقّمة في النظام: {total, page, pageSize, summary, data}
+        /// الخلاصة على ما يراه الطالب لا على الدفتر كلّه: موظّف المركز يرى مالَ مركزه.
         /// </summary>
         [HttpGet]
         [Authorize(Roles = "Admin,Accountant,Support")]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll([FromQuery] int page = 1,
+            [FromQuery] int pageSize = InvoiceService.DefaultPageSize,
+            [FromQuery] int? branchId = null)
         {
-            var invoices = await _invoiceService.GetAllDetailed();
-            return Ok(ApiResponse<object>.Ok(invoices));
+            var result = await _invoiceService.GetPagedDetailed(page, pageSize, branchId);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                total = result.Total,
+                page = result.Page,
+                pageSize = result.PageSize,
+                summary = new
+                {
+                    count = result.Total,
+                    paidAmount = result.PaidAmount,
+                    unpaidAmount = result.UnpaidAmount,
+                    overdueCount = result.OverdueCount
+                },
+                data = result.Rows
+            }));
         }
 
         [HttpPost]
@@ -122,6 +176,9 @@ namespace ISPSystem.backend.Controllers
                 var result = await _invoiceService.MarkAsPaid(id, UserId);
                 return Ok(ApiResponse<object>.Ok(result));
             }
+            // رفض النطاق 403 لا خطأ إدخال 400: «الفاتورة لمركزٍ آخر» قرارُ صلاحية،
+            // والواجهة تختلف في عرضه (رسالةٌ باردة مقابل حقلٍ أحمر).
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -131,12 +188,12 @@ namespace ISPSystem.backend.Controllers
         [HttpGet("client")]
         public async Task<IActionResult> GetClientInvoices()
         {
-            var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
-            if (string.IsNullOrEmpty(userIdClaim) || !int.TryParse(userIdClaim, out int clientId))
-                clientId = 1;
+            var clientId = ClientAccountId;
+            if (!clientId.HasValue)
+                return Forbid();
 
             var invoices = await _context.Invoices
-                .Where(i => i.ClientId == clientId)
+                .Where(i => i.ClientId == clientId.Value)
                 .OrderByDescending(i => i.Date)
                 .ToListAsync();
 

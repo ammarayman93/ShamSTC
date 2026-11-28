@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ISPSystem.Data;
@@ -6,6 +6,7 @@ using ISPSystem.Helpers;
 using ISPSystem.Services;
 using System;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 
@@ -13,18 +14,25 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/dashboard")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class DashboardController : ControllerBase
     {
         private readonly AppDbContext _context;
         private readonly MikroTikService _mikroTik;
         private readonly RadiusService _radius;
+        private readonly BranchScopeService _branches;
+        private readonly SystemSettingService _settings;
+        private readonly AlertService _alerts;
 
-        public DashboardController(AppDbContext context, MikroTikService mikroTik, RadiusService radius)
+        public DashboardController(AppDbContext context, MikroTikService mikroTik, RadiusService radius,
+            BranchScopeService branches, SystemSettingService settings, AlertService alerts)
         {
             _context = context;
             _mikroTik = mikroTik;
             _radius = radius;
+            _branches = branches;
+            _settings = settings;
+            _alerts = alerts;
         }
 
         [HttpGet]
@@ -34,7 +42,12 @@ namespace ISPSystem.Controllers
             {
                 var now = DateTime.Now;
                 var today = now.Date;
-                var threeDaysFromNow = today.AddDays(3);
+                // نافذة «تنتهي قريباً» رقمٌ في الإعدادات لا في الكود: كانت ثلاثة أيام
+                // ثابتةً في كل شاشة، فلا يديرها أحد. وطرفُها منتصفُ اليوم عند اللوحة
+                // والجرس معاً — لا الساعة، وإلا رقمت الشاشةُ معنى واحداً برقمين.
+                var expiryDays = await _settings.ExpiryWarningDaysAsync();
+                var expiringWindowEnd = SystemSettingService.ExpiryWindowEnd(now, expiryDays);
+                var scope = await _branches.CurrentAsync();
 
                 // 1. عدد المتصلين: جلسات PPP الفعلية من كل الراوترات. لا
                 // تُضاف حسابات radacct إلا عند تعذر الوصول إلى كل الراوترات.
@@ -53,62 +66,78 @@ namespace ISPSystem.Controllers
                         onlineNames.Add(username);
                 }
 
+                // الجلسة تُنسَب لصاحب الحساب لا للراوتر: المُقيَّد يعدّ مَن في مراكزه.
+                // أسماءُ مراكزِه تُحمَّل مرةً واحدة وتُقابل في الذاكرة — لا قائمةَ
+                // أسماءٍ مضمَّنة في نصّ الاستعلام يُبطل الخطة.
                 var onlineClients = onlineNames.Count;
+                if (!scope.Unrestricted)
+                {
+                    var ids = scope.BranchIds;
+                    var mine = new System.Collections.Generic.HashSet<string>(
+                        await _context.Clients.AsNoTracking()
+                            .Where(c => c.BranchId != null && ids.Contains(c.BranchId.Value))
+                            .Select(c => c.Username).ToListAsync(),
+                        System.StringComparer.OrdinalIgnoreCase);
+                    onlineClients = onlineNames.Count(n => mine.Contains(n));
+                }
 
                 // 2. إحصائيات العملاء
-                var totalClients = await _context.Clients.CountAsync();
+                var totalClients = await _branches.Filter(_context.Clients, scope, c => c.BranchId).CountAsync();
 
-                var activeClients = await _context.Subscriptions
+                var subs = _branches.FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId);
+
+                var activeClients = await subs
                     .Where(s => s.IsActive && s.EndDate > now)
                     .Select(s => s.ClientId)
                     .Distinct()
                     .CountAsync();
 
-                var expiringToday = await _context.Subscriptions
+                var expiringToday = await subs
                     .CountAsync(s => s.IsActive && s.EndDate >= today && s.EndDate < today.AddDays(1));
 
-                var expiringSoon = await _context.Subscriptions
-                    .CountAsync(s => s.IsActive && s.EndDate > now && s.EndDate <= threeDaysFromNow);
+                var expiringSoon = await subs
+                    .CountAsync(s => s.IsActive && s.EndDate > now && s.EndDate <= expiringWindowEnd);
 
-                var expiredClients = await _context.Subscriptions
+                var expiredClients = await subs
                     .CountAsync(s => !s.IsActive && s.EndDate < now);
 
-                // 3. الباقات
-                var plansStats = await _context.Plans
-                    .Select(p => new PlanStatDto
-                    {
-                        Name = p.Name,
-                        Count = p.Subscriptions.Count(s => s.IsActive)
-                    })
-                    .Where(x => x.Count > 0)
+                // 3. الباقات: الباقةُ نفسها مشتركة بين المراكز، لكن عددَ مشتركِيها ليس
+                // كذلك — فيُعدّ من اشتراكات النطاق لا من جدول الباقات.
+                var plansStats = await subs
+                    .Where(s => s.IsActive && s.Plan != null)
+                    .GroupBy(s => s.Plan.Name)
+                    .Select(g => new PlanStatDto { Name = g.Key, Count = g.Count() })
+                    .OrderByDescending(x => x.Count)
                     .ToListAsync();
 
                 // 4. المالية
-                var todayRevenue = await _context.Payments
+                var pays = _branches.FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId);
+
+                var todayRevenue = await pays
                     .Where(p => p.Status == "Completed" && p.Date >= today && p.Date < today.AddDays(1))
                     .SumAsync(p => (decimal?)p.Amount) ?? 0;
 
-                var monthRevenue = await _context.Payments
+                var monthRevenue = await pays
                     .Where(p => p.Status == "Completed" && p.Date.Month == now.Month && p.Date.Year == now.Year)
                     .SumAsync(p => (decimal?)p.Amount) ?? 0;
 
-                var monthExpenses = await _context.Expenses
+                var monthExpenses = await _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
                     .Where(e => e.Date.Month == now.Month && e.Date.Year == now.Year)
                     .SumAsync(e => (decimal?)e.Amount) ?? 0;
 
                 // 5. الفواتير
-                var pendingInvoices = await _context.Invoices
-                    .CountAsync(i => !i.IsPaid && i.DueDate >= now);
+                var invoices = _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId);
 
-                var overdueInvoices = await _context.Invoices
-                    .CountAsync(i => !i.IsPaid && i.DueDate < now);
+                var pendingInvoices = await invoices.CountAsync(i => !i.IsPaid && i.DueDate >= now);
 
-                var overdueAmount = await _context.Invoices
+                var overdueInvoices = await invoices.CountAsync(i => !i.IsPaid && i.DueDate < now);
+
+                var overdueAmount = await invoices
                     .Where(i => !i.IsPaid && i.DueDate < now)
                     .SumAsync(i => (decimal?)i.Total) ?? 0;
 
                 // 6. قوائم
-                var expiredList = await _context.Subscriptions
+                var expiredList = await subs
                     .Include(s => s.Client)
                     .Include(s => s.Plan)
                     .Where(s => !s.IsActive && s.EndDate < now)
@@ -124,10 +153,10 @@ namespace ISPSystem.Controllers
                     })
                     .ToListAsync();
 
-                var expiringRaw = await _context.Subscriptions
+                var expiringRaw = await subs
                     .Include(s => s.Client)
                     .Include(s => s.Plan)
-                    .Where(s => s.IsActive && s.EndDate > now && s.EndDate <= threeDaysFromNow)
+                    .Where(s => s.IsActive && s.EndDate > now && s.EndDate <= expiringWindowEnd)
                     .OrderBy(s => s.EndDate)
                     .Take(5)
                     .Select(s => new
@@ -191,13 +220,22 @@ namespace ISPSystem.Controllers
         [HttpGet("stats")]
         public async Task<IActionResult> GetStats()
         {
-            var totalRevenue = await _context.Payments
-                .Where(p => p.Status == "Completed")
-                .SumAsync(p => p.Amount);
+            var scope = await _branches.CurrentAsync();
 
-            var totalExpenses = await _context.Expenses.SumAsync(e => e.Amount);
-            var totalSubscriptions = await _context.Subscriptions.CountAsync();
-            var activeSubscriptions = await _context.Subscriptions.CountAsync(s => s.IsActive);
+            // مجموعٌ بلا صفوفٍ لا يُرجع صفراً بل NULL في MySQL، فالتحويل إلى decimal
+            // يرفع استثناءً ويقلب اللوحة 500 لأول موظفٍ مركزُه فارغ.
+            var totalRevenue = await _branches
+                .FilterByClient(_context.Payments.AsNoTracking().Where(p => p.Status == "Completed"),
+                    scope, p => p.ClientId)
+                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
+
+            var totalExpenses = await _branches
+                .Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
+                .SumAsync(e => (decimal?)e.Amount) ?? 0m;
+
+            var subs = _branches.FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId);
+            var totalSubscriptions = await subs.CountAsync();
+            var activeSubscriptions = await subs.CountAsync(s => s.IsActive);
 
             return Ok(ApiResponse<object>.Ok(new
             {
@@ -211,20 +249,43 @@ namespace ISPSystem.Controllers
         }
 
         // 🔔 جلب تنبيهات لوحة القيادة الفورية (الاشتراكات، الفواتير، النواقص)
+        // أرقام على مستوى الشركة كلها → للموظفين فقط، لا لتوكن بوابة العميل.
         [HttpGet("notifications")]
+        [Authorize(Roles = "Admin,Accountant,Support,Employee,Technician,SalesPerson")]
         public async Task<IActionResult> GetNotifications()
         {
             var now = DateTime.Now;
-            var threeDaysFromNow = now.AddDays(3);
+            var scope = await _branches.CurrentAsync();
 
-            var expiringSoon = await _context.Subscriptions
-                .CountAsync(s => s.IsActive && s.EndDate <= threeDaysFromNow && s.EndDate > now);
+            // الجرسُ يقرّع بما على صاحبه أن يفعل: تنبيهٌ بفواتيرَ لا يراها المُقيَّد
+            // رقمٌ على شاشةٍ لا يفتحها. والنافذة والحدّ والمفعّل من لوحة الإعدادات،
+            // فلا يُحسب بندٌ ثم يُرمى — الحساب نفسه يُتخطّى حين أُوقف.
+            var expiryDays = await _settings.ExpiryWarningDaysAsync();
+            var lowStockAt = await _settings.LowStockThresholdAsync();
+            var showExpiring = await _settings.GetBoolAsync("notify_expiring");
+            var showOverdue = await _settings.GetBoolAsync("notify_overdue");
+            var showLowStock = await _settings.GetBoolAsync("notify_low_stock");
 
-            var overdueInvoices = await _context.Invoices
-                .CountAsync(i => !i.IsPaid && i.DueDate < now);
+            // طرفُ النافذة محسوبٌ هنا مرّةً واحدةً خارج الاستعلام: EF لا يترجم دالةً
+            // داخل شرطٍ، واللوحةُ تعدّ من منتصف اليوم فالجرسُ يعدّ من منتصف اليوم.
+            var bellWindowEnd = SystemSettingService.ExpiryWindowEnd(now, expiryDays);
+            var expiringSoon = showExpiring
+                ? await _branches
+                    .FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId)
+                    .CountAsync(s => s.IsActive && s.EndDate <= bellWindowEnd && s.EndDate > now)
+                : 0;
 
-            var lowStockProducts = await _context.Products
-                .CountAsync(p => p.Quantity <= 5);
+            var overdueInvoices = showOverdue
+                ? await _branches
+                    .FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId)
+                    .CountAsync(i => !i.IsPaid && i.DueDate < now)
+                : 0;
+
+            // المخزون رقمُ الشركة لا المركز: بطاقةُ المادة واحدة ورفوفُها لم تُقسَّم بعد
+            // (#117)، فحصرُ العدّاد برفوف النطاق يُنذر بانتهاءٍ لا وجود له.
+            var lowStockProducts = showLowStock
+                ? await _context.Products.CountAsync(p => p.Quantity <= lowStockAt)
+                : 0;
 
             var notifications = new List<object>();
             var timeStr = now.ToString("HH:mm");
@@ -235,7 +296,7 @@ namespace ISPSystem.Controllers
                 {
                     id = "expiring-" + now.ToString("yyyyMMdd"),
                     title = "اشتراكات تنتهي قريباً",
-                    message = $"{expiringSoon} اشتراك سينتهي خلال 3 أيام",
+                    message = $"{expiringSoon} اشتراك سينتهي خلال {Days(expiryDays)}",
                     type = "warning",
                     time = timeStr,
                     count = expiringSoon
@@ -261,15 +322,42 @@ namespace ISPSystem.Controllers
                 {
                     id = "lowstock-" + now.ToString("yyyyMMdd"),
                     title = "مخزون منخفض",
-                    message = $"{lowStockProducts} منتج وصل إلى الحد الأدنى للمخزون",
+                    message = $"{lowStockProducts} منتج وصل إلى {lowStockAt} أو أقل",
                     type = "info",
                     time = timeStr,
                     count = lowStockProducts
                 });
             }
 
-            return Ok(ApiResponse<object>.Ok(notifications));
+            // تنبيهاتُ الأبراج تُقرن أمام العدّادات: انقطاعٌ واقعٌ الآن خبرٌ، والعدّادُ رقم.
+            // الأسطرُ من سجلّ صاحبها لا من حالة متصفّحه، فـ«مَن قرأ» يبقى جواباً في
+            // القاعدة — جرسُ جهازٍ جديدٍ لا يُعلِن أن صاحبه لم يرَ شيئاً.
+            var me = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : 0;
+            var towerRows = me > 0
+                ? (await _alerts.UnreadForBellAsync(me, 8)).Select(a => (object)new
+                {
+                    id = "alert-" + a.Id,
+                    title = a.Title,
+                    message = a.Body,
+                    type = a.Severity,
+                    time = a.CreatedAt.ToString(a.CreatedAt.Date == now.Date ? "HH:mm" : "dd/MM HH:mm"),
+                    link = a.Link
+                })
+                : Enumerable.Empty<object>();
+
+            return Ok(ApiResponse<object>.Ok(towerRows.Concat(notifications).ToList()));
         }
+
+        // صيغة العدد العربية ليست إنجليزية: كان النصّ الثابت يكتب «خلال 3 أيام» حتى
+        // حين تجعل اللوحة النافذة يوماً واحداً، فيخرج «خلال 1 أيام».
+        private static string Days(int n) => n switch
+        {
+            <= 0 => "اليوم",
+            1 => "يومٍ واحد",
+            2 => "يومين",
+            <= 10 => $"{n} أيام",
+            _ => $"{n} يوماً"
+        };
     }
 
     // 🗂️ تعاريف الـ DTOs المطلوبة للـ Strongly-Typed Mapping

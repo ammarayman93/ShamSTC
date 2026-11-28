@@ -11,14 +11,16 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/cash-boxes")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class CashBoxesController : ControllerBase
     {
         private readonly CashBoxService _service;
+        private readonly AuditService _audit;
 
-        public CashBoxesController(CashBoxService service)
+        public CashBoxesController(CashBoxService service, AuditService audit)
         {
             _service = service;
+            _audit = audit;
         }
 
         private int? CurrentUserId
@@ -53,15 +55,53 @@ namespace ISPSystem.Controllers
             return Ok(ApiResponse<object>.Ok(list));
         }
 
+        /// <summary>
+        /// كشف حركات الصندوق التي بلا قيد في دفتر القيد المزدوج، وردمها عند apply=true.
+        /// افتراضياً قراءة فقط حتى لا يغيّر أحد الدفتر بطلب عابر.
+        /// </summary>
+        [HttpPost("reconcile-ledger")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> ReconcileLedger([FromQuery] bool apply = false, [FromQuery] int take = 2000)
+        {
+            try
+            {
+                var result = await _service.ReconcileLedgerAsync(apply, take);
+                return Ok(ApiResponse<object>.Ok(result));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> Create([FromBody] CreateCashBoxDto dto)
         {
+            if (dto.IsMain && !User.IsInRole("Admin"))
+                return StatusCode(403, ApiResponse<string>.Fail("تعيين الصندوق الرئيسي قرارُ إدارة"));
             try
             {
                 var box = await _service.Create(dto);
-                return Ok(ApiResponse<object>.Ok(box, "تم إنشاء الصندوق"));
+                // إرجاع الكيان نفسه يُسقط الاستجابة في 500 عند وجود رصيد افتتاحي:
+                // box.Transactions ← trx.CashBox دورة مرجعية، بينما الصندوق وحركته محفوظان فعلاً.
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    box.Id,
+                    box.Code,
+                    box.Name,
+                    box.AccountId,
+                    box.BranchId,
+                    box.CustodianUserId,
+                    box.IsMain,
+                    box.Balance,
+                    box.IsActive,
+                    box.Notes,
+                    box.CreatedAt
+                }, "تم إنشاء الصندوق"));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -72,10 +112,45 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateCashBoxDto dto)
         {
-            var box = await _service.Update(id, dto);
-            if (box == null)
-                return NotFound(ApiResponse<string>.Fail("الصندوق غير موجود"));
-            return Ok(ApiResponse<object>.Ok(box, "تم التحديث"));
+            if (dto.IsMain && !User.IsInRole("Admin"))
+                return StatusCode(403, ApiResponse<string>.Fail("تعيين الصندوق الرئيسي قرارُ إدارة"));
+            try
+            {
+                var before = await _service.GetById(id);
+                if (before == null)
+                    return NotFound(ApiResponse<string>.Fail("الصندوق غير موجود"));
+
+                var box = await _service.Update(id, dto);
+                if (box == null)
+                    return NotFound(ApiResponse<string>.Fail("الصندوق غير موجود"));
+
+                // وجهّةُ المال تنتقل بهذا الزر: منعيّنُ الرئيسي وحاملُ العهدة صفَّان
+                // في السجل لا تعديلهما بلا شاهد.
+                if (box.IsMain != before.IsMain || box.CustodianUserId != before.CustodianUserId)
+                    await _audit.Log("UpdateCashBoxRoles", "CashBox", id,
+                        $"رئيسي: {(before.IsMain ? "نعم" : "لا")} ← {(box.IsMain ? "نعم" : "لا")}" +
+                        $" | عهدة: {(before.CustodianUserId?.ToString() ?? "—")} ← {(box.CustodianUserId?.ToString() ?? "—")}");
+
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    box.Id,
+                    box.Code,
+                    box.Name,
+                    box.AccountId,
+                    box.BranchId,
+                    box.CustodianUserId,
+                    box.IsMain,
+                    box.Balance,
+                    box.IsActive,
+                    box.Notes,
+                    box.CreatedAt
+                }, "تم التحديث"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
         }
 
         /// <summary>حركة يدوية وارد/صادر</summary>
@@ -86,8 +161,23 @@ namespace ISPSystem.Controllers
             try
             {
                 var trx = await _service.ManualMovement(dto, CurrentUserId);
-                return Ok(ApiResponse<object>.Ok(trx, "تمت الحركة"));
+
+                // trx.CashBox.Transactions يرجع لنفس الكائن — تسلسل الكيان هنا يُسقط
+                // استجابة 500 بعد أن تكون الحركة قد حُفظت فعلياً في الصندوق.
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    trx.Id,
+                    trx.CashBoxId,
+                    trx.Direction,
+                    trx.Amount,
+                    trx.BalanceAfter,
+                    trx.AccountId,
+                    trx.ReferenceType,
+                    trx.Date,
+                    trx.Notes
+                }, "تمت الحركة"));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -104,6 +194,7 @@ namespace ISPSystem.Controllers
                 await _service.Transfer(dto, CurrentUserId);
                 return Ok(ApiResponse<string>.Ok("تم التحويل بنجاح"));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));

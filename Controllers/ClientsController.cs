@@ -1,4 +1,4 @@
-#nullable disable
+﻿#nullable disable
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,7 +17,7 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/clients")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class ClientsController : ControllerBase
     {
         private readonly UserService _userService;
@@ -28,6 +28,9 @@ namespace ISPSystem.Controllers
         private readonly PasswordService _password;
         private readonly MikroTikService _mikroTik;
         private readonly CashBoxService _cashBoxes;
+        private readonly AuthSecurityService _auth;
+        private readonly BranchScopeService _branches;
+        private readonly MessagingService _messaging;
 
         public ClientsController(
             UserService userService,
@@ -37,7 +40,10 @@ namespace ISPSystem.Controllers
             SubscriptionService subscriptionService,
             PasswordService password,
             MikroTikService mikroTik,
-            CashBoxService cashBoxes)
+            CashBoxService cashBoxes,
+            AuthSecurityService auth,
+            BranchScopeService branches,
+            MessagingService messaging)
         {
             _userService = userService;
             _context = context;
@@ -47,6 +53,30 @@ namespace ISPSystem.Controllers
             _password = password;
             _mikroTik = mikroTik;
             _cashBoxes = cashBoxes;
+            _auth = auth;
+            _branches = branches;
+            _messaging = messaging;
+        }
+
+        /// <summary>
+        /// تحميل عميل مع حارس المركز. البديل كان شرطاً يضاف تحت كل نقطة: اثنا عشر
+        /// موضعاً تُنسى واحدة فيها فيصير التسرّب صامتاً (قائمة فارغة لا خطأ).
+        /// </summary>
+        private async Task<(Client client, IActionResult denial)> ScopedClientAsync(int id)
+        {
+            var client = await _context.Clients.FindAsync(id);
+            if (client == null)
+                return (null, NotFound(ApiResponse<string>.Fail("العميل غير موجود")));
+
+            var scope = await _branches.ResolveAsync(User);
+            if (!scope.Sees(client.BranchId))
+                return (null, new ObjectResult(new
+                {
+                    success = false,
+                    message = "هذا العميل ليس ضمن مراكزك المصرّح بها"
+                }) { StatusCode = 403 });
+
+            return (client, null);
         }
 
         // 📋 الحصول على جميع العملاء
@@ -55,8 +85,11 @@ namespace ISPSystem.Controllers
         {
             if (query.Page <= 0) query.Page = 1;
             if (query.PageSize <= 0) query.PageSize = 10;
+            // بلا سقف كان ?pageSize=100000 يجلب جدول العملاء كله في طلب واحد.
+            if (query.PageSize > 200) query.PageSize = 200;
 
-            var clientsQuery = _context.Clients.AsQueryable();
+            var scope = await _branches.ResolveAsync(User);
+            var clientsQuery = _branches.Filter(_context.Clients.AsNoTracking(), scope, c => c.BranchId);
 
             if (!string.IsNullOrEmpty(query.Search))
             {
@@ -70,17 +103,112 @@ namespace ISPSystem.Controllers
 
             if (!string.IsNullOrEmpty(query.Status))
                 clientsQuery = clientsQuery.Where(c => c.Status == query.Status);
+            else if (!query.IncludeMerged)
+                // المدموج شاهدٌ لا مشترك: بقاؤه في القائمة يجعل العدّاد يقرأ
+                // «12 عميلاً» لعشرة أسماء، ويغري الموظف ببيع باقة لاسم ميت.
+                // الحصر يسقط فور الطلب بحالة Merged صراحةً.
+                clientsQuery = clientsQuery.Where(c => c.Status == null || c.Status != "Merged");
+
+            var verification = (query.Verification ?? "").Trim();
+            if (verification.Length > 0)
+            {
+                var wanted = verification.ToLowerInvariant() switch
+                {
+                    "verified" => "Verified",
+                    "rejected" => "Rejected",
+                    "unverified" => "Unverified",
+                    _ => null,
+                };
+                if (wanted == null)
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "فلتر التوثيق أحد ثلاثة: Verified أو Rejected أو Unverified"));
+                clientsQuery = clientsQuery.Where(c => c.VerificationStatus == wanted);
+            }
+
+            // مطابقة كاملة بعد Trim: السؤال هنا «هل هذا الرقم مسجّل لغيره؟»
+            // والبحث الحرّ.Contains وحده يُغرق الجواب بأرقامٍ تشبهه.
+            var nationalId = (query.NationalId ?? "").Trim();
+            if (nationalId.Length > 0)
+                clientsQuery = clientsQuery.Where(c => c.NationalId != null && c.NationalId.Trim() == nationalId);
+
+            if (query.BranchId.HasValue && query.BranchId.Value > 0)
+            {
+                // فرعٌ خارج النطاق يُرفض لا يُرد فارغاً: الواجهة التي تُظهر «لا عملاء»
+                // لموظّف طلب مركزاً ليس له تُرسله ليُدخل العميل من جديد.
+                var denied = _branches.Deny(scope, query.BranchId, "هذا الفرع");
+                if (denied != null) return denied;
+                clientsQuery = clientsQuery.Where(c => c.BranchId == query.BranchId.Value);
+            }
+            else if (query.BranchId == 0)
+            {
+                // صفرٌ = «بلا مركز»: بطاقةٌ لم يُسند أصحابُها لمالك، واللافتةُ أن تُعرض
+                // لا أن تُترجم إلى جدولٍ فارغ. للمُقيَّدٍ رفضٌ صريح، فهي ليست في دفتره.
+                var denied = _branches.Deny(scope, 0, "العملاء بلا مركز");
+                if (denied != null) return denied;
+                clientsQuery = clientsQuery.Where(c => c.BranchId == null);
+            }
+
+            // TRIM() يُترجم إلى MySQL، فالحارس على نصٍّ كُتب « دمشق » يفلتر في القاعدة
+            // قبل الترقيم بدل أن يقصّ صفحة من ألف صف.
+            if (!string.IsNullOrWhiteSpace(query.City))
+            {
+                var wantCity = query.City.Trim();
+                clientsQuery = clientsQuery.Where(c => c.City != null && c.City.Trim() == wantCity);
+            }
 
             var total = await clientsQuery.CountAsync();
 
-            // جلب العملاء أولاً
+            // إسقاط الأعمدة داخل الاستعلام، لا بعد ToListAsync: أعمدة الصور أربع
+            // LONGTEXT تحمل base64 (نصف إلى ثلاث ميغابايت للصورة) كانت تُسحب مع كل
+            // صف رغم أن الجدول لا يعرض منها شيئاً.
             var clients = await clientsQuery
                 .OrderByDescending(c => c.CreatedAt)
+                .ThenByDescending(c => c.Id)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.Username,
+                    c.FullName,
+                    c.Phone,
+                    c.Email,
+                    c.MacAddress,
+                    c.IpAddress,
+                    c.Status,
+                    c.CreatedAt,
+                    c.NationalId,
+                    c.Address,
+                    c.City,
+                    c.Area,
+                    c.FatherName,
+                    c.MotherName,
+                    c.Notes,
+                    c.PaymentStatus,
+                    c.SecondaryPhone,
+                    c.MikroTikServerId,
+                    c.BranchId,
+                    branchName = c.Branch != null ? c.Branch.Name : null,
+                    c.VerificationStatus,
+                    c.VerifiedAt,
+                    c.VerifiedById,
+                    c.VerificationNote,
+                    c.MergedIntoId
+                })
                 .Skip((query.Page - 1) * query.PageSize)
                 .Take(query.PageSize)
                 .ToListAsync();
 
             var clientIds = clients.Select(c => c.Id).ToList();
+
+            // اسم الموثِّق لا كيان الموظّف: VerifiedById بلا خاصّية تنقّل عمداً، لأن
+            // Include كانت تسرّب كيان الموظّف بحلقاته في كل صفّ من جدول العملاء.
+            var verifierIds = clients.Where(c => c.VerifiedById.HasValue)
+                .Select(c => c.VerifiedById.Value).Distinct().ToList();
+            var verifierNames = verifierIds.Count == 0
+                ? new Dictionary<int, string>()
+                : await _context.Users.AsNoTracking()
+                    .Where(u => verifierIds.Contains(u.Id))
+                    .Select(u => new { u.Id, u.FullName, u.Username })
+                    .ToDictionaryAsync(u => u.Id, u => u.FullName ?? u.Username);
 
             // الاشتراكات النشطة مع الباقة
             var activeSubs = await _context.Subscriptions
@@ -123,6 +251,10 @@ namespace ISPSystem.Controllers
                     ? "mikrotik"
                     : (!routerWasChecked && radiusSession != null ? "radius-unverified" : null);
 
+                string verifierName = null;
+                if (c.VerifiedById.HasValue)
+                    verifierNames.TryGetValue(c.VerifiedById.Value, out verifierName);
+
                 return new
                 {
                     c.Id,
@@ -143,6 +275,13 @@ namespace ISPSystem.Controllers
                     c.Notes,
                     c.PaymentStatus,
                     c.SecondaryPhone,
+                    c.BranchId,
+                    c.branchName,
+                    c.VerificationStatus,
+                    c.VerifiedAt,
+                    c.VerificationNote,
+                    VerifiedByName = verifierName,
+                    c.MergedIntoId,
                     IsOnline = isOnline,
                     OnlineIp = mikroTikSession?.Address ?? radiusSession?.FramedIp,
                     OnlineMac = radiusSession?.MacAddress ?? mikroTikSession?.CallerId,
@@ -174,13 +313,55 @@ namespace ISPSystem.Controllers
             }));
         }
 
+        /// <summary>
+        /// منتقى للعملاء: معرّف وأربع خانات نصّ فقط، لكل الدفتر بلا ترقيم.
+        /// منفذ /api/clients يثري كل صفّ بحالة الاتصال من الراوتر والراديو وباشتراك
+        /// العميل، وسقفه 200 صفاً في الطلب الواحد — فمنتقيات التذاكر والفواتير والمبيعات
+        /// كانت تعرض مئتَي عميل وتظنّ أن لا غير، فيحسب الموظف أن العميل غير مسجَّل
+        /// ويُنشئ مثيلاً له. القوائم الخفيفة لا تُجبر على دفع ثقل جدول كامل.
+        /// </summary>
+        [HttpGet("options")]
+        public async Task<IActionResult> GetOptions()
+        {
+            // المنتقى لا يعرض المدموج: اختيار شاهدٍ في فاتورة أو تذكرة يعني عملاً
+            // على اسم لا يدخل به أحد، وهو الطريق نفسه الذي صُنِع فيه المكرَّر أصلاً.
+            var scope = await _branches.ResolveAsync(User);
+            var rows = await _branches.Filter(_context.Clients, scope, c => c.BranchId)
+                .AsNoTracking()
+                .Where(c => c.Status == null || c.Status != "Merged")
+                .OrderBy(c => c.FullName)
+                .ThenBy(c => c.Username)
+                .Select(c => new
+                {
+                    c.Id,
+                    c.FullName,
+                    c.Username,
+                    c.Phone
+                })
+                .ToListAsync();
+
+            return Ok(ApiResponse<object>.Ok(rows));
+        }
+
         // 🔍 الحصول على عميل محدد
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
-            var client = await _context.Clients.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id);
+            var client = await _context.Clients.AsNoTracking()
+                .Include(c => c.Branch)
+                .Include(c => c.DistributionPoint)
+                .FirstOrDefaultAsync(c => c.Id == id);
             if (client == null)
                 return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+
+            // البطاقة الكاملة أخطر من القائمة: فيها العقد وصورة الهوية والكلمة الصريحة.
+            var cardScope = await _branches.ResolveAsync(User);
+            if (!cardScope.Sees(client.BranchId))
+                return new ObjectResult(new
+                {
+                    success = false,
+                    message = "هذا العميل ليس ضمن مراكزك المصرّح بها"
+                }) { StatusCode = 403 };
 
             var sub = await _context.Subscriptions
                 .Include(s => s.Plan)
@@ -202,6 +383,28 @@ namespace ISPSystem.Controllers
                 || mikroTikSnapshot.WasRouterChecked(client.MikroTikServerId);
             var isOnline = mikroTikSession != null || (!routerWasChecked && radiusSession != null);
             var onlineIp = mikroTikSession?.Address ?? radiusSession?.FramedIp;
+
+            string verifiedByName = null;
+            if (client.VerifiedById.HasValue)
+                verifiedByName = await _context.Users.AsNoTracking()
+                    .Where(u => u.Id == client.VerifiedById.Value)
+                    .Select(u => u.FullName ?? u.Username)
+                    .FirstOrDefaultAsync();
+
+            // صفّ المدموج بلا هذا لا يشرح نفسه: الشاشة تعرض مشتركاً «Merged» لا تعرف
+            // إلى أي اسم ذهب، فيعاد تسجيله من جديد بدل الانتقال إلى الباقي.
+            string mergedIntoName = null;
+            if (client.MergedIntoId.HasValue)
+                mergedIntoName = await _context.Clients.AsNoTracking()
+                    .Where(c => c.Id == client.MergedIntoId.Value)
+                    .Select(c => c.Username)
+                    .FirstOrDefaultAsync();
+
+            // سياسةُ الجلسة على البطاقة: الحدُّ المكتوب في radcheck وكم خطّاً مفتوحٌ
+            // الآن. الموظفُ الذي يُسأل «كيف يعمل عندي خطّان» يحتاج الرقمين معاً،
+            // لا «متصل/غير متصل» وحدها التي تُخفي الثاني.
+            var sessionLimit = await _radius.GetSessionLimitAsync(client.Username);
+            var openSessions = await _radius.CountOpenSessionsAsync(client.Username);
 
             return Ok(ApiResponse<object>.Ok(new
             {
@@ -240,6 +443,21 @@ namespace ISPSystem.Controllers
                 client.IdBackImage,
                 client.ContractFrontImage,
                 client.ContractBackImage,
+                client.BranchId,
+                branchName = client.Branch?.Name,
+                // نقطةُ الاستقبال على البطاقة: بلا هذه لا تعرف النافذةُ ما تحفظه،
+                // فتُظهر «غير محدد» لمشتركٍ مسجَّلٍ صحنُه من أول يوم.
+                client.ReceiveType,
+                client.DishIp,
+                client.BoxNumber,
+                client.DistributionPointId,
+                distributionPointName = client.DistributionPoint?.Name,
+                client.VerificationStatus,
+                client.VerifiedAt,
+                client.VerificationNote,
+                VerifiedByName = verifiedByName,
+                client.MergedIntoId,
+                MergedIntoName = mergedIntoName,
                 IsOnline = isOnline,
                 OnlineIp = onlineIp,
                 OnlineSource = mikroTikSession != null
@@ -247,6 +465,8 @@ namespace ISPSystem.Controllers
                     : (!routerWasChecked && radiusSession != null ? "radius-unverified" : null),
                 OnlineRouterId = mikroTikSession?.MikroTikDeviceId,
                 OnlineRouterName = mikroTikSession?.MikroTikDeviceName,
+                sessionLimit,
+                openSessions,
                 ActiveSubscription = sub == null ? null : new
                 {
                     sub.Id,
@@ -267,6 +487,9 @@ namespace ISPSystem.Controllers
         /// <summary>
         /// الحصول على اسم المستخدم التالي ورقم العقد التالي لرقم وطني معيّن
         /// مثال: 03310011711 → 03310011711-2@sham.net إن وُجد -1 مسبقاً
+        /// لا يُرشَّح على المركز: اسمُ المستخدم فريدٌ على مستوى الشركة كلِّها، ومنعُ
+        /// الموظّف من رؤية اللواحق المستخدمة في مركزٍ جارٍ يُنتج «اسماً تالياً» يرفضه
+        /// POST /api/clients بعد لحظات — تسريبٌ للمزيدٍ من اللواحق مقابل لا شيء.
         /// </summary>
         [HttpGet("next-identifiers")]
         [Authorize(Roles = "Admin,Employee")]
@@ -281,6 +504,28 @@ namespace ISPSystem.Controllers
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
             }
+        }
+
+        /// <summary>
+        /// نقاطُ التوزيع للنافذة: الاسمُ وحدَه ما يحتاجه الموظف ليكتب «من أي علبة؟».
+        /// إدارتُها في شاشة «نقاط التوزيع» بصلاحيات الفني، وهذا المسار قراءةٌ فقط
+        /// حتى يعمل منتقيُ بطاقة المشترك بصلاحيات الموظف لا بصلاحيات الشبكة.
+        /// </summary>
+        [HttpGet("distribution-points/options")]
+        public async Task<IActionResult> GetDistributionPointOptions()
+        {
+            var rows = await _context.DistributionPoints.AsNoTracking()
+                .Where(p => p.IsActive)
+                .OrderBy(p => p.Name)
+                .Select(p => new
+                {
+                    p.Id, p.Name, p.Region, p.BoxCount,
+                    towerSiteId = p.TowerSiteId,
+                    towerName = p.TowerSite != null ? p.TowerSite.Name : null
+                })
+                .ToListAsync();
+
+            return Ok(ApiResponse<object>.Ok(rows));
         }
 
         // ➕ إضافة عميل جديد
@@ -302,7 +547,27 @@ namespace ISPSystem.Controllers
 
             try
             {
+                // المركز لا يُترك للواجهة: موظّف مركزٍ واحد لا يسأل، والعميل يُولد في
+                // مركزه. ومن يختار فرعاً خارج نطاقه يُرفض قبل أي كتابة في RADIUS.
+                var createScope = await _branches.ResolveAsync(User);
+                if (!createScope.Unrestricted)
+                {
+                    if (dto.BranchId == null || dto.BranchId.Value <= 0)
+                        dto.BranchId = createScope.HomeBranchId
+                            ?? (createScope.BranchIds.Count == 1 ? createScope.BranchIds[0] : (int?)null);
+                    if (dto.BranchId == null)
+                        return BadRequest(ApiResponse<string>.Fail("لم يُسند لك مركز بعد — اطلب من المدير تحديد مراكزك"));
+
+                    var denied = _branches.Deny(createScope, dto.BranchId, "المركز المطلوب");
+                    if (denied != null) return denied;
+                }
+
                 var client = await _userService.CreateClient(dto);
+
+                // الترحيبُ بعد الحفظ لا قبله: رسالةٌ تذهب إلى مشتركٍ لم يُخلق تعدُّ على فراغ.
+                // الرابطُ الذي يحمل كلمة المرور يُمنح لهذا الردّ مرةً واحدة — السطرُ المحفوظ
+                // يظلّ مموّهاً، لأن شاشة الرسائل يقرؤها كلُّ من له حقُّ الرسائل.
+                var welcome = await _messaging.EnqueueWelcomeAsync(client.Id, client.Password, ActorId);
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
@@ -322,6 +587,7 @@ namespace ISPSystem.Controllers
                         client.Status,
                         Password = client.Password // تُعرض مرة واحدة فقط (نص عادي)
                     },
+                    welcomeWhatsappLink = welcome?.WhatsappLink,
                     message = "تم إنشاء العميل بنجاح وإضافته إلى RADIUS"
                 }));
             }
@@ -339,9 +605,8 @@ namespace ISPSystem.Controllers
             if (dto == null)
                 return BadRequest(ApiResponse<string>.Fail("البيانات المرسلة فارغة"));
 
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             if (dto.FullName != null) client.FullName = dto.FullName;
             if (dto.FirstName != null) client.FirstName = dto.FirstName;
@@ -374,6 +639,55 @@ namespace ISPSystem.Controllers
             if (dto.ContractFrontImage != null) client.ContractFrontImage = dto.ContractFrontImage;
             if (dto.ContractBackImage != null) client.ContractBackImage = dto.ContractBackImage;
 
+            // الفرع وجودٌ حقيقي لا رقمٌ مكتوب: تعيين فرعٍ محذوف يترك العميل معلّقاً
+            // على معرّف لا يصفه شيء، فيظهر في التقارير بلا فرع ولا خطأ.
+            if (dto.BranchId.HasValue)
+            {
+                // نقل عميل بين المراكز — أو فصله عن مركزه — ليس تعديلاً على بطاقة:
+                // هو نقلُ حسابٍ ودفتر وصندوق مع العميل. للمالك لا لموظّف نافذة.
+                var moveScope = await _branches.ResolveAsync(User);
+                if (!moveScope.Unrestricted)
+                    return new ObjectResult(new
+                    {
+                        success = false,
+                        message = "نقل العميل بين المراكز من صلاحية المالك"
+                    }) { StatusCode = 403 };
+
+                if (dto.BranchId.Value <= 0) client.BranchId = null;
+                else if (!await _context.Branches.AnyAsync(b => b.Id == dto.BranchId.Value))
+                    return BadRequest(ApiResponse<string>.Fail("الفرع المحدد غير موجود"));
+                else client.BranchId = dto.BranchId.Value;
+            }
+
+            // نقطةُ الاستقبال تُقرأ كتلةً واحدة: نوعٌ تبدّل يمسح حقول النوع القديم،
+            // وإلا بقي عنوانُ صحنٍ على بطاقةٍ صارت علبةً، فيظهر في تقريرٍ لا يخصّه.
+            if (dto.ReceiveType != null || dto.DishIp != null
+                || dto.DistributionPointId.HasValue || dto.BoxNumber != null)
+            {
+                if (dto.ReceiveType != null && ReceivePoint.IsUnknownType(dto.ReceiveType))
+                    return BadRequest(ApiResponse<string>.Fail("نوع الاستقبال غير معروف — اختر صحنًا أو علبة"));
+
+                var type = dto.ReceiveType != null
+                    ? ReceivePoint.NormalizeType(dto.ReceiveType)
+                    : client.ReceiveType;
+                var dishIp = dto.DishIp != null ? dto.DishIp.Trim() : client.DishIp;
+                var boxNumber = dto.BoxNumber != null ? dto.BoxNumber.Trim() : client.BoxNumber;
+                var pointId = dto.DistributionPointId.HasValue
+                    ? (dto.DistributionPointId.Value > 0 ? dto.DistributionPointId : null)
+                    : client.DistributionPointId;
+
+                var receiveError = ReceivePoint.Validate(type, dishIp, pointId, boxNumber);
+                if (receiveError != null) return BadRequest(ApiResponse<string>.Fail(receiveError));
+
+                if (type == ReceivePoint.Box && !await _context.DistributionPoints.AnyAsync(p => p.Id == pointId.Value))
+                    return BadRequest(ApiResponse<string>.Fail("نقطة التوزيع غير موجودة — أضفها من شاشة «نقاط التوزيع»"));
+
+                client.ReceiveType = type;
+                client.DishIp = type == ReceivePoint.Dish ? dishIp : null;
+                client.DistributionPointId = type == ReceivePoint.Box ? pointId : null;
+                client.BoxNumber = type == ReceivePoint.Box ? boxNumber : null;
+            }
+
             // مزامنة الاسم الكامل من الأول+الأخير إن وُجدا
             if (!string.IsNullOrWhiteSpace(client.FirstName) || !string.IsNullOrWhiteSpace(client.LastName))
             {
@@ -393,9 +707,8 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support,Employee")]
         public async Task<IActionResult> Suspend(int id)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             if (client.Status == "Suspended")
                 return BadRequest(ApiResponse<string>.Fail("العميل موقوف بالفعل"));
@@ -434,17 +747,19 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support,Employee")]
         public async Task<IActionResult> Activate(int id)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             if (client.Status == "Active")
                 return BadRequest(ApiResponse<string>.Fail("العميل مفعّل بالفعل"));
 
-            var hasActiveSub = await _context.Subscriptions
-                .AnyAsync(s => s.ClientId == id && s.IsActive && s.EndDate > DateTime.Now);
+            var activeSubId = await _context.Subscriptions.AsNoTracking()
+                .Where(s => s.ClientId == id && s.IsActive && s.EndDate > DateTime.Now)
+                .OrderByDescending(s => s.EndDate)
+                .Select(s => (int?)s.Id)
+                .FirstOrDefaultAsync();
 
-            if (!hasActiveSub)
+            if (!activeSubId.HasValue)
                 return BadRequest(ApiResponse<string>.Fail("لا يمكن تفعيل العميل لأنه لا يملك اشتراكاً نشطاً"));
 
             client.Status = "Active";
@@ -452,6 +767,7 @@ namespace ISPSystem.Controllers
 
             var radiusOk = await _radius.EnableUser(client.Username);
             await _audit.Log("Activate", "Client", id);
+            await _messaging.EnqueueActivationAsync(activeSubId.Value, ActorId);
 
             return Ok(ApiResponse<object>.Ok(new
             {
@@ -467,9 +783,8 @@ namespace ISPSystem.Controllers
         [HasPermission("clients.renew")]
         public async Task<IActionResult> Renew(int id, [FromBody] RenewClientDto dto = null)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             try
             {
@@ -491,11 +806,19 @@ namespace ISPSystem.Controllers
                 // فاتورة + دفعة + صندوق التفعيلات (ACT)
                 decimal amount = sub.Plan?.Price ?? 0;
                 Payment payment = null;
+                // الفاتورة ثم الدفعة ثم حركة الصندوق ثم حالة العميل: كانت أربع حفظات
+                // متتالية، فانقطاع في الوسط يترك فاتورة «مدفوعة» بلا قبض في الصندوق،
+                // أو — الأسوأ — دفعة بلا حركة صندوق لأن غياب ACT كان يُتخطى بصمت.
+                using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
+                    var actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
+                    if (actBox == null)
+                        throw new Exception("صندوق التفعيلات (ACT) غير موجود — أعد تهيئة المحاسبة");
+
                     var invoice = new Invoice
                     {
-                        InvoiceNumber = $"INV-RNW-{DateTime.Now:yyyyMMddHHmmss}-{client.Id}",
+                        InvoiceNumber = await InvoiceService.NextNumber(_context, "INV-RNW", client.Id),
                         ClientId = client.Id,
                         SubscriptionId = sub.Id,
                         SubTotal = amount,
@@ -511,7 +834,6 @@ namespace ISPSystem.Controllers
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();
 
-                    var actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
                     payment = new Payment
                     {
                         ClientId = client.Id,
@@ -522,31 +844,30 @@ namespace ISPSystem.Controllers
                         PaymentMethod = "Cash",
                         Status = "Completed",
                         Notes = $"تجديد اشتراك — {sub.Plan?.Name} — {sub.Plan?.Speed}",
-                        CashBoxId = actBox?.Id
+                        CashBoxId = actBox.Id
                     };
                     _context.Payments.Add(payment);
                     await _context.SaveChangesAsync();
 
-                    if (actBox != null)
-                    {
-                        var revenueAccount = await _context.Accounts
-                            .FirstOrDefaultAsync(a => a.Code == "4-1-2" && a.IsActive);
-                        await _cashBoxes.PostReference(
-                            actBox.Id,
-                            "In",
-                            amount,
-                            revenueAccount?.Id ?? actBox.AccountId,
-                            "Renewal",
-                            sub.Id,
-                            $"تجديد اشتراك — {client.FullName ?? client.Username} — {sub.Plan?.Name} ({sub.Plan?.Speed})",
-                            null);
-                    }
+                    var revenueAccount = await _context.Accounts
+                        .FirstOrDefaultAsync(a => a.Code == "4103" && a.IsActive);
+                    await _cashBoxes.PostReference(
+                        actBox.Id,
+                        "In",
+                        amount,
+                        revenueAccount?.Id ?? actBox.AccountId,
+                        "Renewal",
+                        sub.Id,
+                        $"تجديد اشتراك — {client.FullName ?? client.Username} — {sub.Plan?.Name} ({sub.Plan?.Speed})",
+                        null);
                 }
 
                 client.Status = "Active";
                 client.PaymentStatus = amount > 0 ? "Paid" : client.PaymentStatus;
                 await _context.SaveChangesAsync();
+                tx.Commit();
                 await _audit.Log("Renew", "Client", id);
+                await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
@@ -575,9 +896,8 @@ namespace ISPSystem.Controllers
             if (dto == null || string.IsNullOrWhiteSpace(dto.Speed))
                 return BadRequest(ApiResponse<string>.Fail("السرعة مطلوبة"));
 
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             var ok = await _radius.UpdateSpeed(client.Username, dto.Speed);
             if (!ok)
@@ -613,9 +933,8 @@ namespace ISPSystem.Controllers
         [HttpGet("{id}/live-stats")]
         public async Task<IActionResult> GetLiveStats(int id)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             var usage = await _radius.GetUserUsage(client.Username);
             var rateLimit = await _radius.GetRateLimit(client.Username);
@@ -772,9 +1091,8 @@ namespace ISPSystem.Controllers
         [HttpPost("{id}/ping")]
         public async Task<IActionResult> PingClient(int id, [FromQuery] int count = 4)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             string ip = null;
             try
@@ -814,9 +1132,8 @@ namespace ISPSystem.Controllers
             if (dto == null)
                 return BadRequest(ApiResponse<string>.Fail("البيانات فارغة"));
 
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             var sub = await _context.Subscriptions
                 .Include(s => s.Plan)
@@ -839,6 +1156,8 @@ namespace ISPSystem.Controllers
             sub.Status = sub.IsActive ? "Active" : "Expired";
 
             await _context.SaveChangesAsync();
+            if (sub.IsActive)
+                await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
 
             // مزامنة RADIUS
             await _radius.UpdateExpiration(client.Username, sub.EndDate);
@@ -876,9 +1195,8 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Employee")]
         public async Task<IActionResult> GetPassword(int id)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
 
             var clear = await _radius.GetCleartextPassword(client.Username);
             if (string.IsNullOrEmpty(clear))
@@ -898,56 +1216,180 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Employee")]
         public async Task<IActionResult> ResetPassword(int id)
         {
-            var client = await _context.Clients
-                .Include(c => c.Subscriptions.Where(s => s.IsActive))
-                .ThenInclude(s => s.Plan)
-                .FirstOrDefaultAsync(c => c.Id == id);
-
-            if (client == null)
+            // المسار المشترك نفسه الذي يمرّ منه منفذ /api/auth/reset-password: هاشٌ في
+            // القاعدة ومثله في RADIUS وسطرٌ باسم الفاعل — لا نسخةٌ ثانية تنسى واحداً منها.
+            var reset = await _auth.ResetClientPasswordAsync(id, "شاشة العملاء");
+            if (reset == null)
                 return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
-
-            var newPassword = ISPSystem.Helpers.RandomPasswordService.GeneratePassword(5);
-            client.Password = _password.Hash(newPassword);
-            await _context.SaveChangesAsync();
-
-            // جلب السرعة وتاريخ الانتهاء الحاليين
-            var activeSub = client.Subscriptions?
-                .OrderByDescending(s => s.EndDate)
-                .FirstOrDefault();
-
-            string speed = activeSub?.Plan?.Speed ?? "1M/1M";
-            speed = speed.Replace("Mb/s", "M").Replace("Mbps", "M").Trim();
-            if (!speed.Contains("/")) speed = $"{speed}/{speed}";
-
-            DateTime? expiration = activeSub?.EndDate;
-
-            // إعادة إنشاء المستخدم في RADIUS بالباسورد الجديد
-            var radiusOk = await _radius.CreateUser(
-                client.Username,
-                newPassword,
-                speed,
-                expiration
-            );
-
-            await _audit.Log("ResetPassword", "Client", id);
 
             return Ok(ApiResponse<object>.Ok(new
             {
                 message = "تم إعادة تعيين كلمة المرور بنجاح",
+                username = reset.Username,
+                password = reset.NewPassword, // تظهر مرة واحدة فقط
+                radiusUpdated = reset.RadiusSynced,
+                // يُقال للموظف أن الباب كان مقفلاً وفتحته هذه الكلمة الجديدة،
+                // وإلا بقي يتوهّم أن عليه فكّ القفل منفصلاً.
+                wasLocked = reset.WasLocked,
+                clearedAttempts = reset.ClearedAttempts
+            }, reset.WasLocked
+                ? "تم إعادة تعيين كلمة المرور — وكان الحساب مقفلاً بفعل المحاولات الخاطئة ففُكّ قفله"
+                : "تم إعادة تعيين كلمة المرور — وهي كلمة البوابة والإنترنت معاً"));
+        }
+
+        // ===== روابط التفعيل (بند 14 من مخطط Sam) =====
+
+        /// <summary>
+        /// رابطٌ لمرة واحدة يضع به الزبون كلمته بنفسه. بديلٌ عن تمرير كلمة مرور نصّية
+        /// عبر الموزّع أو الواتساب: لا شيء يُخزَّن صريحاً، والرابط يمضي بعدسته أو بعد
+        /// مدّته، وكل إصدارٍ منه مكتوبٌ في السجل باسم من أصدره.
+        /// </summary>
+        [HttpPost("{id}/activation-link")]
+        [HasPermission("clients.password.reset")]
+        // الجسم اختياري بالفعل (المدةُ لها افتراضي)، وبلا قيمةٍ افتراضية يردّ الإطار
+        // «A non-empty request body is required» إن خلا الطلب — إنكليزية تصل مستعرباً.
+        public async Task<IActionResult> CreateActivationLink(int id, [FromBody] ActivationLinkDto dto = null)
+        {
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
+            // حسابٌ موقوف لا يفتح به بوابة: الرابط هنا يُصدر لمن سيُفعَّل لا لمن أُوقف عمداً
+            if (!string.Equals(client.Status, "Active", StringComparison.OrdinalIgnoreCase))
+                return BadRequest(ApiResponse<string>.Fail(
+                    "الحساب غير نشط — فعّله أولاً، ثم أرسل رابط التفعيل"));
+
+            var (link, token) = await _auth.CreateLinkAsync(
+                "client", client.Id, client.Username, "portal",
+                dto?.Hours ?? AuthSecurityService.DefaultLinkHours,
+                ActorId, ActorName, dto?.Notes);
+
+            await _audit.Log("ActivationLinkCreate", "Client", id,
+                $"إصدار رابط تفعيل #{link.Id} للحساب {client.Username} — صالح حتى " +
+                $"{link.ExpiresAt:yyyy-MM-dd HH:mm}");
+
+            // العنوان المطلق تُكوّنه الواجهة من أصلها: القاعدة نفسها تخدم الإدارة
+            // والبوابة، ومنفذ الـ API يحمل مضيفاً آخر في التطوير.
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                id = link.Id,
+                path = $"/activate?token={token}",
                 username = client.Username,
-                password = newPassword, // تظهر مرة واحدة فقط
-                radiusUpdated = radiusOk
+                fullName = client.FullName,
+                expiresAt = link.ExpiresAt,
+                hours = Math.Round((link.ExpiresAt - link.CreatedAt).TotalHours)
+            }, "أُصدر رابط التفعيل — هو مرة واحدة وله هذه المدة"));
+        }
+
+        /// <summary>سجلّ الروابط: من أصدر، ولمن، وهل استُهلك أو انتهت صلاحيته أو سُحب.</summary>
+        [HttpGet("activation-links")]
+        [HasPermission("clients.password.reset")]
+        public async Task<IActionResult> GetActivationLinks(
+            int? clientId, string status = null, int page = 1, int pageSize = 25)
+        {
+            if (page < 1) page = 1;
+            if (pageSize < 1 || pageSize > 100) pageSize = 25;
+
+            // سجلُّ الروابط بطاقاتُ مشتركين: اسمُ صاحبِ الرابط ومَن أصدرَه ومتى فُتح —
+            // بيدِ دعمٍ في مركزٍ واحد كان قائمةَ هوياتٍ بلا حدود. والعدّاداتُ تُحسَب
+            // بعد الترشيح لا قبله، وإلا قال «٤٠ رابطاً» وأظهر ثلاثة.
+            var query = _branches.FilterByClient(
+                _context.ActivationLinks.AsNoTracking()
+                    .Where(l => l.AccountType == "client"),
+                await _branches.CurrentAsync(), l => l.AccountId);
+
+            if (clientId.HasValue) query = query.Where(l => l.AccountId == clientId.Value);
+
+            // الحالة محسوبةٌ لا مخزّنة («منتهٍ» يتغيّر وحده مع الوقت)، فلا بدّ من
+            // حسابها قبل الفلترة بها — والصفحة الأخيرة إذن تُقطع من آخر 500 رابط.
+            var rows = await query.OrderByDescending(l => l.Id).Take(500).ToListAsync();
+
+            var now = DateTime.Now;
+            var withStatus = rows
+                .Select(l => new
+                {
+                    l.Id, l.AccountId, l.Username, l.Purpose, l.CreatedAt, l.ExpiresAt,
+                    l.UsedAt, l.UsedIp, l.RevokedAt, l.CreatedByName, l.Notes,
+                    status = AuthSecurityService.StatusOf(l, now)
+                })
+                .ToList();
+
+            var filtered = string.IsNullOrWhiteSpace(status)
+                ? withStatus
+                : withStatus.Where(r => r.status == status.Trim().ToLowerInvariant()).ToList();
+
+            var counts = withStatus.GroupBy(r => r.status)
+                .ToDictionary(g => g.Key, g => g.Count());
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                items = filtered.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
+                total = filtered.Count,
+                page,
+                pageSize,
+                counts
             }));
         }
+
+        /// <summary>سحب رابطٍ قبل استخدامه: أُرسل إلى رقمٍ خاطئ أو انتهى الغرض منه.</summary>
+        [HttpDelete("activation-links/{linkId:int}")]
+        [HasPermission("clients.password.reset")]
+        public async Task<IActionResult> RevokeActivationLink(int linkId)
+        {
+            // المركزُ يُقرأ من السطرِ المخزَّن قبل أي كتابة: السحبُ لا يملك عميلاً في
+            // الطلب، ولو حُرّرت البطاقةُ ثم سُحب الرابطُ لأصبح الرفضُ ندماً بعد فوات.
+            var owner = await _context.ActivationLinks.AsNoTracking()
+                .Where(l => l.Id == linkId)
+                .Select(l => (int?)l.AccountId)
+                .FirstOrDefaultAsync();
+            if (owner == null)
+                return BadRequest(ApiResponse<string>.Fail("الرابط غير موجود"));
+
+            await _branches.EnsureClientVisible(await _branches.CurrentAsync(), owner, "رابط التفعيل");
+
+            var link = await _auth.RevokeAsync(linkId);
+            if (link == null)
+                return BadRequest(ApiResponse<string>.Fail("الرابط غير موجود أو استُهلك أو سُحب من قبل"));
+
+            await _audit.Log("ActivationLinkRevoke", "Client", link.AccountId,
+                $"سحب رابط تفعيل #{link.Id} للحساب {link.Username}");
+
+            return Ok(ApiResponse<string>.Ok("", "تم سحب الرابط — لم يعد يفتح شيئاً"));
+        }
+
+        private int? ActorId
+        {
+            get
+            {
+                var raw = User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                return int.TryParse(raw, out var id) ? id : (int?)null;
+            }
+        }
+
+        private string ActorName => User?.Identity?.Name ?? "موظف";
 
         // ❌ حذف بسيط (من قاعدة البيانات فقط)
         [HttpDelete("{id}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Delete(int id)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
+            // بلا هذا الحاجز يقع الحذف استثناءً خاماً من MySQL (مفتاح أجنبي بلا cascade)
+            // وتُظهر اللوحة «فشل» بلا سبب: من اشترى فاتورةً لا يُحذف بزرّ.
+            var blocking = await BlockingRecordsAsync(id);
+            if (blocking.Count > 0)
+                return BadRequest(ApiResponse<string>.Fail(BlockedMessage(blocking)));
+
+            // فواتير الاشتراك تنتهي بصفتها cascade من العميل، لكن دفعاتها مرتبطة بها
+            // بمفتاح NO ACTION — فالحذف العادي يفجّرها من منتصف السلسلة (HTTP 500).
+            // الحذف النهائي هو المسار الوحيد الذي يرتّب الكنس، فلا يُترك هنا بلا سبب.
+            var subInvoices = await _context.Invoices.AsNoTracking().CountAsync(i => i.ClientId == id);
+            var subPayments = await _context.Payments.AsNoTracking().CountAsync(p => p.ClientId == id);
+            if (subInvoices > 0 || subPayments > 0)
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"لا يمكن الحذف العادي: له {subInvoices} فاتورة اشتراك و{subPayments} دفعة، وحذفها يُمحو أثراً مالياً." +
+                    " عطّل العميل من بطاقته لإبقاء تاريخه، أو استخدم «حذف نهائي» إن كنت تريد محو اشتراكاته وفواتيره."));
 
             await _radius.DisableUser(client.Username);
 
@@ -958,14 +1400,47 @@ namespace ISPSystem.Controllers
             return Ok(ApiResponse<string>.Ok("تم حذف العميل بنجاح"));
         }
 
+        /// <summary>
+        /// ما يمنع حذف العميل: صفوف مرتبطة به بمفتاح أجنبي بلا cascade، وحذفها يعني
+        /// محو أثر محاسبي أو أصول مسجّلة باسمه. ثلاثة عدّات، لا كنس جداول.
+        /// </summary>
+        private async Task<List<string>> BlockingRecordsAsync(int clientId)
+        {
+            var blocks = new List<string>();
+
+            var invoices = await _context.SalesInvoices.AsNoTracking().CountAsync(i => i.ClientId == clientId);
+            if (invoices > 0) blocks.Add($"{invoices} فاتورة بيع");
+
+            var sales = await _context.Sales.AsNoTracking().CountAsync(s => s.ClientId == clientId);
+            if (sales > 0) blocks.Add($"{sales} حركة بيع");
+
+            var cpes = await _context.SubscriberCpes.AsNoTracking().CountAsync(c => c.ClientId == clientId);
+            if (cpes > 0) blocks.Add($"{cpes} جهاز CPE مسجّل");
+
+            return blocks;
+        }
+
+        private static string BlockedMessage(List<string> blocking) =>
+            "لا يمكن حذف العميل: له " + string.Join("، ", blocking) +
+            " وحذفها يُمحو أثراً محاسبياً أو أصولاً مسجّلة باسمه —" +
+            " عطّل العميل من بطاقته بدل الحذف، أو صفيّ فواتير البيع وأجهزة CPE لديه أولاً";
+
         // 🗑️ حذف نهائي (من النظام + RADIUS + كل السجلات المرتبطة)
         [HttpDelete("{id}/permanent")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> DeletePermanent(int id)
         {
-            var client = await _context.Clients.FindAsync(id);
-            if (client == null)
-                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
+            // الفحص قبل لمس RADIUS: الحذف النهائي لا رجعة فيه، والرفض يجب أن يسبق أي أثر
+            var blockingRows = await BlockingRecordsAsync(id);
+            if (blockingRows.Count > 0)
+            {
+                await _audit.LogSecurity("DeletePermanent", "Denied",
+                    $"حذف نهائي مرفوض للعميل {client.Username}: {string.Join("، ", blockingRows)}", "Client", id);
+                return BadRequest(ApiResponse<string>.Fail(BlockedMessage(blockingRows)));
+            }
 
             var username = client.Username;
 
@@ -1005,7 +1480,9 @@ namespace ISPSystem.Controllers
             catch (Exception ex)
             {
                 await transaction.RollbackAsync();
-                return BadRequest(ApiResponse<string>.Fail($"فشل الحذف النهائي: {ex.Message}"));
+                // نص MySQL الخام يحمل أسماء جداول وأعمدة — لا يُعرض في اللوحة.
+                Console.WriteLine($"DeletePermanent client {id}: {ex.Message}");
+                return BadRequest(ApiResponse<string>.Fail("تعذّر الحذف النهائي، وأُلغي كل ما نُفِّذ منه — أبلغ المدير برسمة الصفحة"));
             }
         }
 

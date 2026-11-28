@@ -1,16 +1,17 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ISPSystem.Services;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
 using System;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/sales")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class SalesController : ControllerBase
     {
         private readonly SaleService _service;
@@ -18,6 +19,15 @@ namespace ISPSystem.Controllers
         public SalesController(SaleService service)
         {
             _service = service;
+        }
+
+        private int? UserId
+        {
+            get
+            {
+                var v = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                return int.TryParse(v, out var id) ? id : null;
+            }
         }
 
         [HttpGet]
@@ -36,9 +46,11 @@ namespace ISPSystem.Controllers
 
             try
             {
-                var sale = await _service.Sell(dto);
+                var sale = await _service.Sell(dto, UserId);
                 return Ok(ApiResponse<object>.Ok(sale, "تم تسجيل عملية البيع بنجاح"));
             }
+            // رفضُ النطاق قرارُ صلاحية لا خطأ إدخال: 400 تقرأها النافذة «أكمل بياناتي».
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));

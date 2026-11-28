@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+
+namespace ISPSystem.DTOs
+{
+    /// <summary>
+    /// عقود نقل تقرير «برج 360». إسقاط صريح بلا كيانات EF: لا مراجع دوّارة ولا أسرار.
+    /// </summary>
+    public class TowerInfoDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Code { get; set; }
+        public string Region { get; set; }
+        public string Location { get; set; }
+        public decimal? Latitude { get; set; }
+        public decimal? Longitude { get; set; }
+        public bool IsActive { get; set; }
+        public string Notes { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
+
+    public class TowerRouterDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string NasIdentifier { get; set; }
+        public string ManagementIp { get; set; }
+        public string VpnIp { get; set; }
+        public string RouterOsVersion { get; set; }
+        public string Status { get; set; }
+        public DateTime? LastSeenAt { get; set; }
+        public double? CpuLoadPercent { get; set; }
+        public double? MemoryUsedPercent { get; set; }
+        public long? UptimeSeconds { get; set; }
+        public int? ActiveSessions { get; set; }
+        public string Notes { get; set; }
+        public int? DeviceId { get; set; }
+        public string DeviceName { get; set; }
+        public bool? DeviceOnline { get; set; }
+        public bool IsStale { get; set; }
+    }
+
+    public class TowerApDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Model { get; set; }
+        public string Ssid { get; set; }
+        public string ManagementIp { get; set; }
+        public string Status { get; set; }
+        public DateTime? LastSeenAt { get; set; }
+        public string Notes { get; set; }
+        public int CpeCount { get; set; }
+        public int CpeOnline { get; set; }
+        public double? AvgSignal { get; set; }
+    }
+
+    public class TowerCpeDto
+    {
+        public int Id { get; set; }
+        public int ClientId { get; set; }
+        public string ClientName { get; set; }
+        public string ClientUsername { get; set; }
+        public string ClientPhone { get; set; }
+        public string Model { get; set; }
+        public string SerialNumber { get; set; }
+        public string MacAddress { get; set; }
+        public string ManagementIp { get; set; }
+        public string Status { get; set; }
+        public DateTime? LastSeenAt { get; set; }
+        public double? SignalLevel { get; set; }
+        public DateTime? InstalledAt { get; set; }
+        public string Notes { get; set; }
+        public int? AccessPointId { get; set; }
+        public string AccessPointName { get; set; }
+    }
+
+    public class TowerCpeSummaryDto
+    {
+        public int Total { get; set; }
+        public int Online { get; set; }
+        public int Offline { get; set; }
+        public int Unknown { get; set; }
+        public int Weak { get; set; }
+        public double? AvgSignal { get; set; }
+        public List<TowerCpeDto> Weakest { get; set; } = new List<TowerCpeDto>();
+    }
+
+    public class TowerLinkDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Status { get; set; }
+        public string LinkRole { get; set; }
+        public string Band { get; set; }
+        public string Frequency { get; set; }
+        public string ChannelWidth { get; set; }
+        public string Modulation { get; set; }
+        public double? DistanceKm { get; set; }
+        public int? CapacityMbps { get; set; }
+        public bool IsBackup { get; set; }
+        public bool IsExternalTower { get; set; }
+        public string FromIp { get; set; }
+        public string ToIp { get; set; }
+        public string FromPort { get; set; }
+        public string ToPort { get; set; }
+        public string FromModel { get; set; }
+        public string ToModel { get; set; }
+        public double? TxMbps { get; set; }
+        public double? RxMbps { get; set; }
+        public double? UtilizationPercent { get; set; }
+        public double? SignalDbm { get; set; }
+        public long? ErrorSeconds { get; set; }
+        public DateTime? LastSeenAt { get; set; }
+        public DateTime? LastUpAt { get; set; }
+        public DateTime? LastDownAt { get; set; }
+        public string Notes { get; set; }
+        public int? FromTowerId { get; set; }
+        public string FromTowerName { get; set; }
+        public int? ToTowerId { get; set; }
+        public string ToTowerName { get; set; }
+    }
+
+    public class TowerPoolDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Subnet { get; set; }
+        public string Gateway { get; set; }
+        public string PoolType { get; set; }
+        public int? VlanId { get; set; }
+        public string Dns1 { get; set; }
+        public string Dns2 { get; set; }
+        public bool IsActive { get; set; }
+        public string Notes { get; set; }
+        public int Assigned { get; set; }
+        public int? AddressCount { get; set; }
+        public double? UsedPercent { get; set; }
+    }
+
+    public class TowerTicketDto
+    {
+        public int Id { get; set; }
+        public string Title { get; set; }
+        public string Status { get; set; }
+        public string Priority { get; set; }
+        public string Category { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? ResolvedAt { get; set; }
+        public string ClientName { get; set; }
+        public bool IsOpen { get; set; }
+    }
+
+    public class TowerPlanDto
+    {
+        public string Plan { get; set; }
+        public string Speed { get; set; }
+        public int Count { get; set; }
+    }
+
+    public class TowerIssueDto
+    {
+        public string Severity { get; set; }
+        public string Message { get; set; }
+    }
+
+    public class TowerHealthDto
+    {
+        public int Score { get; set; }
+        public string Grade { get; set; }
+        public int Errors { get; set; }
+        public int Warnings { get; set; }
+        public List<TowerIssueDto> Issues { get; set; } = new List<TowerIssueDto>();
+    }
+
+    public class TowerSummaryDto
+    {
+        public int RouterCount { get; set; }
+        public int RoutersOnline { get; set; }
+        public int ApCount { get; set; }
+        public int ApsOnline { get; set; }
+        public int SubscriberCount { get; set; }
+        public int ActiveSubscriptions { get; set; }
+        public int ExpiringSoon { get; set; }
+        public int ExpiredSubscriptions { get; set; }
+        public int LinkCount { get; set; }
+        public int LinksDown { get; set; }
+        public int OpenTickets { get; set; }
+        public int ActiveSessions { get; set; }
+        public decimal MonthCollected { get; set; }
+        public decimal Outstanding { get; set; }
+        public int OverdueInvoices { get; set; }
+        public TowerHealthDto Health { get; set; }
+    }
+
+    public class TowerReportDto
+    {
+        public TowerInfoDto Tower { get; set; }
+        public TowerSummaryDto Summary { get; set; }
+        public TowerHealthDto Health { get; set; }
+        public List<TowerRouterDto> Routers { get; set; } = new List<TowerRouterDto>();
+        public List<TowerApDto> AccessPoints { get; set; } = new List<TowerApDto>();
+        public TowerCpeSummaryDto CpeSummary { get; set; }
+        public List<TowerCpeDto> Cpes { get; set; } = new List<TowerCpeDto>();
+        public List<TowerLinkDto> Links { get; set; } = new List<TowerLinkDto>();
+        public List<TowerPoolDto> Pools { get; set; } = new List<TowerPoolDto>();
+        public List<TowerPlanDto> PlanMix { get; set; } = new List<TowerPlanDto>();
+        public List<TowerTicketDto> Tickets { get; set; } = new List<TowerTicketDto>();
+        public DateTime GeneratedAt { get; set; }
+    }
+
+    public class TowerBoardRowDto
+    {
+        public TowerInfoDto Tower { get; set; }
+        public int RouterCount { get; set; }
+        public int RoutersOnline { get; set; }
+        public int ApCount { get; set; }
+        public int ApsOnline { get; set; }
+        public int CpeCount { get; set; }
+        public int CpeOnline { get; set; }
+        public int WeakSignals { get; set; }
+        public int LinkCount { get; set; }
+        public int LinksDown { get; set; }
+        public int ActiveSessions { get; set; }
+        public int IpAssigned { get; set; }
+        public int OpenTickets { get; set; }
+        public bool HasCoords { get; set; }
+        public bool StaleTelemetry { get; set; }
+        public string Status { get; set; }
+    }
+}

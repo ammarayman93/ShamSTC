@@ -1,7 +1,8 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
+using ISPSystem.DTOs;
 using ISPSystem.Helpers;
-using ISPSystem.Models;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -10,7 +11,7 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/mikrotik-devices")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class MikroTikDevicesController : ControllerBase
     {
         private readonly MikroTikDeviceService _service;
@@ -24,7 +25,7 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> GetAll()
         {
             var devices = await _service.GetAll();
-            return Ok(ApiResponse<object>.Ok(devices));
+            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices)));
         }
 
         /// <summary>لوحة الفروع: تجميع حسب Region</summary>
@@ -41,30 +42,32 @@ namespace ISPSystem.Controllers
             var device = await _service.GetById(id);
             if (device == null)
                 return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
-            return Ok(ApiResponse<object>.Ok(device));
+            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(device)));
         }
 
         [HttpPost]
         [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> Create([FromBody] MikroTikDevice device)
+        public async Task<IActionResult> Create([FromBody] UpsertMikroTikDeviceRequest request)
         {
-            if (string.IsNullOrWhiteSpace(device.Name))
+            if (string.IsNullOrWhiteSpace(request.Name))
                 return BadRequest(ApiResponse<string>.Fail("الاسم مطلوب"));
-            if (string.IsNullOrWhiteSpace(device.IpAddress) && string.IsNullOrWhiteSpace(device.VpnIp))
+            if (string.IsNullOrWhiteSpace(request.IpAddress) && string.IsNullOrWhiteSpace(request.VpnIp))
                 return BadRequest(ApiResponse<string>.Fail("عنوان IP أو VpnIp مطلوب"));
+            if (string.IsNullOrWhiteSpace(request.Password))
+                return BadRequest(ApiResponse<string>.Fail("كلمة مرور الجهاز مطلوبة عند الإضافة"));
 
-            var result = await _service.Create(device);
-            return Ok(ApiResponse<object>.Ok(result, "تم إضافة السيرفر بنجاح"));
+            var result = await _service.Create(request.ToEntity());
+            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم إضافة السيرفر بنجاح"));
         }
 
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin")]
-        public async Task<IActionResult> Update(int id, [FromBody] MikroTikDevice dto)
+        public async Task<IActionResult> Update(int id, [FromBody] UpsertMikroTikDeviceRequest request)
         {
-            var result = await _service.Update(id, dto);
+            var result = await _service.Update(id, request.ToEntity());
             if (result == null)
                 return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
-            return Ok(ApiResponse<object>.Ok(result, "تم التحديث"));
+            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم التحديث"));
         }
 
         [HttpDelete("{id}")]
@@ -98,6 +101,8 @@ namespace ISPSystem.Controllers
                 device.Region,
                 device.IsOnline,
                 device.Status,
+                device.RouterIdentity,
+                device.RouterOsVersion,
                 device.LastCheckedAt,
                 device.LastError
             }));
@@ -107,7 +112,28 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> CheckAll()
         {
             var devices = await _service.CheckAllConnections();
-            return Ok(ApiResponse<object>.Ok(devices));
+            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices)));
+        }
+
+        /// <summary>
+        /// إعادة تسجيل كل السيرفرات في جدول nas بقاعدة RADIUS. لا يلمس أي راوتر:
+        /// يكتب في القاعدة فقط، ويُرجع سطراً لكل جهاز حتى لا يُلقّى الفشل بصمت.
+        /// </summary>
+        [HttpPost("sync-nas")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> SyncNas()
+        {
+            var rows = await _service.SyncNasAll();
+            var ok = rows.Count(r => r.Ok);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                total = rows.Count,
+                registered = ok,
+                failed = rows.Count - ok,
+                rows
+            }, ok == rows.Count
+                ? $"تم تسجيل {ok} من الراوترات في جدول nas"
+                : $"سُجِّل {ok} وفشل {rows.Count - ok} — راجع الرسائل في التفصيل"));
         }
     }
 }

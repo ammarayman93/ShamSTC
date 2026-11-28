@@ -11,7 +11,7 @@ namespace ISPSystem.backend.Controllers
 {
     [ApiController]
     [Route("api/payments")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class PaymentsController : ControllerBase
     {
         private readonly PaymentService _service;
@@ -50,29 +50,28 @@ namespace ISPSystem.backend.Controllers
                     dto.Notes,
                     UserId,
                     dto.InvoiceId,
-                    extendSubscription: true);
+                    extendSubscription: true,
+                    paymentMethod: dto.PaymentMethod,
+                    referenceNumber: dto.ReferenceNumber);
 
                 return Ok(ApiResponse<object>.Ok(payment, "تم تسجيل الدفعة في صندوق التفعيلات"));
             }
+            // رفض النطاق 403 لا خطأ إدخال 400: «العميل ليس في مراكزك» قرار صلاحية،
+            // واللوحة تعرضه كحجبٍ لا كحقلٍ أحمر.
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
             }
         }
 
+        /// <summary>سجل التحصيل — لمراكز الطالب فقط؛ الفرع خارج نطاقه 403 لا قائمة فارغة.</summary>
         [HttpGet]
         [Authorize(Roles = "Admin,Accountant")]
-        public async Task<IActionResult> GetAll()
+        public async Task<IActionResult> GetAll([FromQuery] int? branchId = null)
         {
-            try
-            {
-                var payments = await _service.GetAll();
-                return Ok(ApiResponse<object>.Ok(payments));
-            }
-            catch (Exception ex)
-            {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
-            }
+            var payments = await _service.GetAll(branchId);
+            return Ok(ApiResponse<object>.Ok(payments));
         }
     }
 }

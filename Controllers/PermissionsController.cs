@@ -16,10 +16,12 @@ namespace ISPSystem.Controllers
     public class PermissionsController : ControllerBase
     {
         private readonly PermissionService _permissions;
+        private readonly BranchScopeService _branches;
 
-        public PermissionsController(PermissionService permissions)
+        public PermissionsController(PermissionService permissions, BranchScopeService branches)
         {
             _permissions = permissions;
+            _branches = branches;
         }
 
         private int? CurrentUserId
@@ -62,6 +64,21 @@ namespace ISPSystem.Controllers
                 return Unauthorized(ApiResponse<string>.Fail("غير مصرح"));
 
             var role = User.FindFirstValue(ClaimTypes.Role);
+
+            // معرّف العميل في NameIdentifier يسكن نفس الفضاء الرقمي لمعرّف الموظف،
+            // فتمريره كمفتاح موظف قد يعيد صلاحيات موظف آخر إلى العميل.
+            var accountType = User.FindFirstValue("Type");
+            if (string.Equals(accountType, "client", StringComparison.OrdinalIgnoreCase))
+            {
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    role,
+                    isAdmin = false,
+                    isClient = true,
+                    permissions = Array.Empty<string>()
+                }));
+            }
+
             var codes = await _permissions.GetEffectivePermissionsAsync(CurrentUserId.Value);
             return Ok(ApiResponse<object>.Ok(new
             {
@@ -74,8 +91,13 @@ namespace ISPSystem.Controllers
         /// <summary>تفاصيل صلاحيات مستخدم (دور + تخصيصات + الفعلي)</summary>
         [HttpGet("user/{userId}")]
         [HasPermission("users.manage")]
+        // خريطةُ وصولِ موظفٍ في مركزٍ جارٍ ليست من شأن الحارس: الدورُ وتخصيصاتُه وما
+        // يملكه فعلاً ثلاثةُ قوائمَ تُقرأ من المخزن، والمعرّفُ وحده يصل إليها.
         public async Task<IActionResult> GetUserPermissions(int userId)
         {
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureVisible(scope, await _branches.StaffBranchAsync(userId), "صلاحيات الموظف");
+
             var detail = await _permissions.GetUserPermissionsDetailAsync(userId);
             if (detail == null)
                 return NotFound(ApiResponse<string>.Fail("المستخدم غير موجود"));
@@ -85,6 +107,9 @@ namespace ISPSystem.Controllers
         /// <summary>تعيين تخصيصات صلاحيات لمستخدم</summary>
         [HttpPut("user/{userId}")]
         [HasPermission("users.manage")]
+        // منح الصلاحيات هو أداة الاستحواذ نفسها: موظف بصلاحية users.manage كان يستطيع
+        // أن يمنح نفسه أي كود. قراءة التخصيصات بقيت كما هي، والكتابة صارت للمدير.
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> SetUserPermissions(int userId, [FromBody] SetUserPermissionsDto dto)
         {
             try

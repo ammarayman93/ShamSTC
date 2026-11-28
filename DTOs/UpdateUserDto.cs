@@ -30,6 +30,18 @@ namespace ISPSystem.DTOs
         /// Admin يتجاهل التخصيص.
         /// </summary>
         public List<UserPermissionInputDto> Permissions { get; set; }
+
+        /// <summary>فرع الموظّف (مركزه الأصلي الذي تُوسم به مستنداته).</summary>
+        public int? BranchId { get; set; }
+
+        /// <summary>All = كل المراكز؛ Assigned = المحدّدون في BranchIds فقط.</summary>
+        public string BranchScope { get; set; }
+
+        /// <summary>
+        /// مراكز مفوّضة إضافةً إلى فرع الموظّف. null = لا تغيير، وقائمة فارغة = إلغاء
+        /// كل تفويض: التفويض قرارٌ صريح فلا يُلغى بصيغة الغائب.
+        /// </summary>
+        public List<int> BranchIds { get; set; }
     }
 
     public class UserPermissionInputDto

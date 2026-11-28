@@ -1,0 +1,435 @@
+using System;
+using System.Globalization;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading.Tasks;
+using ISPSystem.Data;
+using ISPSystem.DTOs;
+using ISPSystem.Helpers;
+using ISPSystem.Models;
+using ISPSystem.Services;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+
+namespace ISPSystem.Controllers
+{
+    /// <summary>
+    /// مسير الرواتب والإضافات والخصومات. الصرف يخرج من صندوق محدد حركةً لكل موظف،
+    /// ثم يرحّله CashBoxService إلى دفتر القيد المزدوج على حساب الرواتب.
+    /// </summary>
+    [ApiController]
+    [Route("api/hr/payroll")]
+    [Authorize(Policy = "Staff")]
+    [HasPermission("hr.payroll.view")]
+    public class HrPayrollController : ControllerBase
+    {
+        private static readonly string[] AdjustmentTypes = { "Addition", "Deduction" };
+        private static readonly string[] AdjustmentCategories =
+        {
+            "Bonus", "Overtime", "Incentive", "Absence", "Late", "Penalty", "Loan", "Advance", "Other"
+        };
+
+        private readonly AppDbContext _context;
+        private readonly AuditService _audit;
+        private readonly HrService _hr;
+
+        public HrPayrollController(AppDbContext context, AuditService audit, HrService hr)
+        {
+            _context = context;
+            _audit = audit;
+            _hr = hr;
+        }
+
+        private int? UserId =>
+            int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var id) ? id : (int?)null;
+
+        // ===================== المسيرات =====================
+
+        [HttpGet]
+        public async Task<IActionResult> GetRuns([FromQuery] int? year, [FromQuery] int pageSize = 24)
+        {
+            if (pageSize < 1 || pageSize > 120) pageSize = 24;
+
+            var q = _context.PayrollRuns.AsNoTracking().AsQueryable();
+            if (year.HasValue) q = q.Where(r => r.Year == year.Value);
+
+            var rows = await q.OrderByDescending(r => r.Year).ThenByDescending(r => r.Month).Take(pageSize)
+                .Select(r => new
+                {
+                    r.Id,
+                    r.Year,
+                    r.Month,
+                    r.Status,
+                    r.EmployeeCount,
+                    r.BaseTotal,
+                    r.AdditionsTotal,
+                    r.DeductionsTotal,
+                    r.NetTotal,
+                    r.CashBoxId,
+                    r.CreatedAt,
+                    r.ApprovedAt,
+                    r.PaidAt,
+                    r.Notes
+                })
+                .ToListAsync();
+
+            var boxIds = rows.Where(r => r.CashBoxId.HasValue).Select(r => r.CashBoxId.Value).Distinct().ToList();
+            var boxNames = await _context.CashBoxes.AsNoTracking()
+                .Where(c => boxIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.Name);
+
+            var runs = rows.Select(r => new
+            {
+                r.Id, r.Year, r.Month, r.Status, r.EmployeeCount,
+                r.BaseTotal, r.AdditionsTotal, r.DeductionsTotal, r.NetTotal,
+                r.CashBoxId,
+                CashBoxName = r.CashBoxId.HasValue && boxNames.TryGetValue(r.CashBoxId.Value, out var name) ? name : null,
+                r.CreatedAt, r.ApprovedAt, r.PaidAt, r.Notes
+            }).ToList();
+
+            return Ok(ApiResponse<object>.Ok(runs));
+        }
+
+        [HttpGet("{id}")]
+        public async Task<IActionResult> GetRun(int id)
+        {
+            var run = await _context.PayrollRuns.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id);
+            if (run == null)
+                return NotFound(ApiResponse<string>.Fail("المسير غير موجود"));
+
+            var items = await _context.PayrollItems.AsNoTracking()
+                .Where(i => i.PayrollRunId == id)
+                .OrderBy(i => i.Employee.FullName)
+                .Select(i => new
+                {
+                    i.Id,
+                    i.EmployeeId,
+                    EmployeeName = i.Employee.FullName,
+                    JobTitle = i.Employee.JobTitle,
+                    i.BaseSalary,
+                    i.Additions,
+                    i.Deductions,
+                    i.Net,
+                    i.PresentDays,
+                    i.AbsentDays,
+                    i.LateMinutes,
+                    i.OvertimeMinutes,
+                    i.Notes
+                })
+                .ToListAsync();
+
+            var adjustments = await _context.SalaryAdjustments.AsNoTracking()
+                .Where(a => a.PayrollRunId == id)
+                .OrderBy(a => a.Employee.FullName).ThenBy(a => a.Type)
+                .Select(a => new
+                {
+                    a.Id,
+                    a.EmployeeId,
+                    EmployeeName = a.Employee.FullName,
+                    a.Type,
+                    a.Category,
+                    a.Amount,
+                    a.Reason,
+                    a.Date,
+                    a.IsAuto
+                })
+                .ToListAsync();
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                run.Id,
+                run.Year,
+                run.Month,
+                Status = run.Status,
+                StatusLabel = HrService.StatusLabel(run.Status),
+                run.EmployeeCount,
+                run.BaseTotal,
+                run.AdditionsTotal,
+                run.DeductionsTotal,
+                run.NetTotal,
+                run.CashBoxId,
+                run.CreatedAt,
+                run.ApprovedAt,
+                run.PaidAt,
+                run.Notes,
+                items,
+                adjustments
+            }));
+        }
+
+        /// <summary>توليد المسير أو إعادة توليدته وهو مسودة.</summary>
+        [HttpPost("generate")]
+        [HasPermission("hr.payroll.manage")]
+        public async Task<IActionResult> Generate([FromBody] GeneratePayrollDto dto)
+        {
+            if (dto == null)
+                return BadRequest(ApiResponse<string>.Fail("أرسل السنة والشهر"));
+
+            try
+            {
+                var run = await _hr.GenerateRunAsync(dto.Year, dto.Month, dto, UserId);
+                var monthName = HrService.MonthNameAr(dto.Month);
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    run.Id,
+                    run.EmployeeCount,
+                    run.BaseTotal,
+                    run.AdditionsTotal,
+                    run.DeductionsTotal,
+                    run.NetTotal
+                }, $"تم توليد مسير {monthName} {dto.Year} — {run.EmployeeCount} موظف"));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("{id}/approve")]
+        [HasPermission("hr.payroll.manage")]
+        public async Task<IActionResult> Approve(int id)
+        {
+            try
+            {
+                var run = await _hr.ApproveRunAsync(id);
+                return Ok(ApiResponse<string>.Ok(null,
+                    $"تم اعتماد المسير — صافي {run.NetTotal.ToString("#,##0.##", CultureInfo.InvariantCulture)}"));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("{id}/pay")]
+        [HasPermission("hr.payroll.pay")]
+        public async Task<IActionResult> Pay(int id, [FromBody] PayPayrollDto dto)
+        {
+            if (dto == null || dto.CashBoxId <= 0)
+                return BadRequest(ApiResponse<string>.Fail("اختر صندوق الصرف"));
+
+            try
+            {
+                var run = await _hr.PayRunAsync(id, dto.CashBoxId, UserId ?? 0);
+                return Ok(ApiResponse<object>.Ok(new { run.Id, run.Status, run.NetTotal, run.CashBoxId },
+                    "تم صرف الرواتب وتسجيلها في الصندوق والدفتر العام"));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("{id}/cancel")]
+        [HasPermission("hr.payroll.manage")]
+        public async Task<IActionResult> Cancel(int id)
+        {
+            try
+            {
+                await _hr.CancelRunAsync(id);
+                return Ok(ApiResponse<string>.Ok(null, "تم إلغاء المسير وأُعيدت حركاته إلى غير موزّعة"));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        /// <summary>الصناديق المتاحة للصرف مع أرصدتها.</summary>
+        [HttpGet("cashboxes")]
+        public async Task<IActionResult> CashBoxes()
+        {
+            var boxes = await _context.CashBoxes.AsNoTracking()
+                .Where(c => c.IsActive)
+                .OrderBy(c => c.Name)
+                .Select(c => new { c.Id, c.Name, c.Balance })
+                .ToListAsync();
+            return Ok(ApiResponse<object>.Ok(boxes));
+        }
+
+        // ===================== الإضافات والخصومات =====================
+
+        [HttpGet("adjustments")]
+        public async Task<IActionResult> GetAdjustments([FromQuery] int? employeeId, [FromQuery] string type,
+            [FromQuery] DateTime? from, [FromQuery] DateTime? to, [FromQuery] int? payrollRunId,
+            [FromQuery] bool unassigned = false, [FromQuery] int page = 1, [FromQuery] int pageSize = 50)
+        {
+            if (page < 1) page = 1;
+            if (pageSize < 1 || pageSize > 500) pageSize = 50;
+
+            var q = _context.SalaryAdjustments.Include(a => a.Employee).AsNoTracking().AsQueryable();
+
+            if (employeeId.HasValue) q = q.Where(a => a.EmployeeId == employeeId.Value);
+            if (!string.IsNullOrWhiteSpace(type)) q = q.Where(a => a.Type == type);
+            if (payrollRunId.HasValue) q = q.Where(a => a.PayrollRunId == payrollRunId.Value);
+            if (unassigned) q = q.Where(a => a.PayrollRunId == null);
+            if (from.HasValue) q = q.Where(a => a.Date >= BusinessDates.Local(from.Value).Date);
+            if (to.HasValue) q = q.Where(a => a.Date < BusinessDates.Local(to.Value).Date.AddDays(1));
+
+            var total = await q.CountAsync();
+
+            // المجاميع على كامل الفلتر، لا على الصفحة المعروضة فقط
+            var additions = await q.Where(a => a.Type == "Addition").SumAsync(a => (decimal?)a.Amount) ?? 0m;
+            var deductions = await q.Where(a => a.Type == "Deduction").SumAsync(a => (decimal?)a.Amount) ?? 0m;
+
+            var items = await q.OrderByDescending(a => a.Date).ThenByDescending(a => a.Id)
+                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(a => new
+                {
+                    a.Id,
+                    a.EmployeeId,
+                    EmployeeName = a.Employee.FullName,
+                    a.Type,
+                    a.Category,
+                    a.Amount,
+                    a.Reason,
+                    a.Date,
+                    a.PayrollRunId,
+                    a.CreatedAt
+                })
+                .ToListAsync();
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                items,
+                total,
+                page,
+                pageSize,
+                sums = new { additions, deductions }
+            }));
+        }
+
+        [HttpPost("adjustments")]
+        [HasPermission("hr.payroll.manage")]
+        public async Task<IActionResult> CreateAdjustment([FromBody] CreateAdjustmentDto dto)
+        {
+            var error = await ValidateAdjustmentAsync(dto?.EmployeeId, dto?.Type, dto?.Category,
+                dto == null ? 0m : dto.Amount, dto?.Reason);
+            if (error != null) return error;
+
+            var run = await DraftRunForMonthAsync(dto.Date == default ? DateTime.Today : dto.Date);
+
+            var adjustment = new SalaryAdjustment
+            {
+                EmployeeId = dto.EmployeeId,
+                PayrollRunId = run?.Id,
+                Type = dto.Type.Trim(),
+                Category = string.IsNullOrWhiteSpace(dto.Category) ? "Other" : dto.Category.Trim(),
+                Amount = dto.Amount,
+                Reason = dto.Reason.Trim(),
+                Date = (dto.Date == default ? DateTime.Today : dto.Date).Date,
+                CreatedBy = UserId,
+                CreatedAt = DateTime.Now
+            };
+
+            _context.SalaryAdjustments.Add(adjustment);
+            await _context.SaveChangesAsync();
+
+            if (run != null) await _hr.RecalcRunAsync(run.Id);
+
+            await _audit.Log("Create", "SalaryAdjustment", adjustment.Id,
+                $"{TypeLabel(adjustment.Type)} {adjustment.Category} | {adjustment.Amount:0.##}");
+            return Ok(ApiResponse<object>.Ok(new { adjustment.Id, adjustment.PayrollRunId },
+                run == null ? "تمت الإضافة — تدخل في مسير الشهر عند توليده" : "تمت الإضافة وتحديث مسير المسودة"));
+        }
+
+        [HttpPut("adjustments/{id}")]
+        [HasPermission("hr.payroll.manage")]
+        public async Task<IActionResult> UpdateAdjustment(int id, [FromBody] CreateAdjustmentDto dto)
+        {
+            var adjustment = await _context.SalaryAdjustments.FirstOrDefaultAsync(a => a.Id == id);
+            if (adjustment == null)
+                return NotFound(ApiResponse<string>.Fail("الحركة غير موجودة"));
+
+            if (adjustment.PayrollRunId.HasValue)
+            {
+                var status = await _context.PayrollRuns.Where(r => r.Id == adjustment.PayrollRunId.Value)
+                    .Select(r => r.Status).FirstOrDefaultAsync();
+                if (status == "Paid")
+                    return BadRequest(ApiResponse<string>.Fail("حركة ضمن مسير مدفوع — لا يمكن تعديلها"));
+            }
+
+            var error = await ValidateAdjustmentAsync(dto?.EmployeeId, dto?.Type, dto?.Category,
+                dto == null ? 0m : dto.Amount, dto?.Reason);
+            if (error != null) return error;
+
+            adjustment.EmployeeId = dto.EmployeeId;
+            adjustment.Type = dto.Type.Trim();
+            adjustment.Category = string.IsNullOrWhiteSpace(dto.Category) ? "Other" : dto.Category.Trim();
+            adjustment.Amount = dto.Amount;
+            adjustment.Reason = dto.Reason.Trim();
+            if (dto.Date != default) adjustment.Date = dto.Date.Date;
+
+            await _context.SaveChangesAsync();
+            await RecalcAffectedAsync(adjustment.PayrollRunId);
+
+            await _audit.Log("Update", "SalaryAdjustment", id, adjustment.Reason);
+            return Ok(ApiResponse<string>.Ok(null, "تم تحديث الحركة"));
+        }
+
+        [HttpDelete("adjustments/{id}")]
+        [HasPermission("hr.payroll.manage")]
+        public async Task<IActionResult> DeleteAdjustment(int id)
+        {
+            var adjustment = await _context.SalaryAdjustments.FirstOrDefaultAsync(a => a.Id == id);
+            if (adjustment == null)
+                return NotFound(ApiResponse<string>.Fail("الحركة غير موجودة"));
+
+            if (adjustment.PayrollRunId.HasValue)
+            {
+                var status = await _context.PayrollRuns.Where(r => r.Id == adjustment.PayrollRunId.Value)
+                    .Select(r => r.Status).FirstOrDefaultAsync();
+                if (status == "Paid")
+                    return BadRequest(ApiResponse<string>.Fail("حركة ضمن مسير مدفوع — لا يمكن حذفها"));
+            }
+
+            var runId = adjustment.PayrollRunId;
+            _context.SalaryAdjustments.Remove(adjustment);
+            await _context.SaveChangesAsync();
+
+            await RecalcAffectedAsync(runId);
+
+            await _audit.Log("Delete", "SalaryAdjustment", id, adjustment.Reason);
+            return Ok(ApiResponse<string>.Ok(null, "تم حذف الحركة"));
+        }
+
+        // ===================== أدوات =====================
+
+        private async Task<IActionResult> ValidateAdjustmentAsync(int? employeeId, string type,
+            string category, decimal amount, string reason)
+        {
+            if (employeeId == null || employeeId <= 0)
+                return BadRequest(ApiResponse<string>.Fail("اختر الموظف"));
+            if (!await _context.Employees.AnyAsync(e => e.Id == employeeId.Value))
+                return BadRequest(ApiResponse<string>.Fail("الموظف غير موجود"));
+            if (string.IsNullOrWhiteSpace(type) || !AdjustmentTypes.Contains(type.Trim()))
+                return BadRequest(ApiResponse<string>.Fail("النوع يجب أن يكون Addition أو Deduction"));
+            if (!string.IsNullOrWhiteSpace(category) && !AdjustmentCategories.Contains(category.Trim()))
+                return BadRequest(ApiResponse<string>.Fail("تصنيف غير معروف: " + category));
+            if (amount <= 0)
+                return BadRequest(ApiResponse<string>.Fail("المبلغ يجب أن يكون أكبر من صفر"));
+            if (string.IsNullOrWhiteSpace(reason))
+                return BadRequest(ApiResponse<string>.Fail("السبب مطلوب — الخصم والإضافي بلا سبب مرفوضان"));
+
+            return null;
+        }
+
+        private async Task<PayrollRun> DraftRunForMonthAsync(DateTime date)
+        {
+            var year = date.Year;
+            var month = date.Month;
+            return await _context.PayrollRuns
+                .FirstOrDefaultAsync(r => r.Year == year && r.Month == month && r.Status == "Draft");
+        }
+
+        private async Task RecalcAffectedAsync(int? runId)
+        {
+            // المسير المدفوع مرفوض قبل الوصول هنا، فلا يبقى سوى مسودة أو معتمد غير مدفوع
+            if (runId.HasValue)
+                await _hr.RecalcRunAsync(runId.Value);
+        }
+
+        private static string TypeLabel(string type) => type == "Deduction" ? "خصم" : "إضافة";
+    }
+}

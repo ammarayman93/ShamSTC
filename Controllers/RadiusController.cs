@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
+using ISPSystem.Data;
+using ISPSystem.Helpers;
 using ISPSystem.Services;
 using ISPSystem.Models;
 using ISPSystem.DTOs;
@@ -9,25 +12,40 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class RadiusController : ControllerBase
     {
         private readonly RadiusClientService _radiusClient;
+        private readonly RadiusSessionService _sessions;
+        private readonly SpeedBoostService _boosts;
+        private readonly AuditService _audit;
+        private readonly AppDbContext _context;
+        private readonly BranchScopeService _branches;
         private readonly RadiusServerConfig _config;
         private readonly ILogger<RadiusController> _logger;
 
         public RadiusController(
             RadiusClientService radiusClient,
+            RadiusSessionService sessions,
+            SpeedBoostService boosts,
+            AuditService audit,
+            AppDbContext context,
+            BranchScopeService branches,
             IOptions<RadiusServerConfig> config,
             ILogger<RadiusController> logger)
         {
             _radiusClient = radiusClient;
+            _sessions = sessions;
+            _boosts = boosts;
+            _audit = audit;
+            _context = context;
+            _branches = branches;
             _config = config.Value;
             _logger = logger;
         }
 
         [HttpPost("authenticate")]
-        [AllowAnonymous]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Authenticate([FromBody] RadiusAuthenticateDto dto)
         {
             if (string.IsNullOrEmpty(dto.Username) || string.IsNullOrEmpty(dto.Password))
@@ -60,16 +78,21 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("test")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> TestConnection()
         {
+            // الاسم العشوائي يقصد به رفض: المطلوب إثبات أن السيرفر يردّ على باب 1812
+            // بالسر الصحيح، لا أن حساباً محدداً يعمل — فحساب الفحص لم يعد يُزرع.
+            var probe = $"probe@sham.net";
             try
             {
-                var response = await _radiusClient.AuthenticateAsync("test", "test123");
+                var response = await _radiusClient.AuthenticateAsync(probe, Guid.NewGuid().ToString("N"));
                 return Ok(new
                 {
-                    connected = true,
+                    connected = response.Code != "Error",
                     server = _config.Host,
                     port = _config.Port,
+                    note = "اسم فحص عشوائي: مرفوض فهذا طبيعي، والمهم أن السيرفر ردّ",
                     response
                 });
             }
@@ -84,5 +107,221 @@ namespace ISPSystem.Controllers
                 });
             }
         }
+
+        // ===== الجلسات الحيّة =====
+
+        /// <summary>من متصل الآن: كل سطر radacct لم يُغلَق، موصولاً بهوية صاحبه.</summary>
+        [HttpGet("sessions")]
+        [HasPermission("radius.view")]
+        public async Task<IActionResult> GetSessions([FromQuery] string? search = null)
+        {
+            var rows = await _sessions.GetSessionsAsync(search);
+            return Ok(ApiResponse<object>.Ok(new { data = rows, total = rows.Count }));
+        }
+
+        [HttpGet("sessions/summary")]
+        [HasPermission("radius.view")]
+        public async Task<IActionResult> GetSessionsSummary()
+            => Ok(ApiResponse<object>.Ok(await _sessions.GetSummaryAsync()));
+
+        /// <summary>
+        /// جردُ «حسابٌ واحدٌ وجلسةٌ واحدة على أي برج»: الصناديقُ التي لا سطرَ لها في
+        /// RADIUS، والسطورُ التي لا بطاقة لها، والحدُّ الناقص أو المخالف، والأسماءُ
+        /// الحيّة بخطّين الآن. للمالك وحده: جردٌ على الشبكة كلِّها لا على مركزٍ واحد،
+        /// وأسماءُ البطاقاتِ فيه ليست لموظفٍ أن يقرأ دفترَ جارِه.
+        /// </summary>
+        [HttpGet("session-policy")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetSessionPolicy([FromQuery] int take = 50)
+            => Ok(ApiResponse<object>.Ok(await _sessions.GetSessionPolicyAsync(false, take)));
+
+        /// <summary>
+        /// الكتابةُ للحدّ وحده: لا تُنشئ حساباً لم يُهيَّأ، ولا تلمس هويةً لا بطاقة
+        /// لها، ولا تُغلِق جلسةً قائمة — الخطّان المفتوحان يُريان في الجرد ويُفصلان
+        /// من لوحة الجلسات، فالإصلاحُ الصامتُ لمستخدمٍ حيٍّ قرارٌ ليس قرار هذه الشاشة.
+        /// </summary>
+        [HttpPost("session-policy/apply")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> ApplySessionPolicy([FromQuery] int take = 50)
+        {
+            var report = await _sessions.GetSessionPolicyAsync(true, take);
+            await _audit.Log("RadiusSessionPolicy", "System", 0,
+                $"ضبط {RadiusService.SessionLimitAttribute}={RadiusService.SessionLimit}: " +
+                $"{report.Fixed} من {report.NeedsFix} هوية، و{report.UnprovisionedTotal} بطاقةً بلا حسابٍ في RADIUS، " +
+                $"و{report.OrphanTotal} هويةً بلا بطاقة");
+            return Ok(ApiResponse<object>.Ok(report,
+                report.Fixed == 0 ? "لا شيء ليُضبط — الحدُّ مكتوبٌ حيث يجب" : $"ضُبط الحدّ لـ{report.Fixed} هوية"));
+        }
+
+        /// <summary>
+        /// إغلاق محاسبي لجلسة (acctstoptime + Admin-Reset). اسم المستخدم في المتن لا
+        /// في المسار: العناوين تحمل @ ونقاطاً، والممرّر المقصوص على أول نقطة كان
+        /// سيفصل مستخدماً غير الذي نقر عليه الموظف.
+        /// </summary>
+        [HttpPost("sessions/disconnect")]
+        [HasPermission("radius.disconnect")]
+        public async Task<IActionResult> Disconnect([FromBody] DisconnectSessionDto dto)
+        {
+            if (string.IsNullOrWhiteSpace(dto?.Username))
+                return BadRequest(ApiResponse<string>.Fail("اسم المستخدم مطلوب"));
+
+            var username = dto.Username.Trim();
+
+            // الفصل قبل التحقق لا بعده: الكتابةُ في radacct لا تُستدرك بعد أن تقع.
+            // البطاقة المجهولة تُرفض مع صاحبها المجهول، فلا يقطع مُقيَّدٌ جلسةً لا يعرف
+            // مركزَها. «user@domain» اسمُ جلسة لا اسم حساب: المشترك مسجّل بالمجرّد،
+            // فالمطابقة بالاسمين معاً حتى لا يبقى السجل بلا بطاقة.
+            var bare = username.Contains('@') ? username.Split('@')[0] : username;
+            var owner = await _context.Clients
+                .Where(c => c.Username == username || c.Username == bare)
+                .Select(c => new { c.Id, c.BranchId })
+                .FirstOrDefaultAsync();
+            // المعرّف من البطاقة لا من اسمٍ يقرؤه الموظف: السجل يُقرأ لاحقاً على بطاقة
+            // المشترك، فربطه بالاسم وحده يتركه يتيماً عند أول تغيير اسم مستخدم.
+            var ownerId = owner?.Id ?? 0;
+
+            _branches.EnsureVisible(await _branches.CurrentAsync(), owner?.BranchId, "فصل الجلسة");
+
+            var closed = await _sessions.CloseAccountingSessionAsync(username);
+            if (closed == 0)
+                return BadRequest(ApiResponse<string>.Fail("تعذّر إغلاق الجلسة في RADIUS — تحقق من الاتصال أو من أن للجلسة سجلاً"));
+
+            // «جلسة» واحدة لا تُقال لسطرين: العدد هو ما وقع فعلاً في radacct،
+            // والموظف يقرأ السجل لاحقاً فيسأله كم قطعت لا لماذا. الصيغ مفكوكة
+            // لا ملصقة: «لـجلسة» و«2 جلسة» لسانُ آليٍّ، والعربية تثنّي وتجمع.
+            var forAudit = closed switch
+            {
+                1 => "لجلسة",
+                2 => "لجلستين",
+                _ => $"لـ{closed} جلسات"
+            };
+            var forStaff = closed switch
+            {
+                1 => "جلسة واحدة",
+                2 => "جلستان",
+                _ => $"{closed} جلسات"
+            };
+            // بطاقةٌ لا صاحب لها تبقى بلا عميل في السجل: EntityId=0 مع Entity="Client"
+            // توحي بأول بطاقة في النظام، والجلسة قد تكون لاسمٍ لا يعرفه التطبيق.
+            await _audit.Log("RadiusSessionClose", ownerId > 0 ? "Client" : "RadiusSession", ownerId,
+                $"إغلاق حسابي {forAudit} «{username}»");
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                username,
+                closedSessions = closed,
+                accountingClosed = true,
+                message = $"أُغلقت {forStaff} في سجل RADIUS. حدّ السرعة الجديد لا يسري على جلسة PPP قائمة — " +
+                          "أعد اتصال المشترك من الراوتر أو فصله من شاشة العميل لتُطبَّق السرعة."
+            }));
+        }
+
+        // ===== رفع السرعة المدفوع =====
+
+        [HttpGet("speed-boosts")]
+        [HasPermission("radius.view")]
+        public async Task<IActionResult> GetBoosts(
+            [FromQuery] int? clientId = null,
+            [FromQuery] string? status = null,
+            [FromQuery] string? search = null,
+            [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 25)
+        {
+            var (items, total) = await _boosts.ListAsync(clientId, status, search, page, pageSize);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                data = items.Select(SpeedBoostService.ToDto),
+                total,
+                page,
+                pageSize
+            }));
+        }
+
+        /// <summary>الرفع الساري لمشترك — ليعرف الموظف أن تحت يده رفعاً قبل أن يبيع آخر.</summary>
+        [HttpGet("speed-boosts/active/{clientId:int}")]
+        [HasPermission("radius.view")]
+        public async Task<IActionResult> GetActiveBoost(int clientId)
+        {
+            var boost = await _boosts.GetActiveAsync(clientId);
+            return Ok(ApiResponse<object>.Ok(boost == null ? null : SpeedBoostService.ToDto(boost)));
+        }
+
+        [HttpPost("speed-boost")]
+        [HasPermission("radius.boost")]
+        public async Task<IActionResult> CreateBoost([FromBody] CreateSpeedBoostDto dto)
+        {
+            if (dto == null || dto.ClientId <= 0)
+                return BadRequest(ApiResponse<string>.Fail("اختر المشترك"));
+
+            try
+            {
+                var boost = await _boosts.CreateAsync(dto.ClientId, dto.Speed, dto.Days,
+                    dto.Amount, dto.Notes, CurrentUserId, CurrentUserName);
+
+                await _audit.Log("SpeedBoost", "Client", boost.ClientId,
+                    $"رفع سرعة «{boost.Username}»: {boost.FromRate} ← {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd HH:mm} بمبلغ {boost.Amount}");
+
+                return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost),
+                    "تم رفع السرعة. تُطبَّق على جلسته عند إعادة الاتصال أو بعد فصلها من لوحة الجلسات"));
+            }
+            // رفضُ النطاق قرارُ صلاحية لا خطأ إدخال: لفّه في 400 يُقرأ في النافذة
+            // كأن المبلغ أو الصيغة مكسورة، لا كأن المشترك ليس في مراكز الموظّف.
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("speed-boosts/{id:int}/cancel")]
+        [HasPermission("radius.boost")]
+        public async Task<IActionResult> CancelBoost(int id)
+        {
+            try
+            {
+                var boost = await _boosts.CancelAsync(id, CurrentUserName);
+                await _audit.Log("SpeedBoostCancel", "Client", boost.ClientId,
+                    $"إلغاء رفع سرعة «{boost.Username}» ورجوع الحد إلى {boost.FromRate}");
+                return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost), "تم إلغاء الرفع ورجعت السرعة السابقة"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        private int? CurrentUserId
+        {
+            get
+            {
+                var id = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+                return int.TryParse(id, out var n) ? n : null;
+            }
+        }
+
+        private string CurrentUserName
+        {
+            get
+            {
+                var full = User.FindFirst("FullName")?.Value;
+                return string.IsNullOrWhiteSpace(full)
+                    ? (User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? "unknown")
+                    : full;
+            }
+        }
+    }
+
+    public class DisconnectSessionDto
+    {
+        public string Username { get; set; } = string.Empty;
+    }
+
+    public class CreateSpeedBoostDto
+    {
+        public int ClientId { get; set; }
+        public string Speed { get; set; } = string.Empty;
+        public int Days { get; set; } = 7;
+        public decimal Amount { get; set; }
+        public string? Notes { get; set; }
     }
 }

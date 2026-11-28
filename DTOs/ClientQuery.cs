@@ -11,5 +11,24 @@ namespace ISPSystem.DTOs
         public int PageSize { get; set; } = 10;
         public string Search { get; set; } = "";
         public string Status { get; set; } = "";
+
+        /// <summary>فلترة بالفرع</summary>
+        public int? BranchId { get; set; }
+
+        /// <summary>فلترة بالمدينة، بعد قصّ حواف النص لأنها حرة في السجل</summary>
+        public string City { get; set; } = "";
+
+        /// <summary>Verified | Rejected | Unverified — عمودٌ جديد فلا يُفلتر على نصٍّ حرّ</summary>
+        public string Verification { get; set; } = "";
+
+        /// <summary>بحث بالرقم الوطني وحده: البحث الحرّ يخلط الاسم بالمدينة ولا يكفي للتوثيق</summary>
+        public string NationalId { get; set; } = "";
+
+        /// <summary>
+        /// المكرّرون المدموجون لا يظهرون افتراضياً: الشاشة التي تُظهر «12 عميلاً» ثم
+        /// تعدّ صفّين لنفس المشترك تقرأ الرقم خطأ. المدموج يبقى في القاعدة شاهداً،
+        /// ويظهر فقط عند فلترة صريحة بحالة Merged أو برفع هذا الحصر.
+        /// </summary>
+        public bool IncludeMerged { get; set; }
     }
 }

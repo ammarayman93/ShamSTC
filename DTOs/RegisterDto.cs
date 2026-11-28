@@ -1,10 +1,10 @@
-namespace ISPSystem.DTOs
+ï»¿namespace ISPSystem.DTOs
 {
     public class RegisterDto
     {
         public string Username { get; set; }
         public string Password { get; set; }
         public string FullName { get; set; }
-        public string Role { get; set; } // ãËáÇð "Admin" Ãæ "Accountant"
+        public string Role { get; set; } // Ù…Ø«Ù„Ø§Ù‹ "Admin" Ø£Ùˆ "Accountant"
     }
 }

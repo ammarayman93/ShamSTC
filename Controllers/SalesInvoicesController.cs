@@ -11,7 +11,7 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/sales-invoices")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class SalesInvoicesController : ControllerBase
     {
         private readonly SalesInvoiceService _service;
@@ -31,9 +31,10 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> GetAll([FromQuery] string search = null, [FromQuery] int page = 1, [FromQuery] int pageSize = 20)
+        public async Task<IActionResult> GetAll([FromQuery] string search = null, [FromQuery] int page = 1,
+            [FromQuery] int pageSize = 20, [FromQuery] int? branchId = null)
         {
-            var result = await _service.GetAll(search, page, pageSize);
+            var result = await _service.GetAll(search, page, pageSize, branchId);
             return Ok(ApiResponse<object>.Ok(result));
         }
 
@@ -55,6 +56,9 @@ namespace ISPSystem.Controllers
                 var inv = await _service.Create(dto, UserId);
                 return Ok(ApiResponse<object>.Ok(inv, "تم حفظ فاتورة المبيعات"));
             }
+            // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود
+            // الصحيح، ولفّها في 400 توحي للموظّف أن يقلّل الكمية لا أن يطلب تفويضاً.
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -67,11 +71,14 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var ok = await _service.Delete(id);
+                var ok = await _service.Delete(id, UserId);
                 if (!ok)
                     return NotFound(ApiResponse<string>.Fail("الفاتورة غير موجودة"));
                 return Ok(ApiResponse<string>.Ok("تم الحذف"));
             }
+            // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود
+            // الصحيح، ولفّها في 400 توحي للموظّف أن يقلّل الكمية لا أن يطلب تفويضاً.
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));

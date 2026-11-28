@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ISPSystem.Data;
@@ -7,6 +7,7 @@ using ISPSystem.Helpers;
 using ISPSystem.Models;
 using System;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using ISPSystem.Services;
@@ -16,105 +17,151 @@ namespace ISPSystem.backend.Controllers
 {
     [ApiController]
     [Route("api/financial")]
-    [Authorize]
+    [Authorize(Policy = "Staff")]
     public class FinancialController : ControllerBase
     {
         private readonly AppDbContext _context;
-        private readonly AuditService _audit;
+        private readonly ExpenseService _expenses;
+        private readonly BranchScopeService _branches;
 
-        public FinancialController(AppDbContext context, AuditService audit)
+        public FinancialController(AppDbContext context, ExpenseService expenses, BranchScopeService branches)
         {
             _context = context;
-            _audit = audit;
+            _expenses = expenses;
+            _branches = branches;
+        }
+
+        // من أدخل السند؟ بلا هذا يُسجَّل المصروف مجهول المُدخِل
+        private int? UserId
+        {
+            get
+            {
+                var v = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                return int.TryParse(v, out var id) ? id : null;
+            }
         }
 
         // 📊 لوحة التحكم المالية المجمعة (تحسين فائق للأداء)
         [HttpGet("dashboard")]
         public async Task<IActionResult> GetFinancialDashboard()
         {
+            // اللوحة تُلخّص ما تُظهره القوائم، لا ما تملكه الشركة: مجموعٌ يلمّ تحصيلَ
+            // مركزٍ آخر يُقرأ ربحاً لمركز صاحبه. كل استعلامٍ هنا يُرشَّح كما تُرشَّح
+            // قائمتُه، فتتطابق الأرقام مع الجدول الذي تحتها.
+            var scope = await _branches.CurrentAsync();
+
             var now = DateTime.Now;
             var today = now.Date;
-
-            // حساب بدايات الفترات الزمنية بدقة
-            var startOfWeek = today.AddDays(-(int)today.DayOfWeek + 1);
+            var tomorrow = today.AddDays(1);
             var startOfMonth = new DateTime(today.Year, now.Month, 1);
             var startOfYear = new DateTime(today.Year, 1, 1);
+            var startOfNextYear = startOfYear.AddYears(1);
 
-            // 1. جلب مجاميع الإيرادات باستعلام واحد أو استعلامات مجمعة متوازية
-            var todayRevenue = await _context.Payments
-                .Where(p => p.Date.Date == today && p.Status == "Completed")
-                .SumAsync(p => p.Amount);
+            // بداية الأسبوع = أحد هذا الأسبوع، لا غدُه. كان الحساب
+            // today.AddDays(-DayOfWeek + 1) يعطي الاثنين التالي حين يكون اليوم هو
+            // الأحد، فتُغلَق النافذة ويُكتب «إيراد الأسبوع 0» طوال يوم الأحد
+            // (قياساً على قاعدة تجربة: أحدٌ و todayRevenue=75649 مقابل weekRevenue=0).
+            // والمقارنة على العمود مباشرة بلا .Date لتعمل الفهارس.
+            var startOfWeek = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
 
-            var weekRevenue = await _context.Payments
-                .Where(p => p.Date.Date >= startOfWeek && p.Status == "Completed")
-                .SumAsync(p => p.Amount);
+            // 1. مجاميع الإيرادات: جولة واحدة على القاعدة بدل ست
+            var pay = await _branches
+                .FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId)
+                .GroupBy(p => 1)
+                .Select(g => new
+                {
+                    Count = g.Count(),
+                    Total = g.Sum(p => p.Status == "Completed" ? p.Amount : 0m),
+                    Today = g.Sum(p => p.Status == "Completed" && p.Date >= today && p.Date < tomorrow ? p.Amount : 0m),
+                    Week = g.Sum(p => p.Status == "Completed" && p.Date >= startOfWeek ? p.Amount : 0m),
+                    Month = g.Sum(p => p.Status == "Completed" && p.Date >= startOfMonth ? p.Amount : 0m),
+                    Year = g.Sum(p => p.Status == "Completed" && p.Date >= startOfYear ? p.Amount : 0m)
+                })
+                .FirstOrDefaultAsync();
 
-            var monthRevenue = await _context.Payments
-                .Where(p => p.Date.Date >= startOfMonth && p.Status == "Completed")
-                .SumAsync(p => p.Amount);
+            var totalPaymentsCount = pay?.Count ?? 0;
+            var todayRevenue = pay?.Today ?? 0m;
+            var weekRevenue = pay?.Week ?? 0m;
+            var monthRevenue = pay?.Month ?? 0m;
+            var yearRevenue = pay?.Year ?? 0m;
+            var totalRevenue = pay?.Total ?? 0m;
 
-            var yearRevenue = await _context.Payments
-                .Where(p => p.Date.Date >= startOfYear && p.Status == "Completed")
-                .SumAsync(p => p.Amount);
+            // 2. مجاميع المصروفات في جولة واحدة
+            var exp = await _branches
+                .Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
+                .GroupBy(e => 1)
+                .Select(g => new
+                {
+                    Total = g.Sum(e => e.Amount),
+                    Today = g.Sum(e => e.Date >= today && e.Date < tomorrow ? e.Amount : 0m),
+                    Month = g.Sum(e => e.Date >= startOfMonth ? e.Amount : 0m)
+                })
+                .FirstOrDefaultAsync();
 
-            var totalRevenue = await _context.Payments
-                .Where(p => p.Status == "Completed")
-                .SumAsync(p => p.Amount);
+            var todayExpenses = exp?.Today ?? 0m;
+            var monthExpenses = exp?.Month ?? 0m;
+            var totalExpenses = exp?.Total ?? 0m;
 
-            var totalPaymentsCount = await _context.Payments.CountAsync();
+            // 3. الفواتير: تُعدّ في القاعدة. كانت كل صفوف الجدول تُحمَّل إلى الذاكرة
+            // لِيُحسب منها العدد والمبلغ، فتكبر مع كل فاتورة آليّة شهرياً.
+            var inv = await _branches
+                .FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId)
+                .GroupBy(i => 1)
+                .Select(g => new
+                {
+                    Count = g.Count(),
+                    Paid = g.Sum(i => i.IsPaid ? 1 : 0),
+                    Overdue = g.Sum(i => !i.IsPaid && i.DueDate < now ? 1 : 0),
+                    OverdueAmount = g.Sum(i => !i.IsPaid && i.DueDate < now ? i.Total : 0m)
+                })
+                .FirstOrDefaultAsync();
 
-            // 2. مجاميع المصروفات
-            var todayExpenses = await _context.Expenses
-                .Where(e => e.Date.Date == today)
-                .SumAsync(e => e.Amount);
+            var totalInvoices = inv?.Count ?? 0;
+            var paidInvoices = inv?.Paid ?? 0;
+            var unpaidInvoices = totalInvoices - paidInvoices;
+            var overdueInvoices = inv?.Overdue ?? 0;
+            var overdueAmount = inv?.OverdueAmount ?? 0m;
 
-            var monthExpenses = await _context.Expenses
-                .Where(e => e.Date.Date >= startOfMonth)
-                .SumAsync(e => e.Amount);
-
-            var totalExpenses = await _context.Expenses.SumAsync(e => e.Amount);
-
-            // 3. الفواتير وحالاتها المستحقة
-            var invoicesStats = await _context.Invoices
-                .Select(i => new { i.IsPaid, IsOverdue = !i.IsPaid && i.DueDate < now, i.Total })
+            // 4. الرسم البياني الشهري: التجميع في القاعدة بشهرَي السنة لا بكل الصفوف
+            var revenueByMonth = await _branches
+                .FilterByClient(_context.Payments.AsNoTracking()
+                    .Where(p => p.Status == "Completed" && p.Date >= startOfYear && p.Date < startOfNextYear),
+                    scope, p => p.ClientId)
+                .GroupBy(p => p.Date.Month)
+                .Select(g => new { Month = g.Key, Amount = g.Sum(p => p.Amount) })
                 .ToListAsync();
 
-            var totalInvoices = invoicesStats.Count;
-            var paidInvoices = invoicesStats.Count(i => i.IsPaid);
-            var unpaidInvoices = invoicesStats.Count(i => !i.IsPaid);
-            var overdueInvoices = invoicesStats.Count(i => i.IsOverdue);
-            var overdueAmount = invoicesStats.Where(i => i.IsOverdue).Sum(i => i.Total);
-
-            // ⚡ 4. حل مشكلة الـ N+1 الكارثية: جلب بيانات السنة الحالية دفعة واحدة إلى الذاكرة للرسم البياني
-            var allPaymentsThisYear = await _context.Payments
-                .Where(p => p.Date.Year == today.Year && p.Status == "Completed")
-                .Select(p => new { p.Date.Month, p.Amount })
-                .ToListAsync();
-
-            var allExpensesThisYear = await _context.Expenses
-                .Where(e => e.Date.Year == today.Year)
-                .Select(e => new { e.Date.Month, e.Amount })
+            var expenseByMonth = await _branches
+                .Filter(_context.Expenses.AsNoTracking()
+                    .Where(e => e.Date >= startOfYear && e.Date < startOfNextYear),
+                    scope, e => e.BranchId)
+                .GroupBy(e => e.Date.Month)
+                .Select(g => new { Month = g.Key, Amount = g.Sum(e => e.Amount) })
                 .ToListAsync();
 
             var monthlyData = new List<MonthlyRevenueDto>();
 
-            // البناء داخل الذاكرة بدون ضرب قاعدة البيانات في كل لفة
             for (int i = 1; i <= 12; i++)
             {
-                var revenue = allPaymentsThisYear.Where(p => p.Month == i).Sum(p => p.Amount);
-                var expenses = allExpensesThisYear.Where(e => e.Month == i).Sum(e => e.Amount);
+                var revenue = revenueByMonth.Where(m => m.Month == i).Sum(m => m.Amount);
+                var expenses = expenseByMonth.Where(m => m.Month == i).Sum(m => m.Amount);
 
                 monthlyData.Add(new MonthlyRevenueDto
                 {
-                    Month = CultureInfo.CurrentCulture.DateTimeFormat.GetMonthName(i),
+                    // الصورة الرسمية تحمل DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true،
+                    // ففيها CurrentCulture محايد وكان يعيد أسماء الأشهر بالإنكليزية
+                    // في تقرير عربي (على Windows يظهر التقويم العربي فيُخفى العيب).
+                    Month = HrService.MonthNameAr(i),
                     Revenue = revenue,
                     Expenses = expenses,
                     Profit = revenue - expenses
                 });
             }
 
-            // 5. المصروفات الموزعة حسب الفئة
-            var expensesByCategory = await _context.Expenses
+            // 5. المصروفات الموزعة حسب الفئة — النِّسَب على مجموعِه هو لا على مجموع الشركة،
+            // وإلا قرأ «إيجار ٤٠٪» من دفترٍ لا يتضمن الإيجار.
+            var expensesByCategory = await _branches
+                .Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
                 .GroupBy(e => e.Category)
                 .Select(g => new CategoryExpenseDto
                 {
@@ -155,39 +202,20 @@ namespace ISPSystem.backend.Controllers
         [HttpGet("report")]
         public async Task<IActionResult> GetFinancialReport(DateTime? startDate, DateTime? endDate)
         {
-            var start = startDate ?? DateTime.Now.AddMonths(-1);
-            var end = endDate ?? DateTime.Now;
+            var start = BusinessDates.From(startDate, DateTime.Now.AddMonths(-1));
+            var end = BusinessDates.Until(endDate, DateTime.Now);
+            var scope = await _branches.CurrentAsync();
 
-            var payments = await _context.Payments
-                .Include(p => p.Client)
-                .Where(p => p.Date >= start && p.Date <= end && p.Status == "Completed")
+            // كشفٌ يُطبع ويُوقَّع: سطرٌ من مركزٍ آخر فيه مبلغٌ وعميلٌ ليس لصاحب الشاشة.
+            // صفوف الكشف تُختصر في القاعدة على الخانات المطبوعة: كانت الكيانات
+            // كاملة مع عميل كل صفّ تُحمَّل وتُتبَّع، فيدفع التقرير مثلي ما يحتاج
+            // ويثقل على الخادم في كل مرة يُفتح فيها كشف شهر.
+            var payments = await _branches
+                .FilterByClient(_context.Payments.AsNoTracking()
+                    .Where(p => p.Date >= start && p.Date <= end && p.Status == "Completed"),
+                    scope, p => p.ClientId)
                 .OrderByDescending(p => p.Date)
-                .ToListAsync();
-
-            var expenses = await _context.Expenses
-                .Where(e => e.Date >= start && e.Date <= end)
-                .OrderByDescending(e => e.Date)
-                .ToListAsync();
-
-            var invoices = await _context.Invoices
-                .Include(i => i.Client)
-                .Where(i => i.Date >= start && i.Date <= end)
-                .OrderByDescending(i => i.Date)
-                .ToListAsync();
-
-            var report = new
-            {
-                Period = new { Start = start, End = end },
-                Summary = new
-                {
-                    TotalRevenue = payments.Sum(p => p.Amount),
-                    TotalExpenses = expenses.Sum(e => e.Amount),
-                    NetProfit = payments.Sum(p => p.Amount) - expenses.Sum(e => e.Amount),
-                    TotalInvoices = invoices.Count,
-                    PaidInvoices = invoices.Count(i => i.IsPaid),
-                    OverdueInvoices = invoices.Count(i => !i.IsPaid && i.DueDate < DateTime.Now)
-                },
-                Payments = payments.Select(p => new
+                .Select(p => new
                 {
                     p.Id,
                     ClientName = p.Client != null ? p.Client.FullName : "عميل مجهول",
@@ -195,16 +223,30 @@ namespace ISPSystem.backend.Controllers
                     p.Date,
                     p.PaymentMethod,
                     p.ReferenceNumber
-                }),
-                Expenses = expenses.Select(e => new
+                })
+                .ToListAsync();
+
+            var expenses = await _branches
+                .Filter(_context.Expenses.AsNoTracking()
+                    .Where(e => e.Date >= start && e.Date <= end),
+                    scope, e => e.BranchId)
+                .OrderByDescending(e => e.Date)
+                .Select(e => new
                 {
                     e.Id,
                     e.Reason,
                     e.Amount,
                     e.Category,
                     e.Date
-                }),
-                Invoices = invoices.Select(i => new
+                })
+                .ToListAsync();
+
+            var invoices = await _branches
+                .FilterByClient(_context.Invoices.AsNoTracking()
+                    .Where(i => i.Date >= start && i.Date <= end),
+                    scope, i => i.ClientId)
+                .OrderByDescending(i => i.Date)
+                .Select(i => new
                 {
                     i.Id,
                     i.InvoiceNumber,
@@ -215,6 +257,27 @@ namespace ISPSystem.backend.Controllers
                     i.IsPaid,
                     i.Status
                 })
+                .ToListAsync();
+
+            var revenue = payments.Sum(p => p.Amount);
+            var expenseTotal = expenses.Sum(e => e.Amount);
+            var nowForOverdue = DateTime.Now;
+
+            var report = new
+            {
+                Period = new { Start = start, End = end },
+                Summary = new
+                {
+                    TotalRevenue = revenue,
+                    TotalExpenses = expenseTotal,
+                    NetProfit = revenue - expenseTotal,
+                    TotalInvoices = invoices.Count,
+                    PaidInvoices = invoices.Count(i => i.IsPaid),
+                    OverdueInvoices = invoices.Count(i => !i.IsPaid && i.DueDate < nowForOverdue)
+                },
+                Payments = payments,
+                Expenses = expenses,
+                Invoices = invoices
             };
 
             return Ok(ApiResponse<object>.Ok(report));
@@ -225,24 +288,18 @@ namespace ISPSystem.backend.Controllers
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> AddExpense([FromBody] CreateExpenseDto dto)
         {
-            if (dto == null)
-                return BadRequest(ApiResponse<string>.Fail("بيانات السند غير صالحة"));
-
-            var expense = new Expense
+            try
             {
-                Amount = dto.Amount,
-                Reason = dto.Reason,
-                Category = dto.Category,
-                Date = DateTime.Now,
-                ReferenceNumber = dto.ReferenceNumber,
-                Notes = dto.Notes
-            };
-
-            _context.Expenses.Add(expense);
-            await _context.SaveChangesAsync();
-            await _audit.Log("Create", "Expense", expense.Id);
-
-            return Ok(ApiResponse<Expense>.Ok(expense));
+                // من /ExpenseService لا من هنا مباشرة: الصفّ وحده بلا خصم صندوق كان
+                // يترك الدفتر والميزان النقدي متباعدين في كل سند تُدخله صفحة المالية.
+                var expense = await _expenses.Create(dto, UserId);
+                return Ok(ApiResponse<Expense>.Ok(expense, "تم تسجيل المصروف وخصمه من الصندوق"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
         }
 
         // 🔄 تعديل بيانات سند صرف
@@ -253,19 +310,20 @@ namespace ISPSystem.backend.Controllers
             if (dto == null)
                 return BadRequest(ApiResponse<string>.Fail("البيانات المرسلة فارغة"));
 
-            var expense = await _context.Expenses.FindAsync(id);
-            if (expense == null)
-                return NotFound(ApiResponse<string>.Fail("سند الصرف غير موجود"));
+            try
+            {
+                var expense = await _expenses.Update(id, dto.Amount, dto.Reason, dto.Category, dto.Notes);
+                if (expense == null)
+                    return NotFound(ApiResponse<string>.Fail("سند الصرف غير موجود"));
 
-            expense.Amount = dto.Amount;
-            expense.Reason = dto.Reason;
-            expense.Category = dto.Category;
-            expense.Notes = dto.Notes;
-
-            await _context.SaveChangesAsync();
-            await _audit.Log("Update", "Expense", expense.Id);
-
-            return Ok(ApiResponse<Expense>.Ok(expense));
+                return Ok(ApiResponse<Expense>.Ok(expense,
+                    "تم تعديل السند — ما خُصم من الصندوق لا يتغيّر، ولتصحيح المبلغ احذف السند وأعد إدخاله"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
         }
 
         // ❌ إلغاء وحذف سند صرف (صلاحية Admin فقط لحماية الميزانية)
@@ -273,24 +331,24 @@ namespace ISPSystem.backend.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> DeleteExpense(int id)
         {
-            var expense = await _context.Expenses.FindAsync(id);
-            if (expense == null)
+            if (!await _expenses.Delete(id))
                 return NotFound(ApiResponse<string>.Fail("سند الصرف غير موجود"));
 
-            _context.Expenses.Remove(expense);
-            await _context.SaveChangesAsync();
-            await _audit.Log("Delete", "Expense", id);
-
-            return Ok(ApiResponse<string>.Ok("تم حذف السند وتحديث القيود الحسابية"));
+            return Ok(ApiResponse<string>.Ok("تم الحذف", "تم حذف السند — حركة الصندوق لا تُعكس تلقائياً"));
         }
 
         // 📈 إحصائيات بيانية متقدمة للمصروفات وآخر 30 يوماً
         [HttpGet("expenses/stats")]
         public async Task<IActionResult> GetExpenseStats()
         {
-            var totalExpenses = await _context.Expenses.SumAsync(e => e.Amount);
+            var scope = await _branches.CurrentAsync();
+            var mine = _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId);
 
-            var byCategory = await _context.Expenses
+            // مجموعُ مجموعةٍ فارغةٍ NULL لا صفر، فالتحويل إلى decimal يُسقط الشاشة 500
+            // لأول موظفٍ مركزُه بلا سندات.
+            var totalExpenses = await mine.SumAsync(e => (decimal?)e.Amount) ?? 0m;
+
+            var byCategory = await mine
                 .GroupBy(e => e.Category)
                 .Select(g => new
                 {
@@ -303,7 +361,7 @@ namespace ISPSystem.backend.Controllers
                 .ToListAsync();
 
             var thirtyDaysAgo = DateTime.Now.AddDays(-30);
-            var last30Days = await _context.Expenses
+            var last30Days = await mine
                 .Where(e => e.Date >= thirtyDaysAgo)
                 .GroupBy(e => e.Date.Date)
                 .Select(g => new
