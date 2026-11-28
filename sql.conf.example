@@ -1,0 +1,12 @@
+# قالب — يُولَّد من البيئة داخل الحاوية (radius/entrypoint.sh → mods-available/sql).
+# كان ملفاً حياً هنا فيه كلمة مرور مستخدم التطبيق؛ حُذف ويجب تدوير ما تسرّب في تاريخ git.
+
+sql {
+    driver = "rlm_sql_mysql"
+    server = "${RADIUS_SQL_HOST}"
+    port = ${RADIUS_SQL_PORT}
+    login = "${RADIUS_SQL_USER}"
+    password = "${RADIUS_SQL_PASSWORD}"
+    radius_db = "${RADIUS_SQL_DB}"
+    $INCLUDE ${modconfdir}/${.:name}/main/${dialect}/queries.conf
+}

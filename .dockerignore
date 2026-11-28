@@ -1,0 +1,32 @@
+# نسخة Docker تُبنى من هذا المجلد بـ «COPY . .»: كل ما هنا يدخل سياق البناء.
+# SDK الويب ينشر تلقائياً كل *.json في الشجرة، فمجلد واحد غير مستثنى يعني
+# آلاف ملفات node_modules داخل صورة النشر.
+**/bin/
+**/obj/
+**/.vs/
+**/*.user
+
+# الأسرار لا تدخل الصورة ولا سياق البناء إطلاقاً
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.key
+
+# نسخ قاعدة البيانات قد تحمل بيانات مشتركي الإنتاج الحقيقية
+Backups/
+*.sql.gz
+
+# ملفات لا شأن لها ببناء الخادم
+frontend/node_modules/
+frontend/dist/
+.git/
+.gitignore
+.dockerignore
+*.log
+**/logs/
+radius/
+*.md
+Dockerfile
+docker-compose*.yml

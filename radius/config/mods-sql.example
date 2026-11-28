@@ -1,16 +1,20 @@
+# قالب — لا يُقرأ إطلاقاً. entrypoint.sh يولّد mods-available/sql من البيئة
+# (RADIUS_SQL_* و RADIUS_SQL_PASSWORD = RADIUS_DB_PASSWORD) ثم يربطه بـ mods-enabled.
+# كان root مكتوباً هنا؛ المستخدم الآن radius_user بصلاحية DML على قاعدة واحدة
+# (infra/mysql/01-radius-user.sh) — والملف الحقيقي خارج git، وما تسرّب في تاريخ git يُدار.
+
 sql {
     dialect = "mysql"
     driver = "rlm_sql_mysql"
 
-    server = "isp_mysql"
-    port = 3306
+    server = "${RADIUS_SQL_HOST}"
+    port = ${RADIUS_SQL_PORT}
 
-    login = "root"
-    password = "RootP@ssw0rd2026!"
+    login = "${RADIUS_SQL_USER}"
+    password = "${RADIUS_SQL_PASSWORD}"
 
-    radius_db = "isp_system"
+    radius_db = "${RADIUS_SQL_DB}"
 
-    # ===== أسماء الجداول =====
     acct_table1 = "radacct"
     acct_table2 = "radacct"
     postauth_table = "radpostauth"
@@ -21,7 +25,6 @@ sql {
     usergroup_table = "radusergroup"
     client_table = "nas"
 
-    # ===== هذا السطر كان ناقص =====
     group_attribute = "SQL-Group"
 
     read_groups = yes
@@ -34,10 +37,10 @@ sql {
     $INCLUDE ${modconfdir}/${.:name}/main/${dialect}/queries.conf
 
     pool {
-        start = 3
-        min = 1
-        max = 16
-        spare = 2
+        start = 4
+        min = 2
+        max = 32
+        spare = 4
         uses = 0
         lifetime = 0
         idle_timeout = 60

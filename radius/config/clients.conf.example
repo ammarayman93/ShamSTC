@@ -1,0 +1,14 @@
+# قالب — لا يُقرأ إطلاقاً. entrypoint.sh يولّد clients.conf الحقيقي من البيئة:
+#   RADIUS_SHARED_SECRET  +  RADIUS_ALLOWED_CLIENTS   (كل شبكة = client مستقل)
+# الملف الحقيقي خارج git (انظر .gitignore). السر القديم كان هنا وتسرّب في تاريخ git — يجب تدويره.
+
+client peer_1 {
+    ipaddr = 127.0.0.1
+    secret = ${RADIUS_SHARED_SECRET}
+    shortname = peer_1
+    require_message_authenticator = no
+    nas_type = other
+}
+
+# 0.0.0.0/0 كان مسموحاً هنا = أي مضيف على الإنترنت يقدر يخاطب RADIUS.
+# لا تُعد هذا السطر؛ أضف شبكة الراوترات فقط.

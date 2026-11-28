@@ -1,0 +1,51 @@
+# ==== بناء .NET ====
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+
+# ==== بناء الواجهة ====
+node_modules/
+npm-debug.log
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# ==== أسرار لا تدخل git أبداً ====
+# كان الملف يتجاهل نفسه و *.md و docker-compose.yml، فالدليل وبنية النشر
+# بقيا خارج المستودع بينما .env والنسخ الاحتياطية غير محميّين بقاعدة واضحة.
+.env
+.env.local
+!.env.example
+*.pem
+*.pfx
+appsettings.Production.json
+
+# إعداد FreeRADIUS المولَّد عند الإقلاع (المصادر: متغيرات البيئة فقط)
+radius/config/clients.conf
+radius/config/mods-sql
+sql.conf
+
+# ==== بناء بايثون (خدمة التحليلات المصاحبة — #122) ====
+# بقاياُ اختبارٍ وبيئاتٌ محلية: لا شيء منها كودٌ يعمل، ودخولُها يعني صورةً أثقل
+# ومستودعاً يُقرأ فيه bytecode بدل المصدر.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.venv/
+venv/
+# التوكنُ الداخلي سرٌّ كالباقي: لا يُخزن بجانب السكربتات ولا في الملفات المتتبَّعة.
+*.token
+
+# ==== مخارج تشغيلية ====
+# Backups/ فيها مسرّبات كاملة للقاعدة (كلمات مرور + هويات عملاء) — كارثة إن دُفعت مع git add -A
+Backups/
+*.bak
+*.log
+logs/
+dataprotection-keys/
