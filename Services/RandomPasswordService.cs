@@ -5,17 +5,26 @@ namespace ISPSystem.Services
 {
     public static class RandomPasswordService
     {
-        private static readonly Random _random = new Random();
+        /// <summary>
+        /// كلمة مرور المشترك أرقامٌ عشوائية فقط — بلا حروف ولا رموز.
+        ///
+        /// السببٌ عمليٌّ لا ذوقي: الرقمُ يُقال في مكالمة، ويُملى على هاتفٍ في ميدان،
+        /// ويُكتب في رسالة ترحيب؛ وخلطُ «O» بـ«0» أو «I» بـ«1» يحوّل التفعيل إلى شكوى
+        /// دعم. ولأن الأرقام وحدها تُسقط فضاء المفاتيح إلى 10^n، الطولُ ثمانيٌّ (10^8)
+        /// والمولّدُ تشفيرٌ لا Random المشترك بين الخيوط، والذي يعطي تسلسلاً قابلاً
+        /// للتنبؤ حين تُستهلك قيمه في طلباتٍ متقاربة.
+        /// </summary>
+        public const int ClientPasswordLength = 8;
 
-        public static string GeneratePassword(int length = 5)
+        public static string GenerateClientPassword() => GeneratePassword(ClientPasswordLength);
+
+        public static string GeneratePassword(int length = ClientPasswordLength)
         {
-            const string numbers = "0123456789";
+            length = Math.Max(4, length);
             var password = new char[length];
 
             for (int i = 0; i < length; i++)
-            {
-                password[i] = numbers[_random.Next(numbers.Length)];
-            }
+                password[i] = (char)('0' + RandomNumberGenerator.GetInt32(10));
 
             return new string(password);
         }

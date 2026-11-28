@@ -11,19 +11,42 @@ namespace ISPSystem.Services
     public class SaleService
     {
         private readonly AppDbContext _context;
+        private readonly StockService _stock;
+        private readonly BranchScopeService _branches;
 
-        public SaleService(AppDbContext context)
+        public SaleService(AppDbContext context, StockService stock, BranchScopeService branches)
         {
             _context = context;
+            _stock = stock;
+            _branches = branches;
+        }
+
+        /// <summary>
+        /// سطرُ البيع له صاحبان لا واحد: عميلٌ إن كان للمشترى بطاقة، ورفٌّ يُصرف منه.
+        /// بيعٌ لعميلٍ في مركزٍ جارٍ يُخفى، وبيعٌ خرج من رفٍّ جارٍ يُخفى؛ أما وقفةُ
+        /// السوق بلا بطاقةٍ فتُحاسَب على الرفّ وحده — لا عميلَ هناك ليُخفى اسمُه.
+        /// </summary>
+        private async Task<IQueryable<Sale>> ScopedAsync(BranchScope scope)
+        {
+            var q = _branches.FilterOptionalClient(_context.Sales.AsNoTracking(), scope,
+                s => s.ClientId);
+            if (scope == null || scope.Unrestricted) return q;
+
+            var myShelves = await _branches.VisibleWarehouseIdsAsync(scope);
+            if (myShelves != null)
+                q = q.Where(s => s.WarehouseId == null || myShelves.Contains(s.WarehouseId.Value));
+            return q;
         }
 
         public async Task<object> GetAll(int page = 1, int pageSize = 20)
         {
-            var total = await _context.Sales.CountAsync();
-            var data = await _context.Sales
-                .Include(s => s.Product)
-                .Include(s => s.Client)
+            var scope = await _branches.CurrentAsync();
+            var query = await ScopedAsync(scope);
+
+            var total = await query.CountAsync();
+            var data = await query
                 .OrderByDescending(s => s.Date)
+                .ThenByDescending(s => s.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(s => new
@@ -39,17 +62,26 @@ namespace ISPSystem.Services
                     ClientName = s.ClientName ?? (s.Client != null ? s.Client.FullName : null),
                     s.SerialNumber,
                     s.Date,
-                    s.Notes
+                    s.Notes,
+                    s.WarehouseId
                 })
                 .ToListAsync();
 
             return new { total, page, pageSize, data };
         }
 
-        public async Task<Sale> Sell(CreateSaleDto dto)
+        public async Task<Sale> Sell(CreateSaleDto dto, int? userId = null)
         {
             if (dto.Quantity <= 0)
                 throw new Exception("كمية البيع يجب أن تكون أكبر من صفر");
+
+            var scope = await _branches.CurrentAsync();
+            // وقفةُ السوق بلا بطاقةٍ بيعٌ مشروع، فلا يُطلب له عميل: الحارس هنا على
+            // العميل المسمّى وحده، والرفّ هو من يقرّر ما إذا كان هذا البيع في مركزه.
+            if (dto.ClientId.HasValue && dto.ClientId.Value > 0)
+                await _branches.EnsureClientVisible(scope, dto.ClientId, "عملية البيع");
+            var clientBranch = await _branches.ClientBranchAsync(dto.ClientId);
+            dto.WarehouseId = await _branches.PickWarehouseAsync(scope, dto.WarehouseId, clientBranch);
 
             var product = await _context.Products.FindAsync(dto.ProductId);
             if (product == null) throw new Exception("المنتج غير موجود");
@@ -79,15 +111,42 @@ namespace ISPSystem.Services
                 ClientName = clientName,
                 SerialNumber = dto.SerialNumber,
                 Date = DateTime.Now,
-                Notes = dto.Notes
+                Notes = dto.Notes,
+                WarehouseId = dto.WarehouseId,
+                CreatedBy = userId
             };
 
-            product.Quantity -= dto.Quantity;
-            product.UpdatedAt = DateTime.Now;
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                _context.Sales.Add(sale);
+                await _context.SaveChangesAsync();
 
-            _context.Sales.Add(sale);
-            await _context.SaveChangesAsync();
-            return sale;
+                // الرفّ هو من يُحاسَب: بيعٌ من مستودعٍ فارغ يُرفض برسالةٍ عربية تقول أيّ
+                // رفٍّ نقص، بدل خطأٍ عام لا يفرّق بين رفٍّ ممتلئ وبطاقةٍ صفر.
+                await _stock.PostAsync(new StockPosting
+                {
+                    Product = product,
+                    WarehouseId = dto.WarehouseId,
+                    Direction = "Out",
+                    Quantity = dto.Quantity,
+                    ReferenceType = "Sale",
+                    ReferenceId = sale.Id,
+                    UnitCost = unitPrice,
+                    Notes = $"بيع مباشر {(string.IsNullOrWhiteSpace(clientName) ? "" : $"إلى {clientName}")}",
+                    UserId = userId,
+                    EnforceAvailability = true,
+                });
+                await _context.SaveChangesAsync();
+
+                await tx.CommitAsync();
+                return sale;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
     }
 }

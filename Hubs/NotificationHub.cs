@@ -1,40 +1,28 @@
-﻿using Microsoft.AspNetCore.SignalR;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.SignalR;
 using System.Threading.Tasks;
 
 namespace ISPSystem.Hubs
 {
+    // [Authorize] ضروري: المنفذ كان مفتوحاً بلا تسجيل دخول، فيكفي أن يفتح زائر
+    // اتصالاً ويلتحق بمجموعة اسمها user_1 ليقرأ إشعارات موظف آخر، أو يستدعي
+    // SendNotification ويدفع إليه إشعاراً مزيفاً. الإرسال صار من الخادم فقط
+    // (NotificationSender عبر IHubContext)، ولم يبق لأي عميل طريقة استدعاء.
+    //
+    // الأدوارُ لا السمةُ وحدها: توكن بوابة العميل يمرّ من هنا وهو مُصادَقٌ مثله،
+    // وNameIdentifier فيه معرّف العميل — رقمٌ يصطدم بمعرّف موظفٍ في الاسم نفسه.
+    // فلا يدخلُ الجرسَ إلا من يقرّ به /api/dashboard/notifications (قرار #37).
+    [Authorize(Roles = "Admin,Accountant,Support,Employee,Technician,SalesPerson")]
     public class NotificationHub : Hub
     {
-        public async Task SendNotification(string userId, string title, string message, string type)
-        {
-            await Clients.User(userId).SendAsync("ReceiveNotification", new
-            {
-                Id = System.Guid.NewGuid().ToString(),
-                Title = title,
-                Message = message,
-                Type = type,
-                Time = System.DateTime.Now.ToString("HH:mm"),
-                Read = false
-            });
-        }
-
-        public async Task JoinGroup(string groupName)
-        {
-            await Groups.AddToGroupAsync(Context.ConnectionId, groupName);
-        }
-
-        public async Task LeaveGroup(string groupName)
-        {
-            await Groups.RemoveFromGroupAsync(Context.ConnectionId, groupName);
-        }
-
         public override async Task OnConnectedAsync()
         {
             var userId = Context.UserIdentifier;
             if (!string.IsNullOrEmpty(userId))
             {
-                await JoinGroup($"user_{userId}");
+                await Groups.AddToGroupAsync(Context.ConnectionId, $"user_{userId}");
             }
+
             await base.OnConnectedAsync();
         }
     }

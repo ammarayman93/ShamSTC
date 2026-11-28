@@ -1,4 +1,4 @@
-using ISPSystem.Data;
+﻿using ISPSystem.Data;
 using ISPSystem.DTOs;
 using ISPSystem.Models;
 using ISPSystem.Helpers;
@@ -8,6 +8,8 @@ namespace ISPSystem.Services
 {
     public class TicketService : ITicketService
     {
+        private static readonly string[] Statuses = { "Open", "InProgress", "Resolved", "Closed" };
+
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
 
@@ -46,11 +48,11 @@ namespace ISPSystem.Services
         public async Task<Ticket> Create(CreateTicketDto dto)
         {
             if (dto.ClientId <= 0)
-                throw new Exception("ClientId ��� ����");
+                throw new Exception("ClientId غير صحيح");
 
             var clientExists = await _context.Clients.AnyAsync(c => c.Id == dto.ClientId);
             if (!clientExists)
-                throw new Exception("������ ��� �����");
+                throw new Exception("العميل غير موجود");
 
             var ticket = new Ticket
             {
@@ -76,10 +78,17 @@ namespace ISPSystem.Services
             var ticket = await _context.Tickets.FindAsync(id);
             if (ticket == null) return null;
 
+            // الحالة مفرداتٌ مغلقة لا نصّ حرّ: «Inprogres» بحرف ناقص تُختزن وتختفي
+            // من كل عدّاد يعتمد عليها، ولوحة المهام تبني أعمدتها عليها.
+            if (dto?.Status == null || !Statuses.Contains(dto.Status))
+                throw new Exception("حالة غير معروفة — المسموح: " + string.Join(" / ", Statuses));
+
             ticket.Status = dto.Status;
 
             if (dto.Status == "Resolved" || dto.Status == "Closed")
                 ticket.ResolvedAt = DateTime.Now;
+            else
+                ticket.ResolvedAt = null;
 
             await _context.SaveChangesAsync();
             await _audit.Log("UpdateStatus", "Ticket", id);

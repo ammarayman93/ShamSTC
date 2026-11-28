@@ -28,28 +28,40 @@ namespace ISPSystem.Services
         private readonly string _password;
         private readonly int _port;
         private readonly int _timeout;
+        private readonly int _connectTimeout;
+        private readonly int _attempts;
+        private readonly int _maxParallel;
         private readonly bool _enabled;
         private readonly ILogger<MikroTikService> _logger;
         private readonly AppDbContext _db;
         private readonly IMemoryCache _cache;
+        private readonly RouterCircuitBreaker _breaker;
         private const string ActiveUsersCacheKey = "mikrotik-active-users-snapshot";
 
         public MikroTikService(
             IConfiguration config,
             ILogger<MikroTikService> logger,
             AppDbContext db,
-            IMemoryCache cache)
+            IMemoryCache cache,
+            RouterCircuitBreaker breaker)
         {
-            // الجهاز الافتراضي من الإعدادات (للتوافق مع الكود القديم)
-            _host = config["MikroTik:Ip"] ?? "127.0.0.1";
+            // الجهاز الافتراضي من الإعدادات (للتوافق مع الكود القديم).
+            // Ip بلا قيمة افتراضية: عنوان مضمّن في الشيفرة يعني أن أي نسخة تجريب
+            // تجرّب الكتابة على راوترٍ لا تعرفه.
+            _host = (config["MikroTik:Ip"] ?? "").Trim();
             _username = config["MikroTik:User"] ?? "admin";
             _password = config["MikroTik:Pass"] ?? "";
             _port = config.GetValue<int>("MikroTik:ApiPort", 8728);
             _timeout = config.GetValue<int>("MikroTik:Timeout", 10000);
-            _enabled = config.GetValue<bool>("MikroTik:Enabled", true);
+            _connectTimeout = Math.Max(1000, config.GetValue<int?>("MikroTik:ConnectTimeout") ?? 5000);
+            _attempts = Math.Max(1, config.GetValue<int?>("MikroTik:Attempts") ?? 2);
+            _maxParallel = Math.Max(1, config.GetValue<int?>("MikroTik:MaxParallel") ?? 6);
+            // لا راوتر يُلمَس بضغطة تشغيل غافلة: التشغيل قرارٌ في الإعدادات لا افتراض.
+            _enabled = config.GetValue<bool>("MikroTik:Enabled", false);
             _logger = logger;
             _db = db;
             _cache = cache;
+            _breaker = breaker;
         }
 
         // =========================================================
@@ -65,14 +77,20 @@ namespace ISPSystem.Services
             public string Label { get; set; }
         }
 
-        private ConnInfo DefaultConn() => new ConnInfo
+        private ConnInfo DefaultConn()
         {
-            Host = _host,
-            Username = _username,
-            Password = _password,
-            Port = _port,
-            Label = $"default({_host})"
-        };
+            if (string.IsNullOrWhiteSpace(_host))
+                throw new Exception("لا جهاز مايكروتيك افتراضي مضبوط (MikroTik:Ip فارغ) — "
+                    + "سجّل الراوتر في صفحة «أجهزة MikroTik» واربط العميل به");
+            return new ConnInfo
+            {
+                Host = _host,
+                Username = _username,
+                Password = _password,
+                Port = _port,
+                Label = $"default({_host})"
+            };
+        }
 
         private static ConnInfo FromDevice(MikroTikDevice d)
         {
@@ -80,11 +98,15 @@ namespace ISPSystem.Services
             var host = !string.IsNullOrWhiteSpace(d.VpnIp) ? d.VpnIp : d.IpAddress;
             if (string.IsNullOrWhiteSpace(host))
                 throw new Exception($"الجهاز {d.Name} لا يحتوي على VpnIp أو IpAddress");
+            // السرّ يفرغ بصمتٍ حين تُفقد حلقة مفاتيح Data Protection، والمضيّ به
+            // معناه محاولة دخول بكلمة مرور فارغة على راوتر حيّ.
+            if (string.IsNullOrEmpty(d.Password))
+                throw new Exception($"كلمة مرور API لجهاز {d.Name} غير متاحة — أعد إدخالها من صفحة السيرفرات");
             return new ConnInfo
             {
                 Host = host.Trim(),
                 Username = string.IsNullOrWhiteSpace(d.Username) ? "admin" : d.Username,
-                Password = d.Password ?? "",
+                Password = d.Password,
                 Port = d.ApiPort > 0 ? d.ApiPort : 8728,
                 Label = $"{d.Name}({host})"
             };
@@ -113,352 +135,338 @@ namespace ISPSystem.Services
         // إنشاء اتصال جديد مع MikroTik
         // =========================================================
 
+        // Explicit read-only diagnostics remain available while normal router operations are disabled.
+        /// <summary>
+        /// فحص لا يكتب شيئاً: يدخل ويقرأ الهوية والإصدار ثم يُغلق.
+        /// الإرجاع مهمّ — «متصل» وحدها لا تقول للمشغّل أنه وصل للراوتر الذي قصده،
+        /// فعنوانٌ أُعيد استخدامه أو نفقٌ يصبّ في برجٍ آخر يبدو من الخارج حيّاً.
+        /// </summary>
+        public async Task<MikroTikProbeResult> TestConnectionAsync(MikroTikDevice device)
+        {
+            // المفتاح يطفئ كل لمسٍ للراوتر، والفحص منه: تشغيله وهو مطفأ يعني أن
+            // «لا راوتر يُلمَس» كذبة في الإعدادات.
+            if (!_enabled)
+                throw new Exception("MikroTik API معطل من الإعدادات (MikroTik:Enabled=false) — لا يُفحص أي جهاز");
+
+            // لا فحص للكلمة هنا: كلمة مرور فارغة قد تعني «لم تُدخل بعد» أو «تعذّر
+            // فكّ تشفيرها بعد ضياع حلقة المفاتيح»، وFromDevice يقول الاحتمالين.
+            var conn = FromDevice(device);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var client = new TcpClient();
+            try
+            {
+                await client.ConnectAsync(conn.Host, conn.Port, timeout.Token);
+                using var stream = client.GetStream();
+                await RouterOsWire.LoginAsync(stream, conn.Username, conn.Password, conn.Label, timeout.Token);
+
+                await RouterOsWire.WriteSentenceAsync(stream, new[] { "/system/identity/print", "=.proplist=name" }, timeout.Token);
+                var identity = await RouterOsWire.ReadResponseAsync(stream, timeout.Token);
+                var name = GetDataRows(identity).FirstOrDefault()
+                    ?.FirstOrDefault(kv => kv.Key == "name").Value;
+                if (!identity.Any(s => s.FirstOrDefault() == "!done") ||
+                    identity.Any(s => s.FirstOrDefault() is "!trap" or "!fatal") ||
+                    string.IsNullOrWhiteSpace(name))
+                    // RouterOS لا يفرّق في /login بين كلمة مرور خاطئة وصلاحية ناقصة:
+                    // يردّ !done ثم !trap على الأمر التالي. الرسالة تذكر السببين معاً
+                    // لأن «تم تسجيل الدخول» وحدها كانت تُضيع المشغّل بين الشكّين.
+                    throw new InvalidOperationException(
+                        "الراوتر قبل الاتصال لكنه رفض قراءة /system/identity — "
+                        + "كلمة مرور API غير صحيحة، أو اسم المستخدم لا يملك صلاحية read/api");
+
+                var result = new MikroTikProbeResult { Identity = name.Trim() };
+                try
+                {
+                    await RouterOsWire.WriteSentenceAsync(stream, new[]
+                    {
+                        "/system/resource/print", "=.proplist=version,board-name,uptime,cpu-load"
+                    }, timeout.Token);
+                    var rows = GetDataRows(await RouterOsWire.ReadResponseAsync(stream, timeout.Token));
+                    var res = rows.FirstOrDefault();
+                    if (res != null)
+                    {
+                        result.Version = OrNull(GetValue(res, "version"));
+                        result.BoardName = OrNull(GetValue(res, "board-name"));
+                        result.Uptime = OrNull(GetValue(res, "uptime"));
+                        if (double.TryParse(GetValue(res, "cpu-load"), out var cpu)) result.CpuLoad = cpu;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // الإصدار زينة، والهوية هي الدليل — فشل قراءته لا يُبطل الفحص.
+                    _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /system/resource", conn.Label);
+                }
+                return result;
+            }
+            catch (OperationCanceledException)
+            {
+                throw new TimeoutException("انتهت مهلة فحص API — تحقق من العنوان والمنفذ والوصول عبر الشبكة أو VPN");
+            }
+            catch (SocketException)
+            {
+                throw new InvalidOperationException("تعذر الوصول إلى منفذ API — تحقق من العنوان والخدمة والجدار الناري");
+            }
+            catch (IOException)
+            {
+                throw new InvalidOperationException("أغلق الجهاز الاتصال قبل اكتمال فحص API");
+            }
+        }
+
+        private static string OrNull(string v)
+            => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+
+        // =========================================================
+        // اكتشاف الجيران وتنفيذ دفعة أوامر (قراءةٌ ثم كتابةٌ صريحة)
+        // =========================================================
+
+        /// <summary>
+        /// من يراهم الراوترُ من جيرانه. MNDP أولاً يعطي الهوية والموديل والإصدار
+        /// والواجهة حتى لو لم يأخذ الجهاز عنواناً بعد؛ ثم MAC-Server لكل ما زال
+        /// خارج صندوقه فلم يُبدِ سوى ماكه.
+        ///
+        /// قراءةٌ خالصة: لا محاولة دخولٍ على عنوانٍ من القائمة — التجربةُ على
+        /// كلمات مرور وظيفةُ مُهاجِمٍ لا وظيفةُ لوحةٍ إدارية، والتسجيلُ الصريح
+        /// بالاعتماديات التي يكتبها المشغّل هو الباب الوحيد للبطاقة.
+        /// </summary>
+        public async Task<List<RouterNeighbor>> GetNeighborsAsync(MikroTikDevice device)
+        {
+            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var found = new List<RouterNeighbor>();
+            var byKey = new Dictionary<string, RouterNeighbor>(StringComparer.OrdinalIgnoreCase);
+
+            void Merge(RouterNeighbor n)
+            {
+                if (string.IsNullOrEmpty(n.MacAddress) && string.IsNullOrEmpty(n.Address))
+                    return;
+
+                // الماك هو البصمةُ إن وُجد: العنوانُ يتبدّل بين مساءٍ وصباح وماكُ
+                // اللوحةِ هو الجهازُ نفسه.
+                var key = !string.IsNullOrEmpty(n.MacAddress) ? "mac:" + n.MacAddress : "ip:" + n.Address;
+                if (byKey.TryGetValue(key, out var seen))
+                {
+                    // لا استبدال: أولُ مصدرٍ وصفَ الجهازَ أدقُّ من ثانٍ يقرأ ماكه فقط.
+                    if (string.IsNullOrEmpty(seen.Address)) seen.Address = n.Address;
+                    if (string.IsNullOrEmpty(seen.Identity)) seen.Identity = n.Identity;
+                    if (string.IsNullOrEmpty(seen.Model)) seen.Model = n.Model;
+                    if (string.IsNullOrEmpty(seen.Version)) seen.Version = n.Version;
+                    if (string.IsNullOrEmpty(seen.Interface)) seen.Interface = n.Interface;
+                    return;
+                }
+
+                byKey[key] = n;
+                found.Add(n);
+            }
+
+            foreach (var row in GetDataRows(await ExecuteCommandAsync(conn, "/ip/neighbor/print")))
+            {
+                Merge(new RouterNeighbor
+                {
+                    Address = OrNull(GetValue(row, "address")),
+                    MacAddress = NormalizeMac(FirstNonEmpty(GetValue(row, "mac-address"), GetValue(row, "hw-address"))),
+                    Identity = OrNull(GetValue(row, "identity")),
+                    Model = OrNull(GetValue(row, "platform")),
+                    Version = OrNull(GetValue(row, "version")),
+                    Interface = OrNull(GetValue(row, "name")),
+                    Method = "MNDP"
+                });
+            }
+
+            // الجارُ على DHCP لا يعرف نفسه إلا باسمٍ وماك؛ نافذةٌ ثانيةٌ على نفس
+            // الغرفة. فشلُها لا يُبطل المسح: الجدولُ اختيارٌ في الراوتر لا شرط.
+            try
+            {
+                foreach (var row in GetDataRows(await ExecuteCommandAsync(conn, "/ip/dhcp-server/neighbor/print")))
+                {
+                    Merge(new RouterNeighbor
+                    {
+                        Address = OrNull(GetValue(row, "address")),
+                        MacAddress = NormalizeMac(GetValue(row, "mac-address")),
+                        Identity = OrNull(GetValue(row, "ident")),
+                        Interface = OrNull(GetValue(row, "server")),
+                        Method = "MAC-Server"
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "جار {Label}: تعذرت قراءة /ip/dhcp-server/neighbor", conn.Label);
+            }
+
+            return found;
+        }
+
+        /// <summary>وصلةٌ بعنوانٍ يكتبه المشغّل لا ببطاقةٍ في القاعدة — للتجربة قبل التسجيل.</summary>
+        private static ConnInfo DirectConn(string address, int port, string username, string password)
+        {
+            var host = (address ?? "").Trim();
+            if (host.Length == 0)
+                throw new Exception("لا عنوان للمجرَّب — اكتب IP الجهاز أو اسمه");
+            if (port < 1 || port > 65535)
+                throw new Exception("منفذ API غير صالح");
+            // كلمة مرور فارغة على عنوانٍ مجهول معناها «لم تُدخل بعد»، والمضيّ بها
+            // تجربةُ دخولٍ فارغ على جهازٍ لا نعرفه.
+            if (string.IsNullOrEmpty(password))
+                throw new Exception("كلمة المرور مطلوبة للفحص");
+            return new ConnInfo
+            {
+                Host = host,
+                Username = string.IsNullOrWhiteSpace(username) ? "admin" : username.Trim(),
+                Password = password,
+                Port = port,
+                Label = $"{host}:{port}"
+            };
+        }
+
+        /// <summary>فحصُ عنوانٍ لم تُفتح له بطاقة بعد: هويةٌ وإصدارٌ لا أكثر.</summary>
+        public async Task<MikroTikProbeResult> TestConnectionAsync(
+            string address, int port, string username, string password)
+            => await TestConnectionAsync(new MikroTikDevice
+            {
+                Name = address,
+                IpAddress = address,
+                ApiPort = port,
+                Username = username,
+                Password = password
+            });
+
+        /// <summary>
+        /// دفعةُ أوامر على وصلةٍ واحدة: الاتصالُ وتسجيلُ الدخولُ أغلى من الأمر،
+        /// وفتحُ وصلةٍ لكل سطرٍ يجعل تطبيقَ قالبٍ على برجٍ عشرةُ اتصالات.
+        /// كلُّ سطرٍ يُسجَّل نتيجتُه وحده — الراوترُ يردّ !trap على الأمر الخاطئ
+        /// ويكمل، فالسطرُ الفاسد في القالب ليس سبباً لإهدار التسعة الباقية.
+        /// </summary>
+        private async Task<List<CommandOutcome>> RunSentencesAsync(
+            ConnInfo conn, IReadOnlyList<string[]> sentences)
+        {
+            var outcomes = new List<CommandOutcome>(sentences.Count);
+            using var client = await ConnectAsync(conn);
+            using var stream = client.GetStream();
+
+            using (var loginCts = new CancellationTokenSource(_timeout))
+                await RouterOsWire.LoginAsync(stream, conn.Username, conn.Password, conn.Label, loginCts.Token);
+
+            foreach (var words in sentences)
+            {
+                var outcome = new CommandOutcome { Command = string.Join(" ", words) };
+                using var cmdCts = new CancellationTokenSource(_timeout);
+                try
+                {
+                    await RouterOsWire.WriteSentenceAsync(stream, words, cmdCts.Token);
+                    var reply = await RouterOsWire.ReadResponseAsync(stream, cmdCts.Token);
+                    if (reply.Any(s => s.FirstOrDefault() is "!trap" or "!fatal"))
+                    {
+                        outcome.Ok = false;
+                        outcome.Error = RouterOsWire.TrapMessage(reply);
+                    }
+                    else outcome.Ok = true;
+                }
+                catch (Exception ex) when (ex is IOException || ex is OperationCanceledException
+                                          || ex is SocketException)
+                {
+                    // الردّ غيرُ المكتمل يترك بقية البايت في التدفق، ومن يقرأ بعده
+                    // يظنّ أنه أمرُه. الوصلةُ فاسدةٌ من هنا: ما تبقّى لا يُنفَّذ.
+                    outcome.Ok = false;
+                    outcome.Error = $"انقطعت الوصلة: {ex.Message}";
+                    outcomes.Add(outcome);
+                    foreach (var rest in sentences.Skip(outcomes.Count))
+                        outcomes.Add(new CommandOutcome
+                        {
+                            Command = string.Join(" ", rest),
+                            Ok = false,
+                            Error = "لم يُنفَّذ — انقطعت الوصلة قبله"
+                        });
+                    return outcomes;
+                }
+                outcomes.Add(outcome);
+            }
+
+            return outcomes;
+        }
+
+        /// <summary>دفعةُ أوامر على جهازٍ مسجّل.</summary>
+        public Task<List<CommandOutcome>> RunCommandsAsync(
+            MikroTikDevice device, IReadOnlyList<string[]> sentences)
+            => RunSentencesAsync(device == null ? DefaultConn() : FromDevice(device), sentences);
+
+        /// <summary>دفعةُ أوامر على عنوانٍ لم يُسجَّل بعد، باعتمادياتٍ من الطلب وحدها.</summary>
+        public Task<List<CommandOutcome>> RunCommandsAsync(
+            string address, int port, string username, string password,
+            IReadOnlyList<string[]> sentences)
+            => RunSentencesAsync(DirectConn(address, port, username, password), sentences);
+
+        private static string FirstNonEmpty(params string[] values)
+            => values?.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+
+        /// <summary>CC:DD:EE:11:22:33 — صيغةٌ واحدةٌ للمقارنة مهما كتبها الراوتر.</summary>
+        private static string NormalizeMac(string mac)
+        {
+            var m = OrNull(mac);
+            if (m == null) return null;
+            m = m.Replace(".", ":").Replace("-", ":").Replace(" ", "").ToUpperInvariant();
+            return m.Length == 0 ? null : m;
+        }
+
+        /// <summary>
+        /// ربطٌ بمهلة ربطٍ مستقلة عن مهلة القراءة، ومحاولتان لا أكثر، وقاطع دائرة
+        /// لكل مضيف: الراوتر الميت يجب أن يُستثنى سريعاً بدل أن يُنتظر في كل لوحة
+        /// وكل دورة تلمترية. الرسالة عربية لأن LastError تُعرض كما هي في الشاشة.
+        /// </summary>
         private async Task<TcpClient> ConnectAsync(
             ConnInfo conn,
             CancellationToken cancellationToken = default)
         {
             if (!_enabled)
-                throw new Exception("MikroTik API معطل من الإعدادات");
+                throw new Exception("MikroTik API معطل من الإعدادات (MikroTik:Enabled=false)");
 
-            var client = new TcpClient
+            _breaker.EnsureClosed(conn.Host, conn.Port);
+
+            Exception last = null;
+            for (int attempt = 1; attempt <= _attempts; attempt++)
             {
-                ReceiveTimeout = _timeout,
-                SendTimeout = _timeout
-            };
-
-            _logger.LogInformation(
-                "Connecting to MikroTik {Label} {Host}:{Port}",
-                conn.Label, conn.Host, conn.Port);
-
-            using var timeoutCts =
-                CancellationTokenSource.CreateLinkedTokenSource(
-                    cancellationToken);
-
-            timeoutCts.CancelAfter(_timeout);
-
-            try
-            {
-                await client.ConnectAsync(
-                    conn.Host,
-                    conn.Port,
-                    timeoutCts.Token);
-
-                _logger.LogInformation(
-                    "Connected successfully to MikroTik {Label}",
-                    conn.Label);
-
-                return client;
-            }
-            catch
-            {
-                client.Dispose();
-
-                _logger.LogError(
-                    "Failed to connect to MikroTik {Label} {Host}:{Port}",
-                    conn.Label, conn.Host, conn.Port);
-
-                throw;
-            }
-        }
-
-        // =========================================================
-        // MikroTik API Length Encoding
-        // =========================================================
-
-        private static async Task WriteLengthAsync(
-            NetworkStream stream,
-            int length,
-            CancellationToken cancellationToken = default)
-        {
-            if (length < 0x80)
-            {
-                await stream.WriteAsync(
-                    new[]
-                    {
-                        (byte)length
-                    },
-                    cancellationToken);
-
-                return;
-            }
-
-            if (length < 0x4000)
-            {
-                var value = length | 0x8000;
-
-                await stream.WriteAsync(
-                    new[]
-                    {
-                        (byte)(value >> 8),
-                        (byte)value
-                    },
-                    cancellationToken);
-
-                return;
-            }
-
-            if (length < 0x200000)
-            {
-                var value = length | 0xC000;
-
-                await stream.WriteAsync(
-                    new[]
-                    {
-                        (byte)(value >> 16),
-                        (byte)(value >> 8),
-                        (byte)value
-                    },
-                    cancellationToken);
-
-                return;
-            }
-
-            if (length < 0x10000000)
-            {
-                var value = length | 0xE0000000;
-
-                await stream.WriteAsync(
-                    new[]
-                    {
-                        (byte)(value >> 24),
-                        (byte)(value >> 16),
-                        (byte)(value >> 8),
-                        (byte)value
-                    },
-                    cancellationToken);
-
-                return;
-            }
-
-            await stream.WriteAsync(
-                new byte[] { 0xF0 },
-                cancellationToken);
-
-            await stream.WriteAsync(
-                BitConverter.GetBytes(length).Reverse().ToArray(),
-                cancellationToken);
-        }
-
-        private static async Task<int> ReadLengthAsync(
-            NetworkStream stream,
-            CancellationToken cancellationToken = default)
-        {
-            var firstByte = await ReadByteAsync(
-                stream,
-                cancellationToken);
-
-            if (firstByte < 0x80)
-                return firstByte;
-
-            if ((firstByte & 0xC0) == 0x80)
-            {
-                var secondByte = await ReadByteAsync(
-                    stream,
-                    cancellationToken);
-
-                return ((firstByte & 0x3F) << 8)
-                       | secondByte;
-            }
-
-            if ((firstByte & 0xE0) == 0xC0)
-            {
-                var secondByte = await ReadByteAsync(
-                    stream,
-                    cancellationToken);
-
-                var thirdByte = await ReadByteAsync(
-                    stream,
-                    cancellationToken);
-
-                return ((firstByte & 0x1F) << 16)
-                       | (secondByte << 8)
-                       | thirdByte;
-            }
-
-            if ((firstByte & 0xF0) == 0xE0)
-            {
-                var secondByte = await ReadByteAsync(
-                    stream,
-                    cancellationToken);
-
-                var thirdByte = await ReadByteAsync(
-                    stream,
-                    cancellationToken);
-
-                var fourthByte = await ReadByteAsync(
-                    stream,
-                    cancellationToken);
-
-                return ((firstByte & 0x0F) << 24)
-                       | (secondByte << 16)
-                       | (thirdByte << 8)
-                       | fourthByte;
-            }
-
-            if (firstByte == 0xF0)
-            {
-                var bytes = new byte[4];
-
-                await ReadExactlyAsync(
-                    stream,
-                    bytes,
-                    cancellationToken);
-
-                return (bytes[0] << 24)
-                       | (bytes[1] << 16)
-                       | (bytes[2] << 8)
-                       | bytes[3];
-            }
-
-            throw new Exception(
-                $"Invalid MikroTik API length byte: {firstByte}");
-        }
-
-        private static async Task<byte> ReadByteAsync(
-            NetworkStream stream,
-            CancellationToken cancellationToken)
-        {
-            var buffer = new byte[1];
-
-            await ReadExactlyAsync(
-                stream,
-                buffer,
-                cancellationToken);
-
-            return buffer[0];
-        }
-
-        private static async Task ReadExactlyAsync(
-            NetworkStream stream,
-            byte[] buffer,
-            CancellationToken cancellationToken)
-        {
-            var offset = 0;
-
-            while (offset < buffer.Length)
-            {
-                var read = await stream.ReadAsync(
-                    buffer.AsMemory(
-                        offset,
-                        buffer.Length - offset),
-                    cancellationToken);
-
-                if (read == 0)
-                    throw new IOException(
-                        "MikroTik closed the connection unexpectedly");
-
-                offset += read;
-            }
-        }
-
-        // =========================================================
-        // كتابة Word
-        // =========================================================
-
-        private static async Task WriteWordAsync(
-            NetworkStream stream,
-            string word,
-            CancellationToken cancellationToken = default)
-        {
-            var data = Encoding.UTF8.GetBytes(word);
-
-            await WriteLengthAsync(
-                stream,
-                data.Length,
-                cancellationToken);
-
-            await stream.WriteAsync(
-                data,
-                cancellationToken);
-        }
-
-        // =========================================================
-        // إرسال Sentence
-        // =========================================================
-
-        private static async Task WriteSentenceAsync(
-            NetworkStream stream,
-            IEnumerable<string> words,
-            CancellationToken cancellationToken = default)
-        {
-            foreach (var word in words)
-            {
-                await WriteWordAsync(
-                    stream,
-                    word,
-                    cancellationToken);
-            }
-
-            // نهاية الـ Sentence
-            await stream.WriteAsync(
-                new byte[] { 0 },
-                cancellationToken);
-        }
-
-        // =========================================================
-        // قراءة Sentence
-        // =========================================================
-
-        private static async Task<List<string>> ReadSentenceAsync(
-            NetworkStream stream,
-            CancellationToken cancellationToken = default)
-        {
-            var words = new List<string>();
-
-            while (true)
-            {
-                var length = await ReadLengthAsync(
-                    stream,
-                    cancellationToken);
-
-                if (length == 0)
-                    break;
-
-                var buffer = new byte[length];
-
-                await ReadExactlyAsync(
-                    stream,
-                    buffer,
-                    cancellationToken);
-
-                words.Add(
-                    Encoding.UTF8.GetString(buffer));
-            }
-
-            return words;
-        }
-
-        // =========================================================
-        // قراءة Response كامل
-        // =========================================================
-
-        private async Task<List<List<string>>> ReadResponseAsync(
-            NetworkStream stream,
-            CancellationToken cancellationToken = default)
-        {
-            var response = new List<List<string>>();
-
-            while (true)
-            {
-                var sentence = await ReadSentenceAsync(
-                    stream,
-                    cancellationToken);
-
-                response.Add(sentence);
-
-                var firstWord =
-                    sentence.FirstOrDefault();
-
-                if (firstWord == "!done"
-                    || firstWord == "!trap"
-                    || firstWord == "!fatal")
+                var client = new TcpClient
                 {
-                    break;
+                    ReceiveTimeout = _timeout,
+                    SendTimeout = _timeout
+                };
+
+                using var timeoutCts =
+                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+
+                timeoutCts.CancelAfter(_connectTimeout);
+
+                try
+                {
+                    await client.ConnectAsync(conn.Host, conn.Port, timeoutCts.Token);
+                    _breaker.RecordSuccess(conn.Host, conn.Port);
+                    _logger.LogDebug("Connected to MikroTik {Label}", conn.Label);
+                    return client;
+                }
+                catch (Exception ex)
+                {
+                    client.Dispose();
+                    // إلغاء من المستدعي ليس عيباً في الراوتر — لا يُحسب ولا يُترجَم.
+                    if (cancellationToken.IsCancellationRequested) throw;
+
+                    last = ex;
+                    if (attempt < _attempts)
+                        await Task.Delay(200 * attempt, CancellationToken.None);
                 }
             }
 
-            return response;
+            _breaker.RecordFailure(conn.Host, conn.Port);
+            _logger.LogWarning("فشل الاتصال بـ MikroTik {Label}: {Msg}", conn.Label, last?.Message);
+
+            if (last is OperationCanceledException)
+                throw new TimeoutException(
+                    $"انتهت مهلة الربط بـ {conn.Label} ({_connectTimeout / 1000} ث) — تحقق من العنوان والمنفذ والنفق");
+            throw new InvalidOperationException(
+                $"تعذّر الوصول إلى {conn.Label}: {last?.Message}");
         }
+
+        // =========================================================
+        // ترميز API (طولٌ متغيّر + جمل + دخول): في RouterOsWire — بوابة الراوتر
+        // ومشغّل الراديو يمرّان بالأكود نفسه، فلا يُصلح ترميزٌ في مكان ويُترك في آخر.
+        // =========================================================
+
 
         // =========================================================
         // تنفيذ أمر MikroTik
@@ -478,56 +486,23 @@ namespace ISPSystem.Services
                 new CancellationTokenSource(
                     _timeout);
 
-            // تسجيل الدخول
-            await WriteSentenceAsync(
-                stream,
-                new[]
-                {
-                    "/login",
-                    $"=name={conn.Username}",
-                    $"=password={conn.Password}"
-                },
-                timeoutCts.Token);
-
-            var loginResponse =
-                await ReadResponseAsync(
-                    stream,
-                    timeoutCts.Token);
-
-            if (ContainsTrap(loginResponse))
-            {
-                var error =
-                    GetTrapMessage(loginResponse);
-
-                throw new Exception(
-                    $"فشل تسجيل الدخول إلى MikroTik {conn.Label}: {error}");
-            }
-
-            var loginDone =
-                loginResponse.Any(
-                    x => x.FirstOrDefault() == "!done");
-
-            if (!loginDone)
-            {
-                throw new Exception(
-                    $"فشل تسجيل الدخول إلى MikroTik {conn.Label}");
-            }
+            await RouterOsWire.LoginAsync(stream, conn.Username, conn.Password, conn.Label, timeoutCts.Token);
 
             // تنفيذ الأمر
-            await WriteSentenceAsync(
+            await RouterOsWire.WriteSentenceAsync(
                 stream,
                 words,
                 timeoutCts.Token);
 
             var response =
-                await ReadResponseAsync(
+                await RouterOsWire.ReadResponseAsync(
                     stream,
                     timeoutCts.Token);
 
-            if (ContainsTrap(response))
+            if (RouterOsWire.ContainsTrap(response))
             {
                 var error =
-                    GetTrapMessage(response);
+                    RouterOsWire.TrapMessage(response);
 
                 throw new Exception(
                     $"MikroTik API Error ({conn.Label}): {error}");
@@ -564,86 +539,10 @@ namespace ISPSystem.Services
         // Helpers
         // =========================================================
 
-        private static bool ContainsTrap(
-            List<List<string>> response)
-        {
-            return response.Any(
-                sentence =>
-                    sentence.FirstOrDefault()
-                    == "!trap");
-        }
-
-        private static string GetTrapMessage(
-            List<List<string>> response)
-        {
-            var trap =
-                response.FirstOrDefault(
-                    x => x.FirstOrDefault()
-                         == "!trap");
-
-            if (trap == null)
-                return "Unknown MikroTik error";
-
-            var message =
-                trap.FirstOrDefault(
-                    x => x.StartsWith("=message="));
-
-            if (message != null)
-                return message.Substring(
-                    "=message=".Length);
-
-            return string.Join(
-                " ",
-                trap);
-        }
-
-        private static Dictionary<string, string>
-            ParseSentence(
-                List<string> sentence)
-        {
-            var result =
-                new Dictionary<string, string>(
-                    StringComparer.OrdinalIgnoreCase);
-
-            foreach (var word in sentence)
-            {
-                if (!word.StartsWith("="))
-                    continue;
-
-                var index =
-                    word.IndexOf(
-                        '=',
-                        1);
-
-                if (index <= 0)
-                    continue;
-
-                var key =
-                    word.Substring(
-                        1,
-                        index - 1);
-
-                var value =
-                    word.Substring(
-                        index + 1);
-
-                result[key] = value;
-            }
-
-            return result;
-        }
-
+        /// <summary>سطور !re: التحليل في RouterOsWire — نسخةٌ واحدةٌ من قراءة ردّ API في النظام كله.</summary>
         private static List<Dictionary<string, string>>
-            GetDataRows(
-                List<List<string>> response)
-        {
-            return response
-                .Where(
-                    x => x.FirstOrDefault()
-                         == "!re")
-                .Select(ParseSentence)
-                .ToList();
-        }
+            GetDataRows(List<List<string>> response)
+            => RouterOsWire.DataRows(response);
 
         // =========================================================
         // الحصول على ID الحقيقي للمستخدم
@@ -701,12 +600,19 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<MikroTikActiveUsersSnapshot> GetActiveUsersSnapshotAsync()
         {
+            // مع تعطيل API كان كل طلب صفحة يرمي استثناءً لكل جهاز ويسجّله بسلسلة نداءات
+            // كاملة، فيمتلئ السجل دون أي معلومة. لقطة فارغة تعطي نفس النتيجة العملية:
+            // لم يُستَطلع أي راوتر، فتبقى حالة "متصل" معتمدة على RADIUS وحدها.
+            if (!_enabled)
+                return new MikroTikActiveUsersSnapshot();
+
             var devices = await _db.MikroTikDevices
                 .AsNoTracking()
                 .Where(d => d.IsEnabled)
                 .ToListAsync();
 
             var snapshot = new MikroTikActiveUsersSnapshot();
+            using var gate = new SemaphoreSlim(_maxParallel);
 
             // التوافق مع الإعداد القديم الذي يستخدم راوتراً افتراضياً فقط.
             if (devices.Count == 0)
@@ -739,6 +645,10 @@ namespace ISPSystem.Services
 
             var queries = devices.Select(async device =>
             {
+                // RouterOS يقبل عدداً محدوداً من جلسات API المتزامنة، فمن تجاوزها
+                // يُرفض بـ «max number of connections reached» فتُخطئ اللوحة في
+                // كل جهازٍ لم دوره الدور. نافذة محصورة تُبقي الشبكة كلها تُسأل.
+                await gate.WaitAsync();
                 try
                 {
                     var users = await GetActiveUsers(device);
@@ -764,6 +674,10 @@ namespace ISPSystem.Services
                         Users = new List<ActiveUser>(),
                         Error = ex.Message
                     };
+                }
+                finally
+                {
+                    gate.Release();
                 }
             }).ToArray();
 
@@ -1582,6 +1496,52 @@ namespace ISPSystem.Services
     // Models
     // =========================================================
 
+    /// <summary>
+    /// ما يقرأه الفحص من الراوتر قبل أي عملية: هويته وإصداره ولوحته.
+    /// «متصل» وحدها لا تكفي — عنوانٌ مُعاد استخدامه أو نفقٌ يصبّ في برجٍ آخر
+    /// يبدو حيّاً، والاسم الذي يردّه الراوتر هو الدليل على أنه الراوتر المقصود.
+    /// </summary>
+    public class MikroTikProbeResult
+    {
+        public string Identity { get; set; }
+        public string Version { get; set; }
+        public string BoardName { get; set; }
+        public string Uptime { get; set; }
+        public double? CpuLoad { get; set; }
+    }
+
+    /// <summary>
+    /// جارٌ رآه راوترٌ مسجّل. لا اعتماديات هنا ولا محاولة دخول: الأعمدةُ ما بثّه
+    /// الجهازُ نفسه، وحين لا عنوان يعني ذلك أنه لم يُضبط بعد — لا أنه ميت.
+    /// </summary>
+    public class RouterNeighbor
+    {
+        public string Address { get; set; }
+        public string MacAddress { get; set; }
+        public string Identity { get; set; }
+        public string Model { get; set; }
+        public string Version { get; set; }
+
+        /// <summary>واجهة الراوتر التي ظهر عليها الجار.</summary>
+        public string Interface { get; set; }
+
+        /// <summary>MNDP | MAC-Server — من أي جدولٍ قرأناه.</summary>
+        public string Method { get; set; }
+    }
+
+    /// <summary>
+    /// نتيجة سطرٍ واحدٍ من قالب: لا يكفي «نجح التطبيق» بعد عشرة أسطر، فأيُّ
+    /// سطرٍ فشل وحده يُخبر الفنيّ أين توقف الجهاز ولماذا يعود إليه.
+    /// </summary>
+    public class CommandOutcome
+    {
+        /// <summary>الأمر كما كُتب في القالب — يُعرض للمقارنة لا للتنفيذ.</summary>
+        public string Command { get; set; }
+
+        public bool Ok { get; set; }
+        public string Error { get; set; }
+    }
+
     public class MikroTikActiveDeviceResult
     {
         public MikroTikDevice Device { get; set; }
@@ -1605,7 +1565,10 @@ namespace ISPSystem.Services
 
             // عميل قديم غير مرتبط براوتر: يمكن اعتماد عدم وجوده فقط عندما
             // استجابت كل الأجهزة المفعّلة، أو استجاب الراوتر الافتراضي.
-            return DefaultRouterQueried || DeviceResults.All(r => string.IsNullOrEmpty(r.Error));
+            // قائمة فارغة لا تعني "الكل استجاب": All() على فارغة تُرجع true،
+            // فيُعرض المتصل عبر RADIUS كأنه غير متصل.
+            return DefaultRouterQueried ||
+                (DeviceResults.Count > 0 && DeviceResults.All(r => string.IsNullOrEmpty(r.Error)));
         }
     }
 

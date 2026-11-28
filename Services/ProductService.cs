@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -12,10 +12,12 @@ namespace ISPSystem.Services
     public class ProductService
     {
         private readonly AppDbContext _context;
+        private readonly StockService _stock;
 
-        public ProductService(AppDbContext context)
+        public ProductService(AppDbContext context, StockService stock)
         {
             _context = context;
+            _stock = stock;
         }
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20)
@@ -35,6 +37,7 @@ namespace ISPSystem.Services
 
             var data = await query
                 .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(p => new
@@ -50,6 +53,9 @@ namespace ISPSystem.Services
                     p.MinStockAlert,
                     p.IsActive,
                     p.CreatedAt,
+                    // الصورة نفسها لا تُسحب في القائمة (انظر MaterialDto.HasImage):
+                    // تُطلب لكل صفّ من /api/materials/{id}/image عند ظهوره على الشاشة.
+                    HasImage = p.Image != null && p.Image != "",
                     IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5)
                 })
                 .ToListAsync();
@@ -65,7 +71,7 @@ namespace ISPSystem.Services
         public async Task<Product> Create(CreateProductDto dto)
         {
             if (string.IsNullOrWhiteSpace(dto.Name))
-                throw new Exception("��� ������ �����");
+                throw new Exception("اسم المنتج مطلوب");
 
             var product = new Product
             {
@@ -83,6 +89,11 @@ namespace ISPSystem.Services
 
             _context.Products.Add(product);
             await _context.SaveChangesAsync();
+
+            // شاشة المنتجات القديمة تكتب الكمية في البطاقة: التوزيع يُبنى لها حركةٌ
+            // افتتاحية بدل أن يبقى الرقم بلا مصدر، فتصدُق القاعدة في المسارين.
+            await _stock.AlignToAsync(product, null, "Opening", "رصيد افتتاحي عند إنشاء البطاقة", null);
+            await _context.SaveChangesAsync();
             return product;
         }
 
@@ -90,7 +101,7 @@ namespace ISPSystem.Services
         {
             var product = await _context.Products.FindAsync(id);
             if (product == null)
-                throw new Exception("������ ��� �����");
+                throw new Exception("المنتج غير موجود");
 
             if (!string.IsNullOrWhiteSpace(dto.Name))
                 product.Name = dto.Name.Trim();
@@ -124,13 +135,16 @@ namespace ISPSystem.Services
             var product = await _context.Products.FindAsync(id);
             if (product == null) return false;
 
-            // ��� ����� ��� ��� ���� �����
+            // منع الحذف إذا كان عليه حركات
+            // السجل لا يُمحى بفعل جانبي (Restrict)، فمادةٌ لها حركة تُعطَّل بدل حذفٍ
+            // كانسينتهي بحاجز مفتاح أجنبي على شاشة الموظف.
             var hasPurchases = await _context.Purchases.AnyAsync(p => p.ProductId == id);
             var hasSales = await _context.Sales.AnyAsync(s => s.ProductId == id);
+            var hasMoves = await _context.MaterialMovements.AnyAsync(m => m.ProductId == id);
 
-            if (hasPurchases || hasSales)
+            if (hasPurchases || hasSales || hasMoves)
             {
-                // ����� �� ����� �����
+                // بدلاً من الحذف نعطله
                 product.IsActive = false;
                 product.UpdatedAt = DateTime.Now;
                 await _context.SaveChangesAsync();

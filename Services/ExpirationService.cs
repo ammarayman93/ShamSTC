@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ISPSystem.Data;
@@ -15,20 +16,33 @@ namespace ISPSystem.Services
     /// يفصل العملاء عند انتهاء الاشتراك.
     /// EndDate مضبوط على الساعة 12:00 ظهراً.
     /// يستخدم MikroTikServerId الخاص بالعميل لفصل الجلسة من الراوتر الصحيح.
+    /// الحلقة تكتب Auth-Type:=Reject في radcheck وترسل CoA، لذلك تُعطّل بالكامل
+    /// بـ Scheduling:Enabled=false عند التشغيل من نسخة تطوير على نسخة من القاعدة.
     /// </summary>
     public class ExpirationService : BackgroundService
     {
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<ExpirationService> _logger;
+        private readonly bool _enabled;
 
-        public ExpirationService(IServiceScopeFactory scopeFactory, ILogger<ExpirationService> logger)
+        public ExpirationService(
+            IServiceScopeFactory scopeFactory,
+            IConfiguration configuration,
+            ILogger<ExpirationService> logger)
         {
             _scopeFactory = scopeFactory;
             _logger = logger;
+            _enabled = configuration.GetValue("Scheduling:Enabled", true);
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
         {
+            if (!_enabled)
+            {
+                _logger.LogWarning("⏸️ ExpirationService معطّل (Scheduling:Enabled=false) — لا فصل ولا كتابة radcheck");
+                return;
+            }
+
             _logger.LogInformation("🚀 ExpirationService بدأ العمل (فصل عند الساعة 12 ظهراً حسب EndDate + multi MikroTik)");
 
             while (!stoppingToken.IsCancellationRequested)
@@ -53,6 +67,16 @@ namespace ISPSystem.Services
                         _logger.LogInformation(
                             "⏰ تم العثور على {Count} اشتراك منتهٍ",
                             expiredSubs.Count);
+
+                        // التسابق كان سؤال القاعدة «هل بقي لهذا العميل اشتراك نشط؟»
+                        // داخل الحلقة، فثلاثمئة منتهٍ تصبح ثلاثمئة رحلة. المجموعة
+                        // واحدة تُقرأ مرة: ما لم يُحفظ بعدُ لا تراه الاستعلامات أصلاً،
+                        // فالنتيجة مطابقة للسؤال الفردي حرفياً.
+                        var stillActiveClientIds = (await db.Subscriptions
+                            .Where(s => s.IsActive && s.EndDate > now)
+                            .Select(s => s.ClientId)
+                            .Distinct()
+                            .ToListAsync(stoppingToken)).ToHashSet();
 
                         foreach (var sub in expiredSubs)
                         {
@@ -82,12 +106,7 @@ namespace ISPSystem.Services
                                 }
                             }
 
-                            var stillHasActive = await db.Subscriptions
-                                .AnyAsync(s => s.ClientId == sub.ClientId
-                                            && s.IsActive
-                                            && s.EndDate > now, stoppingToken);
-
-                            if (!stillHasActive)
+                            if (!stillActiveClientIds.Contains(sub.ClientId))
                                 sub.Client.Status = "Expired";
 
                             _logger.LogInformation(
@@ -101,20 +120,44 @@ namespace ISPSystem.Services
                         await db.SaveChangesAsync(stoppingToken);
                     }
 
+                    var settings = scope.ServiceProvider.GetService<SystemSettingService>();
+                    var messages = scope.ServiceProvider.GetService<MessagingService>();
+                    var warnDays = settings != null
+                        ? await settings.ExpiryWarningDaysAsync()
+                        : 3;
+
+                    // النافذةُ نفسها التي تعدّ اللوحةُ والجرسُ بها: العاملُ الخلفي لا
+                    // يختار مشتركين غير الذين تراهم الشاشة.
+                    var windowEnd = SystemSettingService.ExpiryWindowEnd(now, warnDays);
                     var expiringSoon = await db.Subscriptions
-                        .Include(s => s.Client)
+                        .AsNoTracking()
                         .Where(x => x.IsActive
                                  && x.EndDate > now
-                                 && x.EndDate <= now.AddDays(3))
+                                 && x.EndDate <= windowEnd)
+                        .Select(x => new { x.Id, Username = x.Client.Username, x.EndDate })
                         .ToListAsync(stoppingToken);
 
                     foreach (var sub in expiringSoon)
                     {
                         _logger.LogWarning(
                             "⚠️ الاشتراك للعميل {Username} ينتهي في {End:yyyy-MM-dd HH:mm} (خلال {Days} أيام)",
-                            sub.Client?.Username,
-                            sub.EndDate,
-                            (sub.EndDate - now).Days);
+                            sub.Username, sub.EndDate, (sub.EndDate - now).Days);
+
+                        // النبضة تتكرر كل خمس دقائق، فالتكرار ممنوع بمفتاح التمييز لا
+                        // بحارس في الذاكرة: دورةُ تجديدٍ جديدةٍ وحدها تفتح رسالةً جديدة.
+                        if (messages != null)
+                            await messages.EnqueueExpiryAsync(sub.Id);
+                    }
+
+                    // رفعات السرعة الحان وقتها ترجع في نفس النبضة: العامل واحد لأنه
+                    // العامل الوحيد الذي يملك إذن الكتابة إلى RADIUS (Scheduling:Enabled)،
+                    // فلو تُركت لمهلة أخرى تُرجع الحدّ خارج ذلك السور.
+                    var boosts = scope.ServiceProvider.GetService<SpeedBoostService>();
+                    if (boosts != null)
+                    {
+                        var reverted = await boosts.ExpireDueAsync("النظام");
+                        if (reverted > 0)
+                            _logger.LogInformation("⏱️ رجع حدّ {Count} رفع سرعة منتهي إلى سرعته السابقة", reverted);
                     }
                 }
                 catch (Exception ex)

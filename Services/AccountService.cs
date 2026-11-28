@@ -12,10 +12,12 @@ namespace ISPSystem.Services
     public class AccountService
     {
         private readonly AppDbContext _context;
+        private readonly AccountingService _accounting;
 
-        public AccountService(AppDbContext context)
+        public AccountService(AppDbContext context, AccountingService accounting)
         {
             _context = context;
+            _accounting = accounting;
         }
 
         public async Task<List<AccountTreeDto>> GetTree()
@@ -49,7 +51,7 @@ namespace ISPSystem.Services
             return await _context.Accounts.FindAsync(id);
         }
 
-        public async Task<Account> Create(CreateAccountDto dto)
+        public async Task<Account> Create(CreateAccountDto dto, string createdBy = null)
         {
             if (await _context.Accounts.AnyAsync(a => a.Code == dto.Code))
                 throw new Exception("رمز الحساب موجود مسبقاً");
@@ -77,15 +79,30 @@ namespace ISPSystem.Services
                 CreatedAt = DateTime.Now
             };
 
-            _context.Accounts.Add(account);
-            await _context.SaveChangesAsync();
-            return account;
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                _context.Accounts.Add(account);
+                await _context.SaveChangesAsync();
+                // رصيد افتتاحي بلا قيد = رقم زينة: الميزان والتقارير تُحسب من القيود وحدها،
+                // فالتخلف يُرحَّل فوراً بمقابل رأس المال، وإلا رُمي الحساب كله.
+                await _accounting.PostOpeningBalancesAsync(createdBy, account.Id);
+                await tx.CommitAsync();
+                return account;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
 
-        public async Task<Account> Update(int id, UpdateAccountDto dto)
+        public async Task<Account> Update(int id, UpdateAccountDto dto, string createdBy = null)
         {
             var account = await _context.Accounts.FindAsync(id);
             if (account == null) return null;
+            if (dto.OpeningBalance != 0 && !dto.IsActive)
+                throw new Exception($"الحساب {account.Code} معطّل؛ أعِد تفعيله قبل رصد رصيد افتتاحي له");
 
             account.Name = dto.Name.Trim();
             account.IsPostable = dto.IsPostable;
@@ -93,8 +110,19 @@ namespace ISPSystem.Services
             account.OpeningBalance = dto.OpeningBalance;
             account.SortOrder = dto.SortOrder;
 
-            await _context.SaveChangesAsync();
-            return account;
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+                await _accounting.PostOpeningBalancesAsync(createdBy, account.Id);
+                await tx.CommitAsync();
+                return account;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task<bool> Delete(int id)

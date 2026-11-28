@@ -1,0 +1,854 @@
+#nullable disable
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using ISPSystem.Data;
+using ISPSystem.DTOs;
+using ISPSystem.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+
+namespace ISPSystem.Services
+{
+    /// <summary>
+    /// نقطةُ التحكم بأجهزة الراديو: السجلُّ والكتابة على الهواء معاً.
+    ///
+    /// ثلاثُ قواعد تحكم كل شيء هنا:
+    ///
+    /// 1) القراءةُ لا تحتاج بوابةً ولا تأكيداً، الكتابةُ تحتاج الاثنين. المفتاح
+    ///    Radio:Control:Enabled مغلقٌ افتراضياً فلا تصل كتابةٌ إلى الهواء مهما كانت
+    ///    صلاحية الدخول — شاشةُ الجرد وحدها تعمل، والصيانةُ تفتحه من البيئة وتُغلقه.
+    /// 2) لا كتابةَ بلا قراءةٍ قبلها. الجهازُ هو مصدر الحقيقة، والفرقُ المعروض على
+    ///    الشاشة يُحسب من آخر صورةٍ قُرئت منه لا من حقول النموذج.
+    /// 3) لا سرّ يخرج: البطاقةُ تُرجع hasPassword، وسجلُّ التدقيق يذكر الحقول لا كلمة
+    ///    المرور التي يفتح بها المشغّل الباب أصلاً.
+    /// </summary>
+    public class RadioControlService
+    {
+        private static readonly string[] KnownVendors =
+            { "MikroTik", "Ubiquiti", "Mimosa", "Cambium", "TaRdya", "Generic" };
+
+        private readonly AppDbContext _context;
+        private readonly AuditService _audit;
+        private readonly IConfiguration _config;
+        private readonly RouterCircuitBreaker _breaker;
+        private readonly ILogger<RadioControlService> _logger;
+
+        /// <summary>الترتيبُ مهم: قالبُ الأوامر يقبل كل شيء، فيأتي أخيراً كملجأ.</summary>
+        private readonly IRadioDriver[] _drivers;
+
+        public RadioControlService(AppDbContext context, AuditService audit, IConfiguration config,
+            RouterCircuitBreaker breaker, ILogger<RadioControlService> logger, IRadioDriver[] drivers)
+        {
+            _context = context;
+            _audit = audit;
+            _config = config;
+            _breaker = breaker;
+            _logger = logger;
+            _drivers = drivers;
+        }
+
+        // =========================================================
+        // البوابة والإعدادات
+        // =========================================================
+
+        public bool ControlEnabled => _config.GetValue<bool?>("Radio:Control:Enabled") ?? false;
+        public bool AllowInsecureHttp => _config.GetValue<bool?>("Radio:AllowInsecureHttp") ?? true;
+        public bool AllowLoopbackTargets => _config.GetValue<bool?>("Radio:AllowLoopbackTargets") ?? false;
+
+        public TimeSpan Timeout => TimeSpan.FromSeconds(
+            Math.Clamp(_config.GetValue<int?>("Radio:TimeoutSeconds") ?? 12, 2, 120));
+
+        private int MaxParallelReads =>
+            Math.Clamp(_config.GetValue<int?>("Radio:MaxParallelReads") ?? 6, 1, 16);
+
+        public RadioGateResponse Gate() => new RadioGateResponse
+        {
+            ControlEnabled = ControlEnabled,
+            TimeoutSeconds = (int)Timeout.TotalSeconds,
+            AllowInsecureHttp = AllowInsecureHttp,
+            AllowLoopbackTargets = AllowLoopbackTargets,
+            Drivers = _drivers.Select(d => d.Name).ToList(),
+            MaxParallelReads = MaxParallelReads
+        };
+
+        /// <summary>رسالةُ الرفض واحدة في كل المسارات: يقرأها المشغّل كما هي على الشاشة.</summary>
+        private void RequireControl()
+        {
+            if (!ControlEnabled)
+                throw new Exception("التحكم بأجهزة الراديو مغلق (Radio:Control:Enabled=false). "
+                    + "القراءةُ تعمل، والكتابةُ تُفعَّل وقت الصيانة من البيئة ثم تُطفأ.");
+        }
+
+        // =========================================================
+        // السجل: قائمة + بطاقة
+        // =========================================================
+
+        public async Task<List<RadioDevice>> GetDevices(int? towerId, string vendor, string status, string search)
+        {
+            var q = _context.RadioDevices.AsNoTracking().AsQueryable();
+
+            if (towerId != null) q = q.Where(d => d.TowerSiteId == towerId);
+            if (!string.IsNullOrWhiteSpace(vendor))
+                q = q.Where(d => d.Vendor == vendor);
+            if (!string.IsNullOrWhiteSpace(status))
+                q = q.Where(d => d.Status == status);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var s = search.Trim();
+                q = q.Where(d => d.Name.Contains(s) || d.ManagementIp.Contains(s)
+                                 || d.Model.Contains(s) || d.Ssid.Contains(s)
+                                 || d.MacAddress.Contains(s) || d.SerialNumber.Contains(s));
+            }
+
+            return await q.OrderBy(d => d.TowerSiteId).ThenBy(d => d.Name).ToListAsync();
+        }
+
+        public async Task<RadioDevice> GetDevice(int id)
+            => await _context.RadioDevices.Include(d => d.Template)
+                .FirstOrDefaultAsync(d => d.Id == id);
+
+        public async Task<RadioDevice> Create(RadioDevice input)
+        {
+            await Validate(input, null);
+
+            var device = new RadioDevice
+            {
+                Name = Trim(input.Name),
+                Vendor = VendorOr(input.Vendor),
+                Role = RoleOr(input.Role),
+                Kind = Trim(input.Kind),
+                Model = Trim(input.Model),
+                SerialNumber = Trim(input.SerialNumber),
+                MacAddress = NormalizeMac(input.MacAddress),
+                ManagementIp = Trim(input.ManagementIp),
+                Port = PortOr(input.Port, input.UseTls),
+                UseTls = input.UseTls,
+                Username = Trim(input.Username),
+                Password = input.Password,
+                RadioName = Trim(input.RadioName),
+                TemplateId = input.TemplateId,
+                TowerSiteId = input.TowerSiteId,
+                ClientId = input.ClientId,
+                Status = "Unknown",
+                Notes = Trim(input.Notes),
+                CreatedAt = DateTime.Now
+            };
+
+            _context.RadioDevices.Add(device);
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("RadioCreate", "RadioDevice", device.Id,
+                $"{device.Name} → {device.ManagementIp}:{device.Port} ({device.Vendor})");
+
+            return device;
+        }
+
+        public async Task<RadioDevice> Update(int id, RadioDevice input)
+        {
+            var device = await _context.RadioDevices.FirstOrDefaultAsync(d => d.Id == id);
+            if (device == null) return null;
+
+            input.TemplateId = input.TemplateId ?? device.TemplateId;
+            await Validate(input, id);
+
+            device.Name = Trim(input.Name);
+            device.Vendor = VendorOr(input.Vendor);
+            device.Role = RoleOr(input.Role);
+            device.Kind = Trim(input.Kind);
+            device.Model = Trim(input.Model);
+            device.SerialNumber = Trim(input.SerialNumber);
+            device.MacAddress = NormalizeMac(input.MacAddress);
+            device.ManagementIp = Trim(input.ManagementIp);
+            device.Port = PortOr(input.Port, input.UseTls);
+            device.UseTls = input.UseTls;
+            device.Username = Trim(input.Username);
+
+            // السرُّ كتابةٌ فقط: حقلٌ فارغٌ في نموذجٍ فتحته للتعديل يعني «لم أغيّره»،
+            // لا «انسه» — وإلا صار كل حفظٍ للوصفِ مُعطِّلاً للدخول.
+            if (!string.IsNullOrEmpty(input.Password))
+                device.Password = input.Password;
+
+            device.RadioName = Trim(input.RadioName);
+            device.TemplateId = input.TemplateId;
+            device.TowerSiteId = input.TowerSiteId;
+            device.ClientId = input.ClientId;
+            device.Notes = Trim(input.Notes);
+            device.UpdatedAt = DateTime.Now;
+
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("RadioUpdate", "RadioDevice", device.Id,
+                $"{device.Name} → {device.ManagementIp}:{device.Port}، "
+                + (string.IsNullOrEmpty(input.Password) ? "بلا تغيير كلمة المرور" : "مع كلمة مرور جديدة"));
+
+            return device;
+        }
+
+        public async Task<bool> Delete(int id)
+        {
+            var device = await _context.RadioDevices.FirstOrDefaultAsync(d => d.Id == id);
+            if (device == null) return false;
+
+            _context.RadioDevices.Remove(device);
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("RadioDelete", "RadioDevice", id,
+                $"حُذفَت بطاقة {device.Name} ({device.ManagementIp}) — لم يُمسَّ الجهازُ على الهواء");
+
+            return true;
+        }
+
+        // =========================================================
+        // القراءة الحيّة
+        // =========================================================
+
+        /// <summary>
+        /// صورةٌ من الجهاز تُحفظ وتُعاد. الفشلُ لا يُبقي الحالة «Online»: بطاقةٌ لا
+        /// تُجاب تُعرض ميتةً فوراً، لأن قائمةً فيها عشرون «Online» قديمة تُطمئن خطأً.
+        /// </summary>
+        public async Task<RadioDevice> Read(int id, CancellationToken ct)
+        {
+            var device = await GetDevice(id);
+            if (device == null) throw new Exception("جهاز الراديو غير موجود");
+
+            RadioSettings settings;
+            try
+            {
+                settings = await WithLinkGuards(device, d => DriverFor(d).ReadAsync(Target(d), ct), ct);
+            }
+            catch when (!ct.IsCancellationRequested)
+            {
+                // الوسمُ عابرٌ في الذاكرة إن لم يُحفظ، فتبقى البطاقة «Online» من جولةٍ
+                // سابقة وتُطمئن من لا يجب أن يطمئن. الحفظُ هُنا هو الخبرُ نفسه.
+                await _context.SaveChangesAsync(CancellationToken.None);
+                throw;
+            }
+
+            Snapshot(device, settings, DateTime.Now);
+            await _context.SaveChangesAsync();
+
+            return device;
+        }
+
+        /// <summary>
+        /// تحديثٌ شامل بترددٍ مقصور: بلا حدٍّ، جولةٌ على مئة علبةٍ تعني مئة socket
+        /// في لحظةٍ واحدة ونافذةً تُغلق قبل أن تعود.
+        /// </summary>
+        public async Task<List<RadioRefreshRow>> Refresh(int? towerId, string search, CancellationToken ct)
+        {
+            // متتبَّعةٌ هذه المرة: الجولةُ تكتب صورتها، و AsNoTracking كانت ستفرض
+            // رحلةً لكل سطرٍ بعد القراءة.
+            var q = _context.RadioDevices.AsQueryable();
+            if (towerId != null) q = q.Where(d => d.TowerSiteId == towerId);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var s = search.Trim();
+                q = q.Where(d => d.Name.Contains(s) || d.ManagementIp.Contains(s) || d.Model.Contains(s));
+            }
+            var devices = await q.OrderBy(d => d.Name).ToListAsync();
+
+            // القوالبُ تُحمَّل الآن كلها بسؤالٍ واحد: الخيوطُ المتوازية لا تلمس
+            // DbContext، فلو تُرك التحميلُ للكاتب لانفجرت الجولةُ في منتصفها.
+            var templateIds = devices.Where(d => d.TemplateId != null).Select(d => d.TemplateId.Value).Distinct().ToList();
+            if (templateIds.Count > 0)
+            {
+                var templates = await _context.RadioCommandTemplates.AsNoTracking()
+                    .Where(t => templateIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id);
+                foreach (var d in devices)
+                    if (d.TemplateId != null && templates.TryGetValue(d.TemplateId.Value, out var tpl))
+                        d.Template = tpl;
+            }
+
+            var read = new ConcurrentDictionary<int, RadioSettings>();
+            var failed = new ConcurrentDictionary<int, Exception>();
+            using var gate = new SemaphoreSlim(MaxParallelReads, MaxParallelReads);
+
+            await Task.WhenAll(devices.Select(async d =>
+            {
+                await gate.WaitAsync(ct);
+                try
+                {
+                    try
+                    {
+                        read[d.Id] = await WithLinkGuards(d, x => DriverFor(x).ReadAsync(Target(x), ct), ct);
+                    }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        failed[d.Id] = ex;
+                    }
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }));
+
+            var now = DateTime.Now;
+            foreach (var d in devices)
+            {
+                if (read.TryGetValue(d.Id, out var s)) Snapshot(d, s, now);
+                else if (failed.TryGetValue(d.Id, out var e))
+                {
+                    d.Status = StatusOf(e);
+                    d.LastError = Cut(e.Message, 300);
+                }
+            }
+            await _context.SaveChangesAsync();
+
+            var rows = devices.Select(d => new RadioRefreshRow
+            {
+                Id = d.Id,
+                Name = d.Name,
+                ManagementIp = d.ManagementIp,
+                Ok = failed.TryGetValue(d.Id, out var error) == false,
+                Status = d.Status,
+                Message = error?.Message,
+                RadioEnabled = d.RadioEnabled,
+                FrequencyMHz = d.FrequencyMHz,
+                TxPowerDbm = d.TxPowerDbm,
+                SignalDbm = d.SignalDbm,
+                ConnectedClients = d.ConnectedClients,
+                ConfigReadAt = d.ConfigReadAt
+            }).ToList();
+
+            var okCount = rows.Count(r => r.Ok);
+            await _audit.Log("RadioRefresh", "RadioDevice", 0,
+                $"تحديثٌ شامل: نجح {okCount} وفشل {rows.Count - okCount} من {rows.Count} بطاقة"
+                + (towerId != null ? $" (برج {towerId})" : ""));
+
+            return rows;
+        }
+
+        // =========================================================
+        // المعاينة والتنفيذ
+        // =========================================================
+
+        /// <summary>
+        /// الفرقُ بين ما على الهواء وما يريد المشغّل. لا يكتب شيئاً، ولا يُرجع سوى
+        /// الحقول التي مَلأها — الباقي يظهر «لا يتغيّر» لا «فارغ».
+        /// </summary>
+        public async Task<RadioPreviewResponse> Preview(int id, RadioSettings desired, CancellationToken ct)
+        {
+            var device = await GetDevice(id);
+            if (device == null) throw new Exception("جهاز الراديو غير موجود");
+
+            ValidateSettings(desired);
+            var current = await WithLinkGuards(device, d => DriverFor(d).ReadAsync(Target(d), ct), ct);
+            Snapshot(device, current, DateTime.Now);
+            await _context.SaveChangesAsync();
+
+            var rows = Diff(current, desired);
+            return new RadioPreviewResponse
+            {
+                Id = device.Id,
+                Name = device.Name,
+                Driver = DriverFor(device).Name,
+                ControlEnabled = ControlEnabled,
+                HasChanges = rows.Any(r => r.Changed),
+                Rows = rows,
+                After = await Shape(device),
+                Warning = PreviewWarning(device, desired)
+            };
+        }
+
+        /// <summary>
+        /// التنفيذُ قراءةٌ ثم كتابةٌ ثم قراءة. الثالثةُ هي الجواب: إن قال الجهازُ بعد
+        /// أن قبل الأمرُ شيئاً آخر، تظهر الشاشةُ ما يقوله هو لا ما أردناه.
+        /// </summary>
+        public async Task<RadioDevice> Apply(int id, RadioSettings desired, bool confirm, CancellationToken ct)
+        {
+            RequireControl();
+            RequireConfirm(confirm);
+
+            var device = await GetDevice(id);
+            if (device == null) throw new Exception("جهاز الراديو غير موجود");
+
+            ValidateSettings(desired);
+            if (!desired.HasWritable())
+                throw new Exception("لا حقلَ مُدخلٌ ليُكتب — املأ ما تريد تغييره ثم نفّذ");
+
+            var before = await WithLinkGuards(device, d => DriverFor(d).ReadAsync(Target(d), ct), ct);
+
+            var after = await WithLinkGuards(device, d => DriverFor(d).ApplyAsync(Target(d), desired, ct), ct);
+
+            Snapshot(device, after, DateTime.Now);
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("RadioApply", "RadioDevice", device.Id,
+                $"{device.Name} ({device.ManagementIp}): "
+                + string.Join(" | ", Diff(before, desired).Where(r => r.Changed)
+                    .Select(r => $"{r.Label}: {r.Current} ← {r.Desired}")));
+
+            return device;
+        }
+
+        /// <summary>
+        /// وصلُ الراديو أو فصلُه. الفصلُ لا يلمس التردد والقدرة: زرٌّ في لوحةٍ يجب
+        /// ألا يكون تعديلَ إعدادات بالخطأ.
+        /// </summary>
+        public async Task<RadioDevice> SetPower(int id, bool enabled, bool confirm, CancellationToken ct)
+        {
+            RequireControl();
+            RequireConfirm(confirm);
+
+            var device = await GetDevice(id);
+            if (device == null) throw new Exception("جهاز الراديو غير موجود");
+
+            if (!enabled && string.Equals(device.Role, "Transmitter", StringComparison.OrdinalIgnoreCase))
+                _logger.LogWarning("فصلُ مرسل {Name} ({Ip}) بطلب من المشغّل", device.Name, device.ManagementIp);
+
+            var after = await WithLinkGuards(device,
+                d => DriverFor(d).SetRadioEnabledAsync(Target(d), enabled, ct), ct);
+
+            Snapshot(device, after, DateTime.Now);
+            await _context.SaveChangesAsync();
+
+            await _audit.Log(enabled ? "RadioLinkUp" : "RadioLinkDown", "RadioDevice", device.Id,
+                $"{(enabled ? "وصل" : "فصل")} الراديو {device.Name} ({device.ManagementIp})"
+                + (device.TowerSiteId != null ? $" — برج {device.TowerSiteId}" : ""));
+
+            return device;
+        }
+
+        // =========================================================
+        // قوالب الأوامر
+        // =========================================================
+
+        public async Task<List<RadioCommandTemplate>> GetTemplates()
+            => await _context.RadioCommandTemplates.AsNoTracking()
+                .OrderBy(t => t.Name).ToListAsync();
+
+        public async Task<RadioCommandTemplate> GetTemplate(int id)
+            => await _context.RadioCommandTemplates.FirstOrDefaultAsync(t => t.Id == id);
+
+        public async Task<RadioCommandTemplate> SaveTemplate(int? id, RadioCommandTemplate input)
+        {
+            var warnings = TemplateWarnings(input);
+            var blocked = warnings.FirstOrDefault(w => w.StartsWith("مرفوض"));
+            if (blocked != null) throw new Exception(blocked);
+
+            RadioCommandTemplate tpl;
+            if (id == null)
+            {
+                tpl = input;
+                tpl.CreatedAt = DateTime.Now;
+                _context.RadioCommandTemplates.Add(tpl);
+            }
+            else
+            {
+                tpl = await _context.RadioCommandTemplates.FirstOrDefaultAsync(t => t.Id == id);
+                if (tpl == null) return null;
+                tpl.Name = Trim(input.Name);
+                tpl.Description = input.Description;
+                tpl.LoginPath = input.LoginPath;
+                tpl.LoginBody = input.LoginBody;
+                tpl.ReadPath = input.ReadPath;
+                tpl.WriteVerb = input.WriteVerb;
+                tpl.WritePath = input.WritePath;
+                tpl.WriteBody = input.WriteBody;
+                tpl.EnablePath = input.EnablePath;
+                tpl.DisablePath = input.DisablePath;
+                tpl.FieldMap = input.FieldMap;
+                tpl.IsActive = input.IsActive;
+                tpl.UpdatedAt = DateTime.Now;
+            }
+
+            if (await _context.RadioCommandTemplates.AnyAsync(t => t.Name == tpl.Name && t.Id != tpl.Id))
+                throw new Exception("يوجد قالبٌ بهذا الاسم مسبقاً");
+
+            await _context.SaveChangesAsync();
+
+            await _audit.Log(id == null ? "RadioTemplateCreate" : "RadioTemplateUpdate",
+                "RadioCommandTemplate", tpl.Id, $"القالب «{tpl.Name}»");
+
+            return tpl;
+        }
+
+        public async Task<bool> DeleteTemplate(int id)
+        {
+            var tpl = await _context.RadioCommandTemplates.FirstOrDefaultAsync(t => t.Id == id);
+            if (tpl == null) return false;
+
+            var usedBy = await _context.RadioDevices.CountAsync(d => d.TemplateId == id);
+            if (usedBy > 0)
+                throw new Exception($"لا يُحذف القالب: {usedBy} بطاقة راديو تعتمد عليه");
+
+            _context.RadioCommandTemplates.Remove(tpl);
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("RadioTemplateDelete", "RadioCommandTemplate", id, $"حُذف القالب «{tpl.Name}»");
+            return true;
+        }
+
+        /// <summary>
+        /// تحذيرانِ القالب: سرٌّ مكتوبٌ حرفياً فيه (والقالبُ مشتركٌ بين العلَب، فتجربةُ
+        /// دخولٍ واحدة تصير مفتاح كل برج)، ومسارٌ يصلح الجهازَ لا يضبط راديوه.
+        /// </summary>
+        public List<string> TemplateWarnings(RadioCommandTemplate tpl)
+        {
+            var list = new List<string>();
+            if (tpl == null) return list;
+
+            foreach (var body in new[] { tpl.LoginBody, tpl.WriteBody })
+            {
+                if (string.IsNullOrWhiteSpace(body)) continue;
+                var looksLiteral = body.Contains("password", StringComparison.OrdinalIgnoreCase)
+                                   || body.Contains("passwd", StringComparison.OrdinalIgnoreCase)
+                                   || body.Contains("pass=", StringComparison.OrdinalIgnoreCase);
+                if (looksLiteral && !body.Contains("${pass}", StringComparison.OrdinalIgnoreCase)
+                                  && !body.Contains("${user}", StringComparison.OrdinalIgnoreCase))
+                    list.Add("مرفوض: كلمة مرورٍ حرفية في القالب. اكتب ${pass} لتؤخذ من بطاقة الجهاز وقت الإرسال.");
+            }
+
+            foreach (var path in new[] { tpl.LoginPath, tpl.ReadPath, tpl.WritePath, tpl.EnablePath, tpl.DisablePath })
+            {
+                var v = RadioTemplateDriver.RejectedPath(path);
+                if (v != null) list.Add($"مرفوض: {v}");
+            }
+
+            if (list.Count == 0 && string.IsNullOrWhiteSpace(tpl.ReadPath))
+                list.Add("لا مسار قراءة في القالب: ستعمل المعاينةُ على ما في القاعدة فقط، وتبقى الكتابةُ بلا تحقق.");
+
+            return list;
+        }
+
+        public async Task<Dictionary<int, int>> TemplateUsage(List<int> templateIds)
+        {
+            if (templateIds == null || templateIds.Count == 0) return new Dictionary<int, int>();
+            return await _context.RadioDevices
+                .Where(d => d.TemplateId != null && templateIds.Contains(d.TemplateId.Value))
+                .GroupBy(d => d.TemplateId.Value)
+                .Select(g => new { g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Key, x => x.Count);
+        }
+
+        // =========================================================
+        // الشكل للردود
+        // =========================================================
+
+        public async Task<RadioDeviceResponse> Shape(RadioDevice d)
+        {
+            if (d == null) return null;
+
+            string towerName = null, clientName = null, templateName = null;
+
+            if (d.TowerSiteId != null)
+                towerName = await _context.TowerSites.Where(t => t.Id == d.TowerSiteId)
+                    .Select(t => t.Name).FirstOrDefaultAsync();
+            if (d.ClientId != null)
+                clientName = await _context.Clients.Where(c => c.Id == d.ClientId)
+                    .Select(c => c.FullName).FirstOrDefaultAsync();
+
+            var templateId = d.TemplateId ?? (await _context.RadioDevices
+                .Where(x => x.Id == d.Id).Select(x => x.TemplateId).FirstOrDefaultAsync());
+            if (templateId != null)
+                templateName = await _context.RadioCommandTemplates.Where(t => t.Id == templateId)
+                    .Select(t => t.Name).FirstOrDefaultAsync();
+
+            return RadioDeviceResponse.From(d, towerName, clientName, templateName,
+                DriverFor(d).Name, DateTime.Now);
+        }
+
+        public async Task<List<RadioDeviceResponse>> ShapeMany(List<RadioDevice> devices)
+        {
+            if (devices.Count == 0) return new List<RadioDeviceResponse>();
+
+            var towerIds = devices.Where(d => d.TowerSiteId != null).Select(d => d.TowerSiteId.Value).Distinct().ToList();
+            var clientIds = devices.Where(d => d.ClientId != null).Select(d => d.ClientId.Value).Distinct().ToList();
+            var templateIds = devices.Where(d => d.TemplateId != null).Select(d => d.TemplateId.Value).Distinct().ToList();
+
+            var towers = await _context.TowerSites.Where(t => towerIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, t => t.Name);
+            var clients = await _context.Clients.Where(c => clientIds.Contains(c.Id))
+                .ToDictionaryAsync(c => c.Id, c => c.FullName);
+            var templates = await _context.RadioCommandTemplates.Where(t => templateIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, t => t.Name);
+
+            var now = DateTime.Now;
+            return devices.Select(d => RadioDeviceResponse.From(d,
+                d.TowerSiteId != null && towers.TryGetValue(d.TowerSiteId.Value, out var tn) ? tn : null,
+                d.ClientId != null && clients.TryGetValue(d.ClientId.Value, out var cn) ? cn : null,
+                d.TemplateId != null && templates.TryGetValue(d.TemplateId.Value, out var tm) ? tm : null,
+                DriverFor(d).Name, now)).ToList();
+        }
+
+        // =========================================================
+        // داخلي
+        // =========================================================
+
+        /// <summary>
+        /// قاطعُ الدائرة حول كل وصلة: علبةٌ لا تُجاب تُستثنى لحظةً بدل أن تُطرق أبوابها
+        /// في كل طلبٍ من كل مستخدم. الاستثناءُ عطلُ وصولٍ لا كلمة مرورٍ خاطئة، وإلا
+        /// صار خطأٌ في بطاقةٍ واحدٍ سبباً لإقفال البرج.
+        /// </summary>
+        private async Task<T> WithLinkGuards<T>(RadioDevice device, Func<RadioDevice, Task<T>> op, CancellationToken ct)
+        {
+            var host = device.ManagementIp;
+
+            // «EnsureClosed» داخل المحاولة لا قبلها: قاطعٌ مفتوحٌ تركٌ للباب بلا
+            // طَرْق، والبطاقةُ معه عاجزةٌ لا مرفوضة. خارجَ المحاولة كان يستثني
+            // الصامتَ من الوسم، فتبقى البطاقة «Online» من آخر نجاحٍ وتُطمئن
+            // من لا يجب أن يطمئن.
+            try
+            {
+                _breaker.EnsureClosed(host, device.Port);
+
+                var result = await op(device);
+                _breaker.RecordSuccess(host, device.Port);
+                return result;
+            }
+            catch (RadioLinkException ex)
+            {
+                _breaker.RecordFailure(host, device.Port);
+                device.Status = "Unreachable";
+                device.LastError = Cut(ex.Message, 300);
+                throw;
+            }
+            catch (Exception ex)
+            {
+                device.Status = StatusOf(ex);
+                device.LastError = Cut(ex.Message, 300);
+                throw;
+            }
+        }
+
+        private IRadioDriver DriverFor(RadioDevice d)
+        {
+            // البطاقةُ التي تحمل قالباً صراحةً تُكلَّم بالقالب: من ضبطَ مساراتٍ بيده
+            // لا يريد مشغّلاً مكتوباً يخمّن مكانها.
+            if (d.TemplateId != null)
+                return _drivers.FirstOrDefault(x => x is RadioTemplateDriver) ?? _drivers.Last();
+
+            return _drivers.First(x => x.Handles(d.Vendor));
+        }
+
+        private RadioTarget Target(RadioDevice d) => new RadioTarget
+        {
+            Id = d.Id,
+            Name = d.Name,
+            Vendor = d.Vendor,
+            Host = d.ManagementIp,
+            Port = d.Port,
+            UseTls = d.UseTls,
+            Username = d.Username,
+            Password = d.Password,
+            RadioName = d.RadioName,
+            Model = d.Model,
+            Role = d.Role,
+            Template = d.Template
+        };
+
+        private static void Snapshot(RadioDevice d, RadioSettings s, DateTime now)
+        {
+            d.Status = "Online";
+            d.LastSeenAt = now;
+            d.LastError = null;
+            d.ConfigReadAt = now;
+
+            d.RadioEnabled = s.RadioEnabled;
+            d.FrequencyMHz = s.FrequencyMHz;
+            d.ChannelWidthMHz = s.ChannelWidthMHz;
+            d.TxPowerDbm = s.TxPowerDbm;
+            d.Ssid = s.Ssid;
+            d.Mode = s.Mode;
+            d.Polarity = s.Polarity;
+            d.GuardInterval = s.GuardInterval;
+            d.Firmware = s.Firmware ?? d.Firmware;
+            d.Model = string.IsNullOrWhiteSpace(s.Model) ? d.Model : s.Model;
+            d.MacAddress = string.IsNullOrWhiteSpace(s.MacAddress) ? d.MacAddress : s.MacAddress;
+            d.SerialNumber = string.IsNullOrWhiteSpace(s.SerialNumber) ? d.SerialNumber : s.SerialNumber;
+            d.SignalDbm = s.SignalDbm;
+            d.TxMbps = s.TxRateMbps;
+            d.RxMbps = s.RxRateMbps;
+            d.ConnectedClients = s.ConnectedClients;
+        }
+
+        /// <summary>
+        /// حالةُ السطر حين تفشل القراءة: الرفضُ غير العجز، والفرقُ يهمّ المشغّل.
+        /// نوعُ الاستثناء هو الحكمُ لا نصّه — «رفض» كلمةٌ قد تظهر في رسالةٍ عطلُها شبكة.
+        /// </summary>
+        private static string StatusOf(Exception ex)
+            => ex is RadioAuthException || (ex?.Message ?? "").Contains("رفض", StringComparison.Ordinal)
+                ? "Rejected" : "Unreachable";
+
+        private async Task Validate(RadioDevice input, int? currentId)
+        {
+            if (string.IsNullOrWhiteSpace(input.Name))
+                throw new Exception("اسم الجهاز مطلوب — يُنطق في الميدان، فلا بطاقةَ بلا اسم");
+
+            var host = Trim(input.ManagementIp);
+            if (string.IsNullOrWhiteSpace(host))
+                throw new Exception("عنوان الإدارة مطلوب (IP الراديو)");
+
+            var bad = RadioAddressGuard.Validate(host, AllowLoopbackTargets);
+            if (bad != null) throw new Exception(bad);
+
+            // جلسةٌ بلا توقيعٍ ولا تشفير تعني أن سرَّ البرج يسير على السلك واضحاً.
+            // على شبكة إدارةٍ داخلية هذا هو الواقع، فللمشغّل مفتاحٌ يسمح به؛ وإلا
+            // فالبطاقة تُرفض قبل أن تُفتح لها وصلة، لا بعد أن ينجح الدخول.
+            if (!input.UseTls && !AllowInsecureHttp)
+                throw new Exception($"الدخول إلى {host} بلا TLS مرفوض (Radio:AllowInsecureHttp=false): "
+                    + "فعّل HTTPS في الجهاز أو اسمح بالجلسات غير المشفّرة صراحةً");
+
+            if (!string.IsNullOrWhiteSpace(input.SerialNumber)
+                && await _context.RadioDevices.AnyAsync(d => d.SerialNumber == input.SerialNumber && d.Id != (currentId ?? 0)))
+                throw new Exception("الرقم التسلسلي مسجَّلٌ على بطاقةٍ أخرى — العلبةُ واحدةٌ لا اثنتان");
+
+            if (input.Port is <= 0 or >= 65536)
+                throw new Exception("منفذٌ غير صالح (1–65535)");
+
+            if (input.ClientId != null && !await _context.Clients.AnyAsync(c => c.Id == input.ClientId))
+                throw new Exception("المشترك المحدد غير موجود");
+
+            if (input.TowerSiteId != null && !await _context.TowerSites.AnyAsync(t => t.Id == input.TowerSiteId))
+                throw new Exception("البرج المحدد غير موجود");
+
+            if (input.TemplateId != null && !await _context.RadioCommandTemplates.AnyAsync(t => t.Id == input.TemplateId))
+                throw new Exception("القالب المحدد غير موجود");
+
+            var vendor = VendorOr(input.Vendor);
+            if (!KnownVendors.Contains(vendor, StringComparer.OrdinalIgnoreCase) && input.TemplateId == null)
+                throw new Exception($"ماركة غير معروفة: {vendor} — اختر واحدة من القائمة أو اربط البطاقة بقالب أوامر");
+        }
+
+        /// <summary>
+        /// حدودُ ما يُرسَل إلى الهواء. رقمٌ مكتوبٌ بيدٍ مرتجفة — 47 instead of 5747 —
+        /// يعني راديوً على خارج النطاق أو قدرةٌ تحرق المكبر: نرفض قبل أن نقول «تم».
+        /// </summary>
+        private static void ValidateSettings(RadioSettings d)
+        {
+            if (d == null) throw new Exception("لا إعدادات مطلوبة");
+
+            if (d.FrequencyMHz is < 100 or > 70000)
+                throw new Exception("التردد يجب أن يكون بالميغاهيرتز بين 100 و70000 (مثال 5745)");
+
+            if (d.ChannelWidthMHz is <= 0 or > 1000)
+                throw new Exception("عرض القناة يجب أن يكون بالميغاهيرتز بين 1 و1000 (مثال 20 أو 40 أو 80)");
+
+            if (d.TxPowerDbm is < -30 or > 50)
+                throw new Exception("قدرة الإرسال يجب أن تكون بين ‎-30‎ و50 ديسيبل-ميليواط");
+
+            if ((d.Ssid ?? "").Length > 96)
+                throw new Exception("اسم الشبكة طويل جداً (٩٦ حرفاً كحدٍّ أقصى)");
+
+            foreach (var (value, label, max) in new[]
+                     {
+                         (d.Mode, "الوضع", 32), (d.Polarity, "الاستقطاب", 16), (d.GuardInterval, "فاصل الحماية", 16)
+                     })
+                if ((value ?? "").Length > max)
+                    throw new Exception($"{label} طويل جداً ({max} حرفاً كحدٍّ أقصى)");
+        }
+
+        private static void RequireConfirm(bool confirm)
+        {
+            if (!confirm)
+                throw new Exception("هذه الكتابة تصل إلى الهواء: أعد الإرسال مع تأكيدٍ صريح (confirm=true) بعد مراجعة الفرق");
+        }
+
+        private static string PreviewWarning(RadioDevice device, RadioSettings desired)
+        {
+            if (desired?.RadioEnabled == false)
+                return "فصلُ الراديو يقطع الخدمة عن كل مشتركٍ خلف هذه العلبة حتى يُعاد الوصل.";
+
+            if (desired?.TxPowerDbm != null && desired.TxPowerDbm > 30)
+                return "قدرة إرسالٍ أعلى من 30 dBm: راجع الهوائي والمكبر قبل التنفيذ.";
+
+            if (desired?.FrequencyMHz != null && string.Equals(device.Role, "Receiver", StringComparison.OrdinalIgnoreCase))
+                return "تعديل تردد المستقبِل وحده قد يقصم الوصلة إن لم يُعدّل المرسلُ مثلَه.";
+
+            return null;
+        }
+
+        /// <summary>
+        /// الفرقُ المعروض. حقلٌ طلبَه المشغّل ولم يقرأه الجهازُ يظهر «مجهول» لا «فارغ»:
+        /// الكتابةُ على عمياء يجب أن تُرى قبل أن تُنفَّذ، لا بعدها.
+        /// </summary>
+        private static List<RadioDiffRow> Diff(RadioSettings current, RadioSettings desired)
+        {
+            var rows = new List<RadioDiffRow>();
+
+            void Add(string field, string label, object old, object neu, bool wanted, bool unknown)
+                => rows.Add(new RadioDiffRow
+                {
+                    Field = field,
+                    Label = label,
+                    Current = Display(old),
+                    Desired = wanted ? Display(neu) : "لا يتغيّر",
+                    Changed = wanted && !Same(old, neu),
+                    Unknown = wanted && unknown
+                });
+
+            Add("radioEnabled", "الراديو", OnOff(current?.RadioEnabled), OnOff(desired?.RadioEnabled),
+                desired?.RadioEnabled != null, current?.RadioEnabled == null);
+            Add("frequencyMHz", "التردد (MHz)", current?.FrequencyMHz, desired?.FrequencyMHz,
+                desired?.FrequencyMHz != null, current?.FrequencyMHz == null);
+            Add("channelWidthMHz", "عرض القناة (MHz)", current?.ChannelWidthMHz, desired?.ChannelWidthMHz,
+                desired?.ChannelWidthMHz != null, current?.ChannelWidthMHz == null);
+            Add("txPowerDbm", "القدرة (dBm)", current?.TxPowerDbm, desired?.TxPowerDbm,
+                desired?.TxPowerDbm != null, current?.TxPowerDbm == null);
+            Add("ssid", "اسم الشبكة", current?.Ssid, desired?.Ssid,
+                !string.IsNullOrWhiteSpace(desired?.Ssid), string.IsNullOrWhiteSpace(current?.Ssid));
+            Add("mode", "الوضع", current?.Mode, desired?.Mode,
+                !string.IsNullOrWhiteSpace(desired?.Mode), string.IsNullOrWhiteSpace(current?.Mode));
+            Add("polarity", "الاستقطاب", current?.Polarity, desired?.Polarity,
+                !string.IsNullOrWhiteSpace(desired?.Polarity), string.IsNullOrWhiteSpace(current?.Polarity));
+            Add("guardInterval", "فاصل الحماية", current?.GuardInterval, desired?.GuardInterval,
+                !string.IsNullOrWhiteSpace(desired?.GuardInterval), string.IsNullOrWhiteSpace(current?.GuardInterval));
+
+            return rows;
+        }
+
+        private static bool Same(object a, object b)
+        {
+            if (a is bool || b is bool)
+                return string.Equals(OnOff(a), OnOff(b), StringComparison.Ordinal);
+            if (a is null || b is null) return a == null && b == null;
+            if (a is string || b is string)
+                return string.Equals($"{a}".Trim(), $"{b}".Trim(), StringComparison.OrdinalIgnoreCase);
+            return string.Equals($"{a}", $"{b}", StringComparison.Ordinal);
+        }
+
+        private static string OnOff(object v)
+            => v == null ? "مجهول" : Convert.ToBoolean(v) ? "موصول" : "مفصول";
+
+        private static string Display(object v)
+            => v == null ? "—" : v is bool b ? (b ? "نعم" : "لا") : $"{v}";
+
+        private static string Trim(string s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
+
+        private static string VendorOr(string v)
+        {
+            var t = Trim(v);
+            if (t == null) return "Generic";
+            var match = KnownVendors.FirstOrDefault(k => string.Equals(k, t, StringComparison.OrdinalIgnoreCase));
+            return match ?? t;
+        }
+
+        private static string RoleOr(string r)
+        {
+            var t = Trim(r);
+            if (t == null) return "Transmitter";
+            return t.StartsWith("Rec", StringComparison.OrdinalIgnoreCase) ? "Receiver" : "Transmitter";
+        }
+
+        private static int PortOr(int? port, bool useTls)
+            => port is > 0 and < 65536 ? port.Value : useTls ? 443 : 80;
+
+        private static string NormalizeMac(string mac)
+        {
+            var m = Trim(mac);
+            return m == null ? null : m.ToUpperInvariant().Replace(":", "-");
+        }
+
+        private static string Cut(string value, int max)
+        {
+            if (string.IsNullOrEmpty(value)) return value;
+            return value.Length <= max ? value : value.Substring(0, max - 1) + "…";
+        }
+    }
+}

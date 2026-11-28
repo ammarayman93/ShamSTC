@@ -1,0 +1,321 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using ISPSystem.Data;
+using ISPSystem.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+
+namespace ISPSystem.Services
+{
+    /// <summary>إعدادات TowerTelemetryWorker — تُربط من قسم Telemetry في appsettings</summary>
+    public class TelemetryOptions
+    {
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>دورة السبر الأساسية بالثواني — الخطة تنص على 45</summary>
+        public int IntervalSeconds { get; set; } = 45;
+
+        /// <summary>community الـ SNMP v2c — غيّرها على الأجهزة الحقيقية</summary>
+        public string SnmpCommunity { get; set; } = "public";
+
+        public int SnmpTimeoutMs { get; set; } = 1500;
+
+        /// <summary>سبر CPE كل كم دورة (الأثقل عدداً)</summary>
+        public int PollCpeEveryCycles { get; set; } = 4;
+
+        /// <summary>جلب عدد الجلسات النشطة عبر MikroTik API كل كم دورة</summary>
+        public int PollSessionsEveryCycles { get; set; } = 3;
+    }
+
+    /// <summary>
+    /// عامل التلمترية: سبر SNMP كل دورة افتراضياً 45 ثانية.
+    /// الراوترات: uptime + CPU + ذاكرة (OIDs خاصة بMikroTik) + عدد جلسات PPPoE عبر API.
+    /// نقاط الوصول وأجهزة المشتركين: uptime → Online/Offline.
+    /// يحدّث أيضاً حالة MikroTikDevice المرتبط حتى تبقى لوحة الأجهزة متسقة.
+    /// </summary>
+    public class TowerTelemetryWorker : BackgroundService
+    {
+        private readonly IServiceScopeFactory _scopeFactory;
+        private readonly ILogger<TowerTelemetryWorker> _logger;
+        private readonly TelemetryOptions _options;
+
+        private int _cycle;
+
+        public TowerTelemetryWorker(IServiceScopeFactory scopeFactory,
+            IOptions<TelemetryOptions> options, ILogger<TowerTelemetryWorker> logger)
+        {
+            _scopeFactory = scopeFactory;
+            _options = options.Value;
+            _logger = logger;
+        }
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            if (!_options.Enabled)
+            {
+                _logger.LogInformation("TowerTelemetryWorker معطّل من الإعدادات (Telemetry:Enabled=false)");
+                return;
+            }
+
+            _logger.LogInformation("TowerTelemetryWorker بدأ — دورة كل {Sec} ثانية", _options.IntervalSeconds);
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    _cycle++;
+                    await PollOnceAsync(stoppingToken);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "خطأ في دورة التلمترية");
+                }
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Max(5, _options.IntervalSeconds)), stoppingToken);
+                }
+                catch (TaskCanceledException) { }
+            }
+        }
+
+        private async Task PollOnceAsync(CancellationToken ct)
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var mikroTik = scope.ServiceProvider.GetService<MikroTikService>();
+            var alerts = scope.ServiceProvider.GetService<AlertService>();
+            var snmp = new SnmpClient(_options.SnmpTimeoutMs, retries: 1);
+
+            // الأسماء تُلتقط مرةً واحدة لكل الدورة: الإشعارُ شاهدٌ على اسم البرج ساعة
+            // السقوط، فلا يُستدلُّ به من صفٍّ قد يُعاد تسميته بعد ساعة.
+            var towerNames = alerts == null
+                ? new Dictionary<int, string>()
+                : await db.TowerSites.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Name, ct);
+
+            // الانتقالاتُ تُجمع هنا وتُفرَز بعد الحفظ: إشعارٌ بخللٍ لم يُحفظ بعد
+            // وعدٌ بكذبٍ إن فشل الحفظ، والعكسُ هو الذي يجعل الجرسَ يقرع لما وقع فعلاً.
+            var transitions = new List<AlertService.TowerTransition>();
+
+            // ---- الراوترات NAS ----
+            var routers = await db.NasRouters
+                .Include(n => n.MikroTikDevice)
+                .ToListAsync(ct);
+
+            int online = 0, offline = 0;
+
+            foreach (var router in routers)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                // الحالةُ قبل اللمس هي التي تُعرِّف «تغيّر»: لا جرسَ إلا لما ينتقل،
+                // فالساقطُ منذ الأمس ساقطٌ في كل دورةٍ ولا يُقرع له كل خمسٍ وأربعين ثانية.
+                var wasUp = router.Status == "Online";
+                var wasDown = router.Status == "Offline";
+
+                var target = ResolveHost(router.ManagementIp, router.VpnIp,
+                    router.MikroTikDevice?.VpnIp, router.MikroTikDevice?.IpAddress);
+                if (target == null)
+                {
+                    router.Status = "Unknown";
+                    continue;
+                }
+
+                var values = await snmp.GetAsync(target, _options.SnmpCommunity, new[]
+                {
+                    SnmpClient.OidSysUpTime,
+                    SnmpClient.OidMikrotikCpuLoad,
+                    SnmpClient.OidMikrotikMemUsed,
+                    SnmpClient.OidMikrotikMemTotal
+                });
+
+                if (values.Count == 0)
+                {
+                    router.Status = "Offline";
+                    if (router.MikroTikDevice != null)
+                    {
+                        router.MikroTikDevice.IsOnline = false;
+                        router.MikroTikDevice.Status = "Offline";
+                        router.MikroTikDevice.LastCheckedAt = DateTime.Now;
+                    }
+                    offline++;
+                    if (alerts != null && wasUp)
+                        transitions.Add(new AlertService.TowerTransition
+                        {
+                            DeviceType = "NasRouter",
+                            DeviceId = router.Id,
+                            DeviceName = router.Name,
+                            TowerSiteId = router.TowerSiteId,
+                            TowerName = router.TowerSiteId.HasValue
+                                ? towerNames.GetValueOrDefault(router.TowerSiteId.Value) : null,
+                            IsDown = true
+                        });
+                    continue;
+                }
+
+                online++;
+                router.Status = "Online";
+                router.LastSeenAt = DateTime.Now;
+
+                // العودةُ خبرٌ مثل السقوط: من هُرِع للبرج ساعةَ انقطاعه الأحقُ أن يُقال
+                // له «رجع» فلا يعود أدراجه. ولم تبدأ الدورةُ من «Unknown» حتى لا يكون
+                // أولُ فحصٍ بعد الإقلاع عودةً من انقطاعٍ لم يره أحد.
+                if (alerts != null && wasDown)
+                    transitions.Add(new AlertService.TowerTransition
+                    {
+                        DeviceType = "NasRouter",
+                        DeviceId = router.Id,
+                        DeviceName = router.Name,
+                        TowerSiteId = router.TowerSiteId,
+                        TowerName = router.TowerSiteId.HasValue
+                            ? towerNames.GetValueOrDefault(router.TowerSiteId.Value) : null,
+                        IsDown = false
+                    });
+
+                if (values.TryGetValue(SnmpClient.OidSysUpTime, out var up))
+                    router.UptimeSeconds = up.ToLong() / 100;
+
+                if (values.TryGetValue(SnmpClient.OidMikrotikCpuLoad, out var cpu))
+                    router.CpuLoadPercent = cpu.ToLong();
+
+                if (values.TryGetValue(SnmpClient.OidMikrotikMemUsed, out var memUsed)
+                    && values.TryGetValue(SnmpClient.OidMikrotikMemTotal, out var memTotal)
+                    && memTotal.ToLong() > 0)
+                    router.MemoryUsedPercent = Math.Round(memUsed.ToLong() * 100.0 / memTotal.ToLong(), 1);
+
+                if (router.MikroTikDevice != null)
+                {
+                    router.MikroTikDevice.IsOnline = true;
+                    router.MikroTikDevice.Status = "Online";
+                    router.MikroTikDevice.LastCheckedAt = DateTime.Now;
+                    router.MikroTikDevice.LastError = null;
+                }
+
+                // عدد الجلسات النشطة عبر RouterOS API — كل كم دورات لعدم إثقال الجهاز
+                if (mikroTik != null && router.MikroTikDeviceId != null
+                    && _options.PollSessionsEveryCycles > 0
+                    && _cycle % _options.PollSessionsEveryCycles == 0)
+                {
+                    try
+                    {
+                        var users = await mikroTik.GetActiveUsersByDeviceId(router.MikroTikDeviceId.Value);
+                        router.ActiveSessions = users?.Count ?? 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "فشل جلب الجلسات النشطة من {Router}", router.Name);
+                    }
+                }
+            }
+
+            // ---- نقاط الوصول ----
+            var aps = await db.AccessPoints
+                .Where(a => a.ManagementIp != null && a.ManagementIp != "")
+                .ToListAsync(ct);
+
+            int apOnline = 0;
+            foreach (var ap in aps)
+            {
+                ct.ThrowIfCancellationRequested();
+
+                var wasUp = ap.Status == "Online";
+                var wasDown = ap.Status == "Offline";
+
+                var values = await snmp.GetAsync(ap.ManagementIp.Trim(), _options.SnmpCommunity,
+                    new[] { SnmpClient.OidSysUpTime });
+
+                if (values.Count > 0)
+                {
+                    ap.Status = "Online";
+                    ap.LastSeenAt = DateTime.Now;
+                    apOnline++;
+                    if (alerts != null && wasDown)
+                        transitions.Add(new AlertService.TowerTransition
+                        {
+                            DeviceType = "AccessPoint",
+                            DeviceId = ap.Id,
+                            DeviceName = ap.Name,
+                            TowerSiteId = ap.TowerSiteId,
+                            TowerName = towerNames.GetValueOrDefault(ap.TowerSiteId),
+                            IsDown = false
+                        });
+                }
+                else
+                {
+                    ap.Status = "Offline";
+                    if (alerts != null && wasUp)
+                        transitions.Add(new AlertService.TowerTransition
+                        {
+                            DeviceType = "AccessPoint",
+                            DeviceId = ap.Id,
+                            DeviceName = ap.Name,
+                            TowerSiteId = ap.TowerSiteId,
+                            TowerName = towerNames.GetValueOrDefault(ap.TowerSiteId),
+                            IsDown = true
+                        });
+                }
+            }
+
+            // ---- أجهزة المشتركين — كل كم دورات ----
+            int cpeOnline = 0, cpeTotal = 0;
+            if (_options.PollCpeEveryCycles > 0 && _cycle % _options.PollCpeEveryCycles == 0)
+            {
+                var cpes = await db.SubscriberCpes
+                    .Where(c => c.ManagementIp != null && c.ManagementIp != "")
+                    .ToListAsync(ct);
+
+                cpeTotal = cpes.Count;
+                foreach (var cpe in cpes)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var values = await snmp.GetAsync(cpe.ManagementIp.Trim(), _options.SnmpCommunity,
+                        new[] { SnmpClient.OidSysUpTime });
+
+                    if (values.Count > 0)
+                    {
+                        cpe.Status = "Online";
+                        cpe.LastSeenAt = DateTime.Now;
+                        cpeOnline++;
+                    }
+                    else
+                    {
+                        cpe.Status = "Offline";
+                    }
+                }
+            }
+
+            await db.SaveChangesAsync(ct);
+
+            // بعد الحفظ لا قبله: الحالةُ استقرّت في القاعدة، فالإشعارُ الآن خبرٌ صادق
+            // لا حدسٌ بما قد يلفظه SaveChanges. والتوزيعُ لا يرمي — فشلُ جرسٍ لا يُسقط دورة.
+            foreach (var t in transitions)
+            {
+                ct.ThrowIfCancellationRequested();
+                var written = await alerts.RaiseTowerTransitionAsync(t);
+                if (written > 0)
+                    _logger.LogWarning("{Kind}: {Device} في {Tower} — نُبه {Count} مستخدماً",
+                        t.IsDown ? "⚠️ انقطاع" : "✅ عودة", t.DeviceName,
+                        string.IsNullOrWhiteSpace(t.TowerName) ? "بلا برج" : t.TowerName, written);
+            }
+
+            if (routers.Count > 0 || aps.Count > 0)
+                _logger.LogInformation("تلمترية دورة {Cycle}: راوترات {Online}/{Total} حية، AP {ApOnline}/{ApTotal}{Cpe}",
+                    _cycle, online, routers.Count, apOnline, aps.Count,
+                    cpeTotal > 0 ? $", CPE {cpeOnline}/{cpeTotal}" : "");
+        }
+
+        private static string ResolveHost(params string[] candidates)
+        {
+            foreach (var c in candidates)
+                if (!string.IsNullOrWhiteSpace(c))
+                    return c.Trim();
+            return null;
+        }
+    }
+}

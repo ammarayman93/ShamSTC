@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using ISPSystem.Data;
+using ISPSystem.Models;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Renci.SshNet;
+
+namespace ISPSystem.Services
+{
+    /// <summary>
+    /// التحكم الفعلي بالأجهزة: فصل جلسات عبر CoA حقيقية (UDP:3799)،
+    /// تغيير سرعة بفصل فوري لإعادة الربط بالبروفايل الجديد، وتنفيذ أوامر SSH.
+    /// لا شيء هنا يمسّ بيانات المستخدمين — الفصل عبر CoA مؤقت للجلسة الحية فقط.
+    /// </summary>
+    public class DeviceControlService
+    {
+        private readonly AppDbContext _context;
+        private readonly RadiusCoaService _coa;
+        private readonly RadiusService _radius;
+        private readonly MikroTikService _mikroTik;
+        private readonly ILogger<DeviceControlService> _logger;
+
+        public DeviceControlService(AppDbContext context, RadiusCoaService coa,
+            RadiusService radius, MikroTikService mikroTik, ILogger<DeviceControlService> logger)
+        {
+            _context = context;
+            _coa = coa;
+            _radius = radius;
+            _mikroTik = mikroTik;
+            _logger = logger;
+        }
+
+        /// <summary>
+        /// فصل جلسة PPPoE حية عبر CoA إلى NAS العميل (أو كل الـ NAS).
+        /// يُغلق أيضاً سجل radacct المفتوح — دون تعطيل المستخدم في RADIUS.
+        /// </summary>
+        public async Task<object> DisconnectUserAsync(string username, int? mikrotikDeviceId = null)
+        {
+            if (string.IsNullOrWhiteSpace(username))
+                throw new Exception("اسم المستخدم مطلوب");
+
+            var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId);
+            if (targets.Count == 0)
+                throw new Exception("لا يوجد NAS مسجل بعنوان وصول — سجّل الراوترات في جرد الشبكة أو فعّل جهاز MikroTik");
+
+            var results = await _coa.SendDisconnectToManyAsync(
+                targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
+
+            bool radacctClosed = await _radius.DisconnectUser(username, disableUser: false);
+
+            var details = results.Select(r => new
+            {
+                host = r.Host,
+                acknowledged = r.Acknowledged,
+                responded = r.Responded,
+                errorCause = r.ErrorCause
+            }).ToList();
+
+            _logger.LogInformation("فصل {User}: {Ack}/{Count} NAS أكد، radacct={Radacct}",
+                username, results.Count(r => r.Acknowledged), results.Count, radacctClosed);
+
+            return new
+            {
+                username,
+                nasCount = results.Count,
+                acknowledgedCount = results.Count(r => r.Acknowledged),
+                radacctClosed,
+                details
+            };
+        }
+
+        /// <summary>
+        /// تغيير سرعة مشترك: تحديث البروفايل عبر API ثم CoA فصل فوري
+        /// حتى يعود الاشتراك بالسرعة الجديدة دون انتظار.
+        /// </summary>
+        public async Task<object> ChangeSpeedAsync(string username, string profile,
+            int mikrotikDeviceId, bool applyNow = true)
+        {
+            if (string.IsNullOrWhiteSpace(username))
+                throw new Exception("اسم المستخدم مطلوب");
+            if (string.IsNullOrWhiteSpace(profile))
+                throw new Exception("اسم البروفايل مطلوب");
+
+            bool profileUpdated = await _mikroTik.UpdateUserSpeedByDeviceId(username, profile, mikrotikDeviceId);
+
+            var results = new List<CoaResult>();
+            if (applyNow)
+            {
+                var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId);
+                if (targets.Count > 0)
+                    results = await _coa.SendDisconnectToManyAsync(
+                        targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
+            }
+
+            await _radius.DisconnectUser(username, disableUser: false);
+
+            return new
+            {
+                username,
+                profile,
+                profileUpdated,
+                disconnectedNow = results.Count > 0,
+                acknowledgedCount = results.Count(r => r.Acknowledged),
+                details = results.Select(r => new { host = r.Host, acknowledged = r.Acknowledged, errorCause = r.ErrorCause })
+            };
+        }
+
+        /// <summary>
+        /// تنفيذ أمر SSH على جهاز — للعمليات التي لا يغطيها RouterOS API.
+        /// الأسرار تأتي مفكوكة من قاعدة البيانات عبر EncryptedSecretConverter.
+        /// </summary>
+        public async Task<object> RunSshAsync(int mikrotikDeviceId, string command)
+        {
+            if (string.IsNullOrWhiteSpace(command))
+                throw new Exception("الأمر مطلوب");
+
+            var device = await _context.MikroTikDevices.FindAsync(mikrotikDeviceId);
+            if (device == null)
+                throw new Exception($"جهاز MikroTik رقم {mikrotikDeviceId} غير موجود");
+
+            var host = !string.IsNullOrWhiteSpace(device.VpnIp) ? device.VpnIp : device.IpAddress;
+            if (string.IsNullOrWhiteSpace(host))
+                throw new Exception($"الجهاز {device.Name} لا يحتوي عنوان وصول");
+
+            // السرّ المخزّن يفشل فكّ تشفيره بصمتٍ إلى فراغ عند ضياع حلقة المفاتيح،
+            // والمضيّ به يعني محاولة دخول بكلمة مرور فارغة على راوتر حيّ.
+            if (string.IsNullOrWhiteSpace(device.Password))
+                throw new Exception($"كلمة مرور {device.Name} غير متاحة — أعد إدخالها من صفحة السيرفرات "
+                    + "(إن ضاعت حلقة مفاتيح Data Protection فكل الأسرار المخزّنة تحتاج إعادة إدخال)");
+
+            var user = string.IsNullOrWhiteSpace(device.Username) ? "admin" : device.Username;
+            var info = new Renci.SshNet.ConnectionInfo(host.Trim(), 22, user,
+                new PasswordAuthenticationMethod(user, device.Password))
+            {
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+
+            using var client = new SshClient(info);
+            client.Connect();
+
+            if (!client.IsConnected)
+                throw new Exception($"فشل اتصال SSH بـ {device.Name}({host})");
+
+            var cmd = client.CreateCommand(command);
+            cmd.CommandTimeout = TimeSpan.FromSeconds(30);
+            var output = cmd.Execute();
+
+            var result = new
+            {
+                device = device.Name,
+                host,
+                command,
+                exitStatus = cmd.ExitStatus,
+                output,
+                error = cmd.Error
+            };
+
+            _logger.LogInformation("SSH على {Device}: {Command} (exit={Exit})", device.Name, command, cmd.ExitStatus);
+            return result;
+        }
+
+        /// <summary>
+        /// أهداف CoA: راوترات NAS المسجلة والمرتبطة بجهاز MikroTik.
+        /// mikrotikDeviceId يقلّص الأهداف لجهاز واحد؛ بدونها = كل الأجهزة الفعالة.
+        /// fallback: لو ما في راوترات مسجلة، استخدم جهاز MikroTik مباشرة.
+        /// السرّ يسافر مع الهدف: الراوتر يوقّع ردّه بالسرّ المكتوب في صفحته،
+        /// فالسرّ العام وحده يفصل كل جهاز إلا صاحب ذلك السرّ.
+        /// </summary>
+        private async Task<List<(string Host, string NasIdentifier, string Secret)>> ResolveCoaTargetsAsync(int? mikrotikDeviceId)
+        {
+            var targets = new List<(string, string, string)>();
+
+            var routers = await _context.NasRouters
+                .Include(n => n.MikroTikDevice)
+                .Where(n => n.MikroTikDeviceId != null && n.MikroTikDevice != null && n.MikroTikDevice.IsEnabled)
+                .ToListAsync();
+
+            if (mikrotikDeviceId != null)
+                routers = routers.Where(n => n.MikroTikDeviceId == mikrotikDeviceId).ToList();
+
+            foreach (var r in routers)
+            {
+                var host = r.ManagementIp ?? r.VpnIp ?? r.MikroTikDevice.VpnIp ?? r.MikroTikDevice.IpAddress;
+                if (!string.IsNullOrWhiteSpace(host))
+                    targets.Add((host.Trim(), r.NasIdentifier, r.MikroTikDevice.RadiusSecret));
+            }
+
+            if (targets.Count == 0)
+            {
+                var devices = await _context.MikroTikDevices
+                    .Where(d => d.IsEnabled)
+                    .ToListAsync();
+                if (mikrotikDeviceId != null)
+                    devices = devices.Where(d => d.Id == mikrotikDeviceId).ToList();
+
+                foreach (var d in devices)
+                {
+                    var host = d.VpnIp ?? d.IpAddress;
+                    if (!string.IsNullOrWhiteSpace(host))
+                        targets.Add((host.Trim(), null, d.RadiusSecret));
+                }
+            }
+
+            return targets.Distinct().ToList();
+        }
+    }
+}

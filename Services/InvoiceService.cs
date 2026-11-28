@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ISPSystem.Services
@@ -13,18 +14,65 @@ namespace ISPSystem.Services
     {
         private readonly AppDbContext _context;
         private readonly CashBoxService _cashBoxes;
+        private readonly BranchScopeService _branches;
 
-        public InvoiceService(AppDbContext context, CashBoxService cashBoxes)
+        public InvoiceService(AppDbContext context, CashBoxService cashBoxes, BranchScopeService branches)
         {
             _context = context;
             _cashBoxes = cashBoxes;
+            _branches = branches;
         }
+
+        /// <summary>
+        /// رقم فاتورة مضمون عدم تكراره. بصيغة الوقت بالثواني + العميل كان فاتورتان
+        /// لنفس العميل في نفس الثانية تخرجان بنفس الرقم (قياساً: INV-20261122093350-11
+        /// مرتين)، ولا فهرس فريد في قاعدة البيانات يوقف ذلك — فيصبح مستندان مختلفان
+        /// بمرجع واحد ولا يميّزهما المحاسب. تُفحص المحفوظ في القاعدة والمضاف في نفس
+        /// الدورة ولم يُحفظ بعد، لأن دورة الفوترة الآلية تحفظ كلها دفعة واحدة في النهاية.
+        /// </summary>
+        public static async Task<string> NextNumber(AppDbContext context, string prefix, int clientId)
+        {
+            var stem = $"{prefix}-{DateTime.Now:yyyyMMddHHmmss}-{clientId}";
+
+            var used = (await context.Invoices
+                    .Where(i => i.InvoiceNumber.StartsWith(stem))
+                    .Select(i => i.InvoiceNumber)
+                    .ToListAsync())
+                .ToHashSet();
+
+            foreach (var local in context.ChangeTracker.Entries<Invoice>()
+                         .Where(e => e.State == EntityState.Added)
+                         .Select(e => e.Entity.InvoiceNumber))
+                used.Add(local);
+
+            if (!used.Contains(stem))
+                return stem;
+
+            // اللاحقة لا تُعدّ من واحد داخل كل نداء: طلبان متزامنان لنفس العميل في
+            // نفس الثانية يقرآن المجموعة المحفوظة نفسها — فصفّ الأول لم يكن التُزم
+            // بعد حين سأل الثاني — وكان كلاهما يقترح «-1». عدّاد العملية لا يتكرر،
+            // وبقي فحص القاعدة حاجزاً بعد إعادة التشغيل.
+            for (var attempt = 0; attempt < 200; attempt++)
+            {
+                var candidate = $"{stem}-{Interlocked.Increment(ref _numberTail)}";
+                if (!used.Contains(candidate))
+                    return candidate;
+            }
+
+            throw new Exception("تعذّر توليد رقم فاتورة فريد — أعد المحاولة");
+        }
+
+        private static long _numberTail;
 
         public async Task<Invoice> Create(CreateInvoiceDto dto)
         {
+            // للفاتورة فرعٌ في الجدول: مركزها مركز عميلها، فالحارس على العميل هو
+            // حارسها. بلا هذا الحارس يُنشئ موظّف مركزٍ فاتورةً على عميل جاره.
+            await _branches.EnsureClientVisible(await _branches.CurrentAsync(), dto.ClientId, "الفاتورة");
+
             var invoice = new Invoice
             {
-                InvoiceNumber = $"INV-{DateTime.Now:yyyyMMddHHmmss}",
+                InvoiceNumber = await NextNumber(_context, "INV", dto.ClientId),
                 ClientId = dto.ClientId,
                 SubscriptionId = dto.SubscriptionId,
                 Total = dto.Total,
@@ -43,41 +91,55 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// قائمة فواتير الاشتراك مع العميل والباقة والدفعات المرتبطة بصندوق التفعيلات
+        /// صفحة واحدة من فواتير الاشتراك + خلاصتها.
+        ///
+        /// كان المسار يحمّل كل الفواتير مع عملائها واشتراكاتها وخططها، ثم كل دفعات
+        /// كل الفواتير، ثم يجمعها في الذاكرة — والواجهة ترسل page/pageSize يُتجاهلان.
+        /// كل تفعيل أو تجديد يضيف فاتورة، فالحجم ينمو بلا سقف مع الزمن.
+        ///
+        /// الخلاصة (المدفوع/الغير مدفوع/المتأخر) تُحسب في SQL لا من الصفحة: لو حُسبت
+        /// مما يُعرض لأظهر «إجمالي الفواتير = 25» في دفتر فيه آلاف، وهذا خطأ في مال.
+        /// وهي تُحسب من الاستعلام المرشَّح لا من الجدول: خلاصةٌ على كل الدفتر مع
+        /// صفوف مركز واحد تجمع مالَ مراكزٍ لا يراها الموظّف في ekranه — خطأٌ في المال
+        /// ونزيفُ بيانات في آن.
         /// </summary>
-        public async Task<List<object>> GetAllDetailed()
+        public async Task<InvoicePage> GetPagedDetailed(int page, int pageSize, int? branchId = null)
         {
-            var invoices = await _context.Invoices
-                .Include(i => i.Client)
-                .Include(i => i.Subscription)
-                    .ThenInclude(s => s.Plan)
+            if (page < 1) page = 1;
+            // سقف صريح بدل التجاهل: من يطلب 1000 صفّاً يأخذ 200، لا 25 على حين غِرّة
+            if (pageSize < 1) pageSize = DefaultPageSize;
+            if (pageSize > MaxPageSize) pageSize = MaxPageSize;
+
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureFilter(scope, branchId, "الفرع المطلوب");
+
+            var now = DateTime.Now;
+            // مركز الفاتورة = مركز عميلها (لا فرع في جدول الفواتير).
+            var query = _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope,
+                i => i.ClientId, branchId);
+
+            var byPaid = await query
+                .GroupBy(i => i.IsPaid)
+                .Select(g => new { Paid = g.Key, Count = g.Count(), Sum = g.Sum(i => i.Total) })
+                .ToListAsync();
+            var overdueCount = await query.CountAsync(i => !i.IsPaid && i.DueDate < now);
+
+            var pageRows = await query
                 .OrderByDescending(i => i.Date)
-                .ToListAsync();
-
-            var invoiceIds = invoices.Select(i => i.Id).ToList();
-            var payments = await _context.Payments
-                .Include(p => p.CashBox)
-                .Where(p => p.InvoiceId.HasValue && invoiceIds.Contains(p.InvoiceId.Value))
-                .ToListAsync();
-
-            var payByInvoice = payments
-                .GroupBy(p => p.InvoiceId!.Value)
-                .ToDictionary(g => g.Key, g => g.ToList());
-
-            return invoices.Select(i =>
-            {
-                payByInvoice.TryGetValue(i.Id, out var pays);
-                var primaryPay = pays?.OrderByDescending(p => p.Date).FirstOrDefault();
-                return (object)new
+                .ThenByDescending(i => i.Id)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(i => new
                 {
                     i.Id,
                     i.InvoiceNumber,
                     i.ClientId,
-                    ClientName = i.Client?.FullName,
-                    ClientUsername = i.Client?.Username,
+                    ClientName = i.Client.FullName,
+                    ClientUsername = i.Client.Username,
+                    BranchId = i.Client.BranchId,
                     i.SubscriptionId,
-                    PlanName = i.Subscription?.Plan?.Name,
-                    PlanSpeed = i.Subscription?.Plan?.Speed,
+                    PlanName = i.Subscription.Plan.Name,
+                    PlanSpeed = i.Subscription.Plan.Speed,
                     i.SubTotal,
                     i.Tax,
                     i.Discount,
@@ -88,17 +150,83 @@ namespace ISPSystem.Services
                     i.PaidAt,
                     i.Status,
                     i.Notes,
-                    IsOverdue = !i.IsPaid && i.DueDate < DateTime.Now,
+                    IsOverdue = !i.IsPaid && i.DueDate < now
+                })
+                .ToListAsync();
+
+            // دفعات هذه الصفحة فقط، بالحقول التي تُعرض: كانت الدفعة كلها تُحمَّل
+            // بكيانها وصندوقها لكل الفواتير.
+            var invoiceIds = pageRows.Select(r => r.Id).ToList();
+            var pays = await _context.Payments
+                .AsNoTracking()
+                .Where(p => p.InvoiceId.HasValue && invoiceIds.Contains(p.InvoiceId.Value))
+                .OrderByDescending(p => p.Date)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.InvoiceId,
+                    p.Amount,
+                    p.CashBoxId,
+                    CashBoxName = p.CashBox.Name,
+                    CashBoxCode = p.CashBox.Code
+                })
+                .ToListAsync();
+
+            // الترتيب المنحدر محفوظ داخل كل مجموعة، فأول عنصر هو الأحدث كما كان
+            var payByInvoice = pays
+                .GroupBy(p => p.InvoiceId.Value)
+                .ToDictionary(g => g.Key, g => g.ToList());
+
+            var rows = pageRows.Select(i =>
+            {
+                payByInvoice.TryGetValue(i.Id, out var list);
+                var primaryPay = list?.FirstOrDefault();
+                return (object)new
+                {
+                    i.Id,
+                    i.InvoiceNumber,
+                    i.ClientId,
+                    i.ClientName,
+                    i.ClientUsername,
+                    i.BranchId,
+                    i.SubscriptionId,
+                    i.PlanName,
+                    i.PlanSpeed,
+                    i.SubTotal,
+                    i.Tax,
+                    i.Discount,
+                    i.Total,
+                    i.Date,
+                    i.DueDate,
+                    i.IsPaid,
+                    i.PaidAt,
+                    i.Status,
+                    i.Notes,
+                    i.IsOverdue,
                     // ربط صندوق التفعيلات عبر الدفعة
                     CashBoxId = primaryPay?.CashBoxId,
-                    CashBoxName = primaryPay?.CashBox?.Name ?? (i.IsPaid ? null : "صندوق التفعيلات (عند السداد)"),
-                    CashBoxCode = primaryPay?.CashBox?.Code,
+                    CashBoxName = primaryPay?.CashBoxName ?? (i.IsPaid ? null : "صندوق التفعيلات (عند السداد)"),
+                    CashBoxCode = primaryPay?.CashBoxCode,
                     PaymentId = primaryPay?.Id,
-                    PaymentsCount = pays?.Count ?? 0,
-                    PaidAmount = pays?.Sum(p => p.Amount) ?? 0
+                    PaymentsCount = list?.Count ?? 0,
+                    PaidAmount = list?.Sum(p => p.Amount) ?? 0
                 };
             }).ToList();
+
+            return new InvoicePage
+            {
+                Page = page,
+                PageSize = pageSize,
+                Total = byPaid.Sum(g => g.Count),
+                PaidAmount = byPaid.Where(g => g.Paid).Sum(g => g.Sum),
+                UnpaidAmount = byPaid.Where(g => !g.Paid).Sum(g => g.Sum),
+                OverdueCount = overdueCount,
+                Rows = rows
+            };
         }
+
+        public const int DefaultPageSize = 25;
+        public const int MaxPageSize = 200;
 
         public async Task<List<Invoice>> GetAll()
         {
@@ -112,11 +240,18 @@ namespace ISPSystem.Services
 
         public async Task<Invoice> GetById(int id)
         {
-            return await _context.Invoices
+            var invoice = await _context.Invoices
                 .Include(i => i.Client)
                 .Include(i => i.Subscription)
                     .ThenInclude(s => s.Plan)
                 .FirstOrDefaultAsync(i => i.Id == id);
+
+            // الحارس هنا لا في الكنترولر: القائمة المرشَّحة تمنح نظرةً، والمنفذ
+            // بمعرّفٍ مباشر كان يمنح تعديلاً وسداداً — وحارسٌ واحد يسدّ الاثنين.
+            if (invoice != null)
+                await _branches.EnsureClientVisible(await _branches.CurrentAsync(), invoice.ClientId, "الفاتورة");
+
+            return invoice;
         }
 
         /// <summary>
@@ -124,6 +259,8 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<object> MarkAsPaid(int id, int? userId = null, int? cashBoxId = null)
         {
+            var scope = await _branches.CurrentAsync();
+
             var invoice = await _context.Invoices
                 .Include(i => i.Client)
                 .Include(i => i.Subscription)
@@ -132,6 +269,10 @@ namespace ISPSystem.Services
 
             if (invoice == null)
                 throw new Exception("الفاتورة غير موجودة");
+
+            // السداد مالٌ داخل صندوق: الفاتورة خارج مراكز الموظّف تُرفض قبل أن يهتزّ
+            // أي رصيد، لا تُقْبَض ثم تُخفى عن قائمته فتبدو الدفعُ كأنها لم تسجَل.
+            await _branches.EnsureClientVisible(scope, invoice.ClientId, "الفاتورة");
 
             if (invoice.IsPaid)
                 throw new Exception("الفاتورة مدفوعة مسبقاً");
@@ -149,9 +290,21 @@ namespace ISPSystem.Services
             if (actBox == null)
                 throw new Exception("صندوق التفعيلات (ACT) غير موجود — أعد تهيئة المحاسبة");
 
+            // صندوقٌ بمركزٍ خارج نطاقه مرفوض: المال الذي يدخل رفّاً لا يُجبر صاحبه على
+            // جرده. أما الصندوق المركزي (بلا فرع) فيبقى متاحاً للمُقيَّد — صناديق
+            // المراكز تأتي في «صناديق المراكز/العُهد»، وحجب المركزي اليوم يُعطّل
+            // التحصيل ولا يُضيف حماية.
+            if (actBox.BranchId.HasValue)
+                _branches.EnsureVisible(scope, actBox.BranchId, "الصندوق");
+
             // حساب إيرادات الاشتراكات إن وُجد
             var revenueAccount = await _context.Accounts
-                .FirstOrDefaultAsync(a => a.Code == "4-1-2" && a.IsActive);
+                .FirstOrDefaultAsync(a => a.Code == "4103" && a.IsActive);
+
+            // سداد الفاتورة يكتب حالة الفاتورة والدفعة وحالة العميل في حفظ واحد، ثم
+            // حركة الصندوق وقيدها في حفظ ثانٍ: فشل الثاني كان يترك فاتورة «مدفوعة»
+            // بلا قبض في الصندوق وبلا قيد في الدفتر.
+            using var tx = await _context.Database.BeginTransactionAsync();
 
             invoice.IsPaid = true;
             invoice.PaidAt = DateTime.Now;
@@ -191,6 +344,8 @@ namespace ISPSystem.Services
                     userId);
             }
 
+            tx.Commit();
+
             return new
             {
                 invoice.Id,
@@ -206,5 +361,17 @@ namespace ISPSystem.Services
                 message = "تم سداد الفاتورة وإضافتها لصندوق التفعيلات"
             };
         }
+    }
+
+    /// <summary>صفحة الفواتير مع أرقامها الكلية: Total والحسابات لكل السجل، لا للصفحة.</summary>
+    public class InvoicePage
+    {
+        public int Page { get; set; }
+        public int PageSize { get; set; }
+        public int Total { get; set; }
+        public decimal PaidAmount { get; set; }
+        public decimal UnpaidAmount { get; set; }
+        public int OverdueCount { get; set; }
+        public List<object> Rows { get; set; } = new List<object>();
     }
 }

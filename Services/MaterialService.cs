@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,14 +12,29 @@ namespace ISPSystem.Services
     public class MaterialService
     {
         private readonly AppDbContext _context;
+        private readonly StockService _stock;
+        private readonly BranchScopeService _branches;
 
-        public MaterialService(AppDbContext context)
+        public MaterialService(AppDbContext context, StockService stock, BranchScopeService branches)
         {
             _context = context;
+            _stock = stock;
+            _branches = branches;
         }
 
-        public async Task<object> GetAll(string search = null, string category = null, int page = 1, int pageSize = 20)
+        /// <summary>
+        /// قائمة المواد. رفٌّ واحدٌ يُدخل الصورتين معاً: «في أي مستودع أبحث» وكم بقي
+        /// على ذلك الرفّ — فالكميةُ على البطاقة رصيدُ الشركة كله، ومن يقف أمام رفّ الفرع
+        /// لا يعنيه رقمُ المستودع الرئيسي. والأرقامُ تُقرأ من ProductStocks نفسها التي
+        /// تكتبها التحويلاتُ والجرد، لا من عدّادٍ موازٍ يتفق يومَ التركيب ثم ينفصل.
+        /// </summary>
+        public async Task<object> GetAll(string search = null, string category = null, int page = 1,
+            int pageSize = 20, int? warehouseId = null, bool lowOnly = false)
         {
+            await _stock.EnsureWarehouseFilterAsync(warehouseId);
+
+            var shelf = warehouseId is > 0 ? warehouseId.Value : (int?)null;
+
             var query = _context.Products
                 .Include(p => p.InventoryAccount)
                 .Include(p => p.CostAccount)
@@ -39,16 +55,47 @@ namespace ISPSystem.Services
             if (!string.IsNullOrWhiteSpace(category))
                 query = query.Where(p => p.Category == category);
 
+            var matching = await query.CountAsync();
+
+            if (shelf != null)
+                query = query.Where(p => _context.ProductStocks
+                    .Any(s => s.ProductId == p.Id && s.WarehouseId == shelf));
+
+            if (lowOnly)
+            {
+                if (shelf == null)
+                    query = query.Where(p => p.Quantity <= (p.MinStockAlert ?? 5));
+                else
+                    query = query.Where(p => _context.ProductStocks
+                        .Any(s => s.ProductId == p.Id && s.WarehouseId == shelf &&
+                                  s.Quantity <= (p.MinStockAlert ?? 5)));
+            }
+
             var total = await query.CountAsync();
 
             var data = await query
                 .OrderByDescending(p => p.CreatedAt)
+                .ThenByDescending(p => p.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(p => MapExpr(p))
                 .ToListAsync();
 
-            return new { data, total, page, pageSize };
+            var ids = data.Select(d => d.Id).ToList();
+            if (shelf != null && ids.Count > 0)
+            {
+                var rows = await _context.ProductStocks.AsNoTracking()
+                    .Where(s => s.WarehouseId == shelf && ids.Contains(s.ProductId))
+                    .Select(s => new { s.ProductId, s.Quantity })
+                    .ToListAsync();
+                var qty = rows.GroupBy(r => r.ProductId).ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+                foreach (var d in data)
+                    d.WarehouseQuantity = qty.TryGetValue(d.Id, out var q) ? q : 0;
+            }
+
+            // «unshelved» ليس زينة: بلا هذا العدد تصير القائمةُ الأقصر دليلاً على أن
+            // المادة غير موجودة، وهي موجودةٌ في رفٍّ آخر لم يُطلب.
+            return new { data, total, page, pageSize, warehouseId = shelf, unshelved = matching - total };
         }
 
         public async Task<MaterialDto> GetById(int id)
@@ -61,11 +108,116 @@ namespace ISPSystem.Services
             return p == null ? null : Map(p);
         }
 
-        public async Task<MaterialDto> Create(CreateMaterialDto dto)
+        /// <summary>
+        /// باركود المادة: يُعاد المسجَّلُ منه، ويُولَّد EAN-13 داخليٌّ حين يغيب.
+        /// الاستبدالُ بصريح force — الملصقُ المطبوع على الرفّ أقدم من الشاشة، ورقمٌ
+        /// جديدٌ يتركه بلا صاحب. والرقمُ لا يُحفظ حتى يخلو من مادةٍ أخرى: ملصقان
+        /// برقمٍ واحد يقرآن سطراً واحداً في الجرد، والفرقُ يظهر بعد فواتيرَ كثيرة.
+        /// </summary>
+        public async Task<MaterialBarcodeDto> AssignBarcodeAsync(int id, bool force = false)
+        {
+            var p = await _context.Products.FirstOrDefaultAsync(x => x.Id == id);
+            if (p == null) return null;
+
+            var current = (p.Barcode ?? "").Trim();
+            if (current.Length > 0 && !force)
+                return BarcodeResult(p, current, generated: false);
+
+            // البذرةُ معرّفُ المادة لا عشوائيةٌ ولوحةُ مفاتيح: توليدٌ ثانٍ للمادة
+            // نفسها يعطي الرقمَ نفسه، فيبقى الملصقُ الضائع قابلاً لإعادة الطبع.
+            var candidate = BarcodeNumber.ForProductId(p.Id);
+            if (await _context.Products.AnyAsync(x => x.Barcode == candidate && x.Id != p.Id))
+                throw new Exception(
+                    $"الرقم {candidate} مستخدمٌ في مادةٍ أخرى — سجّل باركوداً يدوياً على هذه البطاقة");
+
+            p.Barcode = candidate;
+            p.UpdatedAt = DateTime.Now;
+            await _context.SaveChangesAsync();
+            return BarcodeResult(p, candidate, generated: true);
+        }
+
+        /// <summary>
+        /// مطالعةٌ بالمسح: مطابقةٌ تامّة لرقم الباركود أو لرمز المادة، لا احتواء.
+        /// «يحتوي» تعني أن ماسحاً مبتوراً يضيف بنداً لم يُقصد، والفاتورة تُحفظ
+        /// قبل أن يلاحظ الموظّف ماذا أضاف.
+        /// </summary>
+        public async Task<MaterialDto> FindByScanAsync(string code)
+        {
+            var key = (code ?? "").Trim();
+            if (key.Length == 0) return null;
+
+            return await _context.Products
+                .Where(p => p.Barcode == key || (p.Code != null && p.Code == key))
+                .Select(p => MapExpr(p))
+                .FirstOrDefaultAsync();
+        }
+
+        private static MaterialBarcodeDto BarcodeResult(Product p, string barcode, bool generated) => new()
+        {
+            Id = p.Id,
+            Code = p.Code,
+            Name = p.Name,
+            Barcode = barcode,
+            SellPrice = p.SellPrice,
+            Quantity = p.Quantity,
+            IsActive = p.IsActive,
+            Generated = generated,
+            IsInternal = BarcodeNumber.IsInternal(barcode)
+        };
+
+        /// <summary>
+        /// الصورة تُقرأ بايتات وحدها، لا داخل استجابة القائمة: مئتا مادة بصور 40 كيلوبايت
+        /// تعني ثمانية ميغابايت في كل تصفّح للمخزون. ولا تُطلب المادة كاملة لأن البطاقة
+        /// تجرّ معها حسابات التكلفة والإيراد التي لا تحتاجها المصغّرة.
+        /// </summary>
+        public async Task<(byte[] Bytes, string ContentType)?> GetImage(int id)
+        {
+            var image = await _context.Products.AsNoTracking()
+                .Where(p => p.Id == id)
+                .Select(p => p.Image)
+                .FirstOrDefaultAsync();
+
+            if (string.IsNullOrEmpty(image) ||
+                !image.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+                return null;
+
+            var comma = image.IndexOf(',');
+            if (comma < 0) return null;
+
+            var meta = image.Substring(5, comma - 5);
+            var semi = meta.IndexOf(';');
+            var type = semi > 0 ? meta.Substring(0, semi) : meta;
+
+            try
+            {
+                var bytes = Convert.FromBase64String(image.Substring(comma + 1));
+                return (bytes, string.IsNullOrEmpty(type) ? "application/octet-stream" : type);
+            }
+            catch (FormatException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// رقمٌ واحدٌ لمادةٍ واحدة: ماسحٌ يقرأ رقماً على بطاقتين يصرفُ إحداهما عشوائيًّا،
+        /// والفاتورة تُحفظ قبل أن يلاحظ الموظّف أيَّ مادةٍ نزلت من الرفّ.
+        /// </summary>
+        private async Task EnsureBarcodeFreeAsync(string barcode, int exceptId = 0)
+        {
+            if (string.IsNullOrWhiteSpace(barcode)) return;
+            var key = barcode.Trim();
+            if (await _context.Products.AnyAsync(p => p.Barcode == key && p.Id != exceptId))
+                throw new Exception($"الباركود {key} مستخدمٌ في مادةٍ أخرى — لا يُمسح رقمٌ لبطاقتين");
+        }
+
+        public async Task<MaterialDto> Create(CreateMaterialDto dto, int? userId = null)
         {
             if (!string.IsNullOrWhiteSpace(dto.Code) &&
                 await _context.Products.AnyAsync(p => p.Code == dto.Code))
                 throw new Exception("رمز المادة موجود مسبقاً");
+
+            await EnsureBarcodeFreeAsync(dto.Barcode);
 
             var product = new Product
             {
@@ -78,13 +230,16 @@ namespace ISPSystem.Services
                 Barcode = dto.Barcode?.Trim(),
                 CostPrice = dto.CostPrice,
                 SellPrice = dto.SellPrice,
-                Quantity = dto.Quantity,
+                // الرصيد لا يُكتب في البطاقة مباشرة: الكمية صارت نتاج سجلّ الحركة،
+                // فتُنشأ البطاقة فارغة وتُفتح بحركة وارد تحمل مستودعها ومنشئها.
+                Quantity = 0,
                 MinStockAlert = dto.MinStockAlert ?? 5,
                 Description = dto.Description,
                 InventoryAccountId = dto.InventoryAccountId,
                 CostAccountId = dto.CostAccountId,
                 RevenueAccountId = dto.RevenueAccountId,
-                IsActive = true,
+                // التفعيل اختيار لا فرض: مادة مُضافة تمهيداً لتعبئة سعرها تُبقى خارج المتجر
+                IsActive = dto.IsActive ?? true,
                 CreatedAt = DateTime.Now
             };
 
@@ -100,9 +255,42 @@ namespace ISPSystem.Services
                 if (rev != null) product.RevenueAccountId = rev.Id;
             }
 
-            _context.Products.Add(product);
-            await _context.SaveChangesAsync();
-            return await GetById(product.Id);
+            // الرصيدُ الافتتاحي يُفتَح على رفٍّ من مراكز الموظّف: بطاقةٌ تُفتح على رفِّ
+            // مركزٍ جارٍ تنقلُ مخزونها إلى مكانٍ لا يراهُ صاحبُه.
+            var scope = await _branches.CurrentAsync();
+            var openingWarehouseId = await _branches.PickWarehouseAsync(scope, dto.WarehouseId, scope?.DefaultBranchId);
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                _context.Products.Add(product);
+                await _context.SaveChangesAsync();
+
+                if (dto.Quantity != 0)
+                {
+                    await _stock.PostAsync(new StockPosting
+                    {
+                        Product = product,
+                        WarehouseId = openingWarehouseId,
+                        Direction = "In",
+                        Quantity = dto.Quantity,
+                        ReferenceType = "Opening",
+                        UnitCost = dto.CostPrice,
+                        Notes = "رصيد افتتاحي عند إنشاء البطاقة",
+                        UserId = userId,
+                        EnforceAvailability = false,
+                    });
+                    await _context.SaveChangesAsync();
+                }
+
+                await tx.CommitAsync();
+                return await GetById(product.Id);
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task<MaterialDto> Update(int id, UpdateMaterialDto dto)
@@ -115,6 +303,7 @@ namespace ISPSystem.Services
                 throw new Exception("رمز المادة موجود مسبقاً");
 
             if (!string.IsNullOrWhiteSpace(dto.Code)) product.Code = dto.Code.Trim();
+            await EnsureBarcodeFreeAsync(dto.Barcode, id);
             product.Name = dto.Name.Trim();
             if (dto.Unit != null) product.Unit = dto.Unit;
             product.Category = dto.Category;
@@ -126,38 +315,80 @@ namespace ISPSystem.Services
             if (dto.MinStockAlert.HasValue) product.MinStockAlert = dto.MinStockAlert;
             product.Description = dto.Description;
             if (dto.IsActive.HasValue) product.IsActive = dto.IsActive.Value;
-            product.InventoryAccountId = dto.InventoryAccountId;
-            product.CostAccountId = dto.CostAccountId;
-            product.RevenueAccountId = dto.RevenueAccountId;
+            // بطاقة المادة في الواجهة لا ترسل حسابات الدليل: لو كُتبت null لما بقيت
+            // مادة مستوردة مربوطة بحسابها، فصار تكلفة البضاعة المباعة بلا مصدر.
+            product.InventoryAccountId = dto.InventoryAccountId ?? product.InventoryAccountId;
+            product.CostAccountId = dto.CostAccountId ?? product.CostAccountId;
+            product.RevenueAccountId = dto.RevenueAccountId ?? product.RevenueAccountId;
             product.UpdatedAt = DateTime.Now;
 
             await _context.SaveChangesAsync();
             return await GetById(id);
         }
 
-        public async Task<MaterialDto> AdjustStock(int id, AdjustStockDto dto)
+        public async Task<MaterialDto> AdjustStock(int id, AdjustStockDto dto, int? userId = null)
         {
             var product = await _context.Products.FindAsync(id);
             if (product == null) return null;
 
+            // الرفُّ يُختارُ بالنطاقِ لا بالطلب: مُعدِّلُ جردٍ في مركزٍ واحد لا يملك أن
+            // يُنقصَ رفَّ مركزٍ جارٍ أو يزيدَه، وبلا رفٍّ مُسمّى تذهبُ التسويةُ إلى رفِّ
+            // مركزه لا إلى الرفِّ الرئيسي للشركة حيث يضيعُ أثرُها.
+            var scope = await _branches.CurrentAsync();
+            var warehouseId = await _branches.PickWarehouseAsync(scope, dto.WarehouseId, scope?.DefaultBranchId);
+
             var mode = (dto.Mode ?? "Set").Trim();
-            if (mode == "Add")
-                product.Quantity += dto.Quantity;
-            else if (mode == "Subtract")
+            var note = string.IsNullOrWhiteSpace(dto.Notes) ? "تسوية جرد من بطاقة المادة" : dto.Notes.Trim();
+
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
             {
-                if (product.Quantity < dto.Quantity)
-                    throw new Exception("الكمية غير كافية");
-                product.Quantity -= dto.Quantity;
+                if (mode == "Add" || mode == "Subtract")
+                {
+                    if (dto.Quantity <= 0)
+                        throw new Exception("الكمية يجب أن تكون أكبر من صفر");
+
+                    // الوارد والصادر لهما رفٌّ ومستخدم وسجل: نفس حركة الشاشة اليدوية،
+                    // بلا أن يُكتب الرقم في البطاقة من مكانين.
+                    if (mode == "Subtract" && product.Quantity < dto.Quantity)
+                        throw new Exception($"الكمية غير كافية (المتوفر: {product.Quantity})");
+
+                    await _stock.PostAsync(new StockPosting
+                    {
+                        Product = product,
+                        WarehouseId = warehouseId,
+                        Direction = mode == "Add" ? "In" : "Out",
+                        Quantity = dto.Quantity,
+                        ReferenceType = "Adjust",
+                        UnitCost = product.CostPrice,
+                        Notes = note,
+                        UserId = userId,
+                        // الصادر من رفٍّ معيّن لا يُصرف من رفٍّ آخر بالنيابة عنه:
+                        // الجرد يُصحَّح حيث قيل، لا حيث اتّفق.
+                        EnforceAvailability = true,
+                    });
+                }
+                else
+                {
+                    if (dto.Quantity < 0)
+                        throw new Exception("لا يمكن أن تكون الكمية سالبة");
+
+                    // التعيين مطلق: البطاقة هي المرجع، والفرق يُوزَّع على الرفوف بحركة
+                    // تسوية — فلا يبقى الرقم المُدخل صحيحاً في البطاقة وحدها.
+                    product.Quantity = dto.Quantity;
+                    product.UpdatedAt = DateTime.Now;
+                    await _stock.AlignToAsync(product, warehouseId, "Adjust", note, userId);
+                }
+
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                return await GetById(id);
             }
-            else
-                product.Quantity = dto.Quantity;
-
-            if (product.Quantity < 0)
-                throw new Exception("لا يمكن أن تكون الكمية سالبة");
-
-            product.UpdatedAt = DateTime.Now;
-            await _context.SaveChangesAsync();
-            return await GetById(id);
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
 
         public async Task<bool> Delete(int id)
@@ -166,8 +397,11 @@ namespace ISPSystem.Services
             if (product == null) return false;
 
             // تعطيل بدل الحذف إن وُجدت حركات
+            // MaterialMovements ممنوع فيها الحذف المتسلسل (سجل لا يُمحى بفعل جانبي)،
+            // فمادةٌ لها حركة واحدة تُعطَّل: حذفها كانسينفجر بحاجز المفتاح الأجنبي.
             var hasMoves = await _context.Purchases.AnyAsync(p => p.ProductId == id)
-                        || await _context.Sales.AnyAsync(s => s.ProductId == id);
+                        || await _context.Sales.AnyAsync(s => s.ProductId == id)
+                        || await _context.MaterialMovements.AnyAsync(m => m.ProductId == id);
             if (hasMoves)
             {
                 product.IsActive = false;
@@ -224,6 +458,8 @@ namespace ISPSystem.Services
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
             Description = p.Description,
+            HasImage = !string.IsNullOrEmpty(p.Image),
+            Image = p.Image,
             InventoryAccountId = p.InventoryAccountId,
             InventoryAccountName = p.InventoryAccount?.Name,
             CostAccountId = p.CostAccountId,
@@ -252,6 +488,8 @@ namespace ISPSystem.Services
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
             Description = p.Description,
+            // الصورة لا تُسحب في القوائم — انظر MaterialDto.HasImage
+            HasImage = p.Image != null && p.Image != "",
             InventoryAccountId = p.InventoryAccountId,
             InventoryAccountName = p.InventoryAccount != null ? p.InventoryAccount.Name : null,
             CostAccountId = p.CostAccountId,

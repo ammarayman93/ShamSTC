@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -11,15 +12,23 @@ namespace ISPSystem.Services
     {
         private readonly string _connectionString;
         private readonly string _backupPath;
+        private readonly int _retentionDays;
 
-        public BackupService(string connectionString)
+        public BackupService(string connectionString, string backupDirectory = null, int retentionDays = 30)
         {
             _connectionString = connectionString;
-            _backupPath = Path.Combine(Directory.GetCurrentDirectory(), "Backups");
+            _retentionDays = retentionDays > 0 ? retentionDays : 30;
+
+            _backupPath = string.IsNullOrWhiteSpace(backupDirectory)
+                ? Path.Combine(Directory.GetCurrentDirectory(), "Backups")
+                : backupDirectory;
 
             if (!Directory.Exists(_backupPath))
                 Directory.CreateDirectory(_backupPath);
         }
+
+        public string BackupDirectory => _backupPath;
+        public int RetentionDays => _retentionDays;
 
         public async Task<string> CreateBackupAsync()
         {
@@ -86,6 +95,9 @@ namespace ISPSystem.Services
             if (string.IsNullOrWhiteSpace(backupFilePath) || !File.Exists(backupFilePath))
                 throw new Exception("ملف الاستعادة غير موجود.");
 
+            // الملف المرفوع قد يكون مضغوطاً (نسخةُ .sql.gz من مجلد النسخ أو من اللوحة)،
+            // وmysql لا يقرأ الثنائيّ: يُفكّ أولاً إلى ملفٍ مؤقتٍ يُحذف في النهاية.
+            string unpacked = null;
             try
             {
                 var builder = new MySqlConnectionStringBuilder(_connectionString);
@@ -98,6 +110,11 @@ namespace ISPSystem.Services
                 var mysql = FindTool("mysql");
                 if (mysql == null)
                     throw new Exception("mysql client غير موجود داخل الحاوية. ثبّت default-mysql-client في Dockerfile.");
+
+                var sqlPath = IsGzip(backupFilePath) ? GzipToTempSql(backupFilePath, out unpacked) : backupFilePath;
+                var dumpDatabase = DumpTargetDatabase(sqlPath);
+                if (dumpDatabase != null && !string.Equals(dumpDatabase, database, StringComparison.OrdinalIgnoreCase))
+                    throw new Exception($"هذه النسخة كُتبت لقاعدةٍ اسمها \"{dumpDatabase}\" وهي غير القاعدة الحالية \"{database}\": استعادتها ستكتب في قاعدةٍ أخرى وتترك هذه فارغة. راجع DB_NAME في .env أو استعدَّ بالأمر اليدويّ في §9.1 من DEPLOY-AR.md.");
 
                 var psi = new ProcessStartInfo
                 {
@@ -114,7 +131,7 @@ namespace ISPSystem.Services
                 using var process = new Process { StartInfo = psi };
                 process.Start();
 
-                await using (var file = File.OpenRead(backupFilePath))
+                await using (var file = File.OpenRead(sqlPath))
                 {
                     await file.CopyToAsync(process.StandardInput.BaseStream);
                     await process.StandardInput.BaseStream.FlushAsync();
@@ -127,17 +144,77 @@ namespace ISPSystem.Services
                 if (process.ExitCode != 0)
                     throw new Exception($"Restore failed (exit {process.ExitCode}): {error}");
 
-                return "Restore completed successfully";
+                // نسخةٌ أقدمُ من الكودِ تعني مخططاً ناقصَ الأعمدةِ، والترقيةُ تجري عندَ
+                // الإقلاعِ لا هنا — بلا إعادةِ تشغيلٍ يردُّ الدخولُ «Unknown column».
+                return "تمتِ الاستعادةُ. إن كانتِ النسخةُ أقدمَ من هذا الكودِ فأشعِلِ التطبيقَ من جديدٍ قبلَ الدخولِ ليُتمَّ ترقيةَ المخططِ.";
             }
             catch (Exception ex)
             {
                 throw new Exception($"Restore error: {ex.Message}", ex);
             }
+            finally
+            {
+                if (unpacked != null && File.Exists(unpacked))
+                {
+                    try { File.Delete(unpacked); } catch { /* ملفٌ مؤقتٌ في /tmp */ }
+                }
+            }
         }
 
-        public Task CleanOldBackupsAsync(int daysToKeep = 30)
+        private static bool IsGzip(string path)
         {
-            var cutoffDate = DateTime.Now.AddDays(-daysToKeep);
+            try
+            {
+                using var fs = File.OpenRead(path);
+                return fs.ReadByte() == 0x1F && fs.ReadByte() == 0x8B;
+            }
+            catch { return false; }
+        }
+
+        private static string GzipToTempSql(string path, out string tempPath)
+        {
+            tempPath = Path.GetTempFileName() + ".sql";
+            using (var inF = File.OpenRead(path))
+            using (var gz = new GZipStream(inF, CompressionMode.Decompress))
+            using (var outF = File.Create(tempPath))
+            {
+                gz.CopyTo(outF);
+            }
+            return tempPath;
+        }
+
+        /// <summary>اسم القاعدة الذي يشير إليه الـ dump نفسه (USE أو CREATE DATABASE)، أو null إن تركها للمتصل.</summary>
+        private static string DumpTargetDatabase(string sqlPath)
+        {
+            try
+            {
+                using var reader = new StreamReader(sqlPath, Encoding.UTF8);
+                string line;
+                int guard = 0;
+                while ((line = reader.ReadLine()) != null && guard++ < 200000)
+                {
+                    if (line.StartsWith("/*") || line.StartsWith("--") || line.StartsWith("/*!")) continue;
+                    // mysqldump --databases يكتبُ إمّا  USE `db`  أو
+                    // CREATE DATABASE /*!32312 IF NOT EXISTS*/ `db`: التعليقُ الداخليُّ
+                    // جزءٌ من السطرِ لا حاجزٌ عنهُ، فالكلمةُ المفتاحيةُ وحدُها لا تكفي.
+                    var m = System.Text.RegularExpressions.Regex.Match(line,
+                        @"^\s*(?:USE|CREATE\s+(?:DATABASE|SCHEMA)\s*(?:/\*[^*]*\*/\s*)?)(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_$]+)`?",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (m.Success) return m.Groups[1].Value;
+                    // الجداولُ بدأتَ: لا USE بعدَ الآن، والفحصُ انتهى.
+                    if (line.StartsWith("CREATE TABLE", StringComparison.OrdinalIgnoreCase) ||
+                        line.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase))
+                        break;
+                }
+            }
+            catch { /* الفحصُ احتياطٌ لا حكم: لا يمنع استعادةً سليمة */ }
+            return null;
+        }
+
+        public Task CleanOldBackupsAsync(int? daysToKeep = null)
+        {
+            var days = daysToKeep ?? _retentionDays;
+            var cutoffDate = DateTime.Now.AddDays(-days);
             if (!Directory.Exists(_backupPath))
                 return Task.CompletedTask;
 

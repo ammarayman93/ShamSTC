@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -12,12 +12,43 @@ namespace ISPSystem.Services
     {
         private readonly IConfiguration _config;
 
+        // لا قانونٌ للتوقيعٍ وقانونٌ للإرسال: الافتراضيّان في Startup.cs (تحقّق) هما
+        // نفسهما ما يُكتب في التوكن. لو اختلفا أصدرَ التطبيقُ توكناتٍ لا يقبلها هو،
+        // فكلُّ دخولٍ ينجح وكلُّ شاشةٍ بعده تقول 401 بلا سببٍ يسمعه أحد.
+        public const string DefaultIssuer = "ISPSystem";
+        public const string DefaultAudience = "ISPClients";
+
+        public static string ResolveIssuer(string configured) =>
+            string.IsNullOrWhiteSpace(configured) ? DefaultIssuer : configured;
+
+        public static string ResolveAudience(string configured) =>
+            string.IsNullOrWhiteSpace(configured) ? DefaultAudience : configured;
+
         public JwtService(IConfiguration config)
         {
             _config = config;
         }
 
-        // �������� (User)
+        private string Issuer => ResolveIssuer(_config["Jwt:Issuer"]);
+        private string Audience => ResolveAudience(_config["Jwt:Audience"]);
+
+        // عمر الجلسة رقمٌ واحد من الإعدادات: كان التوكن خمس ساعات وملف تعريف الموظف
+        // ثمانيَ، فلا يعرف أحدٌ متى يسقط الدخول فعلياً ولا كم يبقى مفتوحاً.
+        public int SessionHours
+        {
+            get
+            {
+                var raw = _config["Jwt:SessionHours"];
+                return int.TryParse(raw, out var hours) && hours > 0 && hours <= 72 ? hours : 5;
+            }
+        }
+
+        // UtcNow لا Now: مُنشئ JwtSecurityToken يحوّل التاريخ إلى حقبةٍ بلا انتباهٍ
+        // إلى منطقته، فـ Now على سيرفر UTC+3 يعني exp متأخرًا ثلاث ساعات عن المكتوب —
+        // و ClockSkew مضبوط على صفر، فالخطأ يُطبَّق كما هو.
+        private DateTime ExpiresAt => DateTime.UtcNow.AddHours(SessionHours);
+
+        // للموظفين (User)
         public string GenerateToken(User user)
         {
             var key = new SymmetricSecurityKey(
@@ -36,17 +67,17 @@ namespace ISPSystem.Services
             };
 
             var token = new JwtSecurityToken(
-                issuer: _config["Jwt:Issuer"],
-                audience: _config["Jwt:Audience"],
+                issuer: Issuer,
+                audience: Audience,
                 claims: claims,
-                expires: DateTime.Now.AddHours(5),
+                expires: ExpiresAt,
                 signingCredentials: creds
             );
 
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
 
-        // ������� (Client)
+        // للعملاء (Client)
         public string GenerateToken(Client client)
         {
             var key = new SymmetricSecurityKey(
@@ -65,10 +96,10 @@ namespace ISPSystem.Services
             };
 
             var token = new JwtSecurityToken(
-                issuer: _config["Jwt:Issuer"],
-                audience: _config["Jwt:Audience"],
+                issuer: Issuer,
+                audience: Audience,
                 claims: claims,
-                expires: DateTime.Now.AddHours(5),
+                expires: ExpiresAt,
                 signingCredentials: creds
             );
 

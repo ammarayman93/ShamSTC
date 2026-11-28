@@ -3,6 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Text.RegularExpressions;
 using System.Globalization;
@@ -17,9 +18,61 @@ namespace ISPSystem.Services
 
         public RadiusService(IConfiguration config, ILogger<RadiusService> logger)
         {
-            _connectionString = config.GetConnectionString("RadiusConnection")
-                ?? config.GetConnectionString("DefaultConnection");
+            _connectionString = ResolveConnectionString(config);
             _logger = logger;
+        }
+
+        /// <summary>
+        /// appsettings يسلّم RadiusConnection مفتاحاً فارغاً "" لا غائباً، و?? لا يسقط مع ""
+        /// إلى DefaultConnection — فكانت كل عمليات RADIUS تُصمت بلا اتصال عند التشغيل بلا Docker.
+        /// </summary>
+        public static string ResolveConnectionString(IConfiguration config)
+        {
+            var radius = config.GetConnectionString("RadiusConnection");
+            return string.IsNullOrWhiteSpace(radius)
+                ? config.GetConnectionString("DefaultConnection") ?? string.Empty
+                : radius;
+        }
+
+        private bool HasDatabase => !string.IsNullOrWhiteSpace(_connectionString);
+
+        /// <summary>
+        /// سطرُ الحدّ في radcheck لا إعدادٌ على الراوتر: rlm_sql يعدّ الجلسات المفتوحة
+        /// في radacct بالاسم عبر كل NAS، فقيودُ «هذا البرج وحده» كانت تترك المشترك
+        /// يفتح خطّاً على كل برجٍ في الشركة في الوقت نفسه.
+        /// </summary>
+        public const string SessionLimitAttribute = "Simultaneous-Use";
+        public const string SessionLimit = "1";
+
+        /// <summary>
+        /// مفتاح الهوية: الاسم بلا realm. اللوحةُ والبطاقةُ تَعُدّان «user» و
+        /// «user@sham.net» شخصاً واحداً، فبقي الاسمُ مجرَّداً هو المعيار — وإلا مرّ
+        /// اشتراكٌ واحد ببطاقتين وفتح خطّين على برجين، لأن الحدّ يُعدّ بالاسم لا بالبطاقة.
+        /// </summary>
+        public static string IdentityKey(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return "";
+            var v = username.Trim();
+            var at = v.IndexOf('@');
+            return (at > 0 ? v.Substring(0, at) : v).Trim();
+        }
+
+        /// <summary>
+        /// شرطُ الهويةِ الواحدةِ في SQL: الاسمُ كما كُتب، ومجرَّدُه من realm، وكلُّ
+        /// صيغةٍ تحملُ مجرَّده ثم '@'. المقارنةُ بالاسمِ وحده كانت تترك لصيغةٍ ثانية
+        /// باباً مفتوحاً وحساباً قائماً بينما يظنّ الموظفُ أنه أغلق «المستخدم».
+        /// LEFT يقطعُ وهمَ شرطةِ LIKEunderscore: «ab» لا يطابق «a_b@x».
+        /// </summary>
+        private const string IdentityWhere =
+            "(username = @u OR username = @bare OR " +
+            "(username LIKE @probe AND LEFT(username, CHAR_LENGTH(@bare) + 1) = CONCAT(@bare, '@')))";
+
+        private static void AddIdentityParams(MySqlCommand cmd, string username)
+        {
+            var u = (username ?? "").Trim();
+            cmd.Parameters.AddWithValue("@u", u);
+            cmd.Parameters.AddWithValue("@bare", IdentityKey(u));
+            cmd.Parameters.AddWithValue("@probe", IdentityKey(u) + "@%");
         }
 
         public async Task<bool> CreateUser(string username, string password, string speed, DateTime? expiration = null)
@@ -34,6 +87,9 @@ namespace ISPSystem.Services
                 await Exec(conn,
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Cleartext-Password',':=',@p)",
                     ("@u", username), ("@p", password));
+                await Exec(conn,
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,@a,':=',@l)",
+                    ("@u", username), ("@a", SessionLimitAttribute), ("@l", SessionLimit));
 
                 // خصائص PPP الأساسية — مطلوبة لمايكروتيك
                 await Exec(conn,
@@ -70,13 +126,84 @@ namespace ISPSystem.Services
             }
         }
 
+        /// <summary>
+        /// يبدّل صفّ كلمة المرور وحده. CreateUser يفعل DELETE لكل radcheck/radreply
+        /// ثم يعيد بناء ما يعرفه فقط، فاستعماله لتغيير باسورد كان يمحو عن العميل الحيّ
+        /// ربط IP الثابت أو الماك والمجموعات. بلا صفوف أصلًا لهذا الاسم = حساب غير
+        /// مُهيّأ في RADIUS، فلا نخلق اعتماداً نصف معدوم من بوابة العميل.
+        /// </summary>
+        public async Task<bool> ChangePassword(string username, string password)
+        {
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+
+                long rows;
+                await using (var count = new MySqlCommand(
+                    "SELECT COUNT(*) FROM radcheck WHERE username=@u", conn))
+                {
+                    count.Parameters.AddWithValue("@u", username);
+                    rows = Convert.ToInt64(await count.ExecuteScalarAsync() ?? 0L);
+                }
+                if (rows == 0)
+                {
+                    _logger.LogWarning("RADIUS ChangePassword skipped, لا حساب: {User}", username);
+                    return false;
+                }
+
+                await Exec(conn,
+                    "DELETE FROM radcheck WHERE username=@u AND attribute IN " +
+                    "('Cleartext-Password','User-Password','Crypt-Password','NT-Password')",
+                    ("@u", username));
+                await Exec(conn,
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Cleartext-Password',':=',@p)",
+                    ("@u", username), ("@p", password));
+
+                _logger.LogInformation("RADIUS ChangePassword OK: {User}", username);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "RADIUS ChangePassword failed: {User}", username);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// هل لهذا الاسم صفوف في radcheck؟ «غير معروف» حالةٌ مقصودة مستقلة عن «لا حساب»:
+        /// تعذّر القراءة يُفهم غياباً، فيمرّ دمجٌ ييتّم حساب إنترنت حيّاً بلا سؤال.
+        /// </summary>
+        public async Task<(bool Known, bool Exists)> HasAccountAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return (true, false);
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+
+                await using var cmd = new MySqlCommand("SELECT COUNT(*) FROM radcheck WHERE username=@u", conn);
+                cmd.Parameters.AddWithValue("@u", username);
+                var rows = Convert.ToInt64(await cmd.ExecuteScalarAsync() ?? 0L);
+                return (true, rows > 0);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "RADIUS HasAccount غير قابل للتحقق: {User}", username);
+                return (false, false);
+            }
+        }
+
         public async Task<bool> EnableUser(string username)
         {
             try
             {
                 await using var conn = new MySqlConnection(_connectionString);
                 await conn.OpenAsync();
-                await Exec(conn, "DELETE FROM radcheck WHERE username=@u AND attribute='Auth-Type'", ("@u", username));
+                // الرفضُ على كل صيغةٍ كُتبت، فالإطلاقُ عليها كذلك: تركُ واحدةٍ مرفوضةٍ
+                // يُظهر مشتركاً «مفعّلاً» في البطاقة ولا يفتح خطّاً عند الراوتر.
+                foreach (var name in await IdentitySpellingsAsync(conn, username))
+                    await Exec(conn, "DELETE FROM radcheck WHERE username=@u AND attribute='Auth-Type'", ("@u", name));
                 return true;
             }
             catch (Exception ex)
@@ -86,16 +213,293 @@ namespace ISPSystem.Services
             }
         }
 
+        // ==================== سياسة الجلسة ====================
+
+        /// <summary>
+        /// هل تُقرأ قاعدة RADIUS؟ «صفر حسابات بلا قيد» نتيجةٌ تُفرح وتُخطئ معاً:
+        /// قد تكون صادقة وقد تكون القاعدة موصدة، فالأولى أن تُقال الحقيقة قبل أي رقم.
+        /// </summary>
+        public async Task<bool> IsReachableAsync()
+        {
+            if (!HasDatabase) return false;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand("SELECT 1", conn);
+                await cmd.ExecuteScalarAsync();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "قاعدة RADIUS غير مقروءة");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// أسطرُ الحدّ كما هي في radcheck: الاسم إلى كل قيمه. القيمة الغائبة ليست
+        /// «صفراً» والسطران ليسا سطراً — كلاهما حالةٌ تُعرض قبل أن تُلغى.
+        /// </summary>
+        public async Task<Dictionary<string, List<string>>> GetSessionLimitsAsync(IEnumerable<string> usernames)
+        {
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            var names = Distinct(usernames);
+            if (!HasDatabase || names.Count == 0) return map;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                foreach (var chunk in Chunks(names))
+                {
+                    var ps = chunk.Select((n, i) => (Name: $"@n{i}", Value: (object)n)).ToArray();
+                    await using var cmd = new MySqlCommand(
+                        "SELECT username, value FROM radcheck WHERE attribute = @a AND username IN ("
+                        + string.Join(",", ps.Select(p => p.Name)) + ")", conn);
+                    cmd.Parameters.AddWithValue("@a", SessionLimitAttribute);
+                    foreach (var p in ps) cmd.Parameters.AddWithValue(p.Name, p.Value);
+                    await using var r = await cmd.ExecuteReaderAsync();
+                    while (await r.ReadAsync())
+                    {
+                        var u = r.GetString(0);
+                        if (!map.TryGetValue(u, out var list)) map[u] = list = new List<string>();
+                        list.Add(r.IsDBNull(1) ? null : r.GetString(1));
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetSessionLimitsAsync failed");
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// الهوياتُ التي تفتح باباً اليوم: أسماءٌ تحمل كلمة مرور ولا يردّها Auth-Type
+        /// Reject. البطاقةُ قد تعرف مشتركاً لا سطر له، والسطرُ قد يبقى بعد أن تُمحى
+        /// بطاقتُه — والمحذوفُ معطَّلٌ أصلاً، فلا يُعدّ خطراً على اسمٍ يُراد توليده.
+        /// </summary>
+        public async Task<List<string>> GetIdentitiesAsync()
+        {
+            var list = new List<string>();
+            if (!HasDatabase) return list;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    @"SELECT username FROM radcheck
+                      WHERE attribute IN ('Cleartext-Password','User-Password','Crypt-Password','NT-Password')
+                         OR (attribute = 'Auth-Type' AND value = 'Reject')
+                      GROUP BY username
+                      HAVING MAX(attribute = 'Auth-Type' AND value = 'Reject') = 0", conn);
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync()) list.Add(r.GetString(0));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetIdentitiesAsync failed");
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// هل لهذه الهوية بابٌ مفتوح في الشبكة الآن؟ Known=false هي تعذّرُ السؤال
+        /// (قاعدة موصدة) لا غيابُ الحساب، فالحكمُ على الاسم بالجهل يمنع بيعاً صحيحاً.
+        /// </summary>
+        public async Task<(bool Known, bool Alive)> IsAliveIdentityAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return (true, false);
+            if (!HasDatabase) return (false, false);
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    @"SELECT username,
+                             MAX(attribute IN ('Cleartext-Password','User-Password','Crypt-Password','NT-Password')) AS creds,
+                             MAX(attribute = 'Auth-Type' AND value = 'Reject') AS rejected
+                      FROM radcheck
+                      WHERE " + IdentityWhere + " GROUP BY username", conn);
+                AddIdentityParams(cmd, username);
+                var alive = false;
+                await using (var r = await cmd.ExecuteReaderAsync())
+                {
+                    while (await r.ReadAsync())
+                    {
+                        if (Convert.ToInt32(r.GetValue(1)) == 1 && Convert.ToInt32(r.GetValue(2)) == 0) alive = true;
+                    }
+                }
+                return (true, alive);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "IsAliveIdentityAsync غير قابل للتحقق: {User}", username);
+                return (false, false);
+            }
+        }
+
+        /// <summary>
+        /// الحدُّ المكتوب لاسمٍ واحد: null تعني بلا سطر، فالفرقُ بين «لا قيد» و«قيدٌ
+        /// بقيمةٍ أخرى» هو ما يقرّر هل تُكتب السياسةُ أم تُصحَّح.
+        /// </summary>
+        public async Task<string> GetSessionLimitAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return null;
+            // الصيغتان اسمٌ واحد: بطاقةٌ «user@sham.net» وسطرٌ «user» لا يعنيان أن الحدَّ
+            // غائب، والبطاقةُ تُظهر للموظف رقماً موجوداً لا «—».
+            var map = await GetSessionLimitsAsync(new List<string> { username, IdentityKey(username) });
+            if (map.TryGetValue(username, out var exact) && exact.Count > 0) return exact.FirstOrDefault() ?? "";
+            foreach (var kv in map)
+                if (kv.Value.Count > 0) return kv.Value.FirstOrDefault() ?? "";
+            return null;
+        }
+
+        /// <summary>
+        /// كم خطّاً مفتوحاً لهذا الاسم في radacct — بالصيغتين: البطاقةُ تحفظ
+        /// «user@sham.net» والراوترُ قد يكتب «user»، والعدُّ بأحدهما يترك الشكّ كما هو.
+        /// </summary>
+        public async Task<int> CountOpenSessionsAsync(string username)
+        {
+            if (!HasDatabase || string.IsNullOrWhiteSpace(username)) return 0;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    "SELECT COUNT(*) FROM radacct WHERE acctstoptime IS NULL AND " + IdentityWhere, conn);
+                AddIdentityParams(cmd, username);
+                return Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "CountOpenSessionsAsync failed: {User}", username);
+                return 0;
+            }
+        }
+
+        /// <summary>كم خطّاً مفتوحاً لكل اسم — هنا تُقاس «جلسة واحدة على أي برج».</summary>
+        public async Task<Dictionary<string, int>> GetOpenSessionCountsAsync()
+        {
+            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (!HasDatabase) return map;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    "SELECT username, COUNT(*) FROM radacct WHERE acctstoptime IS NULL GROUP BY username", conn);
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync()) map[r.GetString(0)] = Convert.ToInt32(r.GetValue(1));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetOpenSessionCountsAsync failed");
+            }
+            return map;
+        }
+
+        /// <summary>
+        /// كتابة الحدّ لدفعة أسماء: حذفٌ ثمّ كتابةٌ بالاسم وحده. الأسماءُ تأتي من
+        /// بطاقات التطبيق لا من radcheck، فلا يمسّ السطرُ حساباً لا بطاقة له ولا يُحيي
+        /// مشتركاً حُذف — الإحياءُ من شاشةٍ إدارية قرارُ مالكٍ لا أثرٌ جانبي لفحص.
+        /// </summary>
+        public async Task<int> SetSessionLimitsAsync(IEnumerable<string> usernames)
+        {
+            var names = Distinct(usernames);
+            if (!HasDatabase || names.Count == 0) return 0;
+            var touched = 0;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                // الحدُّ يُحذف ثم يُكتب في صفقةٍ واحدة: نصفُ الكتابة يترك هويةً بلا قيدٍ
+                // تُفتح على برجين، ونصفُ الحذف يترك سطرين متضادين يقرأهما rlm_sql غداً.
+                using var tx = conn.BeginTransaction();
+                foreach (var chunk in Chunks(names))
+                {
+                    var ps = chunk.Select((n, i) => (Name: $"@n{i}", Value: (object)n)).ToArray();
+                    using (var del = new MySqlCommand(
+                        "DELETE FROM radcheck WHERE attribute = @a AND username IN ("
+                        + string.Join(",", ps.Select(p => p.Name)) + ")", conn, tx))
+                    {
+                        del.Parameters.AddWithValue("@a", SessionLimitAttribute);
+                        foreach (var p in ps) del.Parameters.AddWithValue(p.Name, p.Value);
+                        await del.ExecuteNonQueryAsync();
+                    }
+                    using (var ins = new MySqlCommand(
+                        "INSERT INTO radcheck (username, attribute, op, value) VALUES "
+                        + string.Join(",", chunk.Select((_, i) => $"(@n{i},@a,':=',@l)")), conn, tx))
+                    {
+                        for (var i = 0; i < ps.Length; i++) ins.Parameters.AddWithValue(ps[i].Name, ps[i].Value);
+                        ins.Parameters.AddWithValue("@a", SessionLimitAttribute);
+                        ins.Parameters.AddWithValue("@l", SessionLimit);
+                        await ins.ExecuteNonQueryAsync();
+                    }
+                    touched += chunk.Count;
+                }
+                tx.Commit();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "SetSessionLimitsAsync failed");
+                return 0;
+            }
+            return touched;
+        }
+
+        private static List<string> Distinct(IEnumerable<string> usernames) =>
+            (usernames ?? Enumerable.Empty<string>())
+                .Where(n => !string.IsNullOrWhiteSpace(n))
+                .Select(n => n.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+        private static IEnumerable<List<string>> Chunks(List<string> names, int size = 500)
+        {
+            for (var i = 0; i < names.Count; i += size)
+                yield return names.GetRange(i, Math.Min(size, names.Count - i));
+        }
+
+        /// <summary>
+        /// صيغُ هويةٍ واحدةٍ كما هي مكتوبةٌ في radcheck الآن: «user» و«user@realm» شخصٌ
+        /// واحدٌ عند اللوحة والراوتر والحدّ، فإيقافُ بطاقةٍ بصيغةٍ وحدها يترك الأخرى
+        /// تفتح باباً بعد أن ظنّ الموظف أنه قطعها. الاسمُ الممرَّر يُضاف دائماً —
+        /// فبطاقةٌ بلا أسطرٍ في RADIUS يجب أن تُقفل هي الأخرى لا أن تُترك للصدفة.
+        /// </summary>
+        private static async Task<List<string>> IdentitySpellingsAsync(MySqlConnection conn, string username)
+        {
+            var names = new List<string>();
+            if (string.IsNullOrWhiteSpace(username)) return names;
+            var u = username.Trim();
+            await using (var cmd = new MySqlCommand(
+                "SELECT DISTINCT username FROM radcheck WHERE " + IdentityWhere, conn))
+            {
+                AddIdentityParams(cmd, u);
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync())
+                {
+                    var n = r.GetString(0);
+                    if (!string.IsNullOrWhiteSpace(n) && !names.Contains(n, StringComparer.OrdinalIgnoreCase)) names.Add(n);
+                }
+            }
+            if (!names.Contains(u, StringComparer.OrdinalIgnoreCase)) names.Add(u);
+            return names;
+        }
+
         public async Task<bool> DisableUser(string username)
         {
             try
             {
                 await using var conn = new MySqlConnection(_connectionString);
                 await conn.OpenAsync();
-                await Exec(conn, "DELETE FROM radcheck WHERE username=@u AND attribute='Auth-Type'", ("@u", username));
-                await Exec(conn,
-                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Auth-Type',':=','Reject')",
-                    ("@u", username));
+                foreach (var name in await IdentitySpellingsAsync(conn, username))
+                {
+                    await Exec(conn, "DELETE FROM radcheck WHERE username=@u AND attribute='Auth-Type'", ("@u", name));
+                    await Exec(conn,
+                        "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Auth-Type',':=','Reject')",
+                        ("@u", name));
+                }
                 return true;
             }
             catch (Exception ex)
@@ -166,9 +570,14 @@ namespace ISPSystem.Services
 
         private async Task DeleteUserInternal(MySqlConnection conn, string username)
         {
-            await Exec(conn, "DELETE FROM radcheck WHERE username=@u", ("@u", username));
-            await Exec(conn, "DELETE FROM radreply WHERE username=@u", ("@u", username));
-            await Exec(conn, "DELETE FROM radusergroup WHERE username=@u", ("@u", username));
+            // الحذفُ للهويةِ كلِّها: سطرٌ متروكٌ بصيغةٍ أخرى يبقى حساباً حيّاً في الشبكة
+            // بعد أن مُحت بطاقتُه، فيسرقُ نطاقاً ويُستهلك في الجرد كيتيمٍ لا يشرحه أحد.
+            foreach (var name in await IdentitySpellingsAsync(conn, username))
+            {
+                await Exec(conn, "DELETE FROM radcheck WHERE username=@u", ("@u", name));
+                await Exec(conn, "DELETE FROM radreply WHERE username=@u", ("@u", name));
+                await Exec(conn, "DELETE FROM radusergroup WHERE username=@u", ("@u", name));
+            }
         }
 
         private async Task EnsurePppReplyAttrs(MySqlConnection conn, string username)
@@ -205,6 +614,18 @@ namespace ISPSystem.Services
             foreach (var p in ps)
                 cmd.Parameters.AddWithValue(p.n, p.v ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
+        /// صيغة الحدّ كما ستُكتب في radreply، بلا افتراضي: «10» → «10M/10M».
+        /// رافع السرعة المدفوع يرفض الفراغ بدل أن يرث «1M/1M» من NormalizeSpeed
+        /// فينزل المشترك من باقته إلى ميغا واحدة وهو يظن أنه يرفعها.
+        /// </summary>
+        public static string NormalizeRateOrThrow(string speed)
+        {
+            if (string.IsNullOrWhiteSpace(speed))
+                throw new ArgumentException("السرعة مطلوبة — مثال: 10M أو 5M/20M");
+            return NormalizeSpeed(speed);
         }
 
         /// <summary>
@@ -367,20 +788,31 @@ namespace ISPSystem.Services
         }
 
         // ========== فصل الجلسة (إغلاق محاسبي + Reject) ==========
-        public async Task<bool> DisconnectUser(string username)
+        /// <summary>
+        /// إغلاق كل حلقة محاسبية مفتوحة للمستخدم، بعدد الأسطر المغلقة. العدد مطلوب
+        /// للوحة الجلسات: «فصلتُ» عن مستخدمٍ لا جلسة له ليست نجاحاً.
+        /// </summary>
+        public async Task<int> CloseOpenSessions(string username)
+        {
+            await using var conn = new MySqlConnection(_connectionString);
+            await conn.OpenAsync();
+            await using var cmd = new MySqlCommand(
+                @"UPDATE radacct SET acctstoptime = NOW(),
+                  acctterminatecause = 'Admin-Reset'
+                  WHERE username = @u AND acctstoptime IS NULL", conn);
+            cmd.Parameters.AddWithValue("@u", username);
+            return await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>disableUser=false فقط غلق الجلسة بدون تعطيل المستخدم (لتغيير السرعة ثم إعادة الاتصال)</summary>
+        public async Task<bool> DisconnectUser(string username, bool disableUser = true)
         {
             try
             {
-                await using var conn = new MySqlConnection(_connectionString);
-                await conn.OpenAsync();
+                await CloseOpenSessions(username);
 
-                await Exec(conn,
-                    @"UPDATE radacct SET acctstoptime = NOW(),
-                      acctterminatecause = 'Admin-Reset'
-                      WHERE username = @u AND acctstoptime IS NULL",
-                    ("@u", username));
-
-                await DisableUser(username);
+                if (disableUser)
+                    await DisableUser(username);
                 return true;
             }
             catch (Exception ex)

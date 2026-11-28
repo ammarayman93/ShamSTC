@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -22,6 +22,9 @@ namespace ISPSystem.Services
         {
             _config = config.Value;
             _logger = logger;
+            // لا رفضٍ في البناء: لوحة الجلسات ورفع السرعة يقرآن ويكتبان في قاعدة
+            // RADIUS وحدها، فكان غياب السرّ يُسقط كل طلبٍ في /api/radius بكسر
+            // الحاقن — والعطب يجب أن يقع حيث يُستخدم السرّ فعلاً.
         }
 
         public async Task<RadiusResponse> AuthenticateAsync(
@@ -77,7 +80,7 @@ namespace ISPSystem.Services
 
             packet.Attributes[1] = username; // User-Name
 
-            // User-Password ��� ������ ������ PAP
+            // User-Password يجب تشفيره بطريقة PAP
             packet.Attributes[2] = EncryptPapPassword(password, authenticator, _config.Secret);
 
             if (!string.IsNullOrEmpty(nasIp))
@@ -97,7 +100,7 @@ namespace ISPSystem.Services
             var secretBytes = Encoding.ASCII.GetBytes(secret);
             var passwordBytes = Encoding.ASCII.GetBytes(password);
 
-            // ��� �� ���� ��� ���� ������ ������� �� 16
+            // يجب أن يكون طول كلمة المرور مضاعفاً لـ 16
             var paddedLength = ((passwordBytes.Length + 15) / 16) * 16;
             var padded = new byte[paddedLength];
             Array.Copy(passwordBytes, padded, passwordBytes.Length);
@@ -118,12 +121,15 @@ namespace ISPSystem.Services
                 previous = result.Skip(i).Take(16).ToArray();
             }
 
-            // ������ �� Base64 ������ (���� ������� ������� �� ToBytes)
+            // نرجعها كـ Base64 مؤقتاً (سيتم تحويلها لبايتات في ToBytes)
             return Convert.ToBase64String(result);
         }
 
         private async Task<RadiusPacket> SendRadiusRequestAsync(RadiusPacket request)
         {
+            if (string.IsNullOrEmpty(_config.Secret))
+                throw new InvalidOperationException("RadiusServer:Secret is not configured. Set env var RadiusServer__Secret.");
+
             using var client = new UdpClient();
             client.Connect(_config.Host, _config.Port);
             client.Client.ReceiveTimeout = _config.Timeout * 1000;
@@ -173,7 +179,7 @@ namespace ISPSystem.Services
             {
                 byte[] valueBytes;
 
-                if (attr.Key == 2) // User-Password (���� ������)
+                if (attr.Key == 2) // User-Password (مشفر مسبقاً)
                     valueBytes = Convert.FromBase64String(attr.Value);
                 else
                     valueBytes = Encoding.ASCII.GetBytes(attr.Value);
@@ -185,7 +191,7 @@ namespace ISPSystem.Services
 
             var bytes = ms.ToArray();
 
-            // Length ��� �� ���� Big-Endian (Network order)
+            // Length يجب أن يكون Big-Endian (Network order)
             var length = (ushort)bytes.Length;
             bytes[2] = (byte)(length >> 8);
             bytes[3] = (byte)(length & 0xFF);

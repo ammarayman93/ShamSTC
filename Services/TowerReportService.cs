@@ -1,0 +1,503 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Threading.Tasks;
+using ISPSystem.Data;
+using ISPSystem.DTOs;
+using ISPSystem.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace ISPSystem.Services
+{
+    /// <summary>
+    /// «برج 360»: كل ما يعرفه النظام عن برج في شاشة واحدة — عتاده، عائلته من الأبراج،
+    /// مشتركوته، عايدُه، تذاكرُه المفتوحة، ونقاط الخطر فيه.
+    /// كل الحسابات تُترجَم إلى SQL بسلسلة استعلامات قليلة ثابتة العدد (لا N+1 لكل برج
+    /// ولا لكل مشترك)، والمخرجات DTO مسطّح فلا تدور المراجع في JSON ولا يخرج سرّ.
+    /// </summary>
+    public class TowerReportService
+    {
+        /// <summary>آخر قياس قديم بعد هذه المدة يُعدّ «لا بيانات حية» لا «جهاز حيّ».</summary>
+        private static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(15);
+
+        /// <summary>إشارة أقل من هذا الحد (dBm) تستحق زيارة فنية.</summary>
+        private const double WeakSignalDbm = -70;
+
+        private readonly AppDbContext _context;
+
+        public TowerReportService(AppDbContext context)
+        {
+            _context = context;
+        }
+
+        // ======================= لوحة الأبراج =======================
+
+        public async Task<List<TowerBoardRowDto>> GetBoard()
+        {
+            var now = DateTime.Now;
+
+            var towers = await _context.TowerSites.AsNoTracking()
+                .OrderBy(t => t.Region).ThenBy(t => t.Name)
+                .Select(t => new TowerInfoDto
+                {
+                    Id = t.Id, Name = t.Name, Code = t.Code, Region = t.Region,
+                    Location = t.Location, Latitude = t.Latitude, Longitude = t.Longitude,
+                    IsActive = t.IsActive, Notes = t.Notes, CreatedAt = t.CreatedAt
+                })
+                .ToListAsync();
+
+            var result = towers.Select(t => new TowerBoardRowDto
+            {
+                Tower = t,
+                HasCoords = t.Latitude != null && t.Longitude != null,
+                Status = t.IsActive ? "Unknown" : "Disabled"
+            }).ToList();
+
+            if (towers.Count == 0) return result;
+
+            var apStats = await _context.AccessPoints.AsNoTracking()
+                .Select(a => new
+                {
+                    TowerId = a.TowerSiteId,
+                    Online = a.Status == "Online",
+                    Cpes = a.SubscriberCpes.Count,
+                    CpesOnline = a.SubscriberCpes.Count(c => c.Status == "Online"),
+                    Weak = a.SubscriberCpes.Count(c => c.SignalLevel != null && c.SignalLevel <= WeakSignalDbm)
+                })
+                .ToListAsync();
+
+            var routerStats = await _context.NasRouters.AsNoTracking()
+                .Where(r => r.TowerSiteId != null)
+                .Select(r => new
+                {
+                    r.TowerSiteId,
+                    Online = r.Status == "Online",
+                    Stale = r.LastSeenAt == null || r.LastSeenAt < now - StaleAfter,
+                    r.ActiveSessions
+                })
+                .ToListAsync();
+
+            var linkStats = await _context.PtpLinks.AsNoTracking()
+                .Select(l => new { l.FromTowerSiteId, l.ToTowerSiteId, l.Status })
+                .ToListAsync();
+
+            var poolStats = await _context.IpPools.AsNoTracking()
+                .Where(p => p.TowerSiteId != null)
+                .Select(p => new { p.TowerSiteId, Used = p.Assignments.Count })
+                .ToListAsync();
+
+            // تذاكر مفتوحة منسوبة لبرج عبر جهاز CPE المسجَّل لصاحب التذكرة.
+            // زوج (عميل، برج) مميز في SQL ثم العدّ في الذاكرة — الاستعلام الفرعي المتداخل
+            // داخل projection لا يترجم بثقة عبر مزوّد MySQL.
+            var clientTowers = await _context.SubscriberCpes.AsNoTracking()
+                .Where(c => c.AccessPointId != null)
+                .Select(c => new { c.ClientId, TowerId = c.AccessPoint.TowerSiteId })
+                .Distinct()
+                .ToListAsync();
+
+            var towerOfClients = clientTowers
+                .GroupBy(x => x.ClientId)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.TowerId).Distinct().ToList());
+
+            var openTicketClients = await _context.Tickets.AsNoTracking()
+                .Where(t => t.Status != "Closed" && t.Status != "Resolved")
+                .Select(t => t.ClientId)
+                .Distinct()
+                .ToListAsync();
+
+            var ticketCountByTower = new Dictionary<int, int>();
+            foreach (var clientId in openTicketClients)
+            {
+                if (!towerOfClients.TryGetValue(clientId, out var towerIds)) continue;
+                foreach (var towerId in towerIds)
+                {
+                    ticketCountByTower.TryGetValue(towerId, out var c);
+                    ticketCountByTower[towerId] = c + 1;
+                }
+            }
+
+            foreach (var row in result)
+            {
+                var id = row.Tower.Id;
+
+                var trs = routerStats.Where(r => r.TowerSiteId == id).ToList();
+                row.RouterCount = trs.Count;
+                row.RoutersOnline = trs.Count(r => r.Online);
+                row.ActiveSessions = trs.Sum(r => r.ActiveSessions ?? 0);
+                row.StaleTelemetry = trs.Any(r => r.Stale);
+
+                var tas = apStats.Where(a => a.TowerId == id).ToList();
+                row.ApCount = tas.Count;
+                row.ApsOnline = tas.Count(a => a.Online);
+                row.CpeCount = tas.Sum(a => a.Cpes);
+                row.CpeOnline = tas.Sum(a => a.CpesOnline);
+                row.WeakSignals = tas.Sum(a => a.Weak);
+
+                var tls = linkStats.Where(l => l.FromTowerSiteId == id || l.ToTowerSiteId == id).ToList();
+                row.LinkCount = tls.Count;
+                row.LinksDown = tls.Count(l => l.Status == "Offline");
+
+                row.IpAssigned = poolStats.Where(p => p.TowerSiteId == id).Sum(p => p.Used);
+                ticketCountByTower.TryGetValue(id, out var tickets);
+                row.OpenTickets = tickets;
+
+                row.Status = !row.Tower.IsActive ? "Disabled"
+                    : row.LinksDown > 0 ? "Critical"
+                    : row.RoutersOnline == 0 && row.RouterCount > 0 ? "Offline"
+                    : row.RouterCount == 0 ? "Unknown"
+                    : "Online";
+            }
+
+            return result;
+        }
+
+        // ======================= تقرير برج واحد =======================
+
+        public async Task<TowerReportDto> GetReport(int towerId)
+        {
+            var tower = await _context.TowerSites.AsNoTracking()
+                .Where(t => t.Id == towerId)
+                .Select(t => new TowerInfoDto
+                {
+                    Id = t.Id, Name = t.Name, Code = t.Code, Region = t.Region,
+                    Location = t.Location, Latitude = t.Latitude, Longitude = t.Longitude,
+                    IsActive = t.IsActive, Notes = t.Notes, CreatedAt = t.CreatedAt
+                })
+                .FirstOrDefaultAsync();
+
+            if (tower == null) return null;
+
+            var now = DateTime.Now;
+            var monthStart = new DateTime(now.Year, now.Month, 1);
+
+            var routers = await _context.NasRouters.AsNoTracking()
+                .Where(r => r.TowerSiteId == towerId)
+                .OrderBy(r => r.Name)
+                .Select(r => new TowerRouterDto
+                {
+                    Id = r.Id, Name = r.Name, NasIdentifier = r.NasIdentifier,
+                    ManagementIp = r.ManagementIp, VpnIp = r.VpnIp, RouterOsVersion = r.RouterOsVersion,
+                    Status = r.Status, LastSeenAt = r.LastSeenAt, CpuLoadPercent = r.CpuLoadPercent,
+                    MemoryUsedPercent = r.MemoryUsedPercent, UptimeSeconds = r.UptimeSeconds,
+                    ActiveSessions = r.ActiveSessions, Notes = r.Notes,
+                    DeviceId = r.MikroTikDeviceId,
+                    DeviceName = r.MikroTikDevice.Name,
+                    DeviceOnline = r.MikroTikDevice != null ? r.MikroTikDevice.IsOnline : (bool?)null,
+                    IsStale = r.LastSeenAt == null || r.LastSeenAt < now - StaleAfter
+                })
+                .ToListAsync();
+
+            var accessPoints = await _context.AccessPoints.AsNoTracking()
+                .Where(a => a.TowerSiteId == towerId)
+                .OrderBy(a => a.Name)
+                .Select(a => new TowerApDto
+                {
+                    Id = a.Id, Name = a.Name, Model = a.Model, Ssid = a.Ssid,
+                    ManagementIp = a.ManagementIp, Status = a.Status, LastSeenAt = a.LastSeenAt,
+                    Notes = a.Notes,
+                    CpeCount = a.SubscriberCpes.Count,
+                    CpeOnline = a.SubscriberCpes.Count(c => c.Status == "Online"),
+                    AvgSignal = a.SubscriberCpes.Where(c => c.SignalLevel != null)
+                        .Select(c => (double?)c.SignalLevel.Value).Average()
+                })
+                .ToListAsync();
+
+            var apIds = accessPoints.Select(a => a.Id).ToList();
+
+            var cpes = await _context.SubscriberCpes.AsNoTracking()
+                .Where(c => c.AccessPointId != null && apIds.Contains(c.AccessPointId.Value))
+                .OrderBy(c => c.SignalLevel ?? 0)
+                .Select(c => new TowerCpeDto
+                {
+                    Id = c.Id, ClientId = c.ClientId, Model = c.Model, SerialNumber = c.SerialNumber,
+                    MacAddress = c.MacAddress, ManagementIp = c.ManagementIp, Status = c.Status,
+                    LastSeenAt = c.LastSeenAt, SignalLevel = c.SignalLevel, InstalledAt = c.InstalledAt,
+                    Notes = c.Notes, AccessPointId = c.AccessPointId,
+                    AccessPointName = c.AccessPoint.Name,
+                    ClientName = c.Client.FullName, ClientUsername = c.Client.Username,
+                    ClientPhone = c.Client.Phone
+                })
+                .ToListAsync();
+
+            var cpeSummary = new TowerCpeSummaryDto
+            {
+                Total = cpes.Count,
+                Online = cpes.Count(c => c.Status == "Online"),
+                Offline = cpes.Count(c => c.Status == "Offline"),
+                Unknown = cpes.Count(c => c.Status != "Online" && c.Status != "Offline"),
+                Weak = cpes.Count(c => c.SignalLevel != null && c.SignalLevel <= WeakSignalDbm),
+                Weakest = cpes.Where(c => c.SignalLevel != null).Take(10).ToList()
+            };
+            var measured = cpes.Where(c => c.SignalLevel != null).Select(c => c.SignalLevel.Value).ToList();
+            if (measured.Count > 0) cpeSummary.AvgSignal = Math.Round(measured.Average(), 1);
+
+            var links = await _context.PtpLinks.AsNoTracking()
+                .Where(l => l.FromTowerSiteId == towerId || l.ToTowerSiteId == towerId)
+                .OrderBy(l => l.Name)
+                .Select(l => new TowerLinkDto
+                {
+                    Id = l.Id, Name = l.Name, Status = l.Status, LinkRole = l.LinkRole,
+                    Band = l.Band, Frequency = l.Frequency, ChannelWidth = l.ChannelWidth,
+                    Modulation = l.Modulation, DistanceKm = l.DistanceKm, CapacityMbps = l.CapacityMbps,
+                    IsBackup = l.IsBackup, IsExternalTower = l.IsExternalTower,
+                    FromIp = l.FromIp, ToIp = l.ToIp, FromPort = l.FromPort, ToPort = l.ToPort,
+                    FromModel = l.FromModel, ToModel = l.ToModel,
+                    TxMbps = l.TxMbps, RxMbps = l.RxMbps, UtilizationPercent = l.UtilizationPercent,
+                    SignalDbm = l.SignalDbm, ErrorSeconds = l.ErrorSeconds,
+                    LastSeenAt = l.LastSeenAt, LastUpAt = l.LastUpAt, LastDownAt = l.LastDownAt,
+                    Notes = l.Notes,
+                    FromTowerId = l.FromTowerSiteId,
+                    FromTowerName = l.FromTowerSite != null ? l.FromTowerSite.Name : l.FromEndpoint,
+                    ToTowerId = l.ToTowerSiteId,
+                    ToTowerName = l.ToTowerSite != null ? l.ToTowerSite.Name : l.ToEndpoint
+                })
+                .ToListAsync();
+
+            var pools = await _context.IpPools.AsNoTracking()
+                .Where(p => p.TowerSiteId == towerId)
+                .OrderBy(p => p.Name)
+                .Select(p => new TowerPoolDto
+                {
+                    Id = p.Id, Name = p.Name, Subnet = p.Subnet, Gateway = p.Gateway,
+                    PoolType = p.PoolType, VlanId = p.VlanId, Dns1 = p.Dns1, Dns2 = p.Dns2,
+                    IsActive = p.IsActive, Notes = p.Notes,
+                    Assigned = p.Assignments.Count
+                })
+                .ToListAsync();
+
+            foreach (var pool in pools)
+            {
+                pool.AddressCount = UsableHosts(pool.Subnet);
+                if (pool.AddressCount is > 0)
+                    pool.UsedPercent = Math.Round(pool.Assigned * 100d / pool.AddressCount.Value, 1);
+            }
+
+            // مشتركو البرج = صاحبُ جهاز CPE على نقاط وصوله + صاحبُ حساب يستضيفه راوتر البرج
+            var deviceIds = routers.Where(r => r.DeviceId != null).Select(r => r.DeviceId.Value).ToList();
+
+            var cpeClientIds = cpes.Select(c => c.ClientId).Distinct().ToList();
+            var homedClientIds = deviceIds.Count == 0
+                ? new List<int>()
+                : await _context.Clients.AsNoTracking()
+                    .Where(c => c.MikroTikServerId != null && deviceIds.Contains(c.MikroTikServerId.Value))
+                    .Select(c => c.Id).ToListAsync();
+
+            var clientIds = cpeClientIds.Concat(homedClientIds).Distinct().ToList();
+
+            var subs = clientIds.Count == 0
+                ? new List<Subscription>()
+                : await _context.Subscriptions.AsNoTracking()
+                    .Where(s => clientIds.Contains(s.ClientId))
+                    .ToListAsync();
+
+            var billing = clientIds.Count == 0
+                ? null
+                : await _context.Invoices.AsNoTracking()
+                    .Where(i => clientIds.Contains(i.ClientId))
+                    .GroupBy(i => 1)
+                    .Select(g => new
+                    {
+                        MonthCollected = g.Where(i => i.IsPaid && i.PaidAt != null && i.PaidAt >= monthStart)
+                            .Sum(i => (decimal?)i.Total) ?? 0m,
+                        Outstanding = g.Where(i => !i.IsPaid).Sum(i => (decimal?)i.Total) ?? 0m,
+                        Overdue = g.Count(i => !i.IsPaid && i.DueDate < now)
+                    })
+                    .FirstOrDefaultAsync();
+
+            var planMix = clientIds.Count == 0
+                ? new List<TowerPlanDto>()
+                : await _context.Subscriptions.AsNoTracking()
+                    .Where(s => clientIds.Contains(s.ClientId) && s.IsActive)
+                    .GroupBy(s => s.Plan.Name)
+                    .Select(g => new TowerPlanDto
+                    {
+                        Plan = g.Key,
+                        Count = g.Count(),
+                        Speed = g.Select(s => s.Plan.Speed).FirstOrDefault()
+                    })
+                    .OrderByDescending(x => x.Count)
+                    .ToListAsync();
+
+            var tickets = clientIds.Count == 0
+                ? new List<TowerTicketDto>()
+                : await _context.Tickets.AsNoTracking()
+                    .Where(t => clientIds.Contains(t.ClientId))
+                    .OrderByDescending(t => t.CreatedAt)
+                    .Select(t => new TowerTicketDto
+                    {
+                        Id = t.Id, Title = t.Title, Status = t.Status, Priority = t.Priority,
+                        Category = t.Category, CreatedAt = t.CreatedAt, ResolvedAt = t.ResolvedAt,
+                        ClientName = t.Client.FullName,
+                        IsOpen = t.Status != "Closed" && t.Status != "Resolved"
+                    })
+                    .ToListAsync();
+
+            var issues = BuildIssues(tower, routers, accessPoints, cpeSummary, links, pools, subs, tickets, now);
+
+            var health = new TowerHealthDto
+            {
+                Issues = issues,
+                Errors = issues.Count(i => i.Severity == "error"),
+                Warnings = issues.Count(i => i.Severity == "warning")
+            };
+            health.Score = Math.Max(0, 100 - issues.Sum(i => i.Severity switch
+            {
+                "error" => 25,
+                "warning" => 10,
+                _ => 3
+            }));
+            health.Grade = health.Score >= 85 ? "good" : health.Score >= 60 ? "warn" : "bad";
+
+            var summary = new TowerSummaryDto
+            {
+                RouterCount = routers.Count,
+                RoutersOnline = routers.Count(r => r.Status == "Online"),
+                ApCount = accessPoints.Count,
+                ApsOnline = accessPoints.Count(a => a.Status == "Online"),
+                SubscriberCount = clientIds.Count,
+                ActiveSubscriptions = subs.Count(s => s.IsActive && s.EndDate >= now),
+                ExpiringSoon = subs.Count(s => s.IsActive && s.EndDate >= now && s.EndDate <= now.AddDays(3)),
+                ExpiredSubscriptions = subs.Count(s => s.EndDate < now),
+                LinkCount = links.Count,
+                LinksDown = links.Count(l => l.Status == "Offline"),
+                OpenTickets = tickets.Count(t => t.IsOpen),
+                ActiveSessions = routers.Sum(r => r.ActiveSessions ?? 0),
+                MonthCollected = billing?.MonthCollected ?? 0m,
+                Outstanding = billing?.Outstanding ?? 0m,
+                OverdueInvoices = billing?.Overdue ?? 0,
+                Health = health
+            };
+
+            return new TowerReportDto
+            {
+                Tower = tower,
+                Summary = summary,
+                Health = health,
+                Routers = routers,
+                AccessPoints = accessPoints,
+                CpeSummary = cpeSummary,
+                Cpes = cpes,
+                Links = links,
+                Pools = pools,
+                PlanMix = planMix,
+                Tickets = tickets.Take(50).ToList(),
+                GeneratedAt = now
+            };
+        }
+
+        // ======================= المساعدة =======================
+
+        /// <summary>
+        /// عدد العناوين المضيّفة في CIDR (بلا عنوان الشبكة ولا البث العام).
+        /// null عند صيغة غير مفهومة — لا نجمد افتراضاً عن حجم نطاق كتبه بشر.
+        /// </summary>
+        public static int? UsableHosts(string cidr)
+        {
+            if (string.IsNullOrWhiteSpace(cidr)) return null;
+            var parts = cidr.Trim().Split('/');
+            if (parts.Length != 2) return null;
+            if (!IPAddress.TryParse(parts[0], out var addr)) return null;
+            if (!int.TryParse(parts[1], out var mask) || mask < 0 || mask > 32) return null;
+            if (addr.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return null;
+
+            var hosts = 1L << (32 - mask);
+            if (hosts <= 2) return (int)hosts;
+            if (hosts - 2 > int.MaxValue) return null;
+            return (int)(hosts - 2);
+        }
+
+        private static List<TowerIssueDto> BuildIssues(
+            TowerInfoDto tower,
+            List<TowerRouterDto> routers,
+            List<TowerApDto> accessPoints,
+            TowerCpeSummaryDto cpeSummary,
+            List<TowerLinkDto> links,
+            List<TowerPoolDto> pools,
+            List<Subscription> subs,
+            List<TowerTicketDto> tickets,
+            DateTime now)
+        {
+            var issues = new List<TowerIssueDto>();
+            void Add(string severity, string message) => issues.Add(new TowerIssueDto { Severity = severity, Message = message });
+
+            if (!tower.IsActive)
+                Add("warning", "البرج معطّل في الجرد — أجهزته لا تظهر في حسابات التغطية");
+
+            if (tower.Latitude == null || tower.Longitude == null)
+                Add("info", "البرج بلا إحداثيات — لن يظهر على خريطة الشبكة");
+
+            if (routers.Count == 0)
+                Add("warning", "لا راوتر NAS مسجّل لهذا البرج");
+
+            foreach (var r in routers)
+            {
+                if (r.DeviceId == null)
+                    Add("info", $"«{r.Name}» غير مربوط بسجل جهاز MikroTik — لا يمكن التحكم به من المنصة");
+                if (string.IsNullOrWhiteSpace(r.NasIdentifier))
+                    Add("info", $"«{r.Name}» بلا NAS-Identifier — لن يُنسب إليه شيء في RADIUS");
+                if (r.Status == "Offline")
+                    Add("error", $"راوتر «{r.Name}» offline آخر قياس له");
+                else if (r.IsStale)
+                    Add("warning", $"تلمترية «{r.Name}» قديمة ({(r.LastSeenAt == null ? "لم تُسجَّل بعد" : "آخرها " + r.LastSeenAt.Value.ToString("g"))})");
+                if (r.CpuLoadPercent >= 85)
+                    Add("warning", $"معالج «{r.Name}» عند {r.CpuLoadPercent:0}% — قرب التشبّع");
+                if (r.MemoryUsedPercent >= 90)
+                    Add("warning", $"ذاكرة «{r.Name}» عند {r.MemoryUsedPercent:0}%");
+            }
+
+            foreach (var a in accessPoints)
+            {
+                if (a.CpeCount == 0)
+                    Add("info", $"نقطة وصول «{a.Name}» بلا أي جهاز مشترك عليها");
+                if (string.IsNullOrWhiteSpace(a.ManagementIp))
+                    Add("info", $"نقطة وصول «{a.Name}» بلا IP إدارة");
+                if (a.Status == "Offline")
+                    Add("error", $"نقطة الوصول «{a.Name}» offline");
+            }
+
+            if (cpeSummary.Total == 0 && accessPoints.Count > 0)
+                Add("warning", "لا أجهزة مشتركين مسجّلة على نقاط وصول هذا البرج");
+
+            if (cpeSummary.Weak > 0)
+                Add("warning", $"{cpeSummary.Weak} جهاز بإشارة أضعف من {WeakSignalDbm:0} dBm");
+
+            var primary = links.Where(l => !l.IsBackup).ToList();
+            var down = links.Where(l => l.Status == "Offline").ToList();
+            foreach (var l in down)
+                Add("error", $"وصلة «{l.Name}» ساقطة ({l.LinkRole})");
+
+            foreach (var l in links.Where(l => l.Status == "Degraded"))
+                Add("warning", $"وصلة «{l.Name}» متدهورة — تحقق من المحاورة والاتجاه");
+
+            if (links.Count > 0 && links.All(l => l.Status == "Unknown"))
+                Add("info", "قياسات وصلات PTP غير مملوءة بعد — الحالات المعروضة ليست حيّة");
+
+            // لا مسار بديل: وصلة رئيسية واحدة ولا شيء يوازيها احتياطياً
+            if (links.Count > 0 && primary.Count == 1 && !links.Any(l => l.IsBackup))
+                Add("warning", "هذا البرج على وصلة رئيسية واحدة بلا مسار بديل — عطلها يعزله");
+
+            if (links.Any(l => l.IsExternalTower && !l.IsBackup))
+                Add("info", "البرج يعتمد على وصلة إلى برج غير مملوك لك — قد لا تتحكم به وقت العطل");
+
+            foreach (var p in pools)
+            {
+                if (!p.IsActive) continue;
+                if (p.UsedPercent >= 90)
+                    Add("warning", $"النطاق {p.Name} مستهلك {p.UsedPercent:0}% ({p.Assigned}/{p.AddressCount})");
+                else if (p.UsedPercent >= 75)
+                    Add("info", $"النطاق {p.Name} وصل {p.UsedPercent:0}%");
+            }
+
+            var expired = subs.Count(s => s.EndDate < now);
+            if (expired > 0)
+                Add("info", $"{expired} اشتراكاً من مشتركين هذا البرج منتهٍ");
+
+            var urgent = tickets.Count(t => t.IsOpen && (t.Priority == "Urgent" || t.Priority == "High"));
+            if (urgent > 0)
+                Add("warning", $"{urgent} تذكرة عاجلة مفتوحة على مشتركين هذا البرج");
+
+            return issues;
+        }
+    }
+}

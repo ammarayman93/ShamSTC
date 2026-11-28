@@ -1,0 +1,225 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using ISPSystem.Data;
+using ISPSystem.Models;
+using Microsoft.EntityFrameworkCore;
+
+namespace ISPSystem.Services
+{
+    /// <summary>
+    /// جرد وصلات PTP بين الأبراج. القراءات لا تُرجع أسراراً إطلاقاً — تُرجع علماً فقط
+    /// (hasPassword) حتى يعرف المشغّل أن الحقل معبّأ دون أن يخرج النص من السيرفر.
+    /// </summary>
+    public class PtpLinkService
+    {
+        private static readonly string[] LinkRoles = { "Backbone", "Distribution", "LastMile" };
+        private static readonly string[] Statuses = { "Online", "Offline", "Degraded", "Unknown" };
+
+        private readonly AppDbContext _context;
+        private readonly AuditService _audit;
+
+        public PtpLinkService(AppDbContext context, AuditService audit)
+        {
+            _context = context;
+            _audit = audit;
+        }
+
+        public async Task<List<PtpLink>> GetLinks(int? towerId = null, string status = null, string search = null)
+        {
+            var q = _context.PtpLinks
+                .Include(l => l.FromTowerSite)
+                .Include(l => l.ToTowerSite)
+                .AsQueryable();
+
+            if (towerId != null)
+                q = q.Where(l => l.FromTowerSiteId == towerId || l.ToTowerSiteId == towerId);
+            if (!string.IsNullOrWhiteSpace(status) && Statuses.Contains(status))
+                q = q.Where(l => l.Status == status);
+            if (!string.IsNullOrWhiteSpace(search))
+            {
+                var s = search.Trim();
+                q = q.Where(l => l.Name.Contains(s)
+                    || (l.FromIp != null && l.FromIp.Contains(s))
+                    || (l.ToIp != null && l.ToIp.Contains(s))
+                    || (l.FromSerial != null && l.FromSerial.Contains(s))
+                    || (l.ToSerial != null && l.ToSerial.Contains(s))
+                    || (l.FromTowerSite != null && l.FromTowerSite.Name.Contains(s))
+                    || (l.ToTowerSite != null && l.ToTowerSite.Name.Contains(s)));
+            }
+
+            return await q.OrderBy(l => l.Name).ToListAsync();
+        }
+
+        public async Task<PtpLink> GetLink(int id)
+        {
+            return await _context.PtpLinks
+                .Include(l => l.FromTowerSite)
+                .Include(l => l.ToTowerSite)
+                .FirstOrDefaultAsync(l => l.Id == id);
+        }
+
+        public async Task<PtpLink> CreateLink(PtpLinkInput input)
+        {
+            Validate(input);
+            await EnsureTowers(input);
+
+            var link = new PtpLink { CreatedAt = DateTime.Now, Status = "Unknown" };
+            Apply(link, input);
+
+            _context.PtpLinks.Add(link);
+            await _context.SaveChangesAsync();
+            await _audit.Log("CreatePtpLink", "PtpLink", link.Id, $"{link.Name} ({link.LinkRole})");
+            return link;
+        }
+
+        public async Task<PtpLink> UpdateLink(int id, PtpLinkInput input)
+        {
+            var link = await _context.PtpLinks.FirstOrDefaultAsync(l => l.Id == id);
+            if (link == null) return null;
+
+            Validate(input);
+            await EnsureTowers(input);
+
+            Apply(link, input);
+            link.UpdatedAt = DateTime.Now;
+
+            await _context.SaveChangesAsync();
+            await _audit.Log("UpdatePtpLink", "PtpLink", link.Id, link.Name);
+            return link;
+        }
+
+        public async Task<bool> DeleteLink(int id)
+        {
+            var link = await _context.PtpLinks.FindAsync(id);
+            if (link == null) return false;
+
+            _context.PtpLinks.Remove(link);
+            await _context.SaveChangesAsync();
+            await _audit.Log("DeletePtpLink", "PtpLink", id, link.Name);
+            return true;
+        }
+
+        private static void Apply(PtpLink link, PtpLinkInput input)
+        {
+            link.Name = input.Name.Trim();
+            link.FromTowerSiteId = input.FromTowerSiteId;
+            link.ToTowerSiteId = input.ToTowerSiteId;
+            link.FromEndpoint = Trim(input.FromEndpoint);
+            link.ToEndpoint = Trim(input.ToEndpoint);
+            link.IsExternalTower = input.IsExternalTower;
+
+            link.FromModel = Trim(input.FromModel);
+            link.FromIp = Trim(input.FromIp);
+            link.FromMac = NormalizeMac(input.FromMac);
+            link.FromSerial = Trim(input.FromSerial);
+            link.FromPort = Trim(input.FromPort);
+            link.FromUsername = Trim(input.FromUsername);
+            if (input.FromPassword != null) link.FromPassword = input.FromPassword == "" ? null : input.FromPassword;
+            if (input.FromUnlockKey != null) link.FromUnlockKey = input.FromUnlockKey == "" ? null : input.FromUnlockKey;
+
+            link.ToModel = Trim(input.ToModel);
+            link.ToIp = Trim(input.ToIp);
+            link.ToMac = NormalizeMac(input.ToMac);
+            link.ToSerial = Trim(input.ToSerial);
+            link.ToPort = Trim(input.ToPort);
+            link.ToUsername = Trim(input.ToUsername);
+            if (input.ToPassword != null) link.ToPassword = input.ToPassword == "" ? null : input.ToPassword;
+            if (input.ToUnlockKey != null) link.ToUnlockKey = input.ToUnlockKey == "" ? null : input.ToUnlockKey;
+
+            link.Band = Trim(input.Band);
+            link.Frequency = Trim(input.Frequency);
+            link.ChannelWidth = Trim(input.ChannelWidth);
+            link.Modulation = Trim(input.Modulation);
+            link.DistanceKm = input.DistanceKm;
+            link.CapacityMbps = input.CapacityMbps;
+            link.LinkRole = string.IsNullOrWhiteSpace(input.LinkRole) ? "Backbone" : input.LinkRole.Trim();
+            link.IsBackup = input.IsBackup;
+            if (!string.IsNullOrWhiteSpace(input.Status) && Statuses.Contains(input.Status))
+                link.Status = input.Status;
+            link.Notes = input.Notes;
+        }
+
+        private void Validate(PtpLinkInput input)
+        {
+            if (input == null || string.IsNullOrWhiteSpace(input.Name))
+                throw new Exception("اسم الوصلة مطلوب");
+            if (input.FromTowerSiteId == null && string.IsNullOrWhiteSpace(input.FromEndpoint))
+                throw new Exception("حدّد برج أو اسم الطرف الأول");
+            if (input.ToTowerSiteId == null && string.IsNullOrWhiteSpace(input.ToEndpoint))
+                throw new Exception("حدّد برج أو اسم الطرف الثاني");
+            if (input.FromTowerSiteId != null && input.ToTowerSiteId != null
+                && input.FromTowerSiteId == input.ToTowerSiteId)
+                throw new Exception("الوصلة لا تربط البرج بنفسه");
+            if (input.CapacityMbps != null && input.CapacityMbps <= 0)
+                throw new Exception("السعة يجب أن تكون أكبر من صفر");
+            if (input.DistanceKm != null && input.DistanceKm <= 0)
+                throw new Exception("المسافة يجب أن تكون أكبر من صفر");
+            if (!string.IsNullOrWhiteSpace(input.LinkRole) && !LinkRoles.Contains(input.LinkRole.Trim()))
+                throw new Exception("نوع الربط غير معروف");
+        }
+
+        private async Task EnsureTowers(PtpLinkInput input)
+        {
+            if (input.FromTowerSiteId != null && !await _context.TowerSites.AnyAsync(t => t.Id == input.FromTowerSiteId))
+                throw new Exception("البرج الأول غير موجود");
+            if (input.ToTowerSiteId != null && !await _context.TowerSites.AnyAsync(t => t.Id == input.ToTowerSiteId))
+                throw new Exception("البرج الثاني غير موجود");
+        }
+
+        private static string Trim(string v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+
+        private static string NormalizeMac(string mac)
+        {
+            var v = Trim(mac);
+            if (v == null) return null;
+            var hex = new string(v.Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
+            // لا نُعيد تشكيل ما ليس MAC صحيحاً — نتركه كما كتبه المشغّل بدل إفساده
+            if (hex.Length != 12) return v;
+            return string.Join(":", Enumerable.Range(0, 6).Select(i => hex.Substring(i * 2, 2)));
+        }
+    }
+
+    /// <summary>
+    /// مُدخَل الوصلة. null في حقول الأسرار = لا تغيير، "" = حذف السر المخزَّن.
+    /// </summary>
+    public class PtpLinkInput
+    {
+        public string Name { get; set; }
+        public int? FromTowerSiteId { get; set; }
+        public int? ToTowerSiteId { get; set; }
+        public string FromEndpoint { get; set; }
+        public string ToEndpoint { get; set; }
+        public bool IsExternalTower { get; set; }
+
+        public string FromModel { get; set; }
+        public string FromIp { get; set; }
+        public string FromMac { get; set; }
+        public string FromSerial { get; set; }
+        public string FromPort { get; set; }
+        public string FromUsername { get; set; }
+        public string FromPassword { get; set; }
+        public string FromUnlockKey { get; set; }
+
+        public string ToModel { get; set; }
+        public string ToIp { get; set; }
+        public string ToMac { get; set; }
+        public string ToSerial { get; set; }
+        public string ToPort { get; set; }
+        public string ToUsername { get; set; }
+        public string ToPassword { get; set; }
+        public string ToUnlockKey { get; set; }
+
+        public string Band { get; set; }
+        public string Frequency { get; set; }
+        public string ChannelWidth { get; set; }
+        public string Modulation { get; set; }
+        public double? DistanceKm { get; set; }
+        public int? CapacityMbps { get; set; }
+        public string LinkRole { get; set; }
+        public bool IsBackup { get; set; }
+        public string Status { get; set; }
+        public string Notes { get; set; }
+    }
+}

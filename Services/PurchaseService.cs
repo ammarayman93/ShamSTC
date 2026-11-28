@@ -11,19 +11,42 @@ namespace ISPSystem.Services
     public class PurchaseService
     {
         private readonly AppDbContext _context;
+        private readonly StockService _stock;
+        private readonly BranchScopeService _branches;
 
-        public PurchaseService(AppDbContext context)
+        public PurchaseService(AppDbContext context, StockService stock, BranchScopeService branches)
         {
             _context = context;
+            _stock = stock;
+            _branches = branches;
+        }
+
+        /// <summary>
+        /// الشراء لا يملك عميلاً، صاحبه الرفُّ الذي استلم البضاعة: فاتورةٌ نزلت في رفٍّ
+        /// لمركزٍ جارٍ مالٌ ومخزونٌ ليسا في يد هذا الموظّف، فلا تُعرض ولا تُعكس.
+        /// الرفّ المشترك (الرئيسي) للجميع حتى تُقسم الأصول في #117.
+        /// </summary>
+        private async Task<IQueryable<Purchase>> ScopedAsync(BranchScope scope)
+        {
+            var q = _context.Purchases.AsNoTracking();
+            if (scope == null || scope.Unrestricted) return q;
+
+            var myShelves = await _branches.VisibleWarehouseIdsAsync(scope);
+            if (myShelves != null)
+                q = q.Where(p => p.WarehouseId == null || myShelves.Contains(p.WarehouseId.Value));
+            return q;
         }
 
         public async Task<object> GetAll(int page = 1, int pageSize = 20)
         {
-            var total = await _context.Purchases.CountAsync();
+            var scope = await _branches.CurrentAsync();
+            var query = await ScopedAsync(scope);
 
-            var data = await _context.Purchases
-                .Include(p => p.Product)
+            var total = await query.CountAsync();
+
+            var data = await query
                 .OrderByDescending(p => p.Date)
+                .ThenByDescending(p => p.Id)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(p => new
@@ -38,14 +61,15 @@ namespace ISPSystem.Services
                     p.Supplier,
                     p.InvoiceNumber,
                     p.Date,
-                    p.Notes
+                    p.Notes,
+                    p.WarehouseId
                 })
                 .ToListAsync();
 
             return new { total, page, pageSize, data };
         }
 
-        public async Task<Purchase> Create(CreatePurchaseDto dto)
+        public async Task<Purchase> Create(CreatePurchaseDto dto, int? userId = null)
         {
             if (dto.Quantity <= 0)
                 throw new Exception("الكمية يجب أن تكون أكبر من صفر");
@@ -53,69 +77,95 @@ namespace ISPSystem.Services
             if (dto.CostPerUnit < 0)
                 throw new Exception("سعر الوحدة غير صالح");
 
-            Product product;
+            var scope = await _branches.CurrentAsync();
+            dto.WarehouseId = await _branches.PickWarehouseAsync(scope, dto.WarehouseId, null);
 
-            if (dto.ProductId.HasValue && dto.ProductId > 0)
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
             {
-                product = await _context.Products.FindAsync(dto.ProductId.Value);
-                if (product == null)
-                    throw new Exception("المنتج غير موجود");
-            }
-            else
-            {
-                // إنشاء منتج جديد إذا لم يُحدد ProductId
-                if (string.IsNullOrWhiteSpace(dto.ProductName))
-                    throw new Exception("يجب تحديد منتج موجود أو إدخال اسم منتج جديد");
+                Product product;
 
-                product = new Product
+                if (dto.ProductId.HasValue && dto.ProductId > 0)
                 {
-                    Name = dto.ProductName.Trim(),
-                    ModelNumber = dto.ModelNumber?.Trim(),
-                    CostPrice = dto.CostPerUnit,
-                    SellPrice = dto.CostPerUnit * 1.3m,
-                    Quantity = 0,
-                    IsActive = true,
-                    CreatedAt = DateTime.Now
+                    product = await _context.Products.FindAsync(dto.ProductId.Value);
+                    if (product == null)
+                        throw new Exception("المنتج غير موجود");
+                }
+                else
+                {
+                    // إنشاء منتج جديد إذا لم يُحدد ProductId
+                    if (string.IsNullOrWhiteSpace(dto.ProductName))
+                        throw new Exception("يجب تحديد منتج موجود أو إدخال اسم منتج جديد");
+
+                    product = new Product
+                    {
+                        Name = dto.ProductName.Trim(),
+                        ModelNumber = dto.ModelNumber?.Trim(),
+                        CostPrice = dto.CostPerUnit,
+                        SellPrice = dto.CostPerUnit * 1.3m,
+                        Quantity = 0,
+                        IsActive = true,
+                        CreatedAt = DateTime.Now
+                    };
+
+                    _context.Products.Add(product);
+                    await _context.SaveChangesAsync();
+                }
+
+                var total = dto.CostPerUnit * dto.Quantity;
+
+                var purchase = new Purchase
+                {
+                    ProductId = product.Id,
+                    ProductName = product.Name,
+                    ModelNumber = product.ModelNumber,
+                    Quantity = dto.Quantity,
+                    CostPerUnit = dto.CostPerUnit,
+                    Total = total,
+                    Supplier = dto.Supplier?.Trim(),
+                    InvoiceNumber = dto.InvoiceNumber?.Trim(),
+                    Date = DateTime.Now,
+                    Notes = dto.Notes,
+                    WarehouseId = dto.WarehouseId,
+                    CreatedBy = userId
                 };
 
-                _context.Products.Add(product);
+                // متوسط المرجّح لا سعر آخر فاتورة: يُحسب قبل زيادة الكمية لأن
+                // product.Quantity هو الوزن القديم، وبعدها يصير الجمع مضاعفاً.
+                if (dto.UpdateProductCostPrice)
+                    AccountingService.ApplyReceiptCost(product, dto.Quantity, dto.CostPerUnit);
+
+                _context.Purchases.Add(purchase);
                 await _context.SaveChangesAsync();
+
+                // الشراء يدخل من منفذين: البطاقة والسجل معاً بحركة واحدة، فلا يسبق
+                // أحدهما الآخر ويظهر صدعٌ في لوحة الأرصدة.
+                await _stock.PostAsync(new StockPosting
+                {
+                    Product = product,
+                    WarehouseId = dto.WarehouseId,
+                    Direction = "In",
+                    Quantity = dto.Quantity,
+                    ReferenceType = "Purchase",
+                    ReferenceId = purchase.Id,
+                    UnitCost = dto.CostPerUnit,
+                    Notes = $"مشتريات من {(string.IsNullOrWhiteSpace(dto.Supplier) ? "مورّد غير مسمّى" : dto.Supplier.Trim())}",
+                    UserId = userId,
+                    EnforceAvailability = false,
+                });
+                await _context.SaveChangesAsync();
+
+                await tx.CommitAsync();
+                return purchase;
             }
-
-            var total = dto.CostPerUnit * dto.Quantity;
-
-            var purchase = new Purchase
+            catch
             {
-                ProductId = product.Id,
-                ProductName = product.Name,
-                ModelNumber = product.ModelNumber,
-                Quantity = dto.Quantity,
-                CostPerUnit = dto.CostPerUnit,
-                Total = total,
-                Supplier = dto.Supplier?.Trim(),
-                InvoiceNumber = dto.InvoiceNumber?.Trim(),
-                Date = DateTime.Now,
-                Notes = dto.Notes
-            };
-
-            // زيادة كمية المخزون
-            product.Quantity += dto.Quantity;
-
-            // تحديث سعر التكلفة إذا طُلب
-            if (dto.UpdateProductCostPrice)
-            {
-                product.CostPrice = dto.CostPerUnit;
+                await tx.RollbackAsync();
+                throw;
             }
-
-            product.UpdatedAt = DateTime.Now;
-
-            _context.Purchases.Add(purchase);
-            await _context.SaveChangesAsync();
-
-            return purchase;
         }
 
-        public async Task<bool> Delete(int id)
+        public async Task<bool> Delete(int id, int? userId = null)
         {
             var purchase = await _context.Purchases
                 .Include(p => p.Product)
@@ -124,16 +174,55 @@ namespace ISPSystem.Services
             if (purchase == null)
                 return false;
 
-            // خصم الكمية من المخزون (إذا كان المنتج موجوداً)
-            if (purchase.Product != null)
+            var scope = await _branches.CurrentAsync();
+            if (purchase.WarehouseId.HasValue)
             {
-                purchase.Product.Quantity = Math.Max(0, purchase.Product.Quantity - purchase.Quantity);
-                purchase.Product.UpdatedAt = DateTime.Now;
+                var shelfBranch = await _context.Warehouses.AsNoTracking()
+                    .Where(w => w.Id == purchase.WarehouseId)
+                    .Select(w => w.BranchId)
+                    .FirstOrDefaultAsync();
+                _branches.EnsureAssetVisible(scope, shelfBranch, "مستودع الشراء");
             }
 
-            _context.Purchases.Remove(purchase);
-            await _context.SaveChangesAsync();
-            return true;
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var removed = 0;
+                if (purchase.Product != null)
+                {
+                    // الحذف يعكس الحركة بحركةٍ مقابلة، ولا يمحُو سطر الوارد: السجل
+                    // يروي أن الشراء ولى ثم لُغي، كما يُعكَس حركة الصندوق.
+                    // الصادر قد لا يجد بضاعته في الرفّ الأصلي — مشتريات قديمة بيعت —
+                    // فيُصرَف من المتاح، لأن البطاقة يجب أن تنقص بالقدر نفسه.
+                    var created = await _stock.PostAsync(new StockPosting
+                    {
+                        Product = purchase.Product,
+                        WarehouseId = purchase.WarehouseId,
+                        Direction = "Out",
+                        Quantity = purchase.Quantity,
+                        ReferenceType = "PurchaseCancel",
+                        ReferenceId = purchase.Id,
+                        UnitCost = purchase.CostPerUnit,
+                        Notes = $"إلغاء مشتريات {(string.IsNullOrWhiteSpace(purchase.Supplier) ? "" : purchase.Supplier)}",
+                        UserId = userId,
+                        EnforceAvailability = false,
+                        DrainAnyWarehouse = true,
+                    });
+                    removed = StockService.QtyMoved(created);
+                    if (removed > 0)
+                        AccountingService.ApplyRemovalCost(purchase.Product, removed, purchase.CostPerUnit);
+                }
+
+                _context.Purchases.Remove(purchase);
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+                return true;
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
         }
     }
 }

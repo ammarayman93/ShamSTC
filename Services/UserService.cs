@@ -17,8 +17,9 @@ namespace ISPSystem.Services
         private readonly RadiusService _radius;
         private readonly MikroTikService _mikroTik;
         private readonly PermissionService _permissions;
+        private readonly BranchScopeService _branches;
 
-        public UserService(AppDbContext context, PasswordService password, AuditService audit, RadiusService radius, MikroTikService mikroTik, PermissionService permissions)
+        public UserService(AppDbContext context, PasswordService password, AuditService audit, RadiusService radius, MikroTikService mikroTik, PermissionService permissions, BranchScopeService branches)
         {
             _context = context;
             _password = password;
@@ -26,13 +27,19 @@ namespace ISPSystem.Services
             _radius = radius;
             _mikroTik = mikroTik;
             _permissions = permissions;
+            _branches = branches;
         }
 
         // ============= طرق الموظفين (Users) =============
 
         public async Task<object> GetAll(UserQuery query)
         {
-            var users = _context.Users.AsQueryable();
+            // بطاقةُ الموظف هويةٌ وعُدّةُ دخولٍ في آن: اسمٌ وهاتفٌ وبريدٌ ودورٌ
+            // ومراكزٌ مُسندة إليه. المُقيَّدُ يرى موظفي مراكزه وحدهم، ومَن لا مركزَ له
+            // (المالك نفسه) ليس من شؤونه. والترشيحُ قبل القطعِ لا بعده، وإلا قال
+            // «٣٠٠ موظف» وأظهر ثلاثةً من مركزه.
+            var users = _branches.Filter(_context.Users.AsQueryable(),
+                await _branches.CurrentAsync(), u => u.BranchId);
 
             if (!string.IsNullOrEmpty(query.Search))
             {
@@ -44,6 +51,9 @@ namespace ISPSystem.Services
             var total = await users.CountAsync();
 
             var data = await users
+                // لا ترتيبَ قبل القطع هنا إطلاقاً: القاعدةُ تُعيد الصفوفَ بأيّ ترتيب،
+                // فتتبدّل الصفحةُ الأولى بين نقرتين.
+                .OrderBy(u => u.Id)
                 .Skip((query.Page - 1) * query.PageSize)
                 .Take(query.PageSize)
                 .Select(u => new
@@ -56,7 +66,11 @@ namespace ISPSystem.Services
                     u.Role,
                     u.Status,
                     u.CreatedAt,
-                    u.LastLogin
+                    u.LastLogin,
+                    u.BranchId,
+                    u.BranchScope,
+                    branchName = u.BranchId == null ? null : u.Branch.Name,
+                    accessBranchIds = u.BranchAccesses.Select(a => a.BranchId).ToList()
                 })
                 .ToListAsync();
 
@@ -91,6 +105,8 @@ namespace ISPSystem.Services
                 CreatedAt = DateTime.Now
             };
 
+            await ApplyBranchAsync(user, dto.BranchId, dto.BranchScope);
+
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
             await _audit.Log("Create", "User", user.Id);
@@ -113,8 +129,17 @@ namespace ISPSystem.Services
             if (!string.IsNullOrWhiteSpace(dto.Password))
                 user.Password = _password.Hash(dto.Password);
 
+            // الانتماء إلى المراكز: 0/سالِب = بلا فرع (يُنسَب المجهول، لا يُخترع واحد).
+            await ApplyBranchAsync(user, dto.BranchId, dto.BranchScope);
+
             await _context.SaveChangesAsync();
             await _audit.Log("Update", "User", user.Id);
+
+            if (dto.BranchIds != null)
+                await SetBranchAccessesAsync(id, dto.BranchIds);
+            // النطاق مخبَّس كالصلاحيات: من أُسند إلى مركز للتوّ يجب أن يراه في
+            // طلبه التالي لا بعد خمس دقائق، وإلا أصرّ الواجهة على «لا عملاء».
+            _branches.Invalidate(id);
 
             // تخصيص صلاحيات إن أُرسلت
             if (dto.Permissions != null)
@@ -133,6 +158,69 @@ namespace ISPSystem.Services
             return user;
         }
 
+        /// <summary>
+        /// كلمة واحدة تقبلها المنصة: All أو Assigned. ما عداها يُرد All لا يُخزَّن
+        /// كما كُتب، لأن «assigned» بحرف صغير أو «all » بمسافة تسقط الموظّف في نطاقٍ
+        /// لا يريده المدير بالضبط لا في وضعٍ يقصده.
+        /// </summary>
+        private static string NormalizeScope(string s) =>
+            string.Equals((s ?? "").Trim(), "Assigned", StringComparison.OrdinalIgnoreCase) ? "Assigned" : "All";
+
+        /// <summary>
+        /// الإسناد والتقييد في موضعٍ واحد يمرّ منه الإنشاء والتعديل: مسارٌ يقبل الفرع
+        /// وغيره يبتلعه بصمت يعني موظفاً نطاقُه «All» يظنّه المدير مُسنداً إلى مركز.
+        /// فرعٌ غير موجود خطأٌ مسموع لا تجاهل — الإدارة هنا قرارٌ إداري لا زينة.
+        /// </summary>
+        private async Task ApplyBranchAsync(User user, int? branchId, string scope)
+        {
+            if (branchId.HasValue)
+            {
+                if (branchId.Value <= 0) user.BranchId = null;
+                else
+                {
+                    var exists = await _context.Branches.AnyAsync(b => b.Id == branchId.Value);
+                    if (!exists) throw new Exception($"الفرع {branchId.Value} غير موجود");
+                    user.BranchId = branchId.Value;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(scope))
+                user.BranchScope = NormalizeScope(scope);
+        }
+
+        /// <summary>
+        /// التفويض بمراكز إضافية يُستبدل لا يُضاف إليه: شاشة الإسناد تعرض الحالة كلها،
+        /// فزيادةٌ على ما يرى المستخدم تعني مركزاً مفوّضاً لا يظهر في شاشته ولا يُعرف
+        /// كيف يُزال. المراكز غير الموجودة تُتجاهل بعد حفظ الصف: لا سبب لفشل
+        /// تعديل اسم الموظّف لأن فرعاً حُذف من وراء الظهور.
+        /// </summary>
+        private async Task SetBranchAccessesAsync(int userId, List<int> branchIds)
+        {
+            var wanted = (branchIds ?? new List<int>()).Where(b => b > 0).Distinct().ToList();
+            var existing = await _context.UserBranchAccesses
+                .Where(a => a.UserId == userId).ToListAsync();
+
+            if (wanted.Count > 0)
+            {
+                var known = await _context.Branches.Where(b => wanted.Contains(b.Id))
+                    .Select(b => b.Id).ToListAsync();
+                wanted = wanted.Where(known.Contains).ToList();
+            }
+
+            var drop = existing.Where(a => !wanted.Contains(a.BranchId)).ToList();
+            _context.UserBranchAccesses.RemoveRange(drop);
+
+            var have = existing.Select(a => a.BranchId).ToHashSet();
+            foreach (var b in wanted.Where(b => !have.Contains(b)))
+                _context.UserBranchAccesses.Add(new UserBranchAccess
+                {
+                    UserId = userId,
+                    BranchId = b,
+                    CreatedAt = DateTime.Now
+                });
+
+            await _context.SaveChangesAsync();
+        }
+
         public async Task<bool> Delete(int id)
         {
             var user = await _context.Users.FindAsync(id);
@@ -141,6 +229,7 @@ namespace ISPSystem.Services
             _context.Users.Remove(user);
             await _context.SaveChangesAsync();
             await _audit.Log("Delete", "User", user.Id);
+            _branches.Invalidate(id);
             return true;
         }
 
@@ -167,6 +256,7 @@ namespace ISPSystem.Services
             var total = clients.Count();
 
             var data = clients
+                .OrderBy(c => c.Id)
                 .Skip((query.Page - 1) * query.PageSize)
                 .Take(query.PageSize)
                 .Select(c => new
@@ -278,7 +368,7 @@ namespace ISPSystem.Services
 
             var plainPassword = !string.IsNullOrWhiteSpace(dto.Password)
                 ? dto.Password
-                : RandomPasswordService.GeneratePassword(6);
+                : RandomPasswordService.GenerateClientPassword();
             var hashedPassword = _password.Hash(plainPassword);
 
             // نهاية الاشتراك دائماً الساعة 12:00 ظهراً
@@ -312,6 +402,25 @@ namespace ISPSystem.Services
                 if (!exists)
                     throw new Exception("سيرفر MikroTik المحدد غير موجود");
             }
+
+            // الفرعُ كيانٌ مستقلّ عن الراوتر: فرعٌ باسمٍ لا وجود له يُرفض هنا، لأن
+            // تمريره كان يخزّن BranchId معلّقاً على صف محذوف فلا يظهر العميل في
+            // تقرير فرعٍ ولا في «بلا فرع».
+            int? branchId = dto.BranchId.HasValue && dto.BranchId.Value > 0 ? dto.BranchId.Value : null;
+            if (branchId.HasValue && !await _context.Branches.AnyAsync(b => b.Id == branchId.Value))
+                throw new Exception("الفرع المحدد غير موجود");
+
+            // نقطةُ الاستقبال نوعٌ واحد لا حقلان: صحنٌ بعنوانه أو علبةٌ بنقطتها ورقمها.
+            // وجودُ النقطة يُسأل هنا، فتمريرُ رقمٍ لا يصفه شيء يترك مشتركاً معلَّقاً
+            // على نقطةٍ محذوفة — وهو السؤال الذي يُجيب عنه الفني ساعة العطل.
+            var receiveError = ReceivePoint.Validate(dto.ReceiveType, dto.DishIp,
+                dto.DistributionPointId, dto.BoxNumber);
+            if (receiveError != null) throw new Exception(receiveError);
+
+            var receiveType = ReceivePoint.NormalizeType(dto.ReceiveType);
+            int? pointId = receiveType == ReceivePoint.Box ? dto.DistributionPointId : null;
+            if (pointId.HasValue && !await _context.DistributionPoints.AnyAsync(p => p.Id == pointId.Value))
+                throw new Exception("نقطة التوزيع غير موجودة — أضفها من شاشة «نقاط التوزيع»");
 
             var client = new Client
             {
@@ -349,7 +458,12 @@ namespace ISPSystem.Services
                 ContractBackImage = dto.ContractBackImage,
                 HasFreeSubscription = dto.FreeSubscription,
                 FreeSpeed = dto.FreeSubscription ? (dto.FreeSpeed ?? "2M/2M") : null,
-                MikroTikServerId = serverId
+                MikroTikServerId = serverId,
+                BranchId = branchId,
+                ReceiveType = receiveType,
+                DishIp = receiveType == ReceivePoint.Dish ? dto.DishIp.Trim() : null,
+                DistributionPointId = pointId,
+                BoxNumber = receiveType == ReceivePoint.Box ? dto.BoxNumber.Trim() : null
             };
 
             using var transaction = await _context.Database.BeginTransactionAsync();
@@ -377,7 +491,7 @@ namespace ISPSystem.Services
                 // 3. إنشاء الفاتورة
                 var invoice = new Invoice
                 {
-                    InvoiceNumber = GenerateInvoiceNumber(),
+                    InvoiceNumber = await InvoiceService.NextNumber(_context, "INV", client.Id),
                     ClientId = client.Id,
                     SubscriptionId = subscription.Id,
                     SubTotal = price,
@@ -411,33 +525,8 @@ namespace ISPSystem.Services
                 await _audit.Log("Create", "Client", client.Id);
 
                 // ========== 🟢 RADIUS فقط (المسؤول الرئيسي عن الاتصال والسرعة) ==========
-                // ========== RADIUS ==========
-                try
-                {
-                    string radiusSpeed = (speed ?? "1M/1M")
-                        .Replace("Mb/s", "M")
-                        .Replace("Mbps", "M")
-                        .Trim();
-
-                    if (!radiusSpeed.Contains("/"))
-                        radiusSpeed = $"{radiusSpeed}/{radiusSpeed}";
-
-                    bool radiusResult = await _radius.CreateUser(
-                        client.Username,
-                        plainPassword,
-                        radiusSpeed,
-                        endDate
-                    );
-
-                    Console.WriteLine(radiusResult
-                        ? $"✅ RADIUS OK: {client.Username}"
-                        : $"⚠️ RADIUS FAILED: {client.Username}");
-                }
-                catch (Exception ex)
-                {
-                    Console.WriteLine($"❌ RADIUS ERROR: {ex.Message}");
-                }// ========== 🟢 RADIUS فقط (المسؤول الوحيد) ==========
-                 // ========== 🟢 RADIUS فقط (المسؤول الرئيسي عن الاتصال والسرعة) ==========
+                // CreateUser يكنش radcheck/radreply للاسم ثم يعيد بناءهما، فكل رحلة ثانية
+                // هنا كانت تكراراً حرفياً للأولى (حذف + ٨ إدراج زائدة) لا تضيف إشي.
                 try
                 {
                     string radiusSpeed = (speed ?? "1M/1M")
@@ -513,14 +602,6 @@ namespace ISPSystem.Services
             return true;
         }
 
-        private string GenerateInvoiceNumber()
-        {
-            var year = DateTime.Now.Year;
-            var month = DateTime.Now.Month;
-            var count = _context.Invoices.Count() + 1;
-            return $"INV-{year}{month:D2}-{count:D6}";
-        }
-
         /// <summary>
         /// يولّد اسم مستخدم فريداً بالشكل: {nationalId}-{N}@sham.net
         /// حيث N هو أكبر رقم مستخدم لنفس الرقم الوطني + 1
@@ -534,8 +615,19 @@ namespace ISPSystem.Services
             if (!string.IsNullOrWhiteSpace(preferredUsername))
             {
                 var preferred = preferredUsername.Trim();
-                if (!await _context.Clients.AnyAsync(c => c.Username == preferred))
+                if (!await IdentityTakenByCardAsync(preferred))
+                {
+                    // البطاقةُ حرّة لا تعني الشبكةَ حرّة: قد يكون الاسم حساباً على
+                    // RADIUS لا بطاقة له (استعادةُ قاعدة، أو يدٌ كتبته). CreateUser
+                    // يمحوا أسطر الاسم أولًا، فتمريرُه صامتًا يعني مشتركَ جارٍ فقدَ
+                    // كلمتَه وحدَّه ببطاقةٍ جديدة.
+                    var (known, alive) = await IdentityAliveInRadiusAsync(preferred);
+                    if (known && alive)
+                        throw new Exception(
+                            $"«{preferred}» هويةٌ حيّة في RADIUS بلا بطاقة مشترك — لا تُسلَم شبكةُ جارٍ ليدٍ جديدة؛ " +
+                            "احذف الحساب من RADIUS أو اترك النظام يولّد اسماً");
                     return preferred;
+                }
             }
 
             // استخراج أقصى رقم تسلسلي من أسماء المستخدمين المرتبطة بنفس الرقم الوطني
@@ -558,18 +650,38 @@ namespace ISPSystem.Services
                     maxSeq = n;
             }
 
-            var sequence = maxSeq + 1;
-            var username = $"{nationalId}-{sequence}@sham.net";
-
-            // ضمان عدم التصادم (نادر)
-            while (await _context.Clients.AnyAsync(c => c.Username == username))
+            for (var sequence = maxSeq + 1; sequence <= maxSeq + 500; sequence++)
             {
-                sequence++;
-                username = $"{nationalId}-{sequence}@sham.net";
+                var candidate = $"{nationalId}-{sequence}@sham.net";
+                if (await IdentityTakenByCardAsync(candidate)) continue;
+                var (known, alive) = await IdentityAliveInRadiusAsync(candidate);
+                if (known && alive) continue;
+                return candidate;
             }
 
-            return username;
+            throw new Exception($"لا اسمَ حرّ للرقم الوطني {nationalId} — الرُقمُ التسلسليةُ مستعملةٌ في الشبكة كلها");
         }
+
+        /// <summary>
+        /// هل أخذت بطاقةٌ هذه الهوية؟ الاسمُ كما كُتب و مجرَّدُ realmه كلاهما هويةٌ
+        /// واحدة عند اللوحة وعند الراوتر، فمقارنةُ العمود وحدها تترك بطاقتين لاشتراكٍ واحد.
+        /// </summary>
+        private async Task<bool> IdentityTakenByCardAsync(string username)
+        {
+            var bare = RadiusService.IdentityKey(username);
+            return await _context.Clients.AnyAsync(c =>
+                c.Username == username || c.Username == bare ||
+                (c.Username != null && c.Username.StartsWith(bare + "@")));
+        }
+
+        /// <summary>
+        /// هل لهذه الهوية بابٌ مفتوحٌ في الشبكة؟ السطرُ المعطَّل بـ Auth-Type Reject ليس
+        /// حساباً حيّاً — فمن مُسحت بطاقتُه تركَ اسمَه متاحاً لجارٍ جديد، وإلا توقّف البيع
+        /// على أسماء أموات. Known=false تعني تعذّر السؤال (قاعدة موصدة) لا الغياب، فمنعُ
+        /// إنشاءٍ على شكٍّ يوقف بيعاً صحيحاً بلا سببٍ عند العميل.
+        /// </summary>
+        private async Task<(bool Known, bool Alive)> IdentityAliveInRadiusAsync(string username)
+            => await _radius.IsAliveIdentityAsync(username);
 
         /// <summary>
         /// رقم عقد فريد: 6 خانات رقمية فقط (مثال: 000001)

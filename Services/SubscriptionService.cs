@@ -67,12 +67,24 @@ namespace ISPSystem.Services
             return sub;
         }
 
-        public async Task<List<Subscription>> GetAll()
+        /// <summary>
+        /// قائمة الاشتراكات. النطاق يُمرَّر من واجهة الموظّف: مركز الاشتراك هو مركز
+        /// عميلِه (لا فرع في جدول الاشتراكات)، والمُقيَّد لا يرى اشتراك جاره.
+        /// </summary>
+        public async Task<List<Subscription>> GetAll(BranchScope scope = null)
         {
-            return await _context.Subscriptions
+            IQueryable<Subscription> q = _context.Subscriptions
+                .AsNoTracking()
                 .Include(s => s.Client)
-                .Include(s => s.Plan)
-                .ToListAsync();
+                .Include(s => s.Plan);
+
+            if (scope != null && !scope.Unrestricted)
+            {
+                var ids = scope.BranchIds;
+                q = q.Where(s => s.Client.BranchId != null && ids.Contains(s.Client.BranchId.Value));
+            }
+
+            return await q.ToListAsync();
         }
 
         /// <summary>
@@ -128,6 +140,7 @@ namespace ISPSystem.Services
         public async Task<Subscription> GetById(int id)
         {
             return await _context.Subscriptions
+                .AsNoTracking()
                 .Include(s => s.Client)
                 .Include(s => s.Plan)
                 .FirstOrDefaultAsync(s => s.Id == id);
