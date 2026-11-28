@@ -32,6 +32,7 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
 
 interface Product {
   id: number;
@@ -57,6 +58,7 @@ interface Purchase {
 }
 
 export default function Purchases() {
+  const ask = useConfirm();
   const [purchases, setPurchases] = useState<Purchase[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -115,8 +117,12 @@ export default function Purchases() {
       const payload = response.data?.data ?? response.data;
       const list = Array.isArray(payload) ? payload : payload?.data ?? [];
       setProducts(list);
-    } catch (err) {
+      setError('');
+    } catch (err: any) {
+      // منتقيً بلا مواد بسبب انقطاعٍ يُقرأ «المخزون فارغ» فيُلغي الموظف العملية.
       console.error('Error fetching products:', err);
+      setProducts([]);
+      setError(err?.response?.data?.message || 'تعذّر تحميل المواد، فمنتقي المواد فارغ.');
     }
   };
 
@@ -181,7 +187,7 @@ export default function Purchases() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm('هل أنت متأكد من حذف هذه العملية؟ سيتم خصم الكمية من المخزون.')) {
+    if (!(await ask('هل أنت متأكد من حذف هذه العملية؟ سيتم خصم الكمية من المخزون.', { danger: true }))) {
       return;
     }
     try {

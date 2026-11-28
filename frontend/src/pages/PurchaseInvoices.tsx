@@ -2,10 +2,15 @@ import { useEffect, useState } from 'react';
 import {
   Box, Typography, Paper, Button, TextField, Grid, Alert, CircularProgress,
   Table, TableHead, TableRow, TableCell, TableBody, Chip, IconButton,
-  Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Divider,
+  Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Divider, Tooltip,
 } from '@mui/material';
-import { Add, Refresh, Delete, Visibility } from '@mui/icons-material';
+import { Add, Refresh, Delete, Visibility, Print, ContentCopy } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
+import {
+  CURRENCIES, CHANNELS, currencyLabel, channelLabel, walletTarget, isForeign, amount, dualValue, useLatestRate,
+} from '../services/money';
+import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 
 interface Line {
   productId: string;
@@ -14,6 +19,7 @@ interface Line {
 }
 
 export default function PurchaseInvoices() {
+  const ask = useConfirm();
   const [list, setList] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -36,8 +42,14 @@ export default function PurchaseInvoices() {
     paidAmount: '',
     cashBoxId: '',
     notes: '',
+    currency: 'SYP',
+    exchangeRate: '',
+    paymentChannel: 'Cash',
+    paymentReference: '',
   });
   const [lines, setLines] = useState<Line[]>([{ productId: '', quantity: '1', unitCost: '0' }]);
+
+  const { rate: latestRate, loading: rateLoading } = useLatestRate(form.currency);
 
   const load = async () => {
     setLoading(true);
@@ -73,6 +85,24 @@ export default function PurchaseInvoices() {
   const subTotal = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0);
   const grand = Math.max(0, subTotal + (Number(form.tax) || 0) - (Number(form.discount) || 0));
 
+  // سعرُ المستند يُدوَّن معه لا بسعر اليوم، وإلا تغيّر رقمُ فاتورةٍ قديمة بتغيّر السوق.
+  const rateInput = form.exchangeRate !== '' ? form.exchangeRate : (latestRate ? String(latestRate) : '');
+  const rate = Number(rateInput) || 0;
+  const grandBase = isForeign(form.currency) ? grand * rate : grand;
+  const noRate = isForeign(form.currency) && !rateLoading && rate === 0;
+
+  // قائمةُ التكلفة ليرة: من بدّل الفاتورة إلى دولار وترك التكلفة كما نسخها صارت
+  // قطعةٌ بآلاف الدولارات. تنبيهٌ صريحٌ بدل تصحيحٍ صامتٍ لأرقام الدفاتر.
+  const isLiraCost = (l: Line) => {
+    if (!l.productId) return false;
+    const m = materials.find((x) => String(x.id) === String(l.productId));
+    return !!m && Number(m.costPrice) > 0 && Number(l.unitCost) === Number(m.costPrice);
+  };
+  const shelfLines = isForeign(form.currency) ? lines.filter(isLiraCost) : [];
+  const divideShelfCosts = () =>
+    setLines((prev) => prev.map((l) =>
+      isLiraCost(l) ? { ...l, unitCost: String(Math.round((Number(l.unitCost) / rate) * 100) / 100) } : l));
+
   const save = async () => {
     try {
       await api.post('/purchase-invoices', {
@@ -85,6 +115,11 @@ export default function PurchaseInvoices() {
         paidAmount: form.paymentStatus === 'Partial' ? Number(form.paidAmount) || 0 : null,
         cashBoxId: form.cashBoxId ? Number(form.cashBoxId) : null,
         notes: form.notes || null,
+        currency: form.currency,
+        // صفرٌ = لا يُرسل: الخادم يجلب آخر سعرٍ مسجَّل، فلا يُرحَّل مستندٌ بتقييمٍ خمّنه المتصفّح.
+        ...(isForeign(form.currency) && rate > 0 ? { exchangeRate: rate } : {}),
+        paymentChannel: form.paymentChannel,
+        paymentReference: form.paymentReference || null,
         items: lines.filter((l) => l.productId).map((l) => ({
           productId: Number(l.productId),
           quantity: Number(l.quantity),
@@ -109,8 +144,44 @@ export default function PurchaseInvoices() {
     }
   };
 
+  const printRow = async (id: number, width: PaperWidth) => {
+    try {
+      const res = await api.get(`/purchase-invoices/${id}`);
+      receiptOf(res.data?.data ?? res.data, width);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'فشلت الطباعة');
+    }
+  };
+
+  // تكرارُ فاتورة مورّدٍ يتكرّر أسبوعياً بلا إعادة كتابة أسطر: تبقى التكلفةُ كما حُفظت،
+  // ويُترَك الرقمُ فارغاً ليولّده الخادم، والمرجعُ الدفعيّ لا يُنسح من سندٍ سابق.
+  const duplicate = () => {
+    if (!detail) return;
+    setForm({
+      invoiceNumber: '',
+      supplierName: detail.supplierName || '',
+      supplierPhone: detail.supplierPhone || '',
+      tax: String(detail.tax || 0),
+      discount: String(detail.discount || 0),
+      paymentStatus: 'Paid',
+      paidAmount: '',
+      cashBoxId: detail.cashBoxId ? String(detail.cashBoxId) : form.cashBoxId,
+      notes: '',
+      currency: detail.currency || 'SYP',
+      exchangeRate: detail.exchangeRate && detail.currency !== 'SYP' ? String(detail.exchangeRate) : '',
+      paymentChannel: detail.paymentChannel || 'Cash',
+      paymentReference: '',
+    });
+    const copied = (detail.items || []).map((it: any) => ({
+      productId: String(it.productId), quantity: String(it.quantity), unitCost: String(it.unitCost),
+    }));
+    setLines(copied.length ? copied : [{ productId: '', quantity: '1', unitCost: '0' }]);
+    setViewOpen(false);
+    setCreateOpen(true);
+  };
+
   const remove = async (id: number) => {
-    if (!confirm('حذف الفاتورة وعكس الكميات؟')) return;
+    if (!(await ask('حذف الفاتورة وعكس الكميات؟', { danger: true }))) return;
     try {
       await api.delete(`/purchase-invoices/${id}`);
       setSuccess('تم الحذف');
@@ -122,6 +193,32 @@ export default function PurchaseInvoices() {
 
   const statusColor = (s: string) =>
     s === 'Paid' ? 'success' : s === 'Partial' ? 'warning' : 'default';
+
+  // الطباعةُ ممّا حُفظ لا ممّا على الشاشة: الأسعارُ وقتَ الشراء لا أسعارَ اليوم،
+  // والمجمَعُ الليري يظهر تحت الأجنبي لأن الدفاترَ كلَّها بالليرة.
+  const receiptOf = (d: any, width: PaperWidth) => printHtml(receiptHtml({
+    title: 'فاتورة مشتريات',
+    number: d.invoiceNumber,
+    date: new Date(d.date).toLocaleString('ar-EG'),
+    partyLabel: 'المورد',
+    party: d.supplierName,
+    phone: d.supplierPhone,
+    lines: (d.items || []).map((it: any) => ({
+      name: `${it.productCode ? `${it.productCode} — ` : ''}${it.productName}`,
+      qty: Number(it.quantity), price: Number(it.unitCost), total: Number(it.lineTotal),
+    })),
+    subTotal: Number(d.subTotal ?? 0), tax: Number(d.tax ?? 0), discount: Number(d.discount ?? 0),
+    grand: Number(d.total ?? 0), paid: Number(d.paidAmount ?? 0),
+    currency: d.currency, rate: Number(d.exchangeRate ?? 0), base: Number(d.totalBase ?? 0),
+    channelLabel: d.paymentChannel && d.paymentChannel !== 'Cash'
+      ? (d.paymentChannelLabel || channelLabel(d.paymentChannel)) : undefined,
+    reference: d.paymentReference,
+    cashBox: d.cashBoxName,
+    notes: d.notes,
+  }), width);
+
+  const statusLabel = (s: string) =>
+    s === 'Paid' ? 'مدفوع' : s === 'Partial' ? 'جزئي' : 'غير مدفوع';
 
   return (
     <Box>
@@ -148,6 +245,7 @@ export default function PurchaseInvoices() {
                 <TableCell>المورد</TableCell>
                 <TableCell>التاريخ</TableCell>
                 <TableCell align="right">الإجمالي</TableCell>
+                <TableCell>العملة</TableCell>
                 <TableCell>الدفع</TableCell>
                 <TableCell>الصندوق</TableCell>
                 <TableCell>بنود</TableCell>
@@ -156,18 +254,29 @@ export default function PurchaseInvoices() {
             </TableHead>
             <TableBody>
               {list.length === 0 ? (
-                <TableRow><TableCell colSpan={8} align="center">لا توجد فواتير</TableCell></TableRow>
+                <TableRow><TableCell colSpan={9} align="center">لا توجد فواتير</TableCell></TableRow>
               ) : list.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>{r.invoiceNumber}</TableCell>
                   <TableCell>{r.supplierName}</TableCell>
                   <TableCell>{new Date(r.date).toLocaleDateString('ar-EG')}</TableCell>
                   <TableCell align="right">{Number(r.total).toLocaleString()}</TableCell>
-                  <TableCell><Chip size="small" color={statusColor(r.paymentStatus) as any} label={r.paymentStatus} /></TableCell>
+                  {/* غيرُ الليرة يُعلَّم بشارة؛ والأسطر الليرية تبقى بعرضها بلا زيادة. */}
+                  <TableCell sx={{ width: 1, whiteSpace: 'nowrap' }}>
+                    {isForeign(r.currency) && (
+                      <Tooltip title={r.exchangeRate ? `سعر الصرف: ${amount(r.exchangeRate)} ل.س` : 'بلا سعرٍ مسجَّل'}>
+                        <Chip size="small" variant="outlined" label={r.currency} />
+                      </Tooltip>
+                    )}
+                  </TableCell>
+                  <TableCell><Chip size="small" color={statusColor(r.paymentStatus) as any} label={statusLabel(r.paymentStatus)} /></TableCell>
                   <TableCell>{r.cashBoxName || '—'}</TableCell>
                   <TableCell>{r.itemsCount}</TableCell>
                   <TableCell align="center">
                     <IconButton size="small" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
+                    <Tooltip title="طباعة الإيصال">
+                      <IconButton size="small" onClick={() => printRow(r.id, '80mm')}><Print fontSize="small" /></IconButton>
+                    </Tooltip>
                     <IconButton size="small" color="error" onClick={() => remove(r.id)}><Delete fontSize="small" /></IconButton>
                   </TableCell>
                 </TableRow>
@@ -193,13 +302,52 @@ export default function PurchaseInvoices() {
             <Grid item xs={5}><TextField fullWidth required label="المورد" value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></Grid>
             <Grid item xs={3}><TextField fullWidth label="هاتف المورد" value={form.supplierPhone} onChange={(e) => setForm({ ...form, supplierPhone: e.target.value })} /></Grid>
 
+            <Grid item xs={4}>
+              <TextField fullWidth select label="العملة" value={form.currency}
+                onChange={(e) => setForm({ ...form, currency: e.target.value, exchangeRate: '' })}>
+                {CURRENCIES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+            </Grid>
+            <Grid item xs={4}>
+              <TextField fullWidth select label="طريقة الدفع" value={form.paymentChannel} onChange={(e) => setForm({ ...form, paymentChannel: e.target.value })}
+                helperText={walletTarget(form.paymentChannel, form.currency)}>
+                {CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+            </Grid>
+            {isForeign(form.currency) && (
+              <Grid item xs={4}>
+                <TextField fullWidth type="number" label="سعر الصرف" value={rateInput}
+                  onChange={(e) => setForm({ ...form, exchangeRate: e.target.value })}
+                  error={noRate}
+                  helperText={noRate
+                    ? `لا سعرٍ مسجَّلٍ لـ${form.currency} — أعدّه أو سجّّله من شاشة الصناديق`
+                    : 'من آخر سعرٍ مسجَّل — عدّله إن كان سعر صفقتك غير ذلك'} />
+              </Grid>
+            )}
+
+            {shelfLines.length > 0 && (
+              <Grid item xs={12}>
+                <Alert severity="error" sx={{ py: 0.25 }}
+                  action={
+                    <Button color="inherit" size="small" disabled={rate <= 0} onClick={divideShelfCosts}>
+                      اقسم على السعر
+                    </Button>
+                  }>
+                  {`${shelfLines.length} ${shelfLines.length === 1 ? 'سطرٌ' : 'أسطرٌ'} ما زالت تكلفتها من قائمة الليرة`}
+                  {rate > 0
+                    ? ` — إن كان المقصود شراؤها بـ${form.currency} فالثمن = الليرة ÷ ${amount(rate)}`
+                    : ' — سجّل سعر الصرف ثم اضغط التحويل'}
+                </Alert>
+              </Grid>
+            )}
+
             {lines.map((line, idx) => (
               <Grid item xs={12} key={idx} container spacing={1}>
                 <Grid item xs={5}>
                   <TextField fullWidth select label="المادة" value={line.productId}
                     onChange={(e) => {
                       const v = e.target.value;
-                      const mat = materials.find((m) => String(m.id) === v);
+                      const mat = materials.find((m) => m.id === Number(v));
                       const next = [...lines];
                       next[idx] = {
                         ...next[idx],
@@ -209,7 +357,7 @@ export default function PurchaseInvoices() {
                       setLines(next);
                     }}>
                     {materials.map((m) => (
-                      <MenuItem key={m.id} value={m.id}>{m.code ? `${m.code} — ` : ''}{m.name}</MenuItem>
+                      <MenuItem key={m.id} value={String(m.id)}>{m.code ? `${m.code} — ` : ''}{m.name}</MenuItem>
                     ))}
                   </TextField>
                 </Grid>
@@ -219,6 +367,12 @@ export default function PurchaseInvoices() {
                 </Grid>
                 <Grid item xs={2}>
                   <TextField fullWidth type="number" label="التكلفة" value={line.unitCost}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && idx === lines.length - 1) {
+                        e.preventDefault();
+                        setLines([...lines, { productId: '', quantity: '1', unitCost: '0' }]);
+                      }
+                    }}
                     onChange={(e) => { const n = [...lines]; n[idx].unitCost = e.target.value; setLines(n); }} />
                 </Grid>
                 <Grid item xs={2}>
@@ -245,6 +399,11 @@ export default function PurchaseInvoices() {
                 <MenuItem value="Unpaid">غير مدفوع</MenuItem>
               </TextField>
             </Grid>
+            {isForeign(form.currency) && rate > 0 && (
+              <Grid item xs={12}>
+                <Typography variant="body2" color="text.secondary">{dualValue(grand, grandBase, form.currency)}</Typography>
+              </Grid>
+            )}
             {form.paymentStatus === 'Partial' && (
               <Grid item xs={4}><TextField fullWidth type="number" label="المبلغ المدفوع" value={form.paidAmount} onChange={(e) => setForm({ ...form, paidAmount: e.target.value })} /></Grid>
             )}
@@ -253,6 +412,13 @@ export default function PurchaseInvoices() {
                 {cashBoxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
               </TextField>
             </Grid>
+            {form.paymentChannel !== 'Cash' && (
+              <Grid item xs={4}>
+                <TextField fullWidth label="مرجع التحويل" value={form.paymentReference}
+                  onChange={(e) => setForm({ ...form, paymentReference: e.target.value })}
+                  helperText="رقم عملية الشام كاش أو رقم التحويل" />
+              </Grid>
+            )}
             <Grid item xs={12}><TextField fullWidth label="ملاحظات" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Grid>
           </Grid>
         </DialogContent>
@@ -270,9 +436,22 @@ export default function PurchaseInvoices() {
             <Box>
               <Typography>المورد: {detail.supplierName}</Typography>
               <Typography>التاريخ: {new Date(detail.date).toLocaleString('ar-EG')}</Typography>
+              <Typography>العملة: {currencyLabel(detail.currency)}{isForeign(detail.currency) ? ` (${detail.currency})` : ''}</Typography>
               <Typography>الإجمالي: {Number(detail.total).toLocaleString()}</Typography>
-              <Typography>الدفع: {detail.paymentStatus} ({Number(detail.paidAmount).toLocaleString()})</Typography>
+              {isForeign(detail.currency) && (
+                <>
+                  <Typography>سعر الصرف: {amount(detail.exchangeRate)}</Typography>
+                  <Typography>الإجمالي بالليرة: {amount(detail.totalBase)}</Typography>
+                </>
+              )}
+              <Typography>الدفع: {statusLabel(detail.paymentStatus)} ({Number(detail.paidAmount).toLocaleString()})</Typography>
               <Typography>الصندوق: {detail.cashBoxName || '—'}</Typography>
+              {(detail.paymentChannel && detail.paymentChannel !== 'Cash') || detail.paymentReference ? (
+                <Typography>
+                  طريقة الدفع: {detail.paymentChannelLabel || channelLabel(detail.paymentChannel)}
+                  {detail.paymentReference ? ` — المرجع: ${detail.paymentReference}` : ''}
+                </Typography>
+              ) : null}
               <Table size="small" sx={{ mt: 2 }}>
                 <TableHead>
                   <TableRow>
@@ -297,6 +476,13 @@ export default function PurchaseInvoices() {
           )}
         </DialogContent>
         <DialogActions>
+          {detail && (
+            <>
+              <Button startIcon={<Print />} onClick={() => receiptOf(detail, '80mm')}>إيصال 80mm</Button>
+              <Button startIcon={<Print />} onClick={() => receiptOf(detail, 'a4')}>A4</Button>
+              <Button startIcon={<ContentCopy />} onClick={duplicate}>تكرار</Button>
+            </>
+          )}
           <Button onClick={() => setViewOpen(false)}>إغلاق</Button>
         </DialogActions>
       </Dialog>

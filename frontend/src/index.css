@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Cairo:wght@300;400;500;600;700;800&display=swap');
+/* Ù‚Ø§Ø¹Ø¯Ø© Ø§Ù„Ø£Ù†Ù…Ø§Ø· Ø§Ù„Ø¹Ø§Ù…Ø© â€” ÙƒÙ„ Ù…Ø§ ÙŠØ®ØµÙ‘ Ù…ÙƒÙˆÙ‘Ù†Ø§Øª MUI ÙŠØ³ÙƒÙ† ÙÙŠ src/theme/theme.ts */
 
 * {
     margin: 0;
@@ -6,58 +6,39 @@
     box-sizing: border-box;
 }
 
-body {
-    font-family: 'Inter', 'Cairo', sans-serif;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
+html {
+    -webkit-text-size-adjust: 100%;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(236, 178, 18, 0.35) transparent;
 }
 
-/* ÊÎÕíÕ ÔÑíØ ÇáÊãÑíÑ */
+/* Ø´Ø±ÙŠØ· Ø§Ù„ØªÙ…Ø±ÙŠØ±: Ø±ÙÙŠØ¹ ÙˆØ¨Ù„ÙˆÙ† Ø§Ù„Ø¹Ù„Ø§Ù…Ø© Ø§Ù„Ø°Ù‡Ø¨ÙŠ */
 ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
+    width: 10px;
+    height: 10px;
 }
 
 ::-webkit-scrollbar-track {
-    background: rgba(0, 0, 0, 0.05);
-    border-radius: 10px;
+    background: transparent;
 }
 
 ::-webkit-scrollbar-thumb {
-    background: rgba(0, 0, 0, 0.2);
-    border-radius: 10px;
+    border-radius: 8px;
+    background: rgba(236, 178, 18, 0.35);
 }
 
-    ::-webkit-scrollbar-thumb:hover {
-        background: rgba(0, 0, 0, 0.3);
-    }
-
-/* ÊÎÕíÕ ÇáÌÏÇæá */
-.MuiTable-root {
-    border-collapse: separate;
-    border-spacing: 0;
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(236, 178, 18, 0.6);
 }
 
-/* ÊÃËíÑÇÊ ÇáÈØÇŞÇÊ */
-.MuiCard-root {
-    transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+body {
+    font-family: 'Inter', 'Cairo', 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
 }
 
-    .MuiCard-root:hover {
-        transform: translateY(-4px);
-    }
-
-/* ÊÃËíÑÇÊ ÇáÃÒÑÇÑ */
-.MuiButton-root {
-    transition: all 0.2s ease;
-}
-
-/* ÊÃËíÑÇÊ ÇáÍŞæá */
-.MuiInputBase-root {
-    transition: all 0.2s ease;
-}
-
-/* ÊÍÓíäÇÊ ÇáØÈÇÚÉ */
+/* Ø·Ø¨Ø§Ø¹Ø© Ø§Ù„ØªÙ‚Ø§Ø±ÙŠØ± (Reports.tsx â†’ window.print): Ø¥Ø®ÙØ§Ø¡ Ø§Ù„Ù‡ÙŠÙƒÙ„ ÙˆØªØ±Ùƒ Ø§Ù„Ù…Ø­ØªÙˆÙ‰ */
 @media print {
     .MuiAppBar-root,
     .MuiDrawer-root,
@@ -69,37 +50,4 @@ body {
         box-shadow: none !important;
         border: 1px solid #ddd !important;
     }
-}
-
-/* ÃäíãíÔäÇÊ ãÎÕÕÉ */
-@keyframes slideUp {
-    from {
-        opacity: 0;
-        transform: translateY(20px);
-    }
-
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-.animate-slide-up {
-    animation: slideUp 0.4s ease-out;
-}
-
-@keyframes scaleIn {
-    from {
-        opacity: 0;
-        transform: scale(0.95);
-    }
-
-    to {
-        opacity: 1;
-        transform: scale(1);
-    }
-}
-
-.animate-scale-in {
-    animation: scaleIn 0.3s ease-out;
 }

@@ -27,6 +27,7 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
 
 interface Plan {
   id: number;
@@ -39,6 +40,7 @@ interface Plan {
 }
 
 export default function Plans() {
+  const ask = useConfirm();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -168,7 +170,7 @@ export default function Plans() {
   };
 
   const handleDelete = async (id: number, name: string) => {
-    if (window.confirm(`هل أنت متأكد من حذف الباقة "${name}"؟`)) {
+    if (await ask(`هل أنت متأكد من حذف الباقة "${name}"؟`, { danger: true })) {
       try {
         await api.delete(`/plans/${id}`);
         setSuccess('تم حذف الباقة بنجاح');
@@ -192,7 +194,12 @@ export default function Plans() {
   return (
     <Box>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-        <Typography variant="h4">الباقات والاشتراكات</Typography>
+        <Box>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>الباقات والاشتراكات</Typography>
+          <Typography variant="body2" color="text.secondary">
+            السعر والسعة اللذان تُبنى عليهما كل فاتورة وكل جلسة راديوس.
+          </Typography>
+        </Box>
         <Box>
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchPlans} sx={{ mr: 1 }}>
             تحديث
@@ -217,7 +224,7 @@ export default function Plans() {
 
       <TableContainer component={Paper}>
         <Table>
-          <TableHead sx={{ bgcolor: '#f5f5f5' }}>
+          <TableHead>
             <TableRow>
               <TableCell>#</TableCell>
               <TableCell>اسم الباقة</TableCell>
@@ -253,6 +260,13 @@ export default function Plans() {
                 </TableCell>
               </TableRow>
             ))}
+            {(Array.isArray(plans) ? plans : []).length === 0 && (
+              <TableRow>
+                <TableCell colSpan={7} align="center" sx={{ py: 5, color: 'text.secondary' }}>
+                  {error ? 'لا باقات معروضة لأن التحميل لم ينجح.' : 'لا باقات بعد — أول باقة تُضاف تظهر في الفوترة والاشتراكات.'}
+                </TableCell>
+              </TableRow>
+            )}
           </TableBody>
         </Table>
       </TableContainer>

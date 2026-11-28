@@ -35,6 +35,9 @@ import {
   PersonAdd,
 } from '@mui/icons-material';
 import api from '../services/api';
+import {
+  ReceivePointFields, emptyReceivePoint, isIPv4,
+} from '../components/ReceivePointFields';
 
 interface Plan {
   id: number;
@@ -89,6 +92,13 @@ interface FormState {
   contractBackImage: string;
   /** معرف سيرفر MikroTik المرتبط بالمنطقة المختارة */
   mikroTikServerId: number | '';
+  /** الفرع الإداري الذي يخدم العميل — لا علاقة له بالسيرفر */
+  branchId: number | '';
+  /** نقطة الاستقبال: صحنٌ بعنوانه (receiveType=Dish) أو علبةٌ في نقطة توزيع (Box) */
+  receiveType: string;
+  dishIp: string;
+  distributionPointId: number | '';
+  boxNumber: string;
 }
 
 const empty: FormState = {
@@ -124,6 +134,8 @@ const empty: FormState = {
   contractFrontImage: '',
   contractBackImage: '',
   mikroTikServerId: '',
+  branchId: '',
+  ...emptyReceivePoint,
 };
 
 function ImageBox({
@@ -140,13 +152,17 @@ function ImageBox({
   onClear: () => void;
 }) {
   const ref = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState('');
   const handle = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 10 * 1024 * 1024) {
-      alert('الحد الأقصى 10 ميجابايت');
+      // صندوقُ المتصفح يقطع النافذة ويختفي أثره بعد الإغلاق: الرسالةُ تبقى عند المربع
+      // الذي رُفض ملفه، فيعرف أيّ صورةٍ يبدّل ولو عاد بعد دقيقة.
+      setNote(`حجم الملف ${(file.size / 1024 / 1024).toFixed(1)} ميجابايت — الحدّ 10 ميجابايت`);
       return;
     }
+    setNote('');
     const reader = new FileReader();
     reader.onload = () => onChange(String(reader.result || ''));
     reader.readAsDataURL(file);
@@ -174,7 +190,7 @@ function ImageBox({
         <>
           <Box component="img" src={value} alt={label} sx={{ maxHeight: 110, maxWidth: '100%', objectFit: 'contain' }} />
           <IconButton size="small" color="error" sx={{ position: 'absolute', top: 4, left: 4 }}
-            onClick={(e) => { e.stopPropagation(); onClear(); }}>
+            onClick={(e) => { e.stopPropagation(); setNote(''); onClear(); }}>
             <DeleteIcon fontSize="small" />
           </IconButton>
         </>
@@ -183,8 +199,13 @@ function ImageBox({
           <Typography variant="body2" color={required ? 'error' : 'text.secondary'} fontWeight={600} mb={0.5}>
             {label}{required ? ' *' : ''}
           </Typography>
-          <Typography variant="body2" color="error.main">انقر للرفع</Typography>
+          <Typography variant="body2" color="text.secondary">انقر لاختيار صورة (JPEG/PNG حتى 10 م.ب)</Typography>
         </>
+      )}
+      {note && (
+        <Typography variant="caption" color="error" sx={{ mt: 1, textAlign: 'center' }}>
+          {note}
+        </Typography>
       )}
     </Paper>
   );
@@ -197,12 +218,14 @@ export default function ClientForm() {
   const [plans, setPlans] = useState<Plan[]>([]);
   const [regions, setRegions] = useState<string[]>([]);
   const [servers, setServers] = useState<ServerDevice[]>([]);
+  const [branches, setBranches] = useState<{ id: number; name: string; city: string }[]>([]);
   const [loading, setLoading] = useState(false);
   const [identifiersLoading, setIdentifiersLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [successOpen, setSuccessOpen] = useState(false);
   const [created, setCreated] = useState<any>(null);
+  const [welcomeLink, setWelcomeLink] = useState('');
 
   useEffect(() => {
     api.get('/plans').then((res) => {
@@ -233,6 +256,14 @@ export default function ClientForm() {
       setServers([]);
       setRegions([]);
     });
+
+    api.get('/branches/options').then((res) => {
+      const body = res.data;
+      const list = Array.isArray(body) ? body : body?.data ?? body?.Data ?? [];
+      setBranches((Array.isArray(list) ? list : [])
+        .filter((b: any) => b.isActive !== false)
+        .map((b: any) => ({ id: Number(b.id), name: String(b.name ?? ''), city: String(b.city ?? '').trim() })));
+    }).catch(() => setBranches([]));
   }, []);
 
   /** اختيار أفضل سيرفر في المنطقة: مفعّل + أونلاين إن أمكن */
@@ -248,15 +279,33 @@ export default function ClientForm() {
 
   const handleCityChange = (city: string) => {
     const serverId = city ? pickServerForRegion(city) : '';
+    // المدينة هي سبب الانتساب للفرع، فتغييرها يُعيد الاشتقاق لا يُبقي فرعاً قديماً
+    const autoBranch = branches.find((b) => b.city && b.city === city.trim())?.id ?? '';
     setForm((prev) => ({
       ...prev,
       city,
       mikroTikServerId: serverId,
+      branchId: autoBranch,
     }));
   };
 
-  /** توليد كلمة مرور رقمية من 6 خانات */
-  const generatePassword = () => String(Math.floor(100000 + Math.random() * 900000));
+  /**
+   * أرقامٌ عشوائية فقط، ثمانيةٌ منها — مثل ما ينتجه الخادم حين يُنشئ مشتركاً بلا
+   * كلمة مرور. Math.random لا يُستعمل هنا لأن تسلسله قابل للتنبؤ، ورفضُ القيم
+   * فوق 249 يبقي الأرقام متساوية الاحتمال بدل تحيّزٍ لصالح بعضها.
+   */
+  const generatePassword = () => {
+    let out = '';
+    const bytes = new Uint8Array(16);
+    while (out.length < 8) {
+      crypto.getRandomValues(bytes);
+      for (const b of bytes) {
+        if (b < 250) out += String(b % 10);
+        if (out.length === 8) break;
+      }
+    }
+    return out;
+  };
 
   /**
    * عند إدخال رقم وطني صالح:
@@ -341,6 +390,12 @@ export default function ClientForm() {
       return setError('اختر مدينة من قائمة مناطق السيرفرات فقط'), false;
     if (!form.mikroTikServerId)
       return setError('لا يوجد سيرفر MikroTik مرتبط بهذه المنطقة — أضف سيرفرًا للمنطقة أولاً'), false;
+    // نقطةُ الاستقبال تُرفض هنا لا بعد الحفظ: الخادمُ يرفضها هو أيضاً، والرسالةُ
+    // التي تصل بعد ضياع الصور أسوأ من رسالةٍ تصل قبل الضغط.
+    if (form.receiveType === 'Dish' && !isIPv4(form.dishIp))
+      return setError(form.dishIp ? 'عنوان IP الصحن غير صالح — أربع خانات بفواصل' : 'عنوان IP الصحن مطلوب'), false;
+    if (form.receiveType === 'Box' && (!form.distributionPointId || !form.boxNumber.trim()))
+      return setError('حدّد اسم النقطة ورقم العلبة — أو اختر «لم تُحدَّد»'), false;
     if (!form.idFrontImage || !form.idBackImage) return setError('صور الهوية للوجهين مطلوبة'), false;
     if (!form.freeSubscription && !form.planId) return setError('يجب اختيار باقة أو تفعيل اشتراك مجاني'), false;
     if (form.password && form.password !== form.passwordConfirm)
@@ -391,6 +446,13 @@ export default function ClientForm() {
         contractBackImage: form.contractBackImage || null,
         // ربط العميل بسيرفر المنطقة المختارة
         mikroTikServerId: form.mikroTikServerId ? Number(form.mikroTikServerId) : null,
+        branchId: form.branchId ? Number(form.branchId) : null,
+        // نقطةُ الاستقبال: يُرسَل ما يخصّ النوع المختار وحده، فلا يُخزَّن عنوانُ صحنٍ
+        // على بطاقة علبة فيقرأه تقريرٌ لا يعنيه.
+        receiveType: form.receiveType || null,
+        dishIp: form.receiveType === 'Dish' ? form.dishIp.trim() : null,
+        distributionPointId: form.receiveType === 'Box' ? Number(form.distributionPointId) : null,
+        boxNumber: form.receiveType === 'Box' ? form.boxNumber.trim() : null,
       };
       const res = await api.post('/clients', payload);
       const body = res.data;
@@ -400,6 +462,8 @@ export default function ClientForm() {
         return;
       }
       setCreated(body?.data?.client ?? body?.data);
+      // الرابطُ يُمنح لهذا الردّ مرةً واحدة: السطرُ المحفوظ في الصندوق يبقى مموّهَ الكلمة.
+      setWelcomeLink(body?.data?.welcomeWhatsappLink || '');
       setSuccessOpen(true);
     } catch (err: any) {
       setError(err.response?.data?.message || err.response?.data?.Message || err.message || 'خطأ في الحفظ');
@@ -411,7 +475,7 @@ export default function ClientForm() {
   return (
     <Box sx={{ direction: 'rtl', maxWidth: 1100, mx: 'auto' }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-        <Typography variant="h5" fontWeight={800}>أضف عميل جديد</Typography>
+        <Typography variant="h4" sx={{ fontWeight: 700 }}>أضف عميل جديد</Typography>
         {step === 1 && (
           <Button onClick={() => setStep(0)}>تغيير الرقم الوطني</Button>
         )}
@@ -537,6 +601,25 @@ export default function ClientForm() {
               </TextField>
             </Grid>
             <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                select
+                label="الفرع"
+                value={form.branchId}
+                onChange={(e) => set('branchId', e.target.value === '' ? '' : Number(e.target.value))}
+                helperText={
+                  branches.length
+                    ? 'مكانٌ إداري يتبع له العميل — غير سيرفر المنطقة'
+                    : 'لا فروع بعد — أنشئها من «الفروع والمدن»'
+                }
+              >
+                <MenuItem value="">— بدون فرع —</MenuItem>
+                {branches.map((b) => (
+                  <MenuItem key={b.id} value={b.id}>{b.name}{b.city ? ` — ${b.city}` : ''}</MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} md={4}>
               <TextField fullWidth label="الشقة / المنطقة" value={form.apartment || form.area}
                 onChange={(e) => { set('apartment', e.target.value); set('area', e.target.value); }} />
             </Grid>
@@ -548,6 +631,19 @@ export default function ClientForm() {
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth label="ملاحظات" value={form.notes} onChange={(e) => set('notes', e.target.value)} multiline minRows={2} />
+            </Grid>
+
+            {/* نقطة الاستقبال: صحنٌ بعنوانه أو علبةٌ في نقطة توزيعٍ مسجَّلة */}
+            <Grid item xs={12}>
+              <ReceivePointFields
+                value={{
+                  receiveType: form.receiveType,
+                  dishIp: form.dishIp,
+                  distributionPointId: form.distributionPointId,
+                  boxNumber: form.boxNumber,
+                }}
+                onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+              />
             </Grid>
 
             {/* اشتراك مجاني */}
@@ -712,7 +808,17 @@ export default function ClientForm() {
             </Typography>
           </Paper>
         </DialogContent>
+        {welcomeLink && (
+          <Typography variant="caption" color="text.secondary" sx={{ px: 2 }}>
+            رسالةُ الترحيب جاهزة في «رسائل المشتركين» — الرابطُ يحمل كلمة المرور مرةً واحدة، فلا يُعاد نشره.
+          </Typography>
+        )}
         <DialogActions>
+          {welcomeLink && (
+            <Button href={welcomeLink} target="_blank" rel="noopener noreferrer" color="success">
+              إرسال الترحيب في واتساب
+            </Button>
+          )}
           <Button variant="contained" onClick={() => navigate('/clients')}>إلى قائمة العملاء</Button>
         </DialogActions>
       </Dialog>

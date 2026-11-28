@@ -24,7 +24,11 @@ api.interceptors.response.use(
     (response) => response,
     (error) => {
         console.error('API Error:', error);
-        if (error.response?.status === 401) {
+        // كلمة مرور خاطئة في شاشة الدخول 401 أيضاً، وإعادة التوجيه كانت تمسح
+        // ما كتبه المستخدم ورسالة الخطأ معاً قبل أن يقرأها.
+        const url = error.config?.url || '';
+        const isAuthAttempt = /\/auth\/(client\/)?login/.test(url);
+        if (error.response?.status === 401 && !isAuthAttempt && window.location.pathname !== '/login') {
             localStorage.removeItem('token');
             localStorage.removeItem('user');
             window.location.href = '/login';

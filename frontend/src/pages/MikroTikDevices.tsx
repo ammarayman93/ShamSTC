@@ -23,18 +23,30 @@ interface MikroTikDevice {
     publicIp?: string;
     connectionType?: string; // L2TP | WireGuard | Direct
     username: string;
-    password?: string;
     apiPort: number;
-    radiusSecret?: string;
+    hasPassword?: boolean;
+    hasRadiusSecret?: boolean;
     isEnabled: boolean;
     isOnline: boolean;
     status?: string;
     lastCheckedAt?: string;
     lastError?: string;
+    routerIdentity?: string;
+    routerOsVersion?: string;
     location?: string;
     notes?: string;
     clientsCount?: number; // من الـ backend إن وُجد
     clients?: any[];
+}
+
+interface NasSyncRow {
+    id: number;
+    name: string;
+    host?: string;
+    ok: boolean;
+    error?: string;
+    secretFrom?: string;
+    differsFromGlobal?: boolean;
 }
 
 const emptyForm = {
@@ -71,6 +83,8 @@ export default function MikroTikDevices() {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [syncingNas, setSyncingNas] = useState(false);
+    const [nasReport, setNasReport] = useState<NasSyncRow[] | null>(null);
 
     useEffect(() => {
         fetchDevices();
@@ -120,12 +134,43 @@ export default function MikroTikDevices() {
     };
 
     const handleCheckOne = async (id: number) => {
+        setError('');
         try {
             const res = await api.post(`/mikrotik-devices/${id}/check`);
+            if (res.data?.success === false) {
+                setError(res.data?.message || 'تعذّر فحص هذا الجهاز.');
+                return;
+            }
             const data = res.data?.data ?? res.data;
             setDevices((prev) => prev.map((d) => (d.id === id ? { ...d, ...data } : d)));
-        } catch (err) {
+        } catch (err: any) {
+            // زرٌّ يضغطه المهندس ولا يتحرك شيء في الشاشة: الرفضُ يجب أن يظهر في صفّه.
             console.error(err);
+            setError(err?.response?.data?.message || 'تعذّر الاتصال بالسيرفر لفحص الجهاز.');
+        }
+    };
+
+    /**
+     * تسجيل الراوترات في جدول nas بقاعدة RADIUS. لا يلمس أي جهاز: يكتب في القاعدة
+     * فقط، ويرجع سطراً لكل راوتر — فأي فشلٍ يبقى مسموعاً بدل أن يضيع في اللوغ.
+     */
+    const handleSyncNas = async () => {
+        setSyncingNas(true);
+        setError('');
+        try {
+            const res = await api.post('/mikrotik-devices/sync-nas');
+            const payload = res.data?.data ?? res.data;
+            const rows: NasSyncRow[] = payload?.rows ?? [];
+            setNasReport(rows);
+            const bad = rows.filter((r) => !r.ok).length;
+            setSuccess(bad === 0
+                ? `سُجِّلت ${rows.length} أجهزة في جدول nas`
+                : `سُجِّلت ${rows.length - bad} وفشل ${bad} — راجع التقرير`);
+        } catch (err: any) {
+            setError(err.response?.data?.message || 'فشل تسجيل الأجهزة في جدول nas');
+            setNasReport(null);
+        } finally {
+            setSyncingNas(false);
         }
     };
 
@@ -148,7 +193,7 @@ export default function MikroTikDevices() {
             username: device.username || 'admin',
             password: '',
             apiPort: device.apiPort || 8728,
-            radiusSecret: device.radiusSecret || '',
+            radiusSecret: '',
             isEnabled: device.isEnabled,
             location: device.location || '',
             notes: device.notes || '',
@@ -160,6 +205,10 @@ export default function MikroTikDevices() {
     const handleSave = async () => {
         if (!form.name || !form.ipAddress) {
             setError('الاسم وعنوان IP مطلوبان');
+            return;
+        }
+        if (!editingId && !form.password) {
+            setError('كلمة مرور الجهاز مطلوبة عند الإضافة');
             return;
         }
         setSubmitting(true);
@@ -263,7 +312,7 @@ export default function MikroTikDevices() {
                         <RouterIcon />
                     </Avatar>
                     <Box>
-                        <Typography variant="h5" fontWeight={700}>
+                        <Typography variant="h4" sx={{ fontWeight: 700 }}>
                             أجهزة MikroTik / VPN
             </Typography>
                         <Typography variant="body2" color="text.secondary">
@@ -284,6 +333,19 @@ export default function MikroTikDevices() {
                     <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchDevices}>
                         تحديث
           </Button>
+                    <Tooltip title="يكتب كل الراوترات في جدول nas بقاعدة RADIUS بالسرّ الفردي — لتسمّي لوحة الجلسات الراوتر، ولتصبح القاعدة مصدر العملاء عند تفعيل read_clients">
+                        {/* الزر المعطّل ما بيلقّف أحداث الماوس، فالـ Tooltip بلا مغلّف span ما بيطلع */}
+                        <span>
+                            <Button
+                                variant="outlined"
+                                startIcon={syncingNas ? <CircularProgress size={18} /> : <RadiusIcon />}
+                                onClick={handleSyncNas}
+                                disabled={syncingNas || devices.length === 0}
+                            >
+                                تسجيل في nas
+                            </Button>
+                        </span>
+                    </Tooltip>
                     <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
                         إضافة جهاز
           </Button>
@@ -298,6 +360,29 @@ export default function MikroTikDevices() {
             {success && (
                 <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>
                     {success}
+                </Alert>
+            )}
+            {nasReport && (
+                <Alert
+                    severity={nasReport.some((r) => !r.ok)
+                        ? 'error'
+                        : nasReport.some((r) => r.differsFromGlobal) ? 'warning' : 'success'}
+                    sx={{ mb: 2 }}
+                    onClose={() => setNasReport(null)}
+                >
+                    <Typography variant="body2" fontWeight={700} sx={{ mb: 0.5 }}>
+                        تقرير جدول nas في قاعدة RADIUS
+                    </Typography>
+                    {nasReport.map((r) => (
+                        <Typography key={r.id} variant="caption" display="block">
+                            {r.name}
+                            {r.host ? ` — ${r.host}` : ''}:{' '}
+                            {r.ok
+                                ? `سُجِّل بسرّ ${r.secretFrom === 'جهاز' ? 'الجهاز' : 'الإعدادات العامة'}`
+                                    + (r.differsFromGlobal ? ' (يختلف عن السرّ العام في clients.conf)' : '')
+                                : `فشل: ${r.error}`}
+                        </Typography>
+                    ))}
                 </Alert>
             )}
 
@@ -346,6 +431,14 @@ export default function MikroTikDevices() {
                                                     <RouterIcon fontSize="small" color="action" />
                                                     <Typography fontWeight={500}>{d.name}</Typography>
                                                 </Stack>
+                                                {/* هوية مقروءة من الجهاز نفسه: تثبت أن خلف هذا الـ IP
+                                    هو الراوتر المقصود، لا جاره الذي أخذ عنوانه. */}
+                                                {(d.routerIdentity || d.routerOsVersion) && (
+                                                    <Typography variant="caption" color="text.secondary" display="block">
+                                                        {d.routerIdentity || '—'}
+                                                        {d.routerOsVersion ? ` · RouterOS ${d.routerOsVersion}` : ''}
+                                                    </Typography>
+                                                )}
                                             </TableCell>
                                             <TableCell>{vpnChip(d.connectionType)}</TableCell>
                                             <TableCell>
@@ -362,7 +455,7 @@ export default function MikroTikDevices() {
                                                 <Chip label={d.apiPort || 8728} size="small" variant="outlined" />
                                             </TableCell>
                                             <TableCell>
-                                                {d.radiusSecret ? (
+                                                {d.hasRadiusSecret ? (
                                                     <Chip
                                                         icon={<RadiusIcon sx={{ fontSize: 16 }} />}
                                                         label="OK"
@@ -495,10 +588,15 @@ export default function MikroTikDevices() {
                             onChange={(e) => setForm({ ...form, apiPort: Number(e.target.value) })}
                         />
                         <TextField
-                            label="Radius Secret (لهذا الراوتر)"
+                            label={editingId ? 'Radius Secret (اتركه فارغاً إن لم يتغير)' : 'Radius Secret (لهذا الراوتر)'}
                             fullWidth
                             value={form.radiusSecret}
                             onChange={(e) => setForm({ ...form, radiusSecret: e.target.value })}
+                            helperText={
+                                editingId && !form.radiusSecret
+                                    ? 'السر الحالي محفوظ ومشفّر في قاعدة البيانات ولا يُعرض هنا.'
+                                    : ' '
+                            }
                         />
                         <TextField
                             label="ملاحظات"

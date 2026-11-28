@@ -1,0 +1,523 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+    Alert, Autocomplete, Box, Button, Card, CardContent, Chip, Dialog, DialogActions,
+    DialogContent, DialogTitle, Divider, Grid, IconButton, InputAdornment, LinearProgress,
+    MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow,
+    TextField, Tooltip, Typography,
+} from '@mui/material';
+import {
+    Add as AddIcon, Close as CloseIcon, Delete as DeleteIcon, Lan as LanIcon,
+    Refresh as RefreshIcon, Search as SearchIcon,
+} from '@mui/icons-material';
+import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
+import { useAuth } from '../context/AuthContext';
+
+const POOL_TYPES = ['PPPoE', 'Static', 'Hotspot', 'Management', 'Other'];
+
+const barColor = (pct: number) => (pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success');
+
+export default function IpPools() {
+    const ask = useConfirm();
+    const navigate = useNavigate();
+    const { isAdmin, hasPermission } = useAuth();
+    const canView = isAdmin || hasPermission('ipam.view');
+    const canManage = isAdmin || hasPermission('ipam.manage');
+
+    const [pools, setPools] = useState<any[]>([]);
+    const [selected, setSelected] = useState<number | null>(null);
+    const [assignments, setAssignments] = useState<any[]>([]);
+    const [usage, setUsage] = useState<any>(null);
+    const [clients, setClients] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [busyRow, setBusyRow] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+    const [search, setSearch] = useState('');
+    const [poolForm, setPoolForm] = useState<any>(null);
+    const [assignForm, setAssignForm] = useState<any>(null);
+
+    const loadPools = useCallback(async () => {
+        if (!canView) {
+            setError('لا تملك صلاحية «ipam.view» — لن تُقرأ المجمّعات');
+            setLoading(false);
+            return;
+        }
+        setLoading(true);
+        try {
+            const res = await api.get('/ipam/pools');
+            const list = res?.data?.data ?? [];
+            setPools(list);
+            setSelected((cur) => (cur && list.some((p: any) => p.id === cur) ? cur : list[0]?.id ?? null));
+            setError('');
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'فشل تحميل المجمّعات');
+        } finally {
+            setLoading(false);
+        }
+    }, [canView]);
+
+    const loadDetail = useCallback(async () => {
+        if (!selected) { setAssignments([]); setUsage(null); return; }
+        setBusyRow(true);
+        try {
+            const [a, u] = await Promise.all([
+                api.get('/ipam/assignments', { params: { poolId: selected, pageSize: 500 } }),
+                api.get(`/ipam/pools/${selected}/usage`),
+            ]);
+            setAssignments(a?.data?.data ?? []);
+            setUsage(u?.data?.data ?? null);
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'فشل تحميل تفاصيل المجمّع');
+        } finally {
+            setBusyRow(false);
+        }
+    }, [selected]);
+
+    useEffect(() => { loadPools(); }, [loadPools]);
+    useEffect(() => { loadDetail(); }, [loadDetail]);
+
+    useEffect(() => {
+        if (!canManage) return;
+        api.get('/clients/options')
+            .then((res) => setClients(res?.data?.data ?? []))
+            .catch(() => setClients([]));
+    }, [canManage]);
+
+    useEffect(() => {
+        if (!notice) return;
+        const t = setTimeout(() => setNotice(''), 6000);
+        return () => clearTimeout(t);
+    }, [notice]);
+
+    const visiblePools = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return pools;
+        return pools.filter((p) => [p.name, p.subnet, p.gateway, p.towerName, p.poolType, p.notes]
+            .some((v) => v && String(v).toLowerCase().includes(q)));
+    }, [pools, search]);
+
+    const pool = pools.find((p) => p.id === selected);
+
+    const createPool = async () => {
+        const f = poolForm;
+        setBusyRow(true);
+        try {
+            const res = await api.post('/ipam/pools', {
+                name: f.name.trim(),
+                subnet: f.subnet.trim(),
+                gateway: f.gateway?.trim() || null,
+                dns1: f.dns1?.trim() || null,
+                dns2: f.dns2?.trim() || null,
+                vlanId: f.vlanId ? Number(f.vlanId) : null,
+                poolType: f.poolType || 'PPPoE',
+                towerSiteId: f.towerSiteId ? Number(f.towerSiteId) : null,
+                notes: f.notes?.trim() || null,
+            });
+            setNotice(res?.data?.message || 'تم إنشاء النطاق');
+            setPoolForm(null);
+            await loadPools();
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'فشل إنشاء المجمّع');
+        } finally {
+            setBusyRow(false);
+        }
+    };
+
+    const removePool = async (p: any) => {
+        if (!(await ask(`حذف مجمّع «${p.name}»؟\nالعناوين المخصّصة فيه يجب أن تُحرَّر أولاً — الحذف لا يمحو اشتراكاً أحداً.`, { danger: true }))) return;
+        try {
+            const res = await api.delete(`/ipam/pools/${p.id}`);
+            setNotice(res?.data?.message || 'تم حذف النطاق');
+            if (selected === p.id) setSelected(null);
+            await loadPools();
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'فشل حذف المجمّع');
+        }
+    };
+
+    const saveAssign = async () => {
+        const f = assignForm;
+        setBusyRow(true);
+        try {
+            const res = await api.post('/ipam/assign', {
+                ipPoolId: selected,
+                clientId: f.client?.id ?? null,
+                address: f.address?.trim() || null,
+                macAddress: f.mac?.trim() || null,
+                purpose: f.purpose?.trim() || (f.client ? 'مخصص لمشترك' : 'حجز يدوي'),
+            });
+            setNotice(res?.data?.message || 'تم تخصيص العنوان');
+            setAssignForm(null);
+            await Promise.all([loadPools(), loadDetail()]);
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'فشل التخصيص');
+        } finally {
+            setBusyRow(false);
+        }
+    };
+
+    const suggestNext = async () => {
+        try {
+            const res = await api.get(`/ipam/pools/${selected}/next-free`);
+            setAssignForm((f: any) => ({ ...f, address: res?.data?.data?.address || f?.address }));
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'لا عنوان فارغ في هذا المجمّع');
+        }
+    };
+
+    const release = async (a: any) => {
+        if (!(await ask(`تحرير العنوان ${a.address}${a.clientName ? ` من ${a.clientName}` : ''}؟`, { danger: true }))) return;
+        try {
+            const res = await api.delete(`/ipam/assignments/${a.id}`);
+            setNotice(res?.data?.message || 'تم تحرير العنوان');
+            await Promise.all([loadPools(), loadDetail()]);
+        } catch (e: any) {
+            setError(e?.response?.data?.message || 'فشل التحرير');
+        }
+    };
+
+    if (!canView) {
+        return (
+            <Box>
+                <Typography variant="h4" fontWeight={700} gutterBottom>مجمّعات العناوين</Typography>
+                <Alert severity="warning">هذه اللوحة تحتاج صلاحية «ipam.view».</Alert>
+            </Box>
+        );
+    }
+
+    const totals = pools.reduce((a, p) => ({
+        total: a.total + (p.total || 0),
+        used: a.used + ((p.assigned || 0) + (p.reserved || 0)),
+    }), { total: 0, used: 0 });
+
+    return (
+        <Box>
+            <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} flexWrap="wrap" gap={1}>
+                <Box>
+                    <Typography variant="h4" fontWeight={700}>مجمّعات العناوين (IPAM)</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        نطاق واحد لكل برج أو خدمة: كم عنواناً بقي، ومن أخذ ماذا
+                    </Typography>
+                </Box>
+                <Box display="flex" gap={1} alignItems="center">
+                    <TextField size="small" placeholder="بحث بالاسم أو النطاق أو البرج" value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
+                    <IconButton onClick={() => { loadPools(); loadDetail(); }}><RefreshIcon /></IconButton>
+                    {canManage && (
+                        <Button variant="contained" startIcon={<AddIcon />} onClick={() => setPoolForm({ poolType: 'PPPoE' })}>
+                            مجمّع جديد
+                        </Button>
+                    )}
+                </Box>
+            </Box>
+
+            {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+            {notice && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setNotice('')}>{notice}</Alert>}
+
+            <Grid container spacing={2}>
+                <Grid item xs={12} md={5} lg={4}>
+                    <Paper sx={{ borderRadius: 3, p: 1 }}>
+                        <Box display="flex" justifyContent="space-between" alignItems="center" px={1} py={0.5}>
+                            <Typography variant="subtitle2">{visiblePools.length} مجمّع</Typography>
+                            <Typography variant="caption" color="text.secondary">
+                                {totals.used}/{totals.total} مستغل ({totals.total ? Math.round((totals.used / totals.total) * 100) : 0}%)
+                            </Typography>
+                        </Box>
+                        {loading ? <LinearProgress /> : visiblePools.length === 0 ? (
+                            <Typography variant="body2" color="text.secondary" sx={{ p: 2 }}>
+                                لا مجمّعات مسجّلة — ابدأ بإنشاء نطاقٍ لأحد الأبراج
+                            </Typography>
+                        ) : visiblePools.map((p) => (
+                            <Card key={p.id} variant="outlined" onClick={() => setSelected(p.id)}
+                                sx={{
+                                    mb: 1, borderRadius: 2, cursor: 'pointer', borderColor: 'divider',
+                                    ...(p.id === selected ? { borderColor: 'primary.main', borderWidth: 1.5 } : {}),
+                                }}>
+                                <CardContent sx={{ py: 1.25, '&:last-child': { pb: 1.25 } }}>
+                                    <Box display="flex" justifyContent="space-between" alignItems="center" gap={1}>
+                                        <Box display="flex" alignItems="center" gap={0.75}>
+                                            <LanIcon fontSize="small" color={p.isActive ? 'primary' : 'disabled'} />
+                                            <Box>
+                                                <Typography variant="body2" fontWeight={700}>{p.name}</Typography>
+                                                <Typography variant="caption" color="text.secondary" sx={{ direction: 'ltr', display: 'block', textAlign: 'start' }}>
+                                                    {p.subnet}{p.gateway ? ` · ${p.gateway}` : ''}
+                                                </Typography>
+                                            </Box>
+                                        </Box>
+                                        <Chip size="small" label={`${p.usedPercent ?? 0}%`} color={barColor(p.usedPercent || 0)} />
+                                    </Box>
+                                    <LinearProgress variant="determinate" value={Math.min(100, p.usedPercent || 0)}
+                                        color={barColor(p.usedPercent || 0)} sx={{ height: 7, borderRadius: 4, mt: 1 }} />
+                                    <Box display="flex" gap={0.5} mt={0.75} flexWrap="wrap">
+                                        <Chip size="small" variant="outlined" label={`حرّ ${p.free ?? 0}`} />
+                                        <Chip size="small" variant="outlined" color="primary" label={`مخصّص ${p.assigned ?? 0}`} />
+                                        {p.reserved > 0 && <Chip size="small" variant="outlined" color="warning" label={`محجوز ${p.reserved}`} />}
+                                        {p.towerName && <Chip size="small" label={p.towerName} />}
+                                        {!p.isActive && <Chip size="small" color="default" label="غير نشط" />}
+                                        {p.capacityFault && <Chip size="small" color="error" label={p.capacityFault} />}
+                                    </Box>
+                                </CardContent>
+                            </Card>
+                        ))}
+                    </Paper>
+                </Grid>
+
+                <Grid item xs={12} md={7} lg={8}>
+                    {!pool ? (
+                        <Paper sx={{ borderRadius: 3, p: 4, textAlign: 'center' }}>
+                            <Typography color="text.secondary">اختر مجمّعاً من القائمة لعناوينه</Typography>
+                        </Paper>
+                    ) : (
+                        <Paper sx={{ borderRadius: 3, p: 2 }}>
+                            <Box display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap="wrap" gap={1}>
+                                <Box>
+                                    <Typography variant="h6" fontWeight={800}>{pool.name}</Typography>
+                                    <Typography variant="body2" color="text.secondary" sx={{ direction: 'ltr', textAlign: 'start' }}>
+                                        {pool.subnet} · بوابة {pool.gateway || '—'} · DNS {[pool.dns1, pool.dns2].filter(Boolean).join(' / ') || '—'}
+                                        {pool.vlanId ? ` · VLAN ${pool.vlanId}` : ''}
+                                    </Typography>
+                                    <Box display="flex" gap={0.5} mt={0.5} flexWrap="wrap">
+                                        <Chip size="small" label={pool.poolType || 'PPPoE'} />
+                                        {pool.towerName && <Chip size="small" color="info" label={pool.towerName} onClick={() => navigate('/towers')} />}
+                                        {pool.notes && <Chip size="small" variant="outlined" label={pool.notes} />}
+                                    </Box>
+                                </Box>
+                                <Box display="flex" gap={1} alignItems="center">
+                                    {canManage && (
+                                        <Button size="small" variant="contained" startIcon={<AddIcon />}
+                                            onClick={() => setAssignForm({ client: null, address: '', mac: '', purpose: '' })}>
+                                            تخصيص عنوان
+                                        </Button>
+                                    )}
+                                    {canManage && (
+                                        <Tooltip title="حذف المجمّع">
+                                            <IconButton size="small" color="error" onClick={() => removePool(pool)}>
+                                                <DeleteIcon fontSize="small" />
+                                            </IconButton>
+                                        </Tooltip>
+                                    )}
+                                </Box>
+                            </Box>
+
+                            <Grid container spacing={1} sx={{ mt: 0.5 }}>
+                                {[
+                                    { k: 'السعة', v: usage?.total ?? pool.total, c: 'default' as const },
+                                    { k: 'مخصّص', v: usage?.assigned ?? pool.assigned, c: 'primary' as const },
+                                    { k: 'محجوز', v: usage?.reserved ?? pool.reserved, c: 'warning' as const },
+                                    { k: 'حرّ', v: usage?.free ?? pool.free, c: 'success' as const },
+                                ].map((s) => (
+                                    <Grid item xs={3} key={s.k}>
+                                        <Card variant="outlined" sx={{ borderRadius: 2, textAlign: 'center' }}>
+                                            <CardContent sx={{ py: 1, '&:last-child': { pb: 1 } }}>
+                                                <Typography variant="caption" color="text.secondary">{s.k}</Typography>
+                                                <Typography variant="h6" fontWeight={800} color={`${s.c}.main`}>{s.v ?? '—'}</Typography>
+                                            </CardContent>
+                                        </Card>
+                                    </Grid>
+                                ))}
+                            </Grid>
+
+                            <Divider sx={{ my: 1.5 }} />
+
+                            {busyRow ? <LinearProgress /> : (
+                                <Table size="small">
+                                    <TableHead>
+                                        <TableRow>
+                                            <TableCell>العنوان</TableCell>
+                                            <TableCell>المشترك</TableCell>
+                                            <TableCell>MAC</TableCell>
+                                            <TableCell>الغرض</TableCell>
+                                            <TableCell>أُخدِذ في</TableCell>
+                                            {canManage && <TableCell align="center">تحرير</TableCell>}
+                                        </TableRow>
+                                    </TableHead>
+                                    <TableBody>
+                                        {assignments.length === 0 ? (
+                                            <TableRow>
+                                                <TableCell colSpan={canManage ? 6 : 5} align="center" sx={{ py: 3 }}>
+                                                    لا عناوين مخصّصة في هذا المجمّع — السعة كلها حرّة
+                                                </TableCell>
+                                            </TableRow>
+                                        ) : assignments.map((a) => (
+                                            <TableRow key={a.id} hover>
+                                                <TableCell sx={{ direction: 'ltr', textAlign: 'start', fontFamily: 'monospace' }}>
+                                                    {a.address}
+                                                </TableCell>
+                                                <TableCell>
+                                                    {a.clientId ? (
+                                                        <Tooltip title="فتح بطاقة المشترك">
+                                                            <Chip size="small" color="primary" label={a.clientName || a.clientUsername}
+                                                                onClick={() => navigate(`/clients/${a.clientId}/overview`)} />
+                                                        </Tooltip>
+                                                    ) : (
+                                                        <Typography variant="body2" color="text.secondary">حجز بلا مشترك</Typography>
+                                                    )}
+                                                </TableCell>
+                                                <TableCell sx={{ direction: 'ltr', textAlign: 'start' }}>
+                                                    <Typography variant="caption">{a.macAddress || '—'}</Typography>
+                                                </TableCell>
+                                                <TableCell>{a.purpose || '—'}</TableCell>
+                                                <TableCell>
+                                                    <Typography variant="caption">
+                                                        {a.assignedAt ? new Date(a.assignedAt).toLocaleDateString('ar-SY') : '—'}
+                                                    </Typography>
+                                                </TableCell>
+                                                {canManage && (
+                                                    <TableCell align="center">
+                                                        <Tooltip title="تحرير العنوان وإعادته للنطاق">
+                                                            <IconButton size="small" onClick={() => release(a)}>
+                                                                <CloseIcon fontSize="small" />
+                                                            </IconButton>
+                                                        </Tooltip>
+                                                    </TableCell>
+                                                )}
+                                            </TableRow>
+                                        ))}
+                                    </TableBody>
+                                </Table>
+                            )}
+                            {pool.capacityFault && (
+                                <Alert severity="warning" sx={{ mt: 1.5 }}>{pool.capacityFault}</Alert>
+                            )}
+                        </Paper>
+                    )}
+                </Grid>
+            </Grid>
+
+            {/* إنشاء مجمّع */}
+            <PoolDialog open={!!poolForm} form={poolForm} setForm={setPoolForm}
+                busy={busyRow} onClose={() => setPoolForm(null)} onSave={createPool} />
+
+            {/* تخصيص عنوان */}
+            {assignForm && (
+                <AssignDialog
+                    open={!!assignForm}
+                    form={assignForm}
+                    setForm={setAssignForm}
+                    clients={clients}
+                    pool={pool}
+                    busy={busyRow}
+                    onClose={() => setAssignForm(null)}
+                    onSave={saveAssign}
+                    onSuggest={suggestNext}
+                />
+            )}
+        </Box>
+    );
+}
+
+function PoolDialog({ open, form, setForm, busy, onClose, onSave }: any) {
+    if (!open) return null;
+    const set = (k: string) => (e: any) => setForm({ ...form, [k]: e.target.value });
+    return (
+        <DialogHost open={open} onClose={onClose} title="مجمّع عناوين جديد" busy={busy} onSave={onSave}
+                invalid={!form?.name?.trim() || !form?.subnet?.trim()}>
+                <Grid container spacing={2}>
+                    <Grid item xs={12} md={6}>
+                        <TextField fullWidth size="small" label="اسم المجمّع" value={form.name || ''} onChange={set('name')}
+                            placeholder="pool-almezen-1" autoFocus />
+                    </Grid>
+                    <Grid item xs={12} md={6}>
+                        <TextField fullWidth size="small" label="النطاق (CIDR)" value={form.subnet || ''} onChange={set('subnet')}
+                            placeholder="10.20.30.0/22" helperText="قناع /30 أو أصغر ليبقى عنوانٌ قابل للتخصيص"
+                            sx={{ '& .MuiOutlinedInput-input': { direction: 'ltr' } }} />
+                    </Grid>
+                    <Grid item xs={12} md={6}>
+                        <TextField fullWidth size="small" label="البوابة" value={form.gateway || ''} onChange={set('gateway')}
+                            placeholder="10.20.30.1" sx={{ '& .MuiOutlinedInput-input': { direction: 'ltr' } }} />
+                    </Grid>
+                    <Grid item xs={6} md={3}>
+                        <TextField fullWidth size="small" label="DNS 1" value={form.dns1 || ''} onChange={set('dns1')}
+                            placeholder="8.8.8.8" sx={{ '& .MuiOutlinedInput-input': { direction: 'ltr' } }} />
+                    </Grid>
+                    <Grid item xs={6} md={3}>
+                        <TextField fullWidth size="small" label="DNS 2" value={form.dns2 || ''} onChange={set('dns2')}
+                            placeholder="8.8.4.4" sx={{ '& .MuiOutlinedInput-input': { direction: 'ltr' } }} />
+                    </Grid>
+                    <Grid item xs={6} md={3}>
+                        <TextField select fullWidth size="small" label="النوع" value={form.poolType || 'PPPoE'} onChange={set('poolType')}>
+                            {POOL_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+                        </TextField>
+                    </Grid>
+                    <Grid item xs={6} md={3}>
+                        <TextField fullWidth size="small" type="number" label="VLAN" value={form.vlanId || ''} onChange={set('vlanId')}
+                            inputProps={{ min: 1, max: 4094 }} />
+                    </Grid>
+                    <Grid item xs={12}>
+                        <TextField fullWidth size="small" multiline minRows={2} label="ملاحظة" value={form.notes || ''} onChange={set('notes')} />
+                    </Grid>
+                </Grid>
+        </DialogHost>
+    );
+}
+
+function AssignDialog({ open, form, setForm, clients, pool, busy, onClose, onSave, onSuggest }: any) {
+    if (!open) return null;
+    return (
+        <DialogHost open={open} onClose={onClose} title={`تخصيص عنوان في ${pool?.name || ''}`} busy={busy}
+            onSave={onSave} saveLabel="تخصيص" invalid={!form.client && !form.address?.trim()}>
+            <Grid container spacing={2}>
+                <Grid item xs={12}>
+                    <Autocomplete
+                        options={clients}
+                        getOptionLabel={(c: any) => `${c.fullName || c.username}${c.phone ? ` — ${c.phone}` : ''}`}
+                        value={form.client ?? null}
+                        onChange={(_, v) => setForm({ ...form, client: v })}
+                        filterOptions={(opts, { inputValue }) => {
+                            const q = (inputValue || '').trim().toLowerCase();
+                            if (!q) return opts.slice(0, 50);
+                            return opts.filter((c: any) => [c.fullName, c.username, c.phone]
+                                .some((v) => v && String(v).toLowerCase().includes(q))).slice(0, 50);
+                        }}
+                        isOptionEqualToValue={(o: any, v: any) => o.id === v?.id}
+                        renderInput={(params) => (
+                            <TextField {...params} label="المشترك" size="small"
+                                helperText="اتركه فارغاً لحجز عنوانٍ للإدارة بلا مشترك" />
+                        )}
+                    />
+                </Grid>
+                <Grid item xs={12}>
+                    <TextField fullWidth size="small" label="عنوان محدّد (اختياري)" value={form.address || ''}
+                        placeholder={pool?.subnet ? `من ${pool.subnet}` : ''}
+                        onChange={(e) => setForm({ ...form, address: e.target.value })}
+                        sx={{ '& .MuiOutlinedInput-input': { direction: 'ltr' } }}
+                        InputProps={{
+                            endAdornment: (
+                                <InputAdornment position="end">
+                                    <Button size="small" onClick={onSuggest}>أول فارغ</Button>
+                                </InputAdornment>
+                            ),
+                        }} />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                    <TextField fullWidth size="small" label="MAC" value={form.mac || ''}
+                        onChange={(e) => setForm({ ...form, mac: e.target.value })}
+                        sx={{ '& .MuiOutlinedInput-input': { direction: 'ltr' } }} />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                    <TextField fullWidth size="small" label="الغرض" value={form.purpose || ''}
+                        placeholder="مشترك، إدارة، كاميرا…"
+                        onChange={(e) => setForm({ ...form, purpose: e.target.value })} />
+                </Grid>
+            </Grid>
+        </DialogHost>
+    );
+}
+
+function DialogHost({ open, onClose, title, busy, onSave, saveLabel = 'حفظ', invalid, children }: any) {
+    return (
+        <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="sm" fullWidth>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogContent>{children}</DialogContent>
+            <DialogActions>
+                <Button onClick={onClose} disabled={busy}>إلغاء</Button>
+                <Button variant="contained" onClick={onSave} disabled={busy || invalid}>
+                    {busy ? 'جارٍ الحفظ…' : saveLabel}
+                </Button>
+            </DialogActions>
+        </Dialog>
+    );
+}

@@ -1,4 +1,4 @@
-﻿import { useState, useEffect } from 'react';
+﻿import { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -23,7 +23,7 @@ import {
   DialogContent,
   DialogActions,
   IconButton,
-  LinearProgress,
+  Alert,
 } from '@mui/material';
 import {
   AttachMoney as MoneyIcon,
@@ -33,6 +33,7 @@ import {
   Add as AddIcon,
   Download as DownloadIcon,
   Refresh as RefreshIcon,
+  Print as PrintIcon,
 } from '@mui/icons-material';
 import {
   LineChart,
@@ -50,6 +51,9 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import api from '../services/api';
+import { printNode, type PaperWidth } from '../services/printing';
+import { CHART_SERIES, MONEY_SERIES } from '../theme/charts';
+import { DashboardSkeleton } from '../components/SkeletonLoader';
 
 interface DashboardData {
   todayRevenue: number;
@@ -74,13 +78,17 @@ interface DashboardData {
   expensesByCategory: Array<{ category: string; amount: number; percentage: number }>;
 }
 
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8', '#82ca9d'];
+const COLORS = CHART_SERIES;
 
 export default function Financial() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
   const [tabValue, setTabValue] = useState(0);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const [expenseDialogOpen, setExpenseDialogOpen] = useState(false);
+  const [expenseError, setExpenseError] = useState('');
+  const [pageError, setPageError] = useState('');
+  const [savingExpense, setSavingExpense] = useState(false);
   const [expenseForm, setExpenseForm] = useState({
     amount: '',
     reason: '',
@@ -98,18 +106,30 @@ export default function Financial() {
       const response = await api.get('/financial/dashboard');
       if (response.data.success) {
         setData(response.data.data);
+        setPageError('');
+      } else {
+        setPageError(response.data.message || 'تعذّر تحميل الأرقام المالية.');
       }
-    } catch (error) {
+    } catch (error: any) {
+      // الصمتُ هنا يعني لوحةً بأصفارٍ تُقرأ صحّةً: الفشلُ يجب أن يُرى.
       console.error('Error fetching financial data:', error);
+      setPageError(error?.response?.data?.message || 'تعذّر الاتصال بالسيرفر، فالأرقام المعروضة ليست محدّثة.');
     } finally {
       setLoading(false);
     }
   };
 
   const handleAddExpense = async () => {
+    const amount = parseFloat(expenseForm.amount);
+    if (!(amount > 0)) {
+      setExpenseError('أدخل مبلغاً أكبر من صفر');
+      return;
+    }
+    setSavingExpense(true);
+    setExpenseError('');
     try {
       await api.post('/financial/expense', {
-        amount: parseFloat(expenseForm.amount),
+        amount,
         reason: expenseForm.reason,
         category: expenseForm.category,
         notes: expenseForm.notes,
@@ -117,8 +137,12 @@ export default function Financial() {
       setExpenseDialogOpen(false);
       setExpenseForm({ amount: '', reason: '', category: '', notes: '' });
       fetchData();
-    } catch (error) {
-      console.error('Error adding expense:', error);
+    } catch (error: any) {
+      // الرفض صار معناه شيئاً مسموعاً: صندوق المصاريف لا يحمل ما يكفي، ولم يُسجَّل
+      // شيء إطلاقاً. كان الخطأ يبتلعه console فيظن الموظف أن السند مرَّ.
+      setExpenseError(error?.response?.data?.message || 'تعذّر تسجيل المصروف');
+    } finally {
+      setSavingExpense(false);
     }
   };
 
@@ -134,13 +158,24 @@ export default function Financial() {
       document.body.appendChild(link);
       link.click();
       link.remove();
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error exporting report:', error);
+      const body = error?.response?.data;
+      if (body instanceof Blob) {
+        body.text().then((t) => {
+          let m = 'تعذّر تصدير التقرير.';
+          try { m = JSON.parse(t)?.message || m; } catch { /* حملٌ ثنائي بلا رسالة */ }
+          setPageError(m);
+        });
+      } else {
+        setPageError(body?.message || 'تعذّر تصدير التقرير.');
+      }
     }
   };
 
   if (loading) {
-    return <LinearProgress />;
+    // البياضُ المفاجئ يُقرأ «لا بيانات»: الهيكلُ العظمي يقول إن الأرقام لم تصل بعد.
+    return <DashboardSkeleton />;
   }
 
   const summaryCards = [
@@ -148,32 +183,54 @@ export default function Financial() {
       title: 'إجمالي الإيرادات',
       value: `${(data?.totalRevenue || 0).toLocaleString()} ل.س`,
       icon: <TrendingUpIcon sx={{ fontSize: 40 }} />,
-      color: '#4caf50',
+      color: 'success.main',
     },
     {
       title: 'إجمالي المصروفات',
       value: `${(data?.totalExpenses || 0).toLocaleString()} ل.س`,
       icon: <TrendingDownIcon sx={{ fontSize: 40 }} />,
-      color: '#f44336',
+      color: 'error.main',
     },
     {
       title: 'صافي الربح',
       value: `${(data?.totalProfit || 0).toLocaleString()} ل.س`,
       icon: <MoneyIcon sx={{ fontSize: 40 }} />,
-      color: '#ff9800',
+      color: 'primary.main',
     },
     {
       title: 'الفواتير المتأخرة',
       value: `${data?.overdueInvoices || 0}`,
       icon: <ReceiptIcon sx={{ fontSize: 40 }} />,
-      color: '#9c27b0',
+      color: 'warning.main',
     },
   ];
 
+  const TAB_TITLES = ['الإيرادات الشهرية', 'المصروفات حسب الفئة', 'الفواتير'];
+
+  // اللوحةُ تُطبع كما تُرى: البطاقاتُ الأربع والتبويبُ المفتوح، بلا شريطِ أدواتٍ ولا تبويبات.
+  const handlePrint = (width: PaperWidth = 'a4') => {
+    if (!bodyRef.current) return;
+    const header = `<div class="doc-head">
+        <div><div class="doc-brand">SHAM TECH</div><div class="doc-sub">التبويبة المالية — ${TAB_TITLES[tabValue]}</div></div>
+        <div class="doc-sub" style="text-align:left">${new Date().toLocaleString('ar-EG')}</div>
+      </div>`;
+    printNode(bodyRef.current, width, header);
+  };
+
   return (
-    <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-        <Typography variant="h4">التبويبة المالية</Typography>
+    <Box ref={bodyRef}>
+      {pageError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setPageError('')} className="no-print">
+          {pageError}
+        </Alert>
+      )}
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} className="no-print">
+        <Box>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>التبويبة المالية</Typography>
+          <Typography variant="body2" color="text.secondary">
+            ما دخل الصندوق وما خرج منه — الأرقام تتبع الفرع المختار في الأعلى.
+          </Typography>
+        </Box>
         <Box>
           <Button
             variant="outlined"
@@ -190,6 +247,14 @@ export default function Financial() {
             sx={{ mr: 1 }}
           >
             تصدير
+          </Button>
+          <Button
+            variant="outlined"
+            startIcon={<PrintIcon />}
+            onClick={() => handlePrint('a4')}
+            sx={{ mr: 1 }}
+          >
+            طباعة A4
           </Button>
           <Button
             variant="contained"
@@ -222,7 +287,7 @@ export default function Financial() {
       </Grid>
 
       <Paper sx={{ mt: 3 }}>
-        <Tabs value={tabValue} onChange={(_, v) => setTabValue(v)}>
+        <Tabs value={tabValue} onChange={(_, v) => setTabValue(v)} className="no-print">
           <Tab label="الإيرادات الشهرية" />
           <Tab label="المصروفات حسب الفئة" />
           <Tab label="الفواتير" />
@@ -230,42 +295,58 @@ export default function Financial() {
 
         <Box sx={{ p: 3 }}>
           {tabValue === 0 && (
-            <ResponsiveContainer width="100%" height={400}>
-              <BarChart data={data?.monthlyRevenue || []}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="month" />
-                <YAxis />
-                <Tooltip />
-                <Legend />
-                <Bar dataKey="revenue" fill="#4caf50" name="الإيرادات" />
-                <Bar dataKey="expenses" fill="#f44336" name="المصروفات" />
-                <Bar dataKey="profit" fill="#ff9800" name="الأرباح" />
-              </BarChart>
-            </ResponsiveContainer>
+            (data?.monthlyRevenue || []).length === 0 ? (
+              <Box sx={{ height: 400, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <Typography color="text.secondary">
+                  لا إيرادات مسجّلة بعد — أول فاتورة مدفوعة تظهر هنا من تلقاء نفسها.
+                </Typography>
+              </Box>
+            ) : (
+              <ResponsiveContainer width="100%" height={400}>
+                <BarChart data={data?.monthlyRevenue || []}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="month" />
+                  <YAxis />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="revenue" fill={MONEY_SERIES.revenue} name="الإيرادات" />
+                  <Bar dataKey="expenses" fill={MONEY_SERIES.expenses} name="المصروفات" />
+                  <Bar dataKey="profit" fill={MONEY_SERIES.profit} name="الأرباح" />
+                </BarChart>
+              </ResponsiveContainer>
+            )
           )}
 
           {tabValue === 1 && (
             <Grid container spacing={3}>
               <Grid item xs={12} md={6}>
-                <ResponsiveContainer width="100%" height={300}>
-                  <PieChart>
-                    <Pie
-                      data={data?.expensesByCategory || []}
-                      cx="50%"
-                      cy="50%"
-                      labelLine={false}
-                      label={({ category, percentage }) => `${category}: ${percentage}%`}
-                      outerRadius={80}
-                      fill="#8884d8"
-                      dataKey="amount"
-                    >
-                      {(data?.expensesByCategory || []).map((_, index) => (
-                        <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                      ))}
-                    </Pie>
-                    <Tooltip />
-                  </PieChart>
-                </ResponsiveContainer>
+                {(data?.expensesByCategory || []).length === 0 ? (
+                  <Box sx={{ height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <Typography color="text.secondary">
+                      لا مصروفات مسجّلة بعد ليُقسَّم شيء حسب الفئة.
+                    </Typography>
+                  </Box>
+                ) : (
+                  <ResponsiveContainer width="100%" height={300}>
+                    <PieChart>
+                      <Pie
+                        data={data?.expensesByCategory || []}
+                        cx="50%"
+                        cy="50%"
+                        labelLine={false}
+                        label={({ category, percentage }) => `${category}: ${percentage}%`}
+                        outerRadius={80}
+                        fill={CHART_SERIES[0]}
+                        dataKey="amount"
+                      >
+                        {(data?.expensesByCategory || []).map((_, index) => (
+                          <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                        ))}
+                      </Pie>
+                      <Tooltip />
+                    </PieChart>
+                  </ResponsiveContainer>
+                )}
               </Grid>
               <Grid item xs={12} md={6}>
                 <TableContainer component={Paper} variant="outlined">
@@ -285,6 +366,13 @@ export default function Financial() {
                           <TableCell align="right">{cat.percentage}%</TableCell>
                         </TableRow>
                       ))}
+                      {(data?.expensesByCategory || []).length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={3} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                            لا مصروفات في الفترات المحسوبة
+                          </TableCell>
+                        </TableRow>
+                      )}
                     </TableBody>
                   </Table>
                 </TableContainer>
@@ -314,7 +402,7 @@ export default function Financial() {
                       <Typography>متأخرة:</Typography>
                       <Chip label={data?.overdueInvoices || 0} color="error" size="small" />
                     </Box>
-                    <Box display="flex" justifyContent="space-between" mt={2} pt={2} borderTop="1px solid #eee">
+                    <Box display="flex" justifyContent="space-between" mt={2} pt={2} borderTop={(t) => `1px solid ${t.palette.divider}`}>
                       <Typography>قيمة المتأخرات:</Typography>
                       <Typography fontWeight="bold" color="error">
                         {(data?.overdueAmount || 0).toLocaleString()} ل.س
@@ -342,7 +430,7 @@ export default function Financial() {
       </Paper>
 
       {/* إضافة مصروف Dialog */}
-      <Dialog open={expenseDialogOpen} onClose={() => setExpenseDialogOpen(false)} maxWidth="sm" fullWidth>
+      <Dialog open={expenseDialogOpen} onClose={() => { setExpenseDialogOpen(false); setExpenseError(''); }} maxWidth="sm" fullWidth>
         <DialogTitle>إضافة مصروف جديد</DialogTitle>
         <DialogContent>
           <TextField
@@ -387,11 +475,16 @@ export default function Financial() {
             multiline
             rows={3}
           />
+          {expenseError && (
+            <Alert severity="error" sx={{ mt: 2 }} onClose={() => setExpenseError('')}>
+              {expenseError}
+            </Alert>
+          )}
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setExpenseDialogOpen(false)}>إلغاء</Button>
-          <Button onClick={handleAddExpense} variant="contained" disabled={!expenseForm.amount || !expenseForm.reason}>
-            إضافة
+          <Button onClick={handleAddExpense} variant="contained" disabled={!expenseForm.amount || !expenseForm.reason || savingExpense}>
+            {savingExpense ? 'جارٍ الحفظ…' : 'إضافة'}
           </Button>
         </DialogActions>
       </Dialog>

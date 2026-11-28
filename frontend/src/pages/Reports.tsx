@@ -1,4 +1,4 @@
-﻿import { useState } from 'react';
+﻿import { useState, useEffect, useRef } from 'react';
 import {
   Box,
   Typography,
@@ -18,7 +18,9 @@ import {
   MenuItem,
   Button,
   Chip,
+  CircularProgress,
   TextField,
+  Alert,
 } from '@mui/material';
 import {
   Download as DownloadIcon,
@@ -40,51 +42,124 @@ import {
   Cell,
 } from 'recharts';
 import api from '../services/api';
+import { printNode, type PaperWidth } from '../services/printing';
+import { CHART_SERIES } from '../theme/charts';
 
-const COLORS = ['#0088FE', '#00C49F', '#FFBB28', '#FF8042', '#8884d8'];
+const COLORS = CHART_SERIES;
 
 export default function Reports() {
   const [reportType, setReportType] = useState('subscriptions');
   const [period, setPeriod] = useState('month');
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  // «الفترة» كانت زينة: الطلب يُرسل بلا تواريخ فيحسب شهراً ثابتاً مهما بدّلتَ
+  // أسبوعاً أو سنة. النافذة الآن تُرسل، والتقرير اللحظي (العملاء) لا يوهم بأنها تهمّه.
+  const PERIOD_DAYS: Record<string, number> = { week: 7, month: 31, quarter: 92, year: 366 };
+  const hasPeriod = reportType !== 'clients';
+
+  useEffect(() => {
+    fetchReport();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reportType, period]);
 
   const fetchReport = async () => {
     setLoading(true);
+    setError('');
+    const end = new Date();
+    const start = new Date();
+    start.setDate(end.getDate() - (PERIOD_DAYS[period] ?? 31));
+    const range = { startDate: start.toISOString(), endDate: end.toISOString() };
     try {
       let response;
       switch (reportType) {
         case 'subscriptions':
-          response = await api.get('/reports/subscriptions');
+          response = await api.get('/reports/subscriptions', { params: range });
           break;
         case 'clients':
           response = await api.get('/reports/clients');
           break;
         case 'products':
-          response = await api.get('/reports/products');
+          response = await api.get('/reports/products', { params: range });
           break;
         default:
           return;
       }
       if (response.data.success) {
         setData(response.data.data);
+      } else {
+        setData(null);
+        setError(response.data.message || 'تعذّر بناء التقرير.');
       }
-    } catch (error) {
-      console.error('Error fetching report:', error);
+    } catch (e: any) {
+      setData(null);
+      setError(e?.response?.data?.message || 'تعذّر الاتصال بالسيرفر، فالتقرير المعروض إن وُجد ليس محدّثاً.');
     } finally {
       setLoading(false);
     }
   };
 
-  const handlePrint = () => {
-    window.print();
+  const exportCsv = () => {
+    const sheets: Array<{ name: string; head: string[]; rows: any[] }> = [];
+    if (reportType === 'subscriptions') {
+      sheets.push({ name: 'byPlan', head: ['plan', 'count', 'revenue'], rows: data?.byPlan || [] });
+    } else if (reportType === 'clients') {
+      sheets.push({ name: 'byStatus', head: ['status', 'count'], rows: data?.byStatus || [] });
+    } else {
+      sheets.push({ name: 'topProducts', head: ['productName', 'quantitySold', 'totalRevenue'], rows: data?.topProducts || [] });
+      sheets.push({ name: 'lowStock', head: ['name', 'quantity', 'sellPrice'], rows: data?.lowStockProducts || [] });
+    }
+    const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const csv = '\uFEFF' + sheets
+      .flatMap((s) => [s.head.join(','), ...s.rows.map((r: any) => s.head.map((k) => esc(r[k])).join(',')), ''])
+      .join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${reportType}-report.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  const TITLES: Record<string, string> = {
+    subscriptions: 'تقرير الاشتراكات', clients: 'تقرير العملاء', products: 'تقرير المنتجات',
+  };
+  const PERIODS: Record<string, string> = { week: 'أسبوع', month: 'شهر', quarter: 'ربع سنة', year: 'سنة' };
+
+  // الطباعةُ من الجدول المعروض نفسه، لا من لقطة الشاشة: الموظّفُ يطبع ما رأى
+  // بالضبط — بلا قائمةٍ جانبية ولا أزرار — على ورقٍ نظامي أو شريط السوق الحراري.
+  const handlePrint = (width: PaperWidth = 'a4') => {
+    if (!bodyRef.current) return;
+    const header = `<div class="doc-head">
+        <div><div class="doc-brand">SHAM TECH</div><div class="doc-sub">${TITLES[reportType] || 'تقرير'}</div></div>
+        <div class="doc-sub" style="text-align:left">${new Date().toLocaleString('ar-EG')}`
+      + `${hasPeriod ? `<br>الفترة: ${PERIODS[period] || period}` : ''}</div>
+      </div>`;
+    printNode(bodyRef.current, width, header);
   };
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom>
-        التقارير والإحصائيات
-      </Typography>
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
+        <Box>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>التقارير والإحصائيات</Typography>
+          <Typography variant="body2" color="text.secondary">
+            {hasPeriod
+              ? 'أرقامٌ تُبنى من النافذة الزمنية التي تختارها، ضمن نطاق المركز الحالي.'
+              : 'لقطةٌ لحظية لا تتأثر بالنافذة الزمنية.'}
+          </Typography>
+        </Box>
+        {loading && <CircularProgress size={22} />}
+      </Box>
+
+      {error && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+          {error}
+        </Alert>
+      )}
 
       <Paper sx={{ p: 3, mb: 3 }}>
         <Grid container spacing={2} alignItems="center">
@@ -103,7 +178,7 @@ export default function Reports() {
             </FormControl>
           </Grid>
           <Grid item xs={12} md={4}>
-            <FormControl fullWidth>
+            <FormControl fullWidth disabled={!hasPeriod}>
               <InputLabel>الفترة</InputLabel>
               <Select
                 value={period}
@@ -124,7 +199,7 @@ export default function Reports() {
               onClick={fetchReport}
               disabled={loading}
             >
-              عرض التقرير
+              {loading ? 'يُبنى التقرير…' : 'إعادة حساب'}
             </Button>
           </Grid>
         </Grid>
@@ -132,12 +207,15 @@ export default function Reports() {
 
       {data && (
         <>
-          <Paper sx={{ p: 3, mb: 3 }}>
-            <Box display="flex" justifyContent="flex-end" gap={2} mb={2}>
-              <Button variant="outlined" startIcon={<PrintIcon />} onClick={handlePrint}>
-                طباعة
+          <Paper sx={{ p: 3, mb: 3 }} ref={bodyRef}>
+            <Box display="flex" justifyContent="flex-end" gap={2} mb={2} className="no-print">
+              <Button variant="outlined" startIcon={<PrintIcon />} onClick={() => handlePrint('a4')}>
+                طباعة A4
               </Button>
-              <Button variant="outlined" startIcon={<DownloadIcon />}>
+              <Button variant="outlined" startIcon={<PrintIcon />} onClick={() => handlePrint('80mm')}>
+                حراري
+              </Button>
+              <Button variant="outlined" startIcon={<DownloadIcon />} onClick={exportCsv}>
                 تصدير
               </Button>
             </Box>
@@ -204,9 +282,16 @@ export default function Reports() {
                         <TableRow key={plan.plan}>
                           <TableCell>{plan.plan}</TableCell>
                           <TableCell align="right">{plan.count}</TableCell>
-                          <TableCell align="right">{plan.revenue.toLocaleString()} ل.س</TableCell>
+                          <TableCell align="right">{(plan.revenue || 0).toLocaleString()} ل.س</TableCell>
                         </TableRow>
                       ))}
+                      {(data.byPlan || []).length === 0 && (
+                        <TableRow>
+                          <TableCell colSpan={3} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                            لا اشتراكات بدأت في هذه الفترة
+                          </TableCell>
+                        </TableRow>
+                      )}
                     </TableBody>
                   </Table>
                 </TableContainer>
@@ -262,6 +347,11 @@ export default function Reports() {
                   العملاء حسب الحالة
                 </Typography>
                 <Box display="flex" justifyContent="center" mt={2}>
+                  {(data.byStatus || []).length === 0 ? (
+                    <Box sx={{ height: 300, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      <Typography color="text.secondary">لا عملاء في الشركة بعد ليُقسَّموا حسب الحالة.</Typography>
+                    </Box>
+                  ) : (
                   <ResponsiveContainer width="100%" height={300}>
                     <PieChart>
                       <Pie
@@ -271,17 +361,18 @@ export default function Reports() {
                         labelLine={false}
                         label={({ status, count }) => `${status}: ${count}`}
                         outerRadius={100}
-                        fill="#8884d8"
+                        fill={CHART_SERIES[0]}
                         dataKey="count"
                         nameKey="status"
                       >
-                        {(data.byStatus || []).map((_, index: number) => (
+                        {(data.byStatus || []).map((_: any, index: number) => (
                           <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
                         ))}
                       </Pie>
                       <Tooltip />
                     </PieChart>
                   </ResponsiveContainer>
+                  )}
                 </Box>
               </>
             )}
@@ -301,13 +392,20 @@ export default function Reports() {
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {data.topProducts?.map((product: any) => (
+                          {(data.topProducts || []).map((product: any) => (
                             <TableRow key={product.productId}>
                               <TableCell>{product.productName}</TableCell>
                               <TableCell align="right">{product.quantitySold}</TableCell>
-                              <TableCell align="right">{product.totalRevenue.toLocaleString()} ل.س</TableCell>
+                              <TableCell align="right">{(product.totalRevenue || 0).toLocaleString()} ل.س</TableCell>
                             </TableRow>
                           ))}
+                          {(data.topProducts || []).length === 0 && (
+                            <TableRow>
+                              <TableCell colSpan={3} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                                لا مبيعات في هذه الفترة
+                              </TableCell>
+                            </TableRow>
+                          )}
                         </TableBody>
                       </Table>
                     </TableContainer>
@@ -325,7 +423,7 @@ export default function Reports() {
                           </TableRow>
                         </TableHead>
                         <TableBody>
-                          {data.lowStockProducts?.map((product: any) => (
+                          {(data.lowStockProducts || []).map((product: any) => (
                             <TableRow key={product.id}>
                               <TableCell>{product.name}</TableCell>
                               <TableCell align="right">
@@ -335,9 +433,16 @@ export default function Reports() {
                                   size="small"
                                 />
                               </TableCell>
-                              <TableCell align="right">{product.sellPrice.toLocaleString()} ل.س</TableCell>
+                              <TableCell align="right">{(product.sellPrice || 0).toLocaleString()} ل.س</TableCell>
                             </TableRow>
                           ))}
+                          {(data.lowStockProducts || []).length === 0 && (
+                            <TableRow>
+                              <TableCell colSpan={3} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                                لا منتج نزل رصيده عند الحد
+                              </TableCell>
+                            </TableRow>
+                          )}
                         </TableBody>
                       </Table>
                     </TableContainer>

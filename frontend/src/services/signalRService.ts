@@ -1,84 +1,47 @@
-import * as signalR from '@microsoft/signalr';
-import { notificationService } from './notificationService';
+import * as signalR from "@microsoft/signalr";
+
+// أصل رابط الـ Hub هو أصل الـ API نفسه (services/api.ts): "/api" في الإنتاج لأن
+// Nginx يحوّل /api و /hubs معاً إلى الباكند، ومضيف التطوير المباشر.
+const HUB_ROOT = (() => {
+  const base =
+    import.meta.env.VITE_API_BASE_URL ||
+    (import.meta.env.DEV ? "http://localhost:5000/api" : "/api");
+  return base.replace(/\/api\/?$/, "");
+})();
 
 class SignalRService {
   private connection: signalR.HubConnection | null = null;
-  private listeners: ((notification: any) => void)[] = [];
-  private started = false;
 
-  private getHubUrl(): string {
-    // في Docker/nginx: نفس الـ origin على المنفذ 8080 → /notificationHub
-    // في التطوير المباشر على Vite: نوجّه لـ backend
-    const host = window.location.hostname;
-    const port = window.location.port;
-
-    // إذا كنا على منفذ Vite الافتراضي (5173) نتصل بالـ backend مباشرة
-    if (port === '5173' || port === '3000') {
-      return 'http://localhost:5000/notificationHub';
-    }
-
-    // غير ذلك: نفس الـ origin (nginx يعيد التوجيه)
-    return `${window.location.origin}/notificationHub`;
-  }
-
-  async startConnection(token: string) {
-    if (this.started && this.connection?.state === signalR.HubConnectionState.Connected) {
+  public async startConnection(onNotificationReceived: (notification: any) => void) {
+    if (this.connection && this.connection.state === signalR.HubConnectionState.Connected) {
       return;
     }
 
-    const hubUrl = this.getHubUrl();
+    const token = localStorage.getItem("token");
+    if (!token) return;
 
     this.connection = new signalR.HubConnectionBuilder()
-      .withUrl(hubUrl, {
+      .withUrl(`${HUB_ROOT}/hubs/notifications`, {
         accessTokenFactory: () => token,
-        transport: signalR.HttpTransportType.WebSockets | signalR.HttpTransportType.LongPolling,
       })
-      .withAutomaticReconnect([0, 2000, 5000, 10000, 30000])
-      .configureLogging(signalR.LogLevel.Information)
+      .withAutomaticReconnect()
       .build();
 
-    this.connection.on('ReceiveNotification', (notification) => {
-      console.log('📩 SignalR notification received:', notification);
-      notificationService.handleRealtimeNotification(notification);
-      this.listeners.forEach((listener) => listener(notification));
-    });
-
-    this.connection.onreconnected(() => console.log('SignalR reconnected'));
-    this.connection.onclose(() => {
-      console.log('SignalR disconnected');
-      this.started = false;
-    });
+    this.connection.on("ReceiveNotification", onNotificationReceived);
 
     try {
       await this.connection.start();
-      this.started = true;
-      console.log('✅ SignalR connected to', hubUrl);
     } catch (err) {
-      console.error('❌ SignalR connection failed:', err);
-      this.started = false;
+      console.error("SignalR Connection Error: ", err);
     }
   }
 
-  onNotification(callback: (notification: any) => void) {
-    this.listeners.push(callback);
-    return () => {
-      this.listeners = this.listeners.filter((l) => l !== callback);
-    };
-  }
-
-  async sendNotification(userId: string, title: string, message: string, type: string) {
-    if (this.connection?.state === signalR.HubConnectionState.Connected) {
-      await this.connection.invoke('SendNotification', userId, title, message, type);
+  public async stopConnection() {
+    if (this.connection) {
+      this.connection.off("ReceiveNotification");
+      await this.connection.stop();
+      this.connection = null;
     }
-  }
-
-  stopConnection() {
-    this.connection?.stop();
-    this.started = false;
-  }
-
-  get isConnected() {
-    return this.connection?.state === signalR.HubConnectionState.Connected;
   }
 }
 

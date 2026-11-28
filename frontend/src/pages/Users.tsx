@@ -45,6 +45,7 @@ import {
   Tune as TuneIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
 
 interface User {
   id: number;
@@ -56,6 +57,17 @@ interface User {
   status: string;
   createdAt: string;
   lastLogin: string;
+  branchId?: number | null;
+  branchName?: string | null;
+  branchScope?: string | null;
+  accessBranchIds?: number[];
+}
+
+interface BranchOption {
+  id: number;
+  name: string;
+  code?: string;
+  isActive?: boolean;
 }
 
 interface PermRow {
@@ -74,13 +86,15 @@ const GROUP_LABELS: Record<string, string> = {
   plans: 'الباقات',
   mikrotik: 'أجهزة MikroTik',
   accounting: 'المحاسبة',
+  stock: 'المستودعات',
   support: 'الدعم الفني',
   system: 'النظام',
 };
 
-const GROUP_ORDER = ['clients', 'plans', 'mikrotik', 'accounting', 'support', 'system'];
+const GROUP_ORDER = ['clients', 'plans', 'mikrotik', 'accounting', 'stock', 'support', 'system'];
 
 export default function Users() {
+  const ask = useConfirm();
   const [users, setUsers] = useState<User[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -101,6 +115,17 @@ export default function Users() {
     email: '',
     role: 'Employee',
     status: 'Active',
+    branchId: '' as '' | number,
+    branchScope: 'Assigned',
+    accessIds: [] as number[],
+  });
+
+  // منتقى المراكز يأتي محصوراً بنطاق الحاسب نفسه: قائمةُ الفروعِ كلها توحي بإسنادٍ
+  // لا يملكه، والنظامُ سيرفض الصفَّ بعد الحفظ لا قبله.
+  const [branches, setBranches] = useState<BranchOption[]>([]);
+  const [myScope, setMyScope] = useState<{ unrestricted: boolean; empty: boolean }>({
+    unrestricted: true,
+    empty: false,
   });
 
   // صلاحيات داخل نفس الحوار
@@ -116,6 +141,24 @@ export default function Users() {
     fetchUsers();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [page, rowsPerPage, search]);
+
+  useEffect(() => {
+    loadBranches();
+  }, []);
+
+  const loadBranches = async () => {
+    try {
+      const res = await api.get('/branches/scope');
+      const data = res.data?.data ?? res.data?.Data ?? res.data;
+      setBranches(data?.options ?? []);
+      setMyScope({ unrestricted: !!data?.unrestricted, empty: !!data?.empty });
+    } catch {
+      setBranches([]);
+    }
+  };
+
+  const branchName = (id?: number | null) =>
+    branches.find((b) => b.id === id)?.name || '';
 
   const fetchUsers = async () => {
     setLoading(true);
@@ -225,6 +268,9 @@ export default function Users() {
         email: user.email || '',
         role: user.role || 'Employee',
         status: user.status || 'Active',
+        branchId: user.branchId ?? '',
+        branchScope: user.branchScope || 'Assigned',
+        accessIds: user.accessBranchIds ?? [],
       });
       setDialogOpen(true);
       await loadPermissionsFor(user.id, user.role || 'Employee');
@@ -238,6 +284,9 @@ export default function Users() {
         email: '',
         role: 'Employee',
         status: 'Active',
+        branchId: '',
+        branchScope: 'Assigned',
+        accessIds: [],
       });
       setDialogOpen(true);
       await loadPermissionsFor(null, 'Employee');
@@ -286,6 +335,10 @@ export default function Users() {
     setError('');
     try {
       let userId = editingUser?.id;
+      const branchPayload: any = {
+        branchId: formData.branchId === '' ? null : formData.branchId,
+        branchScope: formData.branchScope,
+      };
 
       if (editingUser) {
         const payload: any = {
@@ -294,6 +347,10 @@ export default function Users() {
           email: formData.email || null,
           role: formData.role,
           status: formData.status,
+          ...branchPayload,
+          // التفويضاتُ الإضافية تُرسَل دائماً: null = لا تغيير، وقائمةٌ فارغة = إلغاءُ كل
+          // تفويض — فالتفويضُ قرارٌ صريح ولا يُلغى بصيغة الغائب.
+          branchIds: formData.accessIds,
         };
         if (formData.password) payload.password = formData.password;
         await api.put(`/users/${editingUser.id}`, payload);
@@ -306,9 +363,21 @@ export default function Users() {
           email: formData.email || null,
           role: formData.role,
           status: formData.status,
+          ...branchPayload,
         });
         const created = res.data?.data ?? res.data?.Data ?? res.data;
         userId = created?.id ?? created?.Id;
+        if (userId && formData.accessIds.length > 0) {
+          await api.put(`/users/${userId}`, {
+            fullName: formData.fullName,
+            phone: formData.phone || null,
+            email: formData.email || null,
+            role: formData.role,
+            status: formData.status,
+            ...branchPayload,
+            branchIds: formData.accessIds,
+          });
+        }
       }
 
       // حفظ الصلاحيات التفصيلية (لغير الأدمن)
@@ -339,7 +408,7 @@ export default function Users() {
   };
 
   const handleDelete = async (id: number) => {
-    if (!window.confirm('هل أنت متأكد من حذف هذا المستخدم؟')) return;
+    if (!(await ask('هل أنت متأكد من حذف هذا المستخدم؟', { danger: true }))) return;
     try {
       await api.delete(`/users/${id}`);
       setSuccess('تم حذف المستخدم');
@@ -481,6 +550,7 @@ export default function Users() {
               <TableCell>الاسم الكامل</TableCell>
               <TableCell>الهاتف</TableCell>
               <TableCell>الدور</TableCell>
+              <TableCell>المراكز</TableCell>
               <TableCell>الحالة</TableCell>
               <TableCell>آخر تسجيل دخول</TableCell>
               <TableCell align="center">الإجراءات</TableCell>
@@ -489,13 +559,13 @@ export default function Users() {
           <TableBody>
             {loading ? (
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
                   <CircularProgress />
                 </TableCell>
               </TableRow>
             ) : users.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                <TableCell colSpan={9} align="center" sx={{ py: 6 }}>
                   لا يوجد مستخدمين
                 </TableCell>
               </TableRow>
@@ -515,6 +585,36 @@ export default function Users() {
                       color={getRoleColor(user.role) as any}
                       size="small"
                     />
+                  </TableCell>
+                  <TableCell>
+                    <Box display="flex" gap={0.5} flexWrap="wrap">
+                      {(user.branchScope || 'Assigned') === 'All' ? (
+                        <Chip size="small" color="success" label="كل المراكز" />
+                      ) : user.branchId ? (
+                        <Chip size="small" label={user.branchName || branchName(user.branchId)} />
+                      ) : (
+                        <Tooltip title="يرى صفرًا من السجلات حتى يُسند — الحالةُ تُعلن لا أن تُترجم إلى جداول فارغة">
+                          <Chip size="small" color="warning" label="بلا إسناد" />
+                        </Tooltip>
+                      )}
+                      {user.branchScope !== 'All' &&
+                        (user.accessBranchIds || []).filter((b) => b !== user.branchId).length > 0 && (
+                          <Tooltip
+                            title={(user.accessBranchIds || [])
+                              .filter((b) => b !== user.branchId)
+                              .map((b) => branchName(b) || `#${b}`)
+                              .join('، ')}
+                          >
+                            <Chip
+                              size="small"
+                              variant="outlined"
+                              label={`+${
+                                (user.accessBranchIds || []).filter((b) => b !== user.branchId).length
+                              } مفوّض`}
+                            />
+                          </Tooltip>
+                        )}
+                    </Box>
                   </TableCell>
                   <TableCell>
                     <Chip
@@ -643,6 +743,106 @@ export default function Users() {
                 </Select>
               </FormControl>
             </Grid>
+
+            <Grid item xs={12}>
+              <Divider sx={{ my: 1 }} />
+              <Typography variant="subtitle1" fontWeight={800}>
+                المراكز
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                المركزُ الأصلي يوسمُ مستنداتِ الموظّف، والنطاقُ يقرّرُ ما يراه: «كلُّ
+                المراكز» قرارٌ صريح لا نتيجةٌ لغياب الفرع.
+              </Typography>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth disabled={branches.length === 0}>
+                <InputLabel>المركز الأصلي</InputLabel>
+                <Select
+                  value={formData.branchId}
+                  label="المركز الأصلي"
+                  onChange={(e) =>
+                    setFormData({
+                      ...formData,
+                      branchId: e.target.value === '' ? '' : Number(e.target.value),
+                    })
+                  }
+                >
+                  <MenuItem value="">بلا مركز</MenuItem>
+                  {branches.map((b) => (
+                    <MenuItem key={b.id} value={b.id}>
+                      {b.name}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </FormControl>
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <FormControl fullWidth>
+                <InputLabel>نطاق الرؤية</InputLabel>
+                <Select
+                  value={formData.branchScope}
+                  label="نطاق الرؤية"
+                  onChange={(e) => setFormData({ ...formData, branchScope: e.target.value })}
+                >
+                  <MenuItem value="Assigned">المراكز المحدّدة فقط</MenuItem>
+                  <MenuItem value="All">كل المراكز (بلا حصر)</MenuItem>
+                </Select>
+              </FormControl>
+            </Grid>
+            {formData.branchScope === 'Assigned' && branches.length > 1 && (
+              <Grid item xs={12}>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+                  مراكزُ مفوّضة إضافةً إلى الأصلي (اختياري):
+                </Typography>
+                <Box display="flex" flexWrap="wrap" gap={1}>
+                  {branches
+                    .filter((b) => b.id !== formData.branchId)
+                    .map((b) => {
+                      const on = formData.accessIds.includes(b.id);
+                      return (
+                        <FormControlLabel
+                          key={b.id}
+                          control={
+                            <Checkbox
+                              size="small"
+                              checked={on}
+                              onChange={() =>
+                                setFormData({
+                                  ...formData,
+                                  accessIds: on
+                                    ? formData.accessIds.filter((x) => x !== b.id)
+                                    : [...formData.accessIds, b.id],
+                                })
+                              }
+                            />
+                          }
+                          label={
+                            <Typography fontSize="0.8rem">
+                              {b.name}
+                              {b.isActive === false ? ' (معطل)' : ''}
+                            </Typography>
+                          }
+                        />
+                      );
+                    })}
+                </Box>
+              </Grid>
+            )}
+            {branches.length === 0 && (
+              <Grid item xs={12}>
+                <Alert severity="info">
+                  لا مركزَ متاحًا للإسناد من حسابك — أنشئ الفروع من «الفروع والمدن» أو
+                  اطلب من المالك تفويضك بها.
+                </Alert>
+              </Grid>
+            )}
+            {!myScope.unrestricted && branches.length > 0 && (
+              <Grid item xs={12}>
+                <Typography variant="caption" color="text.secondary">
+                  القائمةُ مرشَّحةٌ على مراكزك أنت: لا يُسلَم موظّفٌ لمركزٍ لا تراه.
+                </Typography>
+              </Grid>
+            )}
           </Grid>
 
           <Divider sx={{ my: 2 }} />

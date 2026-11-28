@@ -1,239 +1,716 @@
-﻿import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Box, Typography, Paper, Grid, TextField, Button, Switch, FormControlLabel,
-  Divider, Alert, Tab, Tabs, CircularProgress, InputAdornment, Card, CardContent,
-  List, ListItem, ListItemText, ListItemIcon, IconButton, Dialog, DialogTitle,
-  DialogContent, DialogActions, Table, TableBody, TableCell, TableContainer,
-  TableHead, TableRow, Chip,
+  Alert, Tab, Tabs, Chip, IconButton, Tooltip, Divider, Checkbox, LinearProgress,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
 } from '@mui/material';
 import {
-  Save as SaveIcon, Business as BusinessIcon, Email as EmailIcon,
-  Payment as PaymentIcon, Backup as BackupIcon, Security as SecurityIcon,
-  Delete as DeleteIcon, Download as DownloadIcon, Restore as RestoreIcon,
-  Refresh as RefreshIcon,
+  Business as BusinessIcon, Print as PrintIcon, Notifications as NotifyIcon,
+  Backup as BackupIcon, Speed as SpeedIcon, Save as SaveIcon, Undo as UndoIcon,
+  Refresh as RefreshIcon, Download as DownloadIcon, VerifiedUser as VerifyIcon,
+  UploadFile as UploadIcon, WarningAmber as WarnIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 
-interface Setting {
+interface CatalogItem {
   key: string;
-  value: string;
   group: string;
+  label: string;
+  kind: 'text' | 'multiline' | 'email' | 'phone' | 'int' | 'bool' | string;
+  value: string;
+  stored: boolean;
+  isDefault: boolean;
+  default: string;
+  hint?: string | null;
+  usedBy?: string | null;
+  min?: number | null;
+  max?: number | null;
+  maxLength?: number | null;
+  required?: boolean;
 }
 
-interface BackupFile {
+interface CatalogGroup { key: string; label: string; description?: string | null; items: CatalogItem[] }
+interface ForeignRow { key: string; value: string | null }
+
+interface BackupRow {
   name: string;
   size: number;
   createdAt: string;
+  modifiedAt?: string;
+  encrypted?: boolean;
+  restorable?: boolean;
+}
+
+interface BackupStatus {
+  encryptionEnabled: boolean;
+  offsiteEnabled: boolean;
+  backupDirectory: string;
+  retentionDays: number;
+  last: {
+    at: string;
+    success: boolean;
+    plainFile?: string | null;
+    encryptedFile?: string | null;
+    verified?: boolean | null;
+    sha256?: string | null;
+    localKept?: number | null;
+    remoteKept?: number | null;
+    error?: string | null;
+    note?: string | null;
+  } | null;
+}
+
+interface RuntimeRow { key: string; label: string; value?: string | null; hint?: string | null }
+interface RuntimeSection { title: string; note?: string | null; rows: RuntimeRow[] }
+interface RuntimeInfo {
+  environment: string;
+  version: string;
+  utcNow: string;
+  localNow: string;
+  machine: string;
+  requiresRestart: boolean;
+  sections: RuntimeSection[];
+}
+
+const GROUP_ICONS: Record<string, JSX.Element> = {
+  brand: <BusinessIcon />,
+  print: <PrintIcon />,
+  notify: <NotifyIcon />,
+};
+
+// خطأ الحمل الثنائي: نقطة النهاية ترجع ApiResponse عربي عند الفشل، فلولا قراءة
+// الـ Blob يدوياً لضاع سبب refusal وظهر «فشل» وحده.
+async function blobError(blob: Blob): Promise<string> {
+  try {
+    const parsed = JSON.parse(await blob.text());
+    return parsed?.message || parsed?.data || 'تعذّر تنفيذ الطلب.';
+  } catch {
+    return 'تعذّر تنفيذ الطلب.';
+  }
+}
+
+function messageOf(e: any, fallback: string): string {
+  const d = e?.response?.data;
+  if (typeof d === 'string' && d) return d;
+  if (d?.message) return d.message;
+  if (d?.data && typeof d.data === 'string') return d.data;
+  return fallback;
+}
+
+function bytes(n: number): string {
+  if (n == null) return '—';
+  if (n < 1024) return `${n} بايت`;
+  if (n < 1024 * 1024) return `${(n / 1024).toLocaleString('ar-EG', { maximumFractionDigits: 1 })} ك.ب`;
+  return `${(n / 1048576).toLocaleString('ar-EG', { maximumFractionDigits: 2 })} م.ب`;
+}
+
+function daysAr(n?: number | null): string {
+  if (n == null) return '—';
+  if (n <= 0) return 'بلا حذف';
+  if (n === 1) return 'يومٌ واحد';
+  if (n === 2) return 'يومين';
+  return n <= 10 ? `${n} أيام` : `${n} يوماً`;
+}
+
+function stamp(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('ar-EG');
 }
 
 export default function Settings() {
-  const [tabValue, setTabValue] = useState(0);
-  const [settings, setSettings] = useState<Setting[]>([]);
-  const [backups, setBackups] = useState<BackupFile[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [success, setSuccess] = useState('');
-  const [error, setError] = useState('');
-  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
-  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [tab, setTab] = useState(0);
+  const [groups, setGroups] = useState<CatalogGroup[]>([]);
+  const [foreign, setForeign] = useState<ForeignRow[]>([]);
+  const [foreignNote, setForeignNote] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    fetchSettings();
-    fetchBackups();
+  const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
+  const [status, setStatus] = useState<BackupStatus | null>(null);
+  const [backups, setBackups] = useState<BackupRow[]>([]);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [restoreAck, setRestoreAck] = useState(false);
+
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+
+  const TAB_BACKUP = groups.length;
+  const TAB_RUNTIME = groups.length + 1;
+
+  const flash = (msg: string) => {
+    setToast(msg);
+    setError('');
+    window.setTimeout(() => setToast(''), 4500);
+  };
+
+  const loadCatalog = useCallback(async () => {
+    try {
+      const res = await api.get('/settings/catalog');
+      const data = res.data?.data ?? {};
+      setGroups(data.groups ?? []);
+      setForeign(data.foreignKeys ?? []);
+      setForeignNote(data.foreignNote ?? null);
+      setDraft({});
+    } catch (e) {
+      setError(messageOf(e, 'تعذّر تحميل إعدادات النظام.'));
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  const fetchSettings = async () => {
+  const loadBackups = useCallback(async () => {
     try {
-      const response = await api.get('/settings');
-      if (response.data.success) setSettings(response.data.data);
-    } catch (error) { console.error(error); }
-    finally { setLoading(false); }
+      const res = await api.get('/backup/list');
+      setBackups(res.data?.data ?? []);
+    } catch (e) {
+      setError(messageOf(e, 'تعذّر قراءة مجلد النسخ.'));
+    }
+  }, []);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const res = await api.get('/backup/status');
+      setStatus(res.data?.data ?? null);
+    } catch {
+      setStatus(null);
+    }
+  }, []);
+
+  const loadRuntime = useCallback(async () => {
+    try {
+      const res = await api.get('/settings/runtime');
+      setRuntime(res.data?.data ?? null);
+    } catch (e) {
+      setError(messageOf(e, 'تعذّر قراءة قيم التشغيل.'));
+    }
+  }, []);
+
+  useEffect(() => {
+    loadCatalog();
+    loadBackups();
+    loadStatus();
+    loadRuntime();
+  }, [loadCatalog, loadBackups, loadStatus, loadRuntime]);
+
+  const valueOf = (item: CatalogItem) =>
+    Object.prototype.hasOwnProperty.call(draft, item.key) ? draft[item.key] : item.value;
+
+  const setValue = (item: CatalogItem, next: string) => {
+    setDraft((prev) => {
+      const copy = { ...prev };
+      if (next === item.value) delete copy[item.key];
+      else copy[item.key] = next;
+      return copy;
+    });
   };
 
-  const fetchBackups = async () => {
-    try {
-      const response = await api.get('/backup/list');
-      if (response.data.success) setBackups(response.data.data);
-    } catch (error) { console.error(error); }
+  const revert = (item: CatalogItem) => {
+    setDraft((prev) => {
+      const copy = { ...prev };
+      delete copy[item.key];
+      return copy;
+    });
   };
 
-  const updateSetting = async (key: string, value: string) => {
-    setSaving(true);
+  const dirtyIn = (groupKey: string) =>
+    (groups.find((g) => g.key === groupKey)?.items ?? []).filter((i) => i.key in draft).length;
+
+  const activeGroup = tab < TAB_BACKUP ? groups[tab] : null;
+  const activeDirty = activeGroup ? dirtyIn(activeGroup.key) : 0;
+
+  const saveGroup = async (groupKey: string) => {
+    const items = (groups.find((g) => g.key === groupKey)?.items ?? []).filter((i) => i.key in draft);
+    if (items.length === 0) return;
+    setBusy('save');
     try {
-      await api.put(`/settings/${key}`, { value, group: 'general' });
-      setSuccess('تم حفظ الإعدادات');
-      setTimeout(() => setSuccess(''), 3000);
-    } catch (error) { console.error(error); }
-    finally { setSaving(false); }
+      const values: Record<string, string> = {};
+      items.forEach((i) => { values[i.key] = draft[i.key]; });
+      const res = await api.put('/settings/bulk', { values });
+      const body = res.data?.data;
+      flash(typeof body === 'string' ? body : body?.message ?? res.data?.message ?? 'تم الحفظ.');
+      await loadCatalog();
+    } catch (e) {
+      setError(messageOf(e, 'لم يُحفظ شيء: رُفضت القيمة قبل الكتابة.'));
+    } finally {
+      setBusy('');
+    }
   };
 
-  const handleCreateBackup = async () => {
+  const download = async (url: string, fallbackName: string, method: 'get' | 'post' = 'get') => {
+    setBusy('download');
     try {
-      const response = await api.post('/backup/create', {}, { responseType: 'blob' });
-      const url = window.URL.createObjectURL(new Blob([response.data]));
+      const res = method === 'post'
+        ? await api.post(url, {}, { responseType: 'blob' })
+        : await api.get(url, { responseType: 'blob' });
+      if (res.data?.type && String(res.data.type).indexOf('json') >= 0) {
+        setError(await blobError(res.data));
+        return;
+      }
+      const disposition = res.headers?.['content-disposition'] || '';
+      const named = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
       const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', `backup_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.sql`);
+      link.href = window.URL.createObjectURL(new Blob([res.data]));
+      link.download = named ? decodeURIComponent(named[1]) : fallbackName;
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setSuccess('تم إنشاء النسخة الاحتياطية');
-      fetchBackups();
-    } catch (error) {
-      setError('فشل إنشاء النسخة الاحتياطية');
+      window.URL.revokeObjectURL(link.href);
+      flash('نُزّل الملف إلى جهازك.');
+    } catch (e: any) {
+      setError(e?.response?.data instanceof Blob ? await blobError(e.response.data) : messageOf(e, 'فشل التنزيل.'));
+    } finally {
+      setBusy('');
     }
   };
 
-  const handleRestoreBackup = async () => {
-    if (!restoreFile) return;
-    const formData = new FormData();
-    formData.append('file', restoreFile);
+  const runBackup = async () => {
+    setBusy('backup');
     try {
-      await api.post('/backup/restore', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-      setSuccess('تم استعادة النسخة الاحتياطية بنجاح');
-      setRestoreDialogOpen(false);
-      setRestoreFile(null);
-    } catch (error) {
-      setError('فشل استعادة النسخة الاحتياطية');
+      const res = await api.post('/backup/run');
+      flash(res.data?.message ?? 'اكتملت النسخة الاحتياطية.');
+    } catch (e) {
+      setError(messageOf(e, 'فشلت النسخة الاحتياطية.'));
+    } finally {
+      setBusy('');
+      await Promise.all([loadBackups(), loadStatus()]);
     }
   };
 
-  const getSettingValue = (key: string) => settings.find(s => s.key === key)?.value || '';
+  const verifyBackup = async (name: string) => {
+    setBusy(`verify:${name}`);
+    try {
+      const res = await api.post(`/backup/verify/${encodeURIComponent(name)}`);
+      const d = res.data?.data ?? {};
+      flash(`النسخة تُفتح وسليمة — بصمتها ${String(d.restoredSha256 ?? '').slice(0, 12)}…`);
+    } catch (e) {
+      setError(messageOf(e, 'تعذّر فتح النسخة.'));
+    } finally {
+      setBusy('');
+      await loadStatus();
+    }
+  };
 
-  if (loading) return <CircularProgress />;
+  const restore = async () => {
+    if (!restoreFile || !restoreAck) return;
+    const form = new FormData();
+    form.append('file', restoreFile);
+    const url = restoreFile.name.toLowerCase().endsWith('.enc') ? '/backup/restore-encrypted' : '/backup/restore';
+    setBusy('restore');
+    try {
+      const res = await api.post(url, form, { headers: { 'Content-Type': 'multipart/form-data' } });
+      flash(typeof res.data?.data === 'string' ? res.data.data : res.data?.message ?? 'تمت الاستعادة.');
+      setRestoreFile(null);
+      setRestoreAck(false);
+    } catch (e) {
+      setError(messageOf(e, 'فشلت الاستعادة.'));
+    } finally {
+      setBusy('');
+      await loadBackups();
+    }
+  };
+
+  const renderField = (item: CatalogItem) => {
+    const current = valueOf(item);
+    const isDirty = item.key in draft;
+    const helperParts: string[] = [];
+    if (item.hint) helperParts.push(item.hint);
+    if (item.kind === 'int' && (item.min != null || item.max != null)) {
+      helperParts.push(`القيم المقبولة من ${item.min ?? '—'} إلى ${item.max ?? '—'}.`);
+    }
+    if (item.maxLength && item.kind !== 'int') helperParts.push(`حتى ${item.maxLength} حرفاً.`);
+
+    return (
+      <Grid item xs={12} md={item.kind === 'multiline' ? 12 : 6} key={item.key}>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 0.75, flexWrap: 'wrap' }}>
+          <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>{item.label}</Typography>
+          {item.required && <Chip size="small" color="warning" label="مطلوب" />}
+          {!item.stored && (
+            <Tooltip title="لا سطر بهذا المفتاح في القاعدة: تُخدم القيمة الافتراضية مباشرة.">
+              <Chip size="small" variant="outlined" label="بلا سطر محفوظ" />
+            </Tooltip>
+          )}
+          {item.stored && !item.isDefault && (
+            <Chip size="small" color={isDirty ? 'info' : 'default'} label={`المحفوظ: ${item.value || '(فارغ)'}`} />
+          )}
+          {isDirty && (
+            <Button size="small" startIcon={<UndoIcon />} onClick={() => revert(item)}>تراجع</Button>
+          )}
+        </Box>
+
+        {item.kind === 'bool' ? (
+          <Paper variant="outlined" sx={{ px: 1.5, py: 0.5, borderRadius: 2, borderColor: 'divider' }}>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={current === 'true'}
+                  onChange={(e) => setValue(item, e.target.checked ? 'true' : 'false')}
+                />
+              }
+              label={<Typography variant="body2">{current === 'true' ? 'مفعّل' : 'متوقّف'}</Typography>}
+            />
+          </Paper>
+        ) : (
+          <TextField
+            fullWidth
+            size="small"
+            multiline={item.kind === 'multiline'}
+            minRows={2}
+            type={item.kind === 'int' ? 'number' : 'text'}
+            value={current}
+            onChange={(e) => setValue(item, e.target.value)}
+            helperText={helperParts.join(' ')}
+          />
+        )}
+
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 0.5, flexWrap: 'wrap' }}>
+          {item.usedBy && <Chip size="small" variant="outlined" color="primary" label={`يُقرأ في: ${item.usedBy}`} />}
+          {current !== (item.default ?? '') && (
+            <Button size="small" onClick={() => setValue(item, item.default ?? '')}>أعِدْها افتراضية</Button>
+          )}
+        </Box>
+      </Grid>
+    );
+  };
+
+  const dirtyCount = useMemo(() => Object.keys(draft).length, [draft]);
+
+  if (loading) return <LinearProgress sx={{ borderRadius: 2 }} />;
 
   return (
     <Box>
-      <Typography variant="h4" gutterBottom>إعدادات النظام</Typography>
-      {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, mb: 2, flexWrap: 'wrap' }}>
+        <Box>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>إعدادات النظام</Typography>
+          <Typography variant="body2" color="text.secondary">
+            كل حقلٍ هنا يقرأه سطرٌ في الخلفية لحظة حفظه — ما لا يُقرأ لا يُعرض.
+          </Typography>
+        </Box>
+        <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+          {dirtyCount > 0 && <Chip color="warning" label={`${dirtyCount} تعديلٌ لم يُحفظ`} />}
+          <Button variant="outlined" size="small" startIcon={<RefreshIcon />} onClick={loadCatalog}>
+            إعادة تحميل
+          </Button>
+        </Box>
+      </Box>
 
-      <Paper sx={{ width: '100%' }}>
-        <Tabs value={tabValue} onChange={(_, v) => setTabValue(v)}>
-          <Tab icon={<BusinessIcon />} label="عام" />
-          <Tab icon={<EmailIcon />} label="الإشعارات" />
-          <Tab icon={<PaymentIcon />} label="الدفع" />
-          <Tab icon={<BackupIcon />} label="النسخ الاحتياطي" />
-          <Tab icon={<SecurityIcon />} label="الأمان" />
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
+      {toast && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setToast('')}>{toast}</Alert>}
+
+      <Paper sx={{ borderRadius: 3, overflow: 'hidden' }}>
+        <Tabs
+          value={tab}
+          onChange={(_, v) => setTab(v)}
+          variant="scrollable"
+          scrollButtons="auto"
+          sx={{ borderBottom: (t) => `1px solid ${t.palette.divider}` }}
+        >
+          {groups.map((g) => (
+            <Tab
+              key={g.key}
+              icon={GROUP_ICONS[g.key] ?? <BusinessIcon />}
+              iconPosition="start"
+              label={
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
+                  {g.label}
+                  {dirtyIn(g.key) > 0 && (
+                    <Box component="span" sx={{ width: 8, height: 8, borderRadius: '50%', bgcolor: 'warning.main' }} />
+                  )}
+                </Box>
+              }
+            />
+          ))}
+          <Tab icon={<BackupIcon />} iconPosition="start" label="النسخ الاحتياطي" />
+          <Tab icon={<SpeedIcon />} iconPosition="start" label="قيم التشغيل" />
         </Tabs>
 
-        {/* علامة التبويب العامة */}
-        {tabValue === 0 && (
-          <Box p={3}>
+        {activeGroup && (
+          <Box sx={{ p: { xs: 2, md: 3 } }}>
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2.5 }}>
+              {activeGroup.description}
+            </Typography>
             <Grid container spacing={3}>
-              <Grid item xs={12} md={6}>
-                <TextField fullWidth label="اسم الشركة" value={getSettingValue('company_name')} onChange={(e) => updateSetting('company_name', e.target.value)} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <TextField fullWidth label="الشعار (URL)" value={getSettingValue('company_logo')} onChange={(e) => updateSetting('company_logo', e.target.value)} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <TextField fullWidth label="البريد الإلكتروني" value={getSettingValue('company_email')} onChange={(e) => updateSetting('company_email', e.target.value)} />
-              </Grid>
-              <Grid item xs={12} md={6}>
-                <TextField fullWidth label="رقم الهاتف" value={getSettingValue('company_phone')} onChange={(e) => updateSetting('company_phone', e.target.value)} />
-              </Grid>
-              <Grid item xs={12}>
-                <TextField fullWidth label="العنوان" multiline rows={2} value={getSettingValue('company_address')} onChange={(e) => updateSetting('company_address', e.target.value)} />
-              </Grid>
+              {activeGroup.items.map(renderField)}
             </Grid>
-          </Box>
-        )}
 
-        {/* علامة التبويب الإشعارات */}
-        {tabValue === 1 && (
-          <Box p={3}>
-            <FormControlLabel control={<Switch checked={getSettingValue('notify_expiring') === 'true'} onChange={(e) => updateSetting('notify_expiring', String(e.target.checked))} />} label="إشعار عند اقتراب انتهاء الاشتراك" />
-            <Divider sx={{ my: 2 }} />
-            <FormControlLabel control={<Switch checked={getSettingValue('notify_overdue') === 'true'} onChange={(e) => updateSetting('notify_overdue', String(e.target.checked))} />} label="إشعار عند تأخر الفواتير" />
-            <Divider sx={{ my: 2 }} />
-            <FormControlLabel control={<Switch checked={getSettingValue('notify_low_stock') === 'true'} onChange={(e) => updateSetting('notify_low_stock', String(e.target.checked))} />} label="إشعار عند انخفاض المخزون" />
-            <Divider sx={{ my: 2 }} />
-            <TextField fullWidth label="أيام الإشعار قبل الانتهاء" type="number" value={getSettingValue('expiry_days') || '3'} onChange={(e) => updateSetting('expiry_days', e.target.value)} sx={{ mt: 2 }} />
-          </Box>
-        )}
-
-        {/* علامة التبويب الدفع */}
-        {tabValue === 2 && (
-          <Box p={3}>
-            <TextField fullWidth label="رقم الحساب البنكي" value={getSettingValue('bank_account')} onChange={(e) => updateSetting('bank_account', e.target.value)} sx={{ mb: 2 }} />
-            <TextField fullWidth label="اسم البنك" value={getSettingValue('bank_name')} onChange={(e) => updateSetting('bank_name', e.target.value)} sx={{ mb: 2 }} />
-            <TextField fullWidth label="IBAN" value={getSettingValue('iban')} onChange={(e) => updateSetting('iban', e.target.value)} sx={{ mb: 2 }} />
-          </Box>
-        )}
-
-        {/* علامة التبويب النسخ الاحتياطي */}
-        {tabValue === 3 && (
-          <Box p={3}>
-            <Grid container spacing={2}>
-              <Grid item xs={12}>
-                <Button variant="contained" startIcon={<BackupIcon />} onClick={handleCreateBackup}>
-                  إنشاء نسخة احتياطية
+            <Box
+              sx={{
+                position: 'sticky',
+                bottom: 0,
+                mt: 3,
+                px: 2,
+                py: 1.5,
+                borderRadius: 2,
+                bgcolor: (t) => (activeDirty > 0 ? t.palette.action.hover : 'transparent'),
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 2,
+                flexWrap: 'wrap',
+              }}
+            >
+              <Typography variant="body2" color="text.secondary">
+                {activeDirty > 0
+                  ? `${activeDirty} حقل معدَّل في هذا التبويب — لا يُطبَّق شيء قبل الحفظ.`
+                  : 'لا تعديلات معلّقة في هذا التبويب.'}
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 1 }}>
+                <Button size="small" startIcon={<UndoIcon />} disabled={activeDirty === 0} onClick={() => setDraft({})}>
+                  تراجع الكل
                 </Button>
-                <Button variant="outlined" startIcon={<RestoreIcon />} onClick={() => setRestoreDialogOpen(true)} sx={{ ml: 2 }}>
-                  استعادة نسخة
+                <Button
+                  size="small"
+                  variant="contained"
+                  startIcon={<SaveIcon />}
+                  disabled={activeDirty === 0 || busy === 'save'}
+                  onClick={() => saveGroup(activeGroup.key)}
+                  sx={{ minWidth: 150 }}
+                >
+                  {busy === 'save' ? 'جارٍ الحفظ…' : 'حفظ التغييرات'}
                 </Button>
-              </Grid>
-              <Grid item xs={12}>
-                <Typography variant="h6" sx={{ mt: 2, mb: 2 }}>النسخ الاحتياطية السابقة</Typography>
-                <TableContainer component={Paper} variant="outlined">
-                  <Table>
+              </Box>
+            </Box>
+
+            {foreign.length > 0 && (
+              <Box sx={{ mt: 3 }}>
+                <Divider sx={{ mb: 2 }} />
+                <Alert severity="info" sx={{ mb: 1.5 }}>{foreignNote}</Alert>
+                <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, maxHeight: 240 }}>
+                  <Table size="small" sx={{ minWidth: 420 }}>
                     <TableHead>
                       <TableRow>
-                        <TableCell>اسم الملف</TableCell>
-                        <TableCell>الحجم</TableCell>
-                        <TableCell>التاريخ</TableCell>
-                        <TableCell>الإجراءات</TableCell>
+                        <TableCell>المفتاح</TableCell>
+                        <TableCell>القيمة المخزَّنة</TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {backups.map((backup) => (
-                        <TableRow key={backup.name}>
-                          <TableCell>{backup.name}</TableCell>
-                          <TableCell>{(backup.size / 1024).toFixed(2)} KB</TableCell>
-                          <TableCell>{new Date(backup.createdAt).toLocaleString('ar-EG')}</TableCell>
-                          <TableCell>
-                            <IconButton size="small" color="primary" onClick={() => window.open(`/backups/${backup.name}`)}>
-                              <DownloadIcon fontSize="small" />
+                      {foreign.map((f) => (
+                        <TableRow key={f.key}>
+                          <TableCell sx={{ fontFamily: 'monospace', direction: 'ltr', textAlign: 'right' }}>{f.key}</TableCell>
+                          <TableCell>{f.value || '(فارغ)'}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Box>
+            )}
+          </Box>
+        )}
+
+        {tab === TAB_BACKUP && (
+          <Box sx={{ p: { xs: 2, md: 3 } }}>
+            <Box sx={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap', mb: 2 }}>
+              <Box>
+                <Typography variant="h6" sx={{ fontWeight: 700 }}>خطّ النسخ الاحتياطي</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  المجلد: <Box component="span" dir="ltr" sx={{ fontFamily: 'monospace' }}>{status?.backupDirectory ?? '—'}</Box>
+                  {' · '}الاحتفاظ {daysAr(status?.retentionDays)}
+                </Typography>
+              </Box>
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                <Chip
+                  size="small"
+                  color={status?.encryptionEnabled ? 'success' : 'default'}
+                  label={status?.encryptionEnabled ? 'التشفير مفعّل' : 'التشفير متوقّف'}
+                />
+                <Chip
+                  size="small"
+                  color={status?.offsiteEnabled ? 'success' : 'default'}
+                  label={status?.offsiteEnabled ? 'دفع خارجي مفعّل' : 'بلا دفع خارجي'}
+                />
+              </Box>
+            </Box>
+
+            {status?.last ? (
+              <Alert severity={status.last.success ? 'success' : 'error'} sx={{ mb: 2 }}>
+                آخر تشغيل {stamp(status.last.at)} — {status.last.success ? 'نجح' : 'فشل'}
+                {status.last.encryptedFile ? ` · المشفّرة: ${status.last.encryptedFile}` : ''}
+                {status.last.verified ? ' · فُتحّت وتطابقت' : ''}
+                {status.last.error ? ` · ${status.last.error}` : ''}
+              </Alert>
+            ) : (
+              <Alert severity="warning" sx={{ mb: 2 }}>لم يُشغَّل خطّ النسخ بعد ضمن هذه العملية — الأزرار تنسخ الآن.</Alert>
+            )}
+
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
+              <Button variant="contained" startIcon={<BackupIcon />} disabled={busy === 'backup'} onClick={runBackup}>
+                {busy === 'backup' ? 'جارٍ النسخ…' : 'نسخة الآن حسب الخطّ'}
+              </Button>
+              <Button
+                variant="outlined"
+                startIcon={<DownloadIcon />}
+                disabled={busy === 'download'}
+                onClick={() => download('/backup/create', 'backup.sql', 'post')}
+              >
+                نسخة وتحميل
+              </Button>
+              <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => { loadBackups(); loadStatus(); }}>
+                تحديث القائمة
+              </Button>
+            </Box>
+
+            <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, maxHeight: 340 }}>
+              <Table size="small" sx={{ minWidth: 640 }}>
+                <TableHead>
+                  <TableRow>
+                    <TableCell>الملف</TableCell>
+                    <TableCell>الحجم</TableCell>
+                    <TableCell>الإنشاء</TableCell>
+                    <TableCell>النوع</TableCell>
+                    <TableCell align="right">إجراءات</TableCell>
+                  </TableRow>
+                </TableHead>
+                <TableBody>
+                  {backups.length === 0 && (
+                    <TableRow>
+                      <TableCell colSpan={5}>
+                        <Typography variant="body2" color="text.secondary" sx={{ py: 2, textAlign: 'center' }}>
+                          لا ملفات في مجلد النسخ بعد — أنشئ نسخة للبدء.
+                        </Typography>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  {backups.map((b) => (
+                    <TableRow key={b.name}>
+                      <TableCell sx={{ fontFamily: 'monospace', fontSize: 13, direction: 'ltr', textAlign: 'right' }}>{b.name}</TableCell>
+                      <TableCell>{bytes(b.size)}</TableCell>
+                      <TableCell>{stamp(b.createdAt)}</TableCell>
+                      <TableCell>
+                        <Chip
+                          size="small"
+                          color={b.encrypted ? 'success' : 'default'}
+                          label={b.encrypted ? 'مشفّرة' : 'نصّ صريح'}
+                        />
+                      </TableCell>
+                      <TableCell align="right">
+                        <Tooltip title="تحميل">
+                          <IconButton size="small" onClick={() => download(`/backup/download/${encodeURIComponent(b.name)}`, b.name)}>
+                            <DownloadIcon fontSize="small" />
+                          </IconButton>
+                        </Tooltip>
+                        <Tooltip title="إثبات أنها تُفتح وتُطابق بصمتها — لا تلمس القاعدة">
+                          <span>
+                            <IconButton
+                              size="small"
+                              aria-label="تحقق من سلامة النسخة"
+                              disabled={!b.encrypted || busy === `verify:${b.name}`}
+                              onClick={() => verifyBackup(b.name)}
+                            >
+                              <VerifyIcon fontSize="small" />
                             </IconButton>
+                          </span>
+                        </Tooltip>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </TableContainer>
+
+            <Paper
+              variant="outlined"
+              sx={{
+                mt: 3,
+                p: 2,
+                borderRadius: 2,
+                borderColor: (t) => (restoreFile && !restoreAck ? t.palette.error.main : t.palette.divider),
+              }}
+            >
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                <WarnIcon color="error" fontSize="small" />
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>استعادة من ملف</Typography>
+              </Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                الاستعادة تكتب فوق القاعدة الحالية كلها ولا رجعة فيها. ارفع ملف sql. أو حزمة enc مشفّرة.
+              </Typography>
+              <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Button component="label" variant="outlined" startIcon={<UploadIcon />} sx={{ maxWidth: 340 }}>
+                  {restoreFile ? restoreFile.name : 'اختر ملفاً'}
+                  <input
+                    hidden
+                    type="file"
+                    accept=".sql,.enc"
+                    onChange={(e) => {
+                      setRestoreFile(e.target.files?.[0] ?? null);
+                      setRestoreAck(false);
+                    }}
+                  />
+                </Button>
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={restoreAck}
+                      onChange={(e) => setRestoreAck(e.target.checked)}
+                      disabled={!restoreFile}
+                    />
+                  }
+                  label={<Typography variant="body2">أفهم أن القاعدة ستُستبدل بأكملها.</Typography>}
+                />
+                <Box sx={{ flex: 1 }} />
+                <Button
+                  variant="contained"
+                  color="error"
+                  disabled={!restoreFile || !restoreAck || busy === 'restore'}
+                  onClick={restore}
+                >
+                  {busy === 'restore' ? 'جارٍ الاستعادة…' : 'استعادة الآن'}
+                </Button>
+              </Box>
+            </Paper>
+          </Box>
+        )}
+
+        {tab === TAB_RUNTIME && (
+          <Box sx={{ p: { xs: 2, md: 3 } }}>
+            <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
+              <Chip size="small" label={`البيئة: ${runtime?.environment ?? '—'}`} />
+              <Chip size="small" label={`الإصدار: ${runtime?.version ?? '—'}`} />
+              <Chip size="small" label={`الجهاز: ${runtime?.machine ?? '—'}`} />
+              <Chip size="small" label={`وقت الخادم: ${stamp(runtime?.localNow)}`} />
+            </Box>
+            <Alert severity="info" sx={{ mb: 2 }}>
+              هذه قيمٌ من appsettings.json ومن متغيّرات البيئة، لا من جدول الإعدادات: تُعدَّل هناك وتتطلّب
+              إعادة تشغيل حتى تسري، فاللوحة تعرضها للقراءة فقط حتى لا يعدو عليها المدير ثم يحفظ.
+            </Alert>
+
+            {(runtime?.sections ?? []).map((section) => (
+              <Box key={section.title} sx={{ mb: 3 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>{section.title}</Typography>
+                {section.note && (
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>{section.note}</Typography>
+                )}
+                <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, overflowX: 'auto' }}>
+                  <Table size="small" sx={{ minWidth: 560 }}>
+                    <TableHead>
+                      <TableRow>
+                        <TableCell sx={{ width: '34%' }}>المفتاح</TableCell>
+                        <TableCell sx={{ width: '28%' }}>القيمة الفعّالة</TableCell>
+                        <TableCell>ملاحظة</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {section.rows.map((row) => (
+                        <TableRow key={row.key}>
+                          <TableCell>
+                            <Box dir="ltr" sx={{ fontFamily: 'monospace', fontSize: 12.5, textAlign: 'left' }}>{row.key}</Box>
+                            <Typography variant="caption" color="text.secondary">{row.label}</Typography>
+                          </TableCell>
+                          <TableCell sx={{ fontWeight: 600 }}>{row.value ?? '—'}</TableCell>
+                          <TableCell>
+                            <Typography variant="caption" color="text.secondary">{row.hint ?? ''}</Typography>
                           </TableCell>
                         </TableRow>
                       ))}
                     </TableBody>
                   </Table>
                 </TableContainer>
-              </Grid>
-            </Grid>
-          </Box>
-        )}
-
-        {/* علامة التبويب الأمان */}
-        {tabValue === 4 && (
-          <Box p={3}>
-            <Typography variant="h6" gutterBottom>إعدادات الأمان</Typography>
-            <FormControlLabel control={<Switch checked={getSettingValue('two_factor_auth') === 'true'} onChange={(e) => updateSetting('two_factor_auth', String(e.target.checked))} />} label="تفعيل المصادقة الثنائية" />
-            <Divider sx={{ my: 2 }} />
-            <FormControlLabel control={<Switch checked={getSettingValue('session_timeout') === 'true'} onChange={(e) => updateSetting('session_timeout', String(e.target.checked))} />} label="تسجيل الخروج تلقائياً بعد فترة عدم النشاط" />
-            <Divider sx={{ my: 2 }} />
-            <TextField fullWidth label="مدة الجلسة (بالدقائق)" type="number" value={getSettingValue('session_minutes') || '60'} onChange={(e) => updateSetting('session_minutes', e.target.value)} />
+              </Box>
+            ))}
           </Box>
         )}
       </Paper>
-
-      {/* نافذة استعادة النسخة الاحتياطية */}
-      <Dialog open={restoreDialogOpen} onClose={() => setRestoreDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>استعادة نسخة احتياطية</DialogTitle>
-        <DialogContent>
-          <input type="file" accept=".sql" onChange={(e) => setRestoreFile(e.target.files?.[0] || null)} />
-          <Typography variant="caption" color="textSecondary" sx={{ mt: 1, display: 'block' }}>
-            تحذير: استعادة النسخة الاحتياطية ستستبدل جميع البيانات الحالية
-          </Typography>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setRestoreDialogOpen(false)}>إلغاء</Button>
-          <Button onClick={handleRestoreBackup} variant="contained" color="warning">استعادة</Button>
-        </DialogActions>
-      </Dialog>
     </Box>
   );
 }

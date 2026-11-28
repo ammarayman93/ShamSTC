@@ -43,7 +43,7 @@ export default function Sales() {
     const [clients, setClients] = useState<ClientOption[]>([]);
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(0);
-    const [rowsPerPage, setRowsPerPage] = useState(20);
+    const [rowsPerPage, setRowsPerPage] = useState(25);
     const [loading, setLoading] = useState(true);
     const [dialogOpen, setDialogOpen] = useState(false);
     const [error, setError] = useState('');
@@ -73,12 +73,22 @@ export default function Sales() {
             if (res.data?.success) {
                 setSales(res.data.data.data || []);
                 setTotal(res.data.data.total || 0);
+                setError('');
             } else if (Array.isArray(res.data)) {
                 setSales(res.data);
                 setTotal(res.data.length);
+                setError('');
+            } else {
+                setSales([]);
+                setTotal(0);
+                setError(res.data?.message || 'تعذّر تحميل الفواتير.');
             }
-        } catch (err) {
+        } catch (err: any) {
+            // صمتُ الفشل يجعل الجدول الفارغ يبدو «لا مبيعات» لا «انقطع الاتصال».
             console.error(err);
+            setSales([]);
+            setTotal(0);
+            setError(err?.response?.data?.message || 'تعذّر الاتصال بالسيرفر، فالفواتير المعروضة ليست كاملة.');
         } finally {
             setLoading(false);
         }
@@ -96,8 +106,9 @@ export default function Sales() {
 
     const fetchClients = async () => {
         try {
-            const res = await api.get('/clients', { params: { pageSize: 500 } });
-            const list = res.data?.success ? res.data.data.data : res.data;
+            // /clients/options: كل الدفتر. سقف /clients نفسه 200 صفاً مهما طلبت.
+            const res = await api.get('/clients/options');
+            const list = res.data?.success ? res.data.data : res.data;
             setClients(Array.isArray(list) ? list : []);
         } catch {
             setClients([]);
@@ -144,7 +155,7 @@ export default function Sales() {
             fetchProducts();
             setTimeout(() => setSuccess(''), 3000);
         } catch (err: any) {
-            setError(err.response?.data?.message || err.message || 'حدث خطأ');
+            setError(err.response?.data?.message || err.message || 'تعذّر تسجيل عملية البيع، فلم يَنقُص مخزون ولا صدرت فاتورة.');
         } finally {
             setSubmitting(false);
         }
@@ -155,7 +166,12 @@ export default function Sales() {
     return (
         <Box>
             <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-                <Typography variant="h4">المبيعات</Typography>
+                <Box>
+                    <Typography variant="h4" sx={{ fontWeight: 700 }}>المبيعات</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        عمليات بيع المواد من المخزون، مع فواتيرها وحالة دفعها.
+                    </Typography>
+                </Box>
                 <Box>
                     <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchSales} sx={{ mr: 1 }}>تحديث</Button>
                     <Button variant="contained" color="success" startIcon={<AddIcon />} onClick={() => {
@@ -175,13 +191,13 @@ export default function Sales() {
 
             <Grid container spacing={2} mb={3}>
                 <Grid item xs={12} md={4}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#4caf50', color: 'white' }}>
+                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'primary.main', color: 'primary.contrastText' }}>
                         <Typography variant="body2">إجمالي المبيعات</Typography>
                         <Typography variant="h5">{totalAmount.toLocaleString()} ل.س</Typography>
                     </Paper>
                 </Grid>
                 <Grid item xs={12} md={4}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#2196f3', color: 'white' }}>
+                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'info.main', color: 'info.contrastText' }}>
                         <Typography variant="body2">عدد العمليات</Typography>
                         <Typography variant="h5">{total}</Typography>
                     </Paper>
@@ -190,7 +206,7 @@ export default function Sales() {
 
             <TableContainer component={Paper}>
                 <Table>
-                    <TableHead sx={{ bgcolor: '#f5f5f5' }}>
+                    <TableHead>
                         <TableRow>
                             <TableCell>#</TableCell>
                             <TableCell>اسم المنتج</TableCell>

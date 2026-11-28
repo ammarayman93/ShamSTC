@@ -14,6 +14,7 @@ import {
   Refresh as RefreshIcon,
   Person as PersonIcon,
 } from '@mui/icons-material';
+import { alpha } from '@mui/material/styles';
 import api from '../services/api';
 
 interface DashboardData {
@@ -35,15 +36,16 @@ interface DashboardData {
   };
 }
 
+type Tone = 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info';
+
 type PillProps = {
   label: string;
   value: string | number;
   icon: React.ReactNode;
-  iconBg: string;
-  iconColor: string;
+  tone: Tone;
 };
 
-function StatPill({ label, value, icon, iconBg, iconColor }: PillProps) {
+function StatPill({ label, value, icon, tone }: PillProps) {
   return (
     <Box
       sx={{
@@ -56,20 +58,16 @@ function StatPill({ label, value, icon, iconBg, iconColor }: PillProps) {
         gap: 2,
         px: 2.5,
         py: 2,
-        borderRadius: 999,
-        bgcolor: '#fff',
-        boxShadow: '0 2px 12px rgba(15, 23, 42, 0.06)',
-        border: '1px solid rgba(15, 23, 42, 0.04)',
+        borderRadius: '999px',
+        bgcolor: 'background.paper',
+        border: (t) => `1px solid ${t.palette.divider}`,
       }}
     >
       <Box>
-        <Typography
-          variant="caption"
-          sx={{ color: 'text.secondary', fontWeight: 600, display: 1 }}
-        >
+        <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, display: 'block' }}>
           {label}
         </Typography>
-        <Typography variant="h5" fontWeight={800} sx={{ color: '#0f172a', lineHeight: 1.2 }}>
+        <Typography variant="h5" fontWeight={800} sx={{ color: 'text.primary', lineHeight: 1.2, fontVariantNumeric: 'tabular-nums' }}>
           {value}
         </Typography>
       </Box>
@@ -78,8 +76,8 @@ function StatPill({ label, value, icon, iconBg, iconColor }: PillProps) {
           width: 48,
           height: 48,
           borderRadius: '50%',
-          bgcolor: iconBg,
-          color: iconColor,
+          bgcolor: (t) => alpha(t.palette[tone].main, 0.14),
+          color: (t) => t.palette[tone].main,
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
@@ -173,7 +171,7 @@ export default function Dashboard() {
         gap={1}
       >
         <Box>
-          <Typography variant="h5" fontWeight={800}>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>
             لوحة التحكم
           </Typography>
           <Typography variant="body2" color="text.secondary">
@@ -187,7 +185,7 @@ export default function Dashboard() {
             size="small"
             variant="outlined"
             onClick={() => fetchDashboard()}
-            sx={{ borderRadius: 999, cursor: 'pointer' }}
+            sx={{ borderRadius: '999px', cursor: 'pointer' }}
           />
           {lastUpdate && (
             <Typography variant="caption" color="text.secondary">
@@ -215,36 +213,31 @@ export default function Dashboard() {
           label="إجمالي العملاء"
           value={c.total}
           icon={<PeopleIcon />}
-          iconBg="#eef2ff"
-          iconColor="#4338ca"
+          tone="secondary"
         />
         <StatPill
           label="عملاء نشطين"
           value={c.active}
           icon={<PersonIcon />}
-          iconBg="#ecfdf5"
-          iconColor="#059669"
+          tone="success"
         />
         <StatPill
           label="العملاء المتصلين"
           value={c.online}
           icon={<WifiIcon />}
-          iconBg="#ecfeff"
-          iconColor="#0891b2"
+          tone="info"
         />
         <StatPill
           label="إيرادات الشهر"
           value={`${Number(monthRevenue).toLocaleString('ar-SY')} ل.س`}
           icon={<MoneyIcon />}
-          iconBg="#fffbeb"
-          iconColor="#d97706"
+          tone="primary"
         />
         <StatPill
           label="فواتير متأخرة"
           value={overdueInvoices}
           icon={<ReceiptIcon />}
-          iconBg="#fff1f2"
-          iconColor="#e11d48"
+          tone="error"
         />
       </Box>
 
@@ -254,22 +247,19 @@ export default function Dashboard() {
           label="ينتهي اليوم"
           value={c.expiringToday}
           icon={<ReceiptIcon />}
-          iconBg="#fff7ed"
-          iconColor="#ea580c"
+          tone="warning"
         />
         <StatPill
           label="ينتهي خلال 3 أيام"
           value={c.expiringSoon}
           icon={<WifiIcon />}
-          iconBg="#eff6ff"
-          iconColor="#2563eb"
+          tone="info"
         />
         <StatPill
           label="منتهي الاشتراك"
           value={c.expired}
           icon={<PeopleIcon />}
-          iconBg="#fef2f2"
-          iconColor="#dc2626"
+          tone="error"
         />
       </Box>
     </Box>

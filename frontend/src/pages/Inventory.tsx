@@ -6,6 +6,8 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, Refresh as RefreshIcon, Search as SearchIcon } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
+import ImageThumbnail from '../components/ImageThumbnail';
 
 interface Product {
     id: number;
@@ -19,13 +21,15 @@ interface Product {
     minStockAlert?: number;
     isActive?: boolean;
     isLowStock?: boolean;
+    hasImage?: boolean;
 }
 
 export default function Inventory() {
+    const ask = useConfirm();
     const [products, setProducts] = useState<Product[]>([]);
     const [total, setTotal] = useState(0);
     const [page, setPage] = useState(0);
-    const [rowsPerPage, setRowsPerPage] = useState(20);
+    const [rowsPerPage, setRowsPerPage] = useState(25);
     const [search, setSearch] = useState('');
     const [loading, setLoading] = useState(true);
     const [dialogOpen, setDialogOpen] = useState(false);
@@ -58,12 +62,22 @@ export default function Inventory() {
             if (res.data?.success) {
                 setProducts(res.data.data.data || []);
                 setTotal(res.data.data.total || 0);
+                setError('');
             } else if (Array.isArray(res.data)) {
                 setProducts(res.data);
                 setTotal(res.data.length);
+                setError('');
+            } else {
+                setProducts([]);
+                setTotal(0);
+                setError(res.data?.message || 'تعذّر تحميل المواد.');
             }
-        } catch (err) {
+        } catch (err: any) {
+            // جدولٌ فارغٌ بلا رسالة يُقرأ «لا مواد في المخزن» وهو في الحقيقة انقطاع.
             console.error(err);
+            setProducts([]);
+            setTotal(0);
+            setError(err?.response?.data?.message || 'تعذّر الاتصال بالسيرفر، فلا مواد معروضة.');
         } finally {
             setLoading(false);
         }
@@ -123,14 +137,14 @@ export default function Inventory() {
             fetchProducts();
             setTimeout(() => setSuccess(''), 3000);
         } catch (err: any) {
-            setError(err.response?.data?.message || 'حدث خطأ');
+            setError(err.response?.data?.message || 'تعذّر حفظ المادة، فلم يتغيّر المخزون.');
         } finally {
             setSubmitting(false);
         }
     };
 
     const handleDelete = async (id: number) => {
-        if (!window.confirm('هل أنت متأكد من حذف/تعطيل هذا المنتج؟')) return;
+        if (!(await ask('هل أنت متأكد من حذف/تعطيل هذا المنتج؟', { danger: true }))) return;
         try {
             await api.delete(`/products/${id}`);
             setSuccess('تم حذف/تعطيل المنتج');
@@ -147,7 +161,12 @@ export default function Inventory() {
     return (
         <Box>
             <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-                <Typography variant="h4">المخزون</Typography>
+                <Box>
+                    <Typography variant="h4" sx={{ fontWeight: 700 }}>المخزون</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        بطاقات المواد وأرصدة رفوفها وأسعارها.
+                    </Typography>
+                </Box>
                 <Box>
                     <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchProducts} sx={{ mr: 1 }}>تحديث</Button>
                     <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>منتج جديد</Button>
@@ -159,19 +178,19 @@ export default function Inventory() {
 
             <Grid container spacing={2} mb={3}>
                 <Grid item xs={12} md={4}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#1976d2', color: 'white' }}>
+                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'primary.main', color: 'primary.contrastText' }}>
                         <Typography variant="body2">قيمة المخزون</Typography>
                         <Typography variant="h5">{totalValue.toLocaleString()} ل.س</Typography>
                     </Paper>
                 </Grid>
                 <Grid item xs={12} md={4}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: lowStock.length > 0 ? '#f44336' : '#4caf50', color: 'white' }}>
+                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: lowStock.length > 0 ? 'error.main' : 'success.main', color: lowStock.length > 0 ? 'error.contrastText' : 'success.contrastText' }}>
                         <Typography variant="body2">منخفض المخزون</Typography>
                         <Typography variant="h5">{lowStock.length}</Typography>
                     </Paper>
                 </Grid>
                 <Grid item xs={12} md={4}>
-                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#ff9800', color: 'white' }}>
+                    <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'secondary.main', color: 'secondary.contrastText' }}>
                         <Typography variant="body2">إجمالي المنتجات</Typography>
                         <Typography variant="h5">{total}</Typography>
                     </Paper>
@@ -190,7 +209,7 @@ export default function Inventory() {
 
             <TableContainer component={Paper}>
                 <Table>
-                    <TableHead sx={{ bgcolor: '#f5f5f5' }}>
+                    <TableHead>
                         <TableRow>
                             <TableCell>#</TableCell>
                             <TableCell>اسم المنتج</TableCell>
@@ -212,7 +231,12 @@ export default function Inventory() {
                                     products.map((p, idx) => (
                                         <TableRow key={p.id} hover>
                                             <TableCell>{idx + 1 + page * rowsPerPage}</TableCell>
-                                            <TableCell>{p.name}</TableCell>
+                                            <TableCell>
+                                                <Box display="flex" alignItems="center" gap={1}>
+                                                    <ImageThumbnail id={p.id} hasImage={p.hasImage} size={44} />
+                                                    <Typography noWrap title={p.name}>{p.name}</Typography>
+                                                </Box>
+                                            </TableCell>
                                             <TableCell>{p.modelNumber || '-'}</TableCell>
                                             <TableCell>{p.serialNumber || '-'}</TableCell>
                                             <TableCell>{p.costPrice.toLocaleString()} ل.س</TableCell>

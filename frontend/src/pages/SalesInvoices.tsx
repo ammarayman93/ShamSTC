@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Box, Typography, Paper, Button, TextField, Grid, Alert, CircularProgress,
-  Table, TableHead, TableRow, TableCell, TableBody, Chip, IconButton,
+  Table, TableHead, TableRow, TableCell, TableBody, Chip, IconButton, Tooltip,
   Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Divider,
 } from '@mui/material';
-import { Add, Refresh, Delete, Visibility } from '@mui/icons-material';
+import { Add, Refresh, Delete, Visibility, Print, ContentCopy, QrCodeScanner } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
+import { CURRENCIES, CHANNELS, currencySymbol, channelLabel, walletTarget, isForeign, amount, useLatestRate } from '../services/money';
+import { printHtml, receiptHtml } from '../services/printing';
 
 interface Line {
   productId: string;
@@ -13,7 +16,10 @@ interface Line {
   unitPrice: string;
 }
 
+const blankLine = (): Line => ({ productId: '', quantity: '1', unitPrice: '0' });
+
 export default function SalesInvoices() {
+  const ask = useConfirm();
   const [list, setList] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -38,8 +44,16 @@ export default function SalesInvoices() {
     paidAmount: '',
     cashBoxId: '',
     notes: '',
+    currency: 'SYP',
+    exchangeRate: '',
+    paymentChannel: 'Cash',
+    paymentReference: '',
   });
-  const [lines, setLines] = useState<Line[]>([{ productId: '', quantity: '1', unitPrice: '0' }]);
+  const [lines, setLines] = useState<Line[]>([blankLine()]);
+  const [scan, setScan] = useState('');
+  const [scanBusy, setScanBusy] = useState(false);
+  const scanRef = useRef<HTMLInputElement | null>(null);
+  const { rate: latestRate } = useLatestRate(form.currency);
 
   const load = async () => {
     setLoading(true);
@@ -59,12 +73,13 @@ export default function SalesInvoices() {
     try {
       const [m, c, b] = await Promise.all([
         api.get('/materials', { params: { pageSize: 200 } }),
-        api.get('/clients', { params: { page: 1, pageSize: 200 } }),
+        api.get('/clients/options'),
         api.get('/cash-boxes'),
       ]);
       const md = m.data?.data?.data ?? m.data?.data ?? [];
       setMaterials(Array.isArray(md) ? md : []);
-      const cd = c.data?.data?.data ?? c.data?.data ?? c.data ?? [];
+      // /clients/options: كل الدفتر، وسقف /clients 200 صفاً لا أكثر.
+      const cd = c.data?.data ?? [];
       setClients(Array.isArray(cd) ? cd : []);
       const bd = b.data?.data ?? b.data ?? [];
       setCashBoxes(Array.isArray(bd) ? bd : []);
@@ -77,6 +92,50 @@ export default function SalesInvoices() {
 
   const subTotal = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitPrice) || 0), 0);
   const grand = Math.max(0, subTotal + (Number(form.tax) || 0) - (Number(form.discount) || 0));
+  const rate = Number(form.exchangeRate) || Number(latestRate) || 0;
+  const grandBase = isForeign(form.currency) ? grand * rate : grand;
+
+  // سعرُ الرفِّ ليرةٌ دائماً، فإذا بدّل الموظّف السلة إلى دولار وبقي السعر كما نُسخ
+  // من قائمة الأسعار صار الراوتر بمئةٍ وعشرين ألف دولار. التحذيرُ يعدّ الأسطر المأخوذة
+  // من قائمة الليرة حرفياً، والتحويلُ لا يحدث إلا بنقرةٍ صريحة — لا تصحيحٌ صامتٌ للفواتير.
+  const isShelfLiraPrice = (l: Line) => {
+    if (!l.productId) return false;
+    const m = materials.find((x) => String(x.id) === String(l.productId));
+    return !!m && Number(m.sellPrice) > 0 && Number(l.unitPrice) === Number(m.sellPrice);
+  };
+  const shelfLines = isForeign(form.currency) ? lines.filter(isShelfLiraPrice) : [];
+
+  const convertShelfPrices = () =>
+    setLines((prev) => prev.map((l) => (isShelfLiraPrice(l) ? { ...l, unitPrice: String(Math.round((Number(l.unitPrice) / rate) * 100) / 100) } : l)));
+
+  // المسحُ يضيف سطراً ولا يفتح بطاقة: الماسحُ يمرّ على عشر بضعفاتٍ في الدقيقة،
+  // وكلُّ قفزةٍ إلى بطاقةٍ يعني يدًا على الفأرة في نهاية الطابور.
+  const scanAdd = async () => {
+    const code = scan.trim();
+    if (!code) return;
+    setScanBusy(true);
+    try {
+      const res = await api.get(`/materials/by-barcode/${encodeURIComponent(code)}`);
+      const m = res.data?.data ?? res.data;
+      setLines((prev) => {
+        const at = prev.findIndex((l) => String(l.productId) === String(m.id));
+        if (at >= 0) {
+          const next = [...prev];
+          next[at] = { ...next[at], quantity: String((Number(next[at].quantity) || 0) + 1) };
+          return next;
+        }
+        const fresh: Line = { productId: String(m.id), quantity: '1', unitPrice: String(m.sellPrice ?? 0) };
+        return prev.every((l) => !l.productId) ? [fresh] : [...prev, fresh];
+      });
+      setScan('');
+      setError('');
+    } catch (e: any) {
+      setError(e.response?.data?.message || `لا مادة بالباركود «${code}»`);
+    } finally {
+      setScanBusy(false);
+      scanRef.current?.focus();
+    }
+  };
 
   const save = async () => {
     try {
@@ -91,6 +150,10 @@ export default function SalesInvoices() {
         paidAmount: form.paymentStatus === 'Partial' ? Number(form.paidAmount) || 0 : null,
         cashBoxId: form.cashBoxId ? Number(form.cashBoxId) : null,
         notes: form.notes || null,
+        currency: form.currency,
+        exchangeRate: Number(form.exchangeRate) || 0,
+        paymentChannel: form.paymentChannel,
+        paymentReference: form.paymentReference || null,
         items: lines.filter((l) => l.productId).map((l) => ({
           productId: Number(l.productId),
           quantity: Number(l.quantity),
@@ -116,7 +179,7 @@ export default function SalesInvoices() {
   };
 
   const remove = async (id: number) => {
-    if (!confirm('حذف الفاتورة وإرجاع الكميات للمخزون؟')) return;
+    if (!(await ask('حذف الفاتورة وإرجاع الكميات للمخزون؟', { danger: true }))) return;
     try {
       await api.delete(`/sales-invoices/${id}`);
       setSuccess('تم الحذف');
@@ -126,8 +189,52 @@ export default function SalesInvoices() {
     }
   };
 
+  const receiptOf = (d: any, width: '80mm' | 'a4') => printHtml(receiptHtml({
+    title: 'فاتورة مبيعات',
+    number: d.invoiceNumber,
+    date: new Date(d.date).toLocaleString('ar-EG'),
+    partyLabel: 'العميل',
+    party: d.clientName,
+    phone: d.clientPhone,
+    lines: (d.items || []).map((i: any) => ({ name: i.productName, qty: i.quantity, price: i.unitPrice, total: i.lineTotal })),
+    subTotal: d.subTotal, tax: d.tax, discount: d.discount, grand: d.total, paid: d.paidAmount,
+    currency: d.currency, rate: d.exchangeRate, base: d.totalBase,
+    channelLabel: d.paymentChannel && d.paymentChannel !== 'Cash'
+      ? (d.paymentChannelLabel || channelLabel(d.paymentChannel)) : '',
+    reference: d.paymentReference, cashBox: d.cashBoxName, notes: d.notes,
+    footer: d.totalBase && d.currency !== 'SYP' ? `تُحتسب الدفاترُ بالليرة: ${amount(d.totalBase)} ل.س` : '',
+  }), width);
+
+  const duplicate = async (id: number) => {
+    try {
+      const res = await api.get(`/sales-invoices/${id}`);
+      const d = res.data?.data ?? res.data;
+      setForm({
+        invoiceNumber: '', clientId: d.clientId ? String(d.clientId) : '',
+        clientName: d.clientName || '', clientPhone: d.clientPhone || '',
+        tax: String(d.tax || 0), discount: String(d.discount || 0),
+        paymentStatus: d.paymentStatus || 'Paid', paidAmount: '',
+        cashBoxId: d.cashBoxId ? String(d.cashBoxId) : form.cashBoxId,
+        notes: '', currency: d.currency || 'SYP',
+        exchangeRate: d.exchangeRate && d.currency !== 'SYP' ? String(d.exchangeRate) : '',
+        paymentChannel: d.paymentChannel || 'Cash', paymentReference: '',
+      });
+      setLines((d.items || []).map((i: any) => ({
+        productId: String(i.productId), quantity: String(i.quantity), unitPrice: String(i.unitPrice),
+      })));
+      if (!lines.length) setLines([blankLine()]);
+      setViewOpen(false);
+      setCreateOpen(true);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'تعذّر تكرار الفاتورة');
+    }
+  };
+
   const statusColor = (s: string) =>
     s === 'Paid' ? 'success' : s === 'Partial' ? 'warning' : 'default';
+
+  const statusLabel = (s: string) =>
+    s === 'Paid' ? 'مدفوع' : s === 'Partial' ? 'جزئي' : 'غير مدفوع';
 
   return (
     <Box>
@@ -136,8 +243,9 @@ export default function SalesInvoices() {
         <Box display="flex" gap={1}>
           <IconButton onClick={load}><Refresh /></IconButton>
           <Button variant="contained" startIcon={<Add />} onClick={() => {
-            setLines([{ productId: '', quantity: '1', unitPrice: '0' }]);
+            setLines([blankLine()]);
             setCreateOpen(true);
+            setTimeout(() => scanRef.current?.focus(), 120);
           }}>فاتورة جديدة</Button>
         </Box>
       </Box>
@@ -168,8 +276,15 @@ export default function SalesInvoices() {
                   <TableCell>{r.invoiceNumber}</TableCell>
                   <TableCell>{r.clientName || '—'}</TableCell>
                   <TableCell>{new Date(r.date).toLocaleDateString('ar-EG')}</TableCell>
-                  <TableCell align="right">{Number(r.total).toLocaleString()}</TableCell>
-                  <TableCell><Chip size="small" color={statusColor(r.paymentStatus) as any} label={r.paymentStatus} /></TableCell>
+                  <TableCell align="right">
+                    <Tooltip title={isForeign(r.currency) ? `${amount(r.totalBase)} ل.س` : ''}>
+                      <span>{Number(r.total).toLocaleString()}
+                        {isForeign(r.currency) && <Chip size="small" label={r.currency} sx={{ mr: 0.5 }} />}
+                        {r.paymentChannel === 'ShamCash' && <Chip size="small" color="info" label="شام كاش" sx={{ mr: 0.5 }} />}
+                      </span>
+                    </Tooltip>
+                  </TableCell>
+                  <TableCell><Chip size="small" color={statusColor(r.paymentStatus) as any} label={statusLabel(r.paymentStatus)} /></TableCell>
                   <TableCell>{r.cashBoxName || '—'}</TableCell>
                   <TableCell>{r.itemsCount}</TableCell>
                   <TableCell align="center">
@@ -225,13 +340,32 @@ export default function SalesInvoices() {
                 onChange={(e) => setForm({ ...form, clientPhone: e.target.value })} />
             </Grid>
 
+            <Grid item xs={12}>
+              <Box display="flex" gap={1} alignItems="center">
+                <TextField
+                  inputRef={scanRef}
+                  value={scan}
+                  onChange={(e) => setScan(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); scanAdd(); } }}
+                  placeholder="امسح باركود المادة أو اكتب رقمها ثم Enter"
+                  size="small"
+                  sx={{ flex: 1 }}
+                  InputProps={{
+                    startAdornment: scanBusy ? <CircularProgress size={18} /> : <QrCodeScanner color="action" />,
+                  }}
+                  helperText="الماسحُ يضيف سطراً ويرفع الكمية إن كانت المادة مذكورة"
+                />
+                <Button onClick={scanAdd} disabled={scanBusy || !scan.trim()}>إضافة</Button>
+              </Box>
+            </Grid>
+
             {lines.map((line, idx) => (
               <Grid item xs={12} key={idx} container spacing={1}>
                 <Grid item xs={5}>
                   <TextField fullWidth select label="المادة" value={line.productId}
                     onChange={(e) => {
                       const v = e.target.value;
-                      const mat = materials.find((m) => String(m.id) === v);
+                      const mat = materials.find((m) => m.id === Number(v));
                       const next = [...lines];
                       next[idx] = {
                         ...next[idx],
@@ -241,7 +375,7 @@ export default function SalesInvoices() {
                       setLines(next);
                     }}>
                     {materials.map((m) => (
-                      <MenuItem key={m.id} value={m.id}>
+                      <MenuItem key={m.id} value={String(m.id)}>
                         {m.code ? `${m.code} — ` : ''}{m.name} (متوفر: {m.quantity})
                       </MenuItem>
                     ))}
@@ -253,7 +387,14 @@ export default function SalesInvoices() {
                 </Grid>
                 <Grid item xs={2}>
                   <TextField fullWidth type="number" label="سعر البيع" value={line.unitPrice}
-                    onChange={(e) => { const n = [...lines]; n[idx].unitPrice = e.target.value; setLines(n); }} />
+                    onChange={(e) => { const n = [...lines]; n[idx].unitPrice = e.target.value; setLines(n); }}
+                    onKeyDown={(e) => {
+                      // Enter في آخر خانةٍ يفتح سطراً فارغاً ويضع المؤشّر عليه:
+                      // فاتورةُ عشر مواد تُكتب بعشر ضرباتٍ على الماسح بلا فأرة.
+                      if (e.key !== 'Enter') return;
+                      e.preventDefault();
+                      if (idx === lines.length - 1) setLines([...lines, blankLine()]);
+                    }} />
                 </Grid>
                 <Grid item xs={2}>
                   <TextField fullWidth label="الإجمالي"
@@ -264,17 +405,32 @@ export default function SalesInvoices() {
                   <Button color="error" disabled={lines.length <= 1}
                     onClick={() => setLines(lines.filter((_, i) => i !== idx))}>حذف</Button>
                 </Grid>
+                {(() => {
+                  const m = materials.find((x) => x.id === Number(line.productId));
+                  const short = m && Number(line.quantity) > 0 && Number(line.quantity) > Number(m.quantity);
+                  return short ? (
+                    <Grid item xs={12}>
+                      <Alert severity="warning" sx={{ py: 0.25 }}>
+                        الكميةُ أوفى من المتوفر في الرفّ ({m.quantity}) — الحفظُ قد يُرفض،
+                        أو يُصرف من رفٍّ آخر بتحويلِ بضاعة.
+                      </Alert>
+                    </Grid>
+                  ) : null;
+                })()}
               </Grid>
             ))}
 
             <Grid item xs={12}>
-              <Button onClick={() => setLines([...lines, { productId: '', quantity: '1', unitPrice: '0' }])}>+ بند</Button>
+              <Button onClick={() => setLines([...lines, blankLine()])}>+ بند</Button>
             </Grid>
 
             <Grid item xs={12}><Divider /></Grid>
             <Grid item xs={3}><TextField fullWidth type="number" label="ضريبة" value={form.tax} onChange={(e) => setForm({ ...form, tax: e.target.value })} /></Grid>
             <Grid item xs={3}><TextField fullWidth type="number" label="خصم" value={form.discount} onChange={(e) => setForm({ ...form, discount: e.target.value })} /></Grid>
-            <Grid item xs={3}><TextField fullWidth label="المجموع" value={grand.toFixed(2)} InputProps={{ readOnly: true }} /></Grid>
+            <Grid item xs={3}><TextField fullWidth label={`المجموع (${currencySymbol(form.currency)})`}
+              value={grand.toFixed(2)}
+              helperText={isForeign(form.currency) ? `= ${amount(grandBase)} ل.س` : ''}
+              InputProps={{ readOnly: true }} /></Grid>
             <Grid item xs={3}>
               <TextField fullWidth select label="حالة الدفع" value={form.paymentStatus}
                 onChange={(e) => setForm({ ...form, paymentStatus: e.target.value })}>
@@ -295,6 +451,58 @@ export default function SalesInvoices() {
                 {cashBoxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
               </TextField>
             </Grid>
+            <Grid item xs={2}>
+              <TextField fullWidth select label="العملة" value={form.currency}
+                onChange={(e) => setForm({ ...form, currency: e.target.value, exchangeRate: '' })}>
+                {CURRENCIES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+            </Grid>
+            {isForeign(form.currency) && (
+              <Grid item xs={2}>
+                <TextField fullWidth type="number" label="سعر الصرف" value={form.exchangeRate}
+                  onChange={(e) => setForm({ ...form, exchangeRate: e.target.value })}
+                  placeholder={latestRate ? String(latestRate) : ''}
+                  helperText={latestRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل — أعدّه'} />
+              </Grid>
+            )}
+            <Grid item xs={isForeign(form.currency) ? 3 : 6}>
+              <TextField fullWidth select label="طريقة الدفع" value={form.paymentChannel}
+                onChange={(e) => setForm({ ...form, paymentChannel: e.target.value })}
+                helperText={walletTarget(form.paymentChannel, form.currency)}>
+                {CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+            </Grid>
+            {form.paymentChannel !== 'Cash' && (
+              <Grid item xs={6}>
+                <TextField fullWidth label="مرجع التحويل" value={form.paymentReference}
+                  onChange={(e) => setForm({ ...form, paymentReference: e.target.value })}
+                  helperText="رقم عملية الشام كاش أو سند المصرف — يُطبع مع الفاتورة" />
+              </Grid>
+            )}
+            {isForeign(form.currency) && (
+              <Grid item xs={12}>
+                <Alert severity={rate > 0 ? 'info' : 'warning'} sx={{ py: 0.25 }}>
+                  {rate > 0
+                    ? `تُحتسب الدفاترُ بالليرة: ${amount(grand)} ${currencySymbol(form.currency)} × ${amount(rate)} = ${amount(grandBase)} ل.س`
+                    : `لا سعرِ صرفٍ لـ${form.currency} — سجّله هنا أو من شاشة الصناديق قبل الحفظ`}
+                </Alert>
+              </Grid>
+            )}
+            {shelfLines.length > 0 && (
+              <Grid item xs={12}>
+                <Alert severity="error" sx={{ py: 0.25 }}
+                  action={
+                    <Button color="inherit" size="small" disabled={rate <= 0} onClick={convertShelfPrices}>
+                      اقسم على السعر
+                    </Button>
+                  }>
+                  {`${shelfLines.length} ${shelfLines.length === 1 ? 'سطرٌ' : 'أسطرٌ'} ما زال سعرها من قائمة الليرة`}
+                  {rate > 0
+                    ? ` — إن كان المقصود بيعها بـ${form.currency} فثمنُها = الليرة ÷ ${amount(rate)}`
+                    : ' — سجّل سعر الصرف ثم اضغط التحويل'}
+                </Alert>
+              </Grid>
+            )}
             <Grid item xs={12}>
               <TextField fullWidth label="ملاحظات" value={form.notes}
                 onChange={(e) => setForm({ ...form, notes: e.target.value })} />
@@ -314,8 +522,20 @@ export default function SalesInvoices() {
             <Box>
               <Typography>العميل: {detail.clientName || '—'}</Typography>
               <Typography>التاريخ: {new Date(detail.date).toLocaleString('ar-EG')}</Typography>
-              <Typography>الإجمالي: {Number(detail.total).toLocaleString()}</Typography>
-              <Typography>الدفع: {detail.paymentStatus} ({Number(detail.paidAmount).toLocaleString()})</Typography>
+              <Typography>الإجمالي: {Number(detail.total).toLocaleString()} {currencySymbol(detail.currency)}</Typography>
+              {isForeign(detail.currency) && (
+                <Typography color="text.secondary">
+                  بالليرة: {amount(detail.totalBase)} ل.س (سعر {amount(detail.exchangeRate)})
+                </Typography>
+              )}
+              <Typography>
+                الدفع: {statusLabel(detail.paymentStatus)} ({Number(detail.paidAmount).toLocaleString()})
+                {detail.paymentChannel && detail.paymentChannel !== 'Cash'
+                  && ` — ${detail.paymentChannelLabel || channelLabel(detail.paymentChannel)}`}
+              </Typography>
+              {detail.paymentReference && (
+                <Typography color="text.secondary">مرجع التحويل: {detail.paymentReference}</Typography>
+              )}
               <Typography>الصندوق: {detail.cashBoxName || '—'}</Typography>
               <Table size="small" sx={{ mt: 2 }}>
                 <TableHead>
@@ -341,6 +561,9 @@ export default function SalesInvoices() {
           )}
         </DialogContent>
         <DialogActions>
+          <Button startIcon={<ContentCopy />} onClick={() => duplicate(detail.id)}>تكرار</Button>
+          <Button startIcon={<Print />} onClick={() => receiptOf(detail, '80mm')}>إيصال 80mm</Button>
+          <Button startIcon={<Print />} onClick={() => receiptOf(detail, 'a4')}>A4</Button>
           <Button onClick={() => setViewOpen(false)}>إغلاق</Button>
         </DialogActions>
       </Dialog>

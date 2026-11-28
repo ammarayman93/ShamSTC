@@ -27,9 +27,11 @@ interface AuthContextType {
   loading: boolean;
   permissions: string[];
   isAdmin: boolean;
+  isClient: boolean;
   hasPermission: (code: string) => boolean;
   hasAnyPermission: (...codes: string[]) => boolean;
   login: (username: string, password: string) => Promise<void>;
+  clientLogin: (username: string, password: string) => Promise<void>;
   register: (data: RegisterData) => Promise<void>;
   logout: () => void;
   refreshPermissions: () => Promise<void>;
@@ -60,6 +62,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
 
   const permissions = user?.permissions ?? [];
   const isAdmin = !!(user?.isAdmin || user?.role === 'Admin');
+  const isClient = user?.type === 'client';
 
   const hasPermission = useCallback(
     (code: string) => {
@@ -77,8 +80,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [isAdmin, hasPermission]
   );
 
-  const login = async (username: string, password: string) => {
-    const response = await api.post('/auth/login', { username, password });
+  const signInAt = async (path: string, username: string, password: string) => {
+    const response = await api.post(path, { username, password });
     const body = response.data;
     // يدعم ApiResponse والشكل القديم
     const payload = body?.data ?? body?.Data ?? body;
@@ -105,6 +108,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
     setUser(normalized);
   };
+
+  // مساران منفصلان عن قصد: إرسال اسم موظف إلى نقطة العملاء (أو العكس) يحرق
+  // حدّ المحاولات الخمس بالدقيقة نيابةً عن صاحب الحساب الحقيقي.
+  const login = (username: string, password: string) => signInAt('/auth/login', username, password);
+  const clientLogin = (username: string, password: string) => signInAt('/auth/client/login', username, password);
 
   const refreshPermissions = async () => {
     try {
@@ -155,9 +163,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         loading,
         permissions,
         isAdmin,
+        isClient,
         hasPermission,
         hasAnyPermission,
         login,
+        clientLogin,
         register,
         logout,
         refreshPermissions,

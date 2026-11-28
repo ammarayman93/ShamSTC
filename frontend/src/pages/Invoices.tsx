@@ -9,6 +9,7 @@ import {
   TableContainer,
   TableHead,
   TableRow,
+  TablePagination,
   Button,
   IconButton,
   Dialog,
@@ -26,7 +27,9 @@ import {
   Select,
   InputAdornment,
   Divider,
+  Tooltip,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import {
   Receipt as ReceiptIcon,
   Download as DownloadIcon,
@@ -36,6 +39,8 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useConfirm } from '../components/Confirm';
+import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 
 interface Client {
   id: number;
@@ -49,16 +54,34 @@ interface Invoice {
   invoiceNumber: string;
   clientId: number;
   clientName: string;
+  branchId?: number | null;
   total: number;
   date: string;
   dueDate: string;
   isPaid: boolean;
   status: string;
+  // حقولٌ يحملها /invoices أو /invoices/{id}: الطباعةُ تأخذها كما هي، فلا تُشتَقّ رقمٌ في المتصفّح.
+  clientUsername?: string;
+  clientPhone?: string;
+  planName?: string;
+  planSpeed?: string;
+  subTotal?: number;
+  tax?: number;
+  discount?: number;
+  paidAmount?: number;
+  paidAt?: string | null;
+  notes?: string | null;
+  cashBoxName?: string | null;
 }
 
 export default function Invoices() {
+  const ask = useConfirm();
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(25);
+  const [summary, setSummary] = useState({ count: 0, paidAmount: 0, unpaidAmount: 0, overdueCount: 0 });
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [viewDialogOpen, setViewDialogOpen] = useState(false);
@@ -66,6 +89,9 @@ export default function Invoices() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [branches, setBranches] = useState<any[]>([]);
+  const [seeAllBranches, setSeeAllBranches] = useState(false);
+  const [branchFilter, setBranchFilter] = useState('');
 
   const [formData, setFormData] = useState({
     clientId: '',
@@ -75,20 +101,56 @@ export default function Invoices() {
 
   useEffect(() => {
     fetchInvoices();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, rowsPerPage, branchFilter]);
+
+  useEffect(() => {
+    fetchBranchScope();
     fetchClients();
   }, []);
+
+  const fetchBranchScope = async () => {
+    try {
+      // النطاقُ مع القائمة: المالكُ ينتقي مركزاً أو «بلا مركز»، والموظفُ المقصور على
+      // مراكزه لا يُعرض عليه ما يُرفض طلبه.
+      const res = await api.get('/branches/scope');
+      const data = res.data?.data ?? {};
+      setBranches(Array.isArray(data.options) ? data.options : []);
+      setSeeAllBranches(data.unrestricted === true);
+    } catch {
+      setBranches([]);
+    }
+  };
+
+  const branchName = (id?: number | null) =>
+    branches.find((b) => String(b.id) === String(id))?.name || null;
 
   const fetchInvoices = async () => {
     setLoading(true);
     try {
-      const response = await api.get('/invoices');
-      if (response.data && response.data.success) {
-        setInvoices(response.data.data || []);
-      } else if (Array.isArray(response.data)) {
-        setInvoices(response.data);
+      const response = await api.get('/invoices', {
+        params: {
+          page: page + 1, pageSize: rowsPerPage,
+          branchId: branchFilter === '' ? undefined : Number(branchFilter),
+        },
+      });
+      const payload = response.data?.data;
+      if (payload) {
+        setInvoices(payload.data || []);
+        setTotal(payload.total ?? 0);
+        setSummary(payload.summary ?? { count: 0, paidAmount: 0, unpaidAmount: 0, overdueCount: 0 });
+        setError('');
+      } else {
+        setInvoices([]);
+        setTotal(0);
+        setError(response.data?.message || 'تعذّر تحميل الفواتير.');
       }
-    } catch (error) {
+    } catch (error: any) {
+      // جدولٌ بلا صفوف ورسالتُه في الـ console: المحاسب يظن أنه لا فواتير في النطاق.
       console.error('Error fetching invoices:', error);
+      setInvoices([]);
+      setTotal(0);
+      setError(error?.response?.data?.message || 'تعذّر الاتصال بالسيرفر، فالفواتير المعروضة ليست كاملة.');
     } finally {
       setLoading(false);
     }
@@ -96,12 +158,20 @@ export default function Invoices() {
 
   const fetchClients = async () => {
     try {
-      const response = await api.get('/clients');
+      // /clients/options يحمل كل الدفتر بأربع خانات. /clients نفسه مُرقَّم (عشرة
+      // صفوف افتراضياً وسقفها 200) ويُثري كل صفّ بحالة الاتصال — فكان المنتقي
+      // يعرض عشرة أسماء فقط ويحجب بقيّة العملاء عن المحاسب.
+      const response = await api.get('/clients/options');
       if (response.data && response.data.success) {
-        setClients(response.data.data.data || []);
+        setClients(response.data.data || []);
+      } else {
+        setClients([]);
+        setError(response.data?.message || 'تعذّر تحميل أسماء العملاء، فمنتقي الفاتورة فارغ.');
       }
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error fetching clients:', error);
+      setClients([]);
+      setError(error?.response?.data?.message || 'تعذّر تحميل أسماء العملاء، فمنتقي الفاتورة فارغ.');
     }
   };
 
@@ -121,33 +191,152 @@ export default function Invoices() {
       fetchInvoices();
       setTimeout(() => setSuccess(''), 3000);
     } catch (err: any) {
-      setError(err.response?.data?.message || 'حدث خطأ');
+      setError(err.response?.data?.message || 'تعذّر إنشاء الفاتورة، فلم تُسجَّل أي حركة.');
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleMarkAsPaid = async (id: number) => {
-    if (window.confirm('هل أنت متأكد من تحديد هذه الفاتورة كمدفوعة؟')) {
+    if (await ask('هل أنت متأكد من تحديد هذه الفاتورة كمدفوعة؟')) {
       try {
         await api.put(`/invoices/${id}/pay`);
         setSuccess('تم تحديث حالة الفاتورة');
         fetchInvoices();
-      } catch (error) {
-        setError('حدث خطأ');
+      } catch (error: any) {
+        setError(error?.response?.data?.message || 'تعذّر تحديث حالة الفاتورة، فلم يُسجَّل دفع.');
       }
     }
   };
 
-  const totalUnpaid = invoices.filter(i => !i.isPaid).reduce((sum, i) => sum + i.total, 0);
-  const totalPaid = invoices.filter(i => i.isPaid).reduce((sum, i) => sum + i.total, 0);
-  const overdueInvoices = invoices.filter(i => !i.isPaid && new Date(i.dueDate) < new Date()).length;
+  const openInvoicePdf = async (id: number) => {
+    setError('');
+    try {
+      const res = await api.get(`/invoices/${id}/pdf`, { responseType: 'blob' });
+      const url = URL.createObjectURL(new Blob([res.data], { type: 'application/pdf' }));
+      window.open(url, '_blank', 'noopener');
+      // التحريرُ بعد دقيقة: النافذة الجديدة تحتاج الرابط حيّاً حتى يطبع المشغّل ورقته.
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error: any) {
+      // الرفضُ يصل ثنائياً فرسالته العربية مدفونة في الجسم: بلا قراءة يبقى الزر صامتاً.
+      const body = error?.response?.data;
+      if (body instanceof Blob) {
+        body.text().then((t) => {
+          let m = 'تعذّر فتح نسخة PDF من الفاتورة.';
+          try { m = JSON.parse(t)?.message || m; } catch { /* جسم ثنائي بلا رسالة */ }
+          setError(m);
+        });
+      } else {
+        setError(body?.message || 'تعذّر فتح نسخة PDF من الفاتورة.');
+      }
+    }
+  };
+
+  // الطباعةُ تُعاد قراءتُها من السجلّ لا من الصفحة: دفعةٌ قد تُسجَّل بعد آخر تحميل فتخرج الورقةُ بمتبقٍّ قديم.
+  const detailForPrint = async (id: number): Promise<Invoice | null> => {
+    setError('');
+    try {
+      const res = await api.get(`/invoices/${id}`);
+      const d: any = res.data?.data ?? res.data;
+      const row = invoices.find((i) => i.id === id) || ({} as Invoice);
+      const inv: any = d?.invoice ?? {};
+      const pays = Array.isArray(d?.payments) ? d.payments : null;
+      return {
+        ...row,
+        ...inv,
+        clientName: inv?.client?.fullName || row.clientName,
+        clientUsername: inv?.client?.username || row.clientUsername,
+        clientPhone: inv?.client?.phone,
+        planName: inv?.subscription?.plan?.name || row.planName,
+        planSpeed: inv?.subscription?.plan?.speed || row.planSpeed,
+        // بلا دفعاتٍ في الردّ يبقى محصَّلُ الصفحة: صِفْرٌ مختلَقٌ أسوأُ من رقمٍ محفوظ.
+        paidAmount: pays ? pays.reduce((s: number, p: any) => s + Number(p?.amount || 0), 0) : (row.paidAmount ?? 0),
+      };
+    } catch (error: any) {
+      setError(error?.response?.data?.message || 'فشلت الطباعة، فلم تُرسَل الورقة للطابعة.');
+      return null;
+    }
+  };
+
+  const receiptOf = (inv: Invoice, width: PaperWidth) => {
+    // سطرٌ واحدٌ بالفاتورة: لا أصنافَ في فاتورة اشتراك، وصفْرُ الأساسي يعني المبلغَ كلَّه على السطر.
+    const net = Number(inv.subTotal) || Number(inv.total);
+    return printHtml(receiptHtml({
+      title: 'فاتورة اشتراك',
+      number: inv.invoiceNumber,
+      date: new Date(inv.date).toLocaleString('ar-EG'),
+      partyLabel: 'العميل',
+      party: inv.clientUsername ? `${inv.clientName} (${inv.clientUsername})` : inv.clientName,
+      phone: inv.clientPhone,
+      lines: [{
+        name: inv.planName ? `اشتراك ${inv.planName}${inv.planSpeed ? ` — ${inv.planSpeed}` : ''}` : 'اشتراك الخدمة',
+        qty: 1, price: net, total: net,
+      }],
+      subTotal: net,
+      tax: Number(inv.tax ?? 0),
+      discount: Number(inv.discount ?? 0),
+      grand: Number(inv.total),
+      // مدفوعةٌ كاملةٌ أو محصَّلُها المسجَّل: المتبقّي يُحسب في الإيصال من هذين لا من الشاشة.
+      paid: inv.isPaid ? Number(inv.total) : Number(inv.paidAmount ?? 0),
+      cashBox: inv.isPaid ? (inv.cashBoxName || undefined) : undefined,
+      notes: inv.notes || undefined,
+      footer: inv.isPaid ? undefined : `تاريخ الاستحقاق: ${new Date(inv.dueDate).toLocaleDateString('ar-EG')}`,
+    }), width);
+  };
+
+  // سندُ التحصيل سطرٌ واحدٌ بالمحصَّل: فاتورةُ الاشتراك تُسدَّد كاملةً بزرّ «تحصيل».
+  const payVoucherOf = (inv: Invoice) => {
+    const paid = inv.isPaid ? Number(inv.total) : Number(inv.paidAmount ?? 0);
+    return printHtml(receiptHtml({
+      title: 'سند تحصيل',
+      number: inv.invoiceNumber,
+      date: new Date(inv.paidAt || inv.date).toLocaleString('ar-EG'),
+      partyLabel: 'المستلِم منه',
+      party: inv.clientName,
+      phone: inv.clientPhone,
+      lines: [{ name: `تحصيل الفاتورة ${inv.invoiceNumber}`, qty: 1, price: paid, total: paid }],
+      subTotal: paid, tax: 0, discount: 0, grand: paid, paid,
+      cashBox: inv.cashBoxName || undefined,
+    }), '80mm');
+  };
+
+  const printRow = async (id: number, width: PaperWidth) => {
+    const inv = await detailForPrint(id);
+    if (inv) receiptOf(inv, width);
+  };
+
+  const printVoucher = async (id: number) => {
+    const inv = await detailForPrint(id);
+    if (inv) payVoucherOf(inv);
+  };
+
+  // البطاقات من خلاصة الخادم لا من الصف المعروض: مجموع الصفحة كان سيكتب «25» في
+  // دفتر فيه آلاف الفواتير، فيبقى المحاسب يظن أن هذا كل ما لديه.
+  const totalPaid = summary.paidAmount;
+  const totalUnpaid = summary.unpaidAmount;
+  const overdueInvoices = summary.overdueCount;
 
   return (
     <Box>
-      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-        <Typography variant="h4">الفواتير</Typography>
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={3} flexWrap="wrap" gap={1}>
         <Box>
+          <Typography variant="h4" sx={{ fontWeight: 700 }}>الفواتير</Typography>
+          <Typography variant="body2" color="text.secondary">
+            ما طُلب من المشتركين، محصّله ومتأخّره حسب المركز.
+          </Typography>
+        </Box>
+        <Box display="flex" alignItems="center" gap={1}>
+          <FormControl size="small" sx={{ minWidth: 200 }}>
+            <InputLabel>المركز</InputLabel>
+            <Select label="المركز" value={branchFilter}
+              onChange={(e) => { setBranchFilter(e.target.value); setPage(0); }}>
+              <MenuItem value="">كل المراكز</MenuItem>
+              {branches.map((b) => (
+                <MenuItem key={b.id} value={String(b.id)}>{b.name}</MenuItem>
+              ))}
+              {seeAllBranches && <MenuItem value="0">بلا مركز</MenuItem>}
+            </Select>
+          </FormControl>
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchInvoices} sx={{ mr: 1 }}>
             تحديث
           </Button>
@@ -157,43 +346,50 @@ export default function Invoices() {
         </Box>
       </Box>
 
-      {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
-      {error && <Alert severity="error" sx={{ mb: 2 }}>{error}</Alert>}
+      {branchFilter !== '' && !seeAllBranches && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          هذه فواتيرُ مراكزك أنت — لا خيارَ «بلا مركز» عندك، لأن فواتيرَ من لا مركزَ له خارج نطاقك.
+        </Alert>
+      )}
+
+      {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
+      {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
 
       <Grid container spacing={2} mb={3}>
         <Grid item xs={12} md={3}>
-          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#4caf50', color: 'white' }}>
+          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'success.main', color: 'success.contrastText' }}>
             <Typography variant="body2">المدفوع</Typography>
             <Typography variant="h5">{totalPaid.toLocaleString()} ل.س</Typography>
           </Paper>
         </Grid>
         <Grid item xs={12} md={3}>
-          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#f44336', color: 'white' }}>
+          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'error.main', color: 'error.contrastText' }}>
             <Typography variant="body2">غير المدفوع</Typography>
             <Typography variant="h5">{totalUnpaid.toLocaleString()} ل.س</Typography>
           </Paper>
         </Grid>
         <Grid item xs={12} md={3}>
-          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#ff9800', color: 'white' }}>
+          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'warning.main', color: 'warning.contrastText' }}>
             <Typography variant="body2">فواتير متأخرة</Typography>
             <Typography variant="h5">{overdueInvoices}</Typography>
           </Paper>
         </Grid>
         <Grid item xs={12} md={3}>
-          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: '#2196f3', color: 'white' }}>
+          <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'info.main', color: 'info.contrastText' }}>
             <Typography variant="body2">إجمالي الفواتير</Typography>
-            <Typography variant="h5">{invoices.length}</Typography>
+            <Typography variant="h5">{total}</Typography>
           </Paper>
         </Grid>
       </Grid>
 
       <TableContainer component={Paper}>
         <Table>
-          <TableHead sx={{ bgcolor: '#f5f5f5' }}>
+          <TableHead>
             <TableRow>
               <TableCell>#</TableCell>
               <TableCell>رقم الفاتورة</TableCell>
               <TableCell>العميل</TableCell>
+              <TableCell>المركز</TableCell>
               <TableCell>المبلغ</TableCell>
               <TableCell>تاريخ الإنشاء</TableCell>
               <TableCell>تاريخ الاستحقاق</TableCell>
@@ -203,10 +399,24 @@ export default function Invoices() {
           </TableHead>
           <TableBody>
             {invoices.map((invoice, idx) => (
-              <TableRow key={invoice.id} hover sx={{ bgcolor: !invoice.isPaid && new Date(invoice.dueDate) < new Date() ? '#ffebee' : 'inherit' }}>
-                <TableCell>{idx + 1}</TableCell>
+              <TableRow
+                key={invoice.id}
+                hover
+                sx={(t) => ({
+                  bgcolor: !invoice.isPaid && new Date(invoice.dueDate) < new Date()
+                    ? alpha(t.palette.error.main, 0.08)
+                    : 'transparent',
+                })}
+              >
+                <TableCell>{page * rowsPerPage + idx + 1}</TableCell>
                 <TableCell>{invoice.invoiceNumber}</TableCell>
                 <TableCell>{invoice.clientName}</TableCell>
+                <TableCell>
+                  {invoice.branchId ? (branchName(invoice.branchId) || '—') : (
+                    <Chip size="small" variant="outlined" color="warning" label="بلا مركز"
+                      title="بطاقةُ صاحبِ الفاتورة لم تُنسب لمركز: تُرى للمالك والمحاسبة وحدهما" />
+                  )}
+                </TableCell>
                 <TableCell>{invoice.total.toLocaleString()} ل.س</TableCell>
                 <TableCell>{new Date(invoice.date).toLocaleDateString('ar-EG')}</TableCell>
                 <TableCell>{new Date(invoice.dueDate).toLocaleDateString('ar-EG')}</TableCell>
@@ -218,22 +428,54 @@ export default function Invoices() {
                   />
                 </TableCell>
                 <TableCell>
-                  <IconButton size="small" onClick={() => { setSelectedInvoice(invoice); setViewDialogOpen(true); }}>
-                    <VisibilityIcon fontSize="small" />
-                  </IconButton>
-                  {!invoice.isPaid && (
-                    <IconButton size="small" color="success" onClick={() => handleMarkAsPaid(invoice.id)}>
-                      <PaidIcon fontSize="small" />
+                  <Tooltip title="عرض الفاتورة">
+                    <IconButton size="small" onClick={() => { setSelectedInvoice(invoice); setViewDialogOpen(true); }}>
+                      <VisibilityIcon fontSize="small" />
                     </IconButton>
+                  </Tooltip>
+                  {!invoice.isPaid && (
+                    <Tooltip title="تحصيل الفاتورة">
+                      <IconButton size="small" color="success" onClick={() => handleMarkAsPaid(invoice.id)}>
+                        <PaidIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                   )}
-                  <IconButton size="small">
-                    <PrintIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title="طباعة الإيصال الحراري">
+                    <IconButton size="small" onClick={() => printRow(invoice.id, '80mm')}>
+                      <PrintIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
+                  <Tooltip title="نسخة PDF">
+                    <IconButton size="small" onClick={() => openInvoicePdf(invoice.id)}>
+                      <DownloadIcon fontSize="small" />
+                    </IconButton>
+                  </Tooltip>
                 </TableCell>
               </TableRow>
             ))}
+            {invoices.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={9} align="center" sx={{ py: 5, color: 'text.secondary' }}>
+                  {error ? 'لا فواتير معروضة لأن التحميل لم ينجح.' : 'لا فواتير في هذا النطاق.'}
+                </TableCell>
+              </TableRow>
+            )}
           </TableBody>
         </Table>
+
+        <TablePagination
+          rowsPerPageOptions={[10, 25, 50, 100]}
+          component="div"
+          count={total}
+          rowsPerPage={rowsPerPage}
+          page={page}
+          onPageChange={(_, newPage) => setPage(newPage)}
+          onRowsPerPageChange={(e) => {
+            setRowsPerPage(parseInt(e.target.value, 10));
+            setPage(0);
+          }}
+          labelRowsPerPage="عدد الصفوف:"
+        />
       </TableContainer>
 
       {/* نافذة إنشاء فاتورة */}
@@ -304,8 +546,16 @@ export default function Invoices() {
           )}
         </DialogContent>
         <DialogActions>
+          {selectedInvoice && (
+            <>
+              <Button startIcon={<PrintIcon />} onClick={() => printRow(selectedInvoice.id, '80mm')}>إيصال 80mm</Button>
+              <Button startIcon={<PrintIcon />} onClick={() => printRow(selectedInvoice.id, 'a4')}>A4</Button>
+              {(selectedInvoice.isPaid || Number(selectedInvoice.paidAmount) > 0) && (
+                <Button startIcon={<PaidIcon />} onClick={() => printVoucher(selectedInvoice.id)}>سند تحصيل</Button>
+              )}
+            </>
+          )}
           <Button onClick={() => setViewDialogOpen(false)}>إغلاق</Button>
-          <Button variant="outlined" startIcon={<PrintIcon />}>طباعة</Button>
         </DialogActions>
       </Dialog>
     </Box>

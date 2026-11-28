@@ -30,6 +30,7 @@ import {
     FormControl,
     InputLabel,
     Select,
+    Grid,
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -47,10 +48,17 @@ import {
     Speed as SpeedIcon,
     VpnKey as PasswordIcon,
     Visibility as VisibilityIcon,
+    VerifiedUser as VerifyIcon,
+    CopyAll as CopyAllIcon,
     Wifi as WifiIcon,
+    Pageview as OverviewIcon,
+    Link as LinkIcon,
+    ContentCopy as CopyIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { ReceivePointFields } from '../components/ReceivePointFields';
+import { useAuth } from '../context/AuthContext';
 
 interface Plan {
     id: number;
@@ -83,6 +91,8 @@ interface Client {
     address?: string;
     city?: string;
     area?: string;
+    branchId?: number;
+    branchName?: string;
     paymentStatus?: string;
     dataUsed?: string;
     createdAt?: string;
@@ -91,6 +101,11 @@ interface Client {
     onlineMac?: string;
     onlineSince?: string;
     activeSubscription?: Subscription;
+    verificationStatus?: string;
+    verifiedAt?: string;
+    verifiedByName?: string;
+    verificationNote?: string;
+    mergedIntoId?: number | null;
 }
 
 export default function Clients() {
@@ -111,9 +126,19 @@ export default function Clients() {
     const [permanentDeleteDialogOpen, setPermanentDeleteDialogOpen] = useState(false);
     const [renewDialogOpen, setRenewDialogOpen] = useState(false);
     const [plans, setPlans] = useState<Plan[]>([]);
+    const [branches, setBranches] = useState<any[]>([]);
+    const [seeAllBranches, setSeeAllBranches] = useState(false);
+    const [branchFilter, setBranchFilter] = useState('');
+    const [statusFilter, setStatusFilter] = useState('');
+    const [verificationFilter, setVerificationFilter] = useState('');
+    const [verifyDialogOpen, setVerifyDialogOpen] = useState(false);
+    const [verifyForm, setVerifyForm] = useState({ status: 'verified', note: '' });
     const [renewPlanId, setRenewPlanId] = useState<number | ''>('');
     const [speedDialogOpen, setSpeedDialogOpen] = useState(false);
     const [resetPasswordDialogOpen, setResetPasswordDialogOpen] = useState(false);
+    const [linkDialogOpen, setLinkDialogOpen] = useState(false);
+    const [linkForm, setLinkForm] = useState({ hours: 72, notes: '' });
+    const [linkResult, setLinkResult] = useState<any>(null);
 
     // Forms / state
     const [editFormData, setEditFormData] = useState<any>({});
@@ -134,12 +159,34 @@ export default function Clients() {
     const [submitting, setSubmitting] = useState(false);
 
     const navigate = useNavigate();
+    const { hasPermission } = useAuth();
+    const canVerify = hasPermission('clients.verify');
+    const canSeeDuplicates = hasPermission('clients.duplicates');
+    const canLink = hasPermission('clients.password.reset');
 
     useEffect(() => {
         fetchClients();
-        fetchPlans();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, rowsPerPage, search]);
+    }, [page, rowsPerPage, search, branchFilter, statusFilter, verificationFilter]);
+
+    useEffect(() => {
+        fetchPlans();
+        fetchBranches();
+    }, []);
+
+    const fetchBranches = async () => {
+        try {
+            // النطاقُ مع القائمة: «بلا مركز» خيارٌ يملكه المالك وحده، فموظّفُ مركزٍ
+            // لا يرى بطاقاتٍ لا مركزَ لها أصلاً — وعرضُ الخيارِ له بابٌ إلى رفض.
+            const response = await api.get('/branches/scope');
+            const data = response.data?.data ?? {};
+            const list = Array.isArray(data.options) ? data.options : [];
+            setBranches(list);
+            setSeeAllBranches(data.unrestricted === true);
+        } catch {
+            setBranches([]);
+        }
+    };
 
     const fetchPlans = async () => {
         try {
@@ -157,7 +204,12 @@ export default function Clients() {
         setError('');
         try {
             const response = await api.get('/clients', {
-                params: { page: page + 1, pageSize: rowsPerPage, search },
+                params: {
+                    page: page + 1, pageSize: rowsPerPage, search,
+                    branchId: branchFilter || undefined,
+                    status: statusFilter || undefined,
+                    verification: verificationFilter || undefined,
+                },
             });
 
             // يدعم success أو Success
@@ -268,12 +320,24 @@ export default function Clients() {
                 idBackImage: d.idBackImage ?? d.IdBackImage ?? '',
                 contractFrontImage: d.contractFrontImage ?? d.ContractFrontImage ?? '',
                 contractBackImage: d.contractBackImage ?? d.ContractBackImage ?? '',
+                branchId: d.branchId ?? d.BranchId ?? '',
+                receiveType: d.receiveType ?? d.ReceiveType ?? '',
+                dishIp: d.dishIp ?? d.DishIp ?? '',
+                distributionPointId: d.distributionPointId ?? d.DistributionPointId ?? '',
+                boxNumber: d.boxNumber ?? d.BoxNumber ?? '',
+                branchName: d.branchName ?? d.BranchName ?? '',
                 isOnline: d.isOnline ?? d.IsOnline ?? false,
                 onlineIp: d.onlineIp ?? d.OnlineIp ?? '',
                 activeSubscription: d.activeSubscription ?? d.ActiveSubscription ?? null,
                 hasFreeSubscription: d.hasFreeSubscription ?? d.HasFreeSubscription ?? false,
                 freeSpeed: d.freeSpeed ?? d.FreeSpeed ?? '',
                 createdAt: d.createdAt ?? d.CreatedAt ?? '',
+                verificationStatus: d.verificationStatus ?? d.VerificationStatus ?? '',
+                verifiedAt: (d.verifiedAt ?? d.VerifiedAt ?? '').toString(),
+                verifiedByName: d.verifiedByName ?? d.VerifiedByName ?? '',
+                verificationNote: d.verificationNote ?? d.VerificationNote ?? '',
+                mergedIntoId: d.mergedIntoId ?? d.MergedIntoId ?? null,
+                mergedIntoName: d.mergedIntoName ?? d.MergedIntoName ?? '',
             });
             // تواريخ الاشتراك
             const sub = d.activeSubscription ?? d.ActiveSubscription;
@@ -404,6 +468,14 @@ export default function Clients() {
                 idBackImage: editFormData.idBackImage || null,
                 contractFrontImage: editFormData.contractFrontImage || null,
                 contractBackImage: editFormData.contractBackImage || null,
+                // 0 = فصل العميل عن فرعه (null تُقرأ «لم يُرسَل الحقل» في الـ DTO)
+                branchId: editFormData.branchId ? Number(editFormData.branchId) : 0,
+                // نقطةُ الاستقبال تُرسَل كاملةً: 0 و"" يعنيان «لا شيء بهذا النوع»،
+                // فلا يبقى عنوانُ صحنٍ على بطاقةٍ صارت علبةً.
+                receiveType: editFormData.receiveType || '',
+                dishIp: editFormData.receiveType === 'Dish' ? (editFormData.dishIp || '') : '',
+                distributionPointId: editFormData.receiveType === 'Box' ? Number(editFormData.distributionPointId || 0) : 0,
+                boxNumber: editFormData.receiveType === 'Box' ? (editFormData.boxNumber || '') : '',
             };
             await api.put(`/clients/${id}`, payload);
             setSuccess('تم تحديث بيانات العميل بنجاح');
@@ -567,9 +639,79 @@ const handleResetPasswordConfirm = async () => {
             const res = await api.post(`/clients/${selectedClient.id}/reset-password`);
             const data = res.data?.data || res.data;
             setGeneratedPassword(data.password);
-            setSuccess('تم إعادة تعيين كلمة المرور بنجاح');
+            // رسالة الخادم تقول أكثر من «تم»: هل فُكّ قفلٌ كان مغلقاً، وهل وصلت
+            // الكلمة إلى RADIUS — ومن يظنّ أن الكلمة تعني الإنترنت لا يُقال له «تم» فقط.
+            setSuccess(res.data?.message || 'تم إعادة تعيين كلمة المرور بنجاح');
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل إعادة تعيين كلمة المرور');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    // ========== رابط التفعيل: كلمةٌ يضعها الزبون بنفسه لا كلمةٌ تمرّ على الموزّع ==========
+    const openLinkDialog = () => {
+        setLinkForm({ hours: 72, notes: '' });
+        setLinkResult(null);
+        setLinkDialogOpen(true);
+        handleMenuClose();
+    };
+
+    const handleCreateLink = async () => {
+        if (!selectedClient) return;
+        setSubmitting(true);
+        setError('');
+        try {
+            const res = await api.post(`/clients/${selectedClient.id}/activation-link`, linkForm);
+            const d = res.data?.data ?? {};
+            setLinkResult({ ...d, url: `${window.location.origin}${d.path}` });
+        } catch (err: any) {
+            setError(err.response?.data?.message || 'فشل إصدار رابط التفعيل');
+        } finally {
+            setSubmitting(false);
+        }
+    };
+
+    const copyLink = async () => {
+        const url = linkResult?.url;
+        if (!url) return;
+        try {
+            await navigator.clipboard.writeText(url);
+            setSuccess('نُسخ الرابط — أرسله لصاحب الحساب');
+        } catch {
+            setError('تعذّر النسخ التلقائي، انسخ الرابط من المربّع يدوياً');
+        }
+    };
+
+    // ========== توثيق الهوية: قرارٌ منسوب لا خانة زينة ==========
+    const openVerifyDialog = () => {
+        if (!selectedClient) return;
+        setVerifyForm({
+            status: (selectedClient.verificationStatus || 'verified').toLowerCase(),
+            note: selectedClient.verificationNote || '',
+        });
+        setVerifyDialogOpen(true);
+        handleMenuClose();
+    };
+
+    const handleVerifySave = async () => {
+        if (!selectedClient) return;
+        setSubmitting(true);
+        setError('');
+        try {
+            const res = await api.post(`/clients/${selectedClient.id}/verification`, verifyForm);
+            const d = res.data?.data ?? res.data;
+            setSelectedClient((c: Client | null) => (c ? {
+                ...c,
+                verificationStatus: d?.verificationStatus,
+                verificationNote: d?.verificationNote,
+                verifiedAt: d?.verifiedAt ?? c.verifiedAt,
+            } : c));
+            setSuccess(res.data?.message || 'سُجِّل قرار التوثيق');
+            setVerifyDialogOpen(false);
+            fetchClients();
+        } catch (err: any) {
+            setError(err.response?.data?.message || 'فشل حفظ قرار التوثيق');
         } finally {
             setSubmitting(false);
         }
@@ -646,11 +788,31 @@ const handleResetPasswordConfirm = async () => {
         }
     };
 
+    const getVerifyChip = (client: Client) => {
+        const s = (client.verificationStatus || 'Unverified').toLowerCase();
+        if (s === 'verified') {
+            return (
+                <Chip size="small" color="success" variant="outlined" label="موثّق"
+                    icon={<VerifyIcon />}
+                    title={`${client.verifiedByName ? 'بواسطة ' + client.verifiedByName : ''}${client.verifiedAt ? ' — ' + formatDate(client.verifiedAt) : ''}`} />
+            );
+        }
+        if (s === 'rejected') {
+            return <Chip size="small" color="error" variant="outlined" label="مرفوض" title={client.verificationNote || ''} />;
+        }
+        return <Chip size="small" variant="outlined" label="لم يُوثَّق" />;
+    };
+
     return (
         <Box>
             {/* Header */}
             <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-                <Typography variant="h4">العملاء</Typography>
+                <Box>
+                    <Typography variant="h4" sx={{ fontWeight: 700 }}>العملاء</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        دفاتر المشتركين وحالة جلساتهم، ضمن المركز الذي يسمح به نطاقك.
+                    </Typography>
+                </Box>
                 <Box>
                     <Button
                         variant="outlined"
@@ -700,16 +862,80 @@ const handleResetPasswordConfirm = async () => {
                         ),
                     }}
                 />
+                <Box display="flex" alignItems="center" gap={1} mt={1.5} flexWrap="wrap">
+                    <Typography variant="body2" color="text.secondary">الفرع:</Typography>
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={branchFilter}
+                        onChange={(e) => { setBranchFilter(e.target.value); setPage(0); }}
+                        renderValue={(v) => (v === '' ? 'كل الفروع'
+                            : v === '0' ? 'بلا مركز'
+                            : (branches.find((b) => String(b.id) === String(v))?.name ?? 'كل الفروع')) as string}
+                        sx={{ minWidth: 200 }}
+                    >
+                        <MenuItem value="">كل الفروع</MenuItem>
+                        {branches.map((b) => (
+                            <MenuItem key={b.id} value={String(b.id)}>{b.name}</MenuItem>
+                        ))}
+                        {seeAllBranches && (
+                            <MenuItem value="0">بلا مركز (لم يُسند بعد)</MenuItem>
+                        )}
+                    </Select>
+
+                    <Typography variant="body2" color="text.secondary">الحالة:</Typography>
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={statusFilter}
+                        onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
+                        renderValue={(v) => ({
+                            Active: 'نشط', Suspended: 'موقوف', Expired: 'منتهي', Merged: 'مدموج (شاهد)',
+                        }[v as string] ?? 'كل الحالات') as string}
+                        sx={{ minWidth: 150 }}
+                    >
+                        <MenuItem value="">كل الحالات</MenuItem>
+                        <MenuItem value="Active">نشط</MenuItem>
+                        <MenuItem value="Suspended">موقوف</MenuItem>
+                        <MenuItem value="Expired">منتهي</MenuItem>
+                        <MenuItem value="Merged">مدموج (شاهد)</MenuItem>
+                    </Select>
+
+                    <Typography variant="body2" color="text.secondary">التوثيق:</Typography>
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={verificationFilter}
+                        onChange={(e) => { setVerificationFilter(e.target.value); setPage(0); }}
+                        renderValue={(v) => ({
+                            verified: 'موثّق', rejected: 'مرفوض', unverified: 'لم يُوثَّق',
+                        }[v as string] ?? 'الكل') as string}
+                        sx={{ minWidth: 140 }}
+                    >
+                        <MenuItem value="">الكل</MenuItem>
+                        <MenuItem value="verified">موثّق</MenuItem>
+                        <MenuItem value="rejected">مرفوض</MenuItem>
+                        <MenuItem value="unverified">لم يُوثَّق</MenuItem>
+                    </Select>
+
+                    {canSeeDuplicates && (
+                        <Button size="small" variant="outlined" startIcon={<VerifyIcon />}
+                            onClick={() => navigate('/clients/duplicates')}>
+                            المكرّرون والدمج
+                        </Button>
+                    )}
+                </Box>
             </Paper>
 
             {/* Table */}
             <TableContainer component={Paper}>
                 <Table size="small">
-                    <TableHead sx={{ backgroundColor: '#f8fafc' }}>
+                    <TableHead>
                         <TableRow>
                             <TableCell>اسم المستخدم</TableCell>
                             <TableCell>الاسم الكامل</TableCell>
                             <TableCell>الحالة</TableCell>
+                            <TableCell>توثيق الهوية</TableCell>
                             <TableCell>اسم الباقة</TableCell>
                             <TableCell>تاريخ انتهاء الباقة</TableCell>
                             <TableCell>تاريخ الإنشاء</TableCell>
@@ -721,13 +947,13 @@ const handleResetPasswordConfirm = async () => {
                     <TableBody>
                         {loading ? (
                             <TableRow>
-                                <TableCell colSpan={9} align="center">
+                                <TableCell colSpan={10} align="center">
                                     <CircularProgress size={32} />
                                 </TableCell>
                             </TableRow>
                         ) : clients.length === 0 ? (
                             <TableRow>
-                                <TableCell colSpan={9} align="center">
+                                <TableCell colSpan={10} align="center">
                                     لا يوجد عملاء
                                 </TableCell>
                             </TableRow>
@@ -750,7 +976,17 @@ const handleResetPasswordConfirm = async () => {
                                                         {client.username}
                                                     </Typography>
                                                 </TableCell>
-                                                <TableCell>{client.fullName}</TableCell>
+                                                <TableCell>
+                                                    <Typography variant="body2">{client.fullName}</Typography>
+                                                    {client.branchName ? (
+                                                        <Typography variant="caption" color="text.secondary">
+                                                            {client.branchName}
+                                                        </Typography>
+                                                    ) : (
+                                                        <Chip size="small" color="warning" variant="outlined" label="بلا مركز"
+                                                            title="بطاقةٌ لم تُنسب لأي مركز: لا يراها موظّفو المراكز، وفوترتها تُرحَّل للصندوق المشترك" />
+                                                    )}
+                                                </TableCell>
                                                 <TableCell>
                                                     <Box display="flex" gap={0.5} flexWrap="wrap">
                                                         {getStatusChip(client.status)}
@@ -761,6 +997,7 @@ const handleResetPasswordConfirm = async () => {
                                                         )}
                                                     </Box>
                                                 </TableCell>
+                                                <TableCell>{getVerifyChip(client)}</TableCell>
                                                 <TableCell>
                                                     {client.activeSubscription ? (
                                                         <Box>
@@ -844,6 +1081,40 @@ const handleResetPasswordConfirm = async () => {
                 open={Boolean(anchorEl)}
                 onClose={handleMenuClose}
             >
+                <MenuItem
+                    onClick={() => {
+                        const id = selectedClient?.id;
+                        handleMenuClose();
+                        if (id) navigate(`/clients/${id}/overview`);
+                    }}
+                >
+                    <ListItemIcon>
+                        <OverviewIcon fontSize="small" color="secondary" />
+                    </ListItemIcon>
+                    <ListItemText>نظرة 360</ListItemText>
+                </MenuItem>
+                <Divider />
+                {canVerify && (
+                    <MenuItem onClick={openVerifyDialog}>
+                        <ListItemIcon>
+                            <VerifyIcon fontSize="small" color="primary" />
+                        </ListItemIcon>
+                        <ListItemText>قرار توثيق الهوية</ListItemText>
+                    </MenuItem>
+                )}
+                {canSeeDuplicates && (
+                    <MenuItem
+                        onClick={() => {
+                            handleMenuClose();
+                            navigate('/clients/duplicates');
+                        }}
+                    >
+                        <ListItemIcon>
+                            <CopyAllIcon fontSize="small" color="warning" />
+                        </ListItemIcon>
+                        <ListItemText>كرار هذا العميل؟</ListItemText>
+                    </MenuItem>
+                )}
                 <MenuItem onClick={handleClientStatusClick}>
                     <ListItemIcon>
                         <WifiIcon fontSize="small" color="primary" />
@@ -882,6 +1153,15 @@ const handleResetPasswordConfirm = async () => {
                     <ListItemText>إعادة تعيين كلمة المرور</ListItemText>
                 </MenuItem>
 
+                {canLink && (
+                    <MenuItem onClick={openLinkDialog}>
+                        <ListItemIcon>
+                            <LinkIcon fontSize="small" color="success" />
+                        </ListItemIcon>
+                        <ListItemText>رابط تفعيل للعميل</ListItemText>
+                    </MenuItem>
+                )}
+
                 <Divider />
 
                 {selectedClient?.status !== 'Active' && (
@@ -918,6 +1198,51 @@ const handleResetPasswordConfirm = async () => {
                     <ListItemText>حذف نهائي (من RADIUS أيضاً)</ListItemText>
                 </MenuItem>
             </Menu>
+
+            {/* ========== قرار توثيق الهوية ========== */}
+            <Dialog open={verifyDialogOpen} onClose={() => setVerifyDialogOpen(false)} maxWidth="sm" fullWidth>
+                <DialogTitle>توثيق هوية العميل</DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" fontWeight={600} dir="ltr" gutterBottom>
+                        {selectedClient?.username}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                        {selectedClient?.fullName} — {selectedClient?.nationalId || 'بلا رقم وطني'} · {selectedClient?.phone || 'بلا هاتف'}
+                    </Typography>
+                    {selectedClient?.verifiedAt && (
+                        <Alert severity="info" sx={{ mb: 2 }}>
+                            آخر قرار: {selectedClient.verifiedByName || 'غير معروف'} بتاريخ {formatDate(selectedClient.verifiedAt)}
+                            {selectedClient.verificationNote ? ` — ${selectedClient.verificationNote}` : ''}
+                        </Alert>
+                    )}
+                    <Box display="flex" gap={2} flexDirection="column">
+                        <FormControl fullWidth size="small">
+                            <InputLabel>الحالة</InputLabel>
+                            <Select
+                                label="الحالة"
+                                value={verifyForm.status}
+                                onChange={(e) => setVerifyForm((f) => ({ ...f, status: e.target.value }))}
+                            >
+                                <MenuItem value="verified">موثّق — البطاقة مطابقة</MenuItem>
+                                <MenuItem value="rejected">مرفوض — صورة أو بيان غير مطابق</MenuItem>
+                                <MenuItem value="unverified">لم يُوثَّق — إلغاء القرار السابق</MenuItem>
+                            </Select>
+                        </FormControl>
+                        <TextField
+                            fullWidth size="small" multiline minRows={2} label="ملاحظة القرار"
+                            helperText="تُحفظ مع اسم الموثِّق في سجل التدقيق — ماذا رأيت ولماذا؟"
+                            value={verifyForm.note}
+                            onChange={(e) => setVerifyForm((f) => ({ ...f, note: e.target.value }))}
+                        />
+                    </Box>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setVerifyDialogOpen(false)} startIcon={<CloseIcon />}>إلغاء</Button>
+                    <Button onClick={handleVerifySave} variant="contained" disabled={submitting} startIcon={<VerifyIcon />}>
+                        حفظ القرار
+                    </Button>
+                </DialogActions>
+            </Dialog>
 
             {/* ========== عرض / تعديل بيانات العميل ========== */}
             <Dialog
@@ -966,6 +1291,26 @@ const handleResetPasswordConfirm = async () => {
                                     <Chip size="small" label={`مجاني ${editFormData.freeSpeed || ''}`} color="warning" />
                                 )}
                             </Box>
+
+                            {/* أثر التوثيق: القرار ومن أخذه ومتى */}
+                            <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
+                                <Box display="flex" alignItems="center" gap={1} flexWrap="wrap">
+                                    <Typography variant="subtitle2" fontWeight={700}>توثيق الهوية</Typography>
+                                    {getVerifyChip(editFormData as Client)}
+                                    {editFormData.verifiedByName && (
+                                        <Typography variant="caption" color="text.secondary">
+                                            {editFormData.verifiedByName} — {formatDate(editFormData.verifiedAt)}
+                                        </Typography>
+                                    )}
+                                    {editFormData.mergedIntoId && (
+                                        <Chip size="small" color="warning" variant="outlined"
+                                            label={`شاهد: دُمج في ${editFormData.mergedIntoName || 'العميل ' + editFormData.mergedIntoId}`} />
+                                    )}
+                                </Box>
+                                {editFormData.verificationNote && (
+                                    <Typography variant="body2" sx={{ mt: 1 }}>{editFormData.verificationNote}</Typography>
+                                )}
+                            </Paper>
 
                             {/* تواريخ الاشتراك */}
                             <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
@@ -1055,6 +1400,24 @@ const handleResetPasswordConfirm = async () => {
                             <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={2} mb={2}>
                                 <TextField fullWidth size="small" label="المدينة" value={editFormData.city || ''}
                                     onChange={(e) => setEditField('city', e.target.value)} InputProps={{ readOnly: detailMode === 'view' }} />
+                                <FormControl fullWidth size="small">
+                                    <InputLabel id="client-branch-label">الفرع</InputLabel>
+                                    <Select
+                                        labelId="client-branch-label"
+                                        label="الفرع"
+                                        displayEmpty
+                                        disabled={detailMode === 'view'}
+                                        value={editFormData.branchId ? String(editFormData.branchId) : ''}
+                                        onChange={(e) => setEditField('branchId', e.target.value)}
+                                    >
+                                        <MenuItem value="">بدون فرع</MenuItem>
+                                        {branches.map((b) => (
+                                            <MenuItem key={b.id} value={String(b.id)}>
+                                                {b.name}{b.city ? ` — ${b.city}` : ''}
+                                            </MenuItem>
+                                        ))}
+                                    </Select>
+                                </FormControl>
                                 <TextField fullWidth size="small" label="المنطقة" value={editFormData.area || editFormData.apartment || ''}
                                     onChange={(e) => { setEditField('area', e.target.value); setEditField('apartment', e.target.value); }}
                                     InputProps={{ readOnly: detailMode === 'view' }} />
@@ -1066,6 +1429,20 @@ const handleResetPasswordConfirm = async () => {
                                     onChange={(e) => setEditField('macAddress', e.target.value)} InputProps={{ readOnly: detailMode === 'view' }} />
                                 <TextField fullWidth size="small" label="IP" value={editFormData.ipAddress || ''}
                                     onChange={(e) => setEditField('ipAddress', e.target.value)} InputProps={{ readOnly: detailMode === 'view' }} />
+                            </Box>
+
+                            <Typography variant="subtitle2" fontWeight={700} gutterBottom>نقطة الاستقبال</Typography>
+                            <Box mb={2}>
+                                <ReceivePointFields
+                                    disabled={detailMode === 'view'}
+                                    value={{
+                                        receiveType: editFormData.receiveType || '',
+                                        dishIp: editFormData.dishIp || '',
+                                        distributionPointId: editFormData.distributionPointId || '',
+                                        boxNumber: editFormData.boxNumber || '',
+                                    }}
+                                    onChange={(patch) => setEditFormData((prev: any) => ({ ...prev, ...patch }))}
+                                />
                             </Box>
 
                             <TextField fullWidth size="small" label="ملاحظات" multiline minRows={2} value={editFormData.notes || ''}
@@ -1418,6 +1795,98 @@ const handleResetPasswordConfirm = async () => {
                             ) : (
                                     'إعادة التعيين'
                                 )}
+                        </Button>
+                    )}
+                </DialogActions>
+            </Dialog>
+
+            {/* ========== Activation Link Dialog ========== */}
+            <Dialog
+                open={linkDialogOpen}
+                onClose={() => setLinkDialogOpen(false)}
+                maxWidth="sm"
+                fullWidth
+            >
+                <DialogTitle>رابط تفعيل للحساب</DialogTitle>
+                <DialogContent dividers>
+                    <Typography variant="body2" fontWeight={700} gutterBottom>
+                        {selectedClient?.fullName}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" dir="ltr" sx={{ textAlign: 'right', mb: 1.5 }}>
+                        {selectedClient?.username}
+                    </Typography>
+
+                    {!linkResult ? (
+                        <>
+                            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                                الرابط يفتح صفحة يضع فيها العميل كلمته بنفسه، ثم يمضي بعد استخدامه —
+                                فلا تُرسل كلمة مرور نصّية عبر الموزّع أو الواتساب.
+                            </Typography>
+                            <Grid container spacing={2}>
+                                <Grid item xs={12} sm={5}>
+                                    <FormControl fullWidth size="small">
+                                        <InputLabel>مدة الصلاحية</InputLabel>
+                                        <Select
+                                            label="مدة الصلاحية"
+                                            value={linkForm.hours}
+                                            onChange={(e) => setLinkForm((f) => ({ ...f, hours: Number(e.target.value) }))}
+                                        >
+                                            <MenuItem value={24}>يوم واحد</MenuItem>
+                                            <MenuItem value={72}>ثلاثة أيام</MenuItem>
+                                            <MenuItem value={168}>أسبوع</MenuItem>
+                                            <MenuItem value={336}>أسبوعان</MenuItem>
+                                        </Select>
+                                    </FormControl>
+                                </Grid>
+                                <Grid item xs={12} sm={7}>
+                                    <TextField
+                                        fullWidth size="small" label="ملاحظة (اختياري)"
+                                        placeholder="أُرسل إلى 0996…"
+                                        value={linkForm.notes}
+                                        onChange={(e) => setLinkForm((f) => ({ ...f, notes: e.target.value }))}
+                                    />
+                                </Grid>
+                            </Grid>
+                            {selectedClient?.status !== 'Active' && (
+                                <Alert severity="warning" sx={{ mt: 2 }}>
+                                    الحساب غير نشط — فعّله أولاً، وإلا رُفض إصدار الرابط.
+                                </Alert>
+                            )}
+                        </>
+                    ) : (
+                        <>
+                            <Alert severity="success" sx={{ mb: 2 }}>
+                                الرابط جاهز — صلاحيته حتى{' '}
+                                {new Date(linkResult.expiresAt).toLocaleString('ar-SY', { dateStyle: 'short', timeStyle: 'short' })}.
+                                يُستهلك بأول تفعيل ناجح.
+                            </Alert>
+                            <TextField
+                                fullWidth
+                                multiline
+                                minRows={2}
+                                size="small"
+                                autoFocus
+                                value={linkResult.url}
+                                onFocus={(e) => e.target.select()}
+                                inputProps={{ readOnly: true }}
+                                InputProps={{ sx: { direction: 'ltr', fontFamily: 'monospace', fontSize: '.82rem' } }}
+                            />
+                            <Button sx={{ mt: 1.5 }} variant="outlined" startIcon={<CopyIcon />} onClick={copyLink}>
+                                نسخ الرابط
+                            </Button>
+                        </>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setLinkDialogOpen(false)} startIcon={<CloseIcon />}>إغلاق</Button>
+                    <Box sx={{ flexGrow: 1 }} />
+                    {!linkResult ? (
+                        <Button onClick={handleCreateLink} variant="contained" disabled={submitting}>
+                            {submitting ? <CircularProgress size={20} /> : 'إصدار الرابط'}
+                        </Button>
+                    ) : (
+                        <Button onClick={() => setLinkResult(null)} variant="outlined">
+                            رابط جديد لهذا الحساب
                         </Button>
                     )}
                 </DialogActions>
