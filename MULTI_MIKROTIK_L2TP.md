@@ -52,7 +52,7 @@ sudo apt install -y strongswan xl2tpd ppp
 ```routeros
 /interface l2tp-client
 add name=to-isp-vps connect-to=YOUR_VPS_PUBLIC_IP \
-    user=damascus-mt password=StrongPass123 \
+    user=YOUR_TUNNEL_USER password=YOUR_TUNNEL_PASS \
     use-ipsec=yes ipsec-secret=YourIpsecPsk \
     disabled=no add-default-route=no
 
