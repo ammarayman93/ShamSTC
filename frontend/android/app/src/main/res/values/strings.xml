@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">SHAM TECH</string>
+    <string name="title_activity_main">SHAM TECH</string>
+    <string name="package_name">net.shamtech.isp</string>
+    <string name="custom_url_scheme">net.shamtech.isp</string>
+</resources>

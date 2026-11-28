@@ -1,0 +1,57 @@
+// Top-level build file where you can add configuration options common to all sub-projects/modules.
+
+buildscript {
+    
+    repositories {
+        google()
+        mavenCentral()
+        // المرآتان للآخر فقط: dl.google.com من هذه الشبكة يرجع 404 لكل قطعة — حتى
+        // gradle-8.2.2 الموجود محلياً — فلو لم تُدرج هاتان لفشل التهيئة قبل البناء.
+        // google() تبقى أولاً لأن 404 ينتقل للمستودع التالي لا يُفشل البناء.
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://repo.huaweicloud.com/repository/maven/' }
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.13.0'
+        classpath 'com.google.gms:google-services:4.4.4'
+
+        // NOTE: Do not place your application dependencies here; they belong
+        // in the individual module build.gradle files
+    }
+}
+
+apply from: "variables.gradle"
+
+// AGP 8.13 يطلب build-tools 35.0.0 افتراضياً، وهي غير مثبّتة هنا، وتنزيلها محجوب
+// (dl.google.com/android/repository/repository2-3.xml يرجع 404). الجهاز فيه 36.1.0
+// و34.0.0، فتُفرض 36.1.0 على كل مشروع أندرويد — بما فيه :capacitor-android داخل
+// node_modules: تعديل ذلك الملف في مكانه لا معنى له لأنه يُولَّد من جديد بـ npm ci.
+// للاستخدام على جهاز فيه 35.0.0: BUILD_TOOLS_VERSION=35.0.0 (أو اتركها بلا فرض).
+def forcedBuildTools = System.getenv('BUILD_TOOLS_VERSION') ?: '36.1.0'
+
+allprojects { p ->
+    p.plugins.withType(com.android.build.gradle.BasePlugin) {
+        p.extensions.getByName('android').buildToolsVersion = forcedBuildTools
+    }
+
+    // buildscript هنا ليست زينة: :capacitor-android (من node_modules) يعلن كتلته
+    // الخاصة ويطلب gradle-8.13.0 من dl.google.com، فبلا المرايا يفشل التهيئة على
+    // «Could not resolve all artifacts for configuration 'classpath'» حتى لو نجح
+    // الجذر. node_modules يُعاد بناؤه بـ npm ci، فلا يُصلح هناك — يُصلح من هنا.
+    p.buildscript {
+        repositories {
+            maven { url 'https://maven.aliyun.com/repository/google' }
+            maven { url 'https://repo.huaweicloud.com/repository/maven/' }
+        }
+    }
+    p.repositories {
+        google()
+        mavenCentral()
+        maven { url 'https://maven.aliyun.com/repository/google' }
+        maven { url 'https://repo.huaweicloud.com/repository/maven/' }
+    }
+}
+
+task clean(type: Delete) {
+    delete rootProject.buildDir
+}
