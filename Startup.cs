@@ -175,6 +175,7 @@ services.AddHostedService(sp => sp.GetRequiredService<UsageRollupService>());
             services.AddScoped<AccountService>();
             services.AddScoped<AccountingService>();
             services.AddScoped<LedgerImportService>();
+            services.AddScoped<SubscriberImportService>();
             services.AddScoped<CashBoxService>();
             services.AddScoped<SettlementService>();
             services.AddScoped<StockService>();

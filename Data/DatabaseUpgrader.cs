@@ -1030,6 +1030,82 @@ namespace ISPSystem.Data
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 }
 
+                if (!TableExists("SubscriberImportBatches"))
+                {
+                    Exec(@"CREATE TABLE SubscriberImportBatches (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Batch VARCHAR(16) NOT NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        SourceSystem VARCHAR(40) NOT NULL,
+                        SourceHash VARCHAR(64) NOT NULL,
+                        RecordCount INT NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        CreatedBy VARCHAR(80) NULL,
+                        AppliedAt datetime(6) NULL,
+                        UndoneAt datetime(6) NULL,
+                        UndoneBy VARCHAR(80) NULL,
+                        UNIQUE KEY IX_SubscriberImportBatches_Batch (Batch),
+                        KEY IX_SubscriberImportBatches_Status_CreatedAt (Status, CreatedAt)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                if (!TableExists("SubscriberImportRecords"))
+                {
+                    Exec(@"CREATE TABLE SubscriberImportRecords (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        BatchId INT NOT NULL,
+                        SourceId VARCHAR(64) NOT NULL,
+                        SourceUsername VARCHAR(128) NOT NULL,
+                        AppliedUsername VARCHAR(128) NOT NULL,
+                        ClientId INT NULL,
+                        PlanId INT NULL,
+                        SubscriptionId INT NULL,
+                        SourceActive TINYINT(1) NOT NULL DEFAULT 0,
+                        SourceStopped TINYINT(1) NOT NULL DEFAULT 0,
+                        SourceExpired TINYINT(1) NOT NULL DEFAULT 0,
+                        AccessAllowed TINYINT(1) NOT NULL DEFAULT 0,
+                        Status VARCHAR(16) NOT NULL,
+                        ExpireDate datetime(6) NULL,
+                        RawSpeed VARCHAR(64) NULL,
+                        NormalizedSpeed VARCHAR(64) NOT NULL,
+                        Profile VARCHAR(128) NULL,
+                        Category VARCHAR(64) NULL,
+                        MaxSimUse VARCHAR(16) NULL,
+                        NoStopAccount TINYINT(1) NOT NULL DEFAULT 0,
+                        LegacyBalance DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        DueAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        BalanceRaw VARCHAR(64) NULL,
+                        DueRaw VARCHAR(64) NULL,
+                        Currency VARCHAR(8) NULL,
+                        NationalIdRaw VARCHAR(300) NULL,
+                        AddressRaw VARCHAR(300) NULL,
+                        ArchivedAt datetime(6) NULL,
+                        SourceRow INT NOT NULL DEFAULT 0,
+                        MatchMethod VARCHAR(32) NULL,
+                        SourceMetadataJson TEXT NULL,
+                        SourceFingerprint VARCHAR(64) NOT NULL,
+                        RadiusCreated TINYINT(1) NOT NULL DEFAULT 0,
+                        RadiusSnapshotHash VARCHAR(64) NULL,
+                        ClientSnapshotHash VARCHAR(64) NULL,
+                        SubscriptionSnapshotHash VARCHAR(64) NULL,
+                        PlanSnapshotHash VARCHAR(64) NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UNIQUE KEY IX_SubscriberImportRecords_BatchId_SourceId (BatchId, SourceId),
+                        KEY IX_SubscriberImportRecords_SourceId_ClientId (SourceId, ClientId),
+                        KEY IX_SubscriberImportRecords_ClientId (ClientId),
+                        KEY IX_SubscriberImportRecords_PlanId (PlanId),
+                        KEY IX_SubscriberImportRecords_SubscriptionId (SubscriptionId),
+                        CONSTRAINT FK_SubscriberImportRecords_Batches FOREIGN KEY (BatchId)
+                            REFERENCES SubscriberImportBatches (Id) ON DELETE CASCADE,
+                        CONSTRAINT FK_SubscriberImportRecords_Clients FOREIGN KEY (ClientId)
+                            REFERENCES Clients (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_SubscriberImportRecords_Plans FOREIGN KEY (PlanId)
+                            REFERENCES Plans (Id) ON DELETE SET NULL,
+                        CONSTRAINT FK_SubscriberImportRecords_Subscriptions FOREIGN KEY (SubscriptionId)
+                            REFERENCES Subscriptions (Id) ON DELETE SET NULL
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
                 // ===== الفروع =====
                 // لا جدول للفروع إطلاقاً: «الفرع» كان يُقصد به صفّ MikroTikDevice،
                 // فكانت تقارير الفروع تُفرَز بعناوين IP، ولا مكان لفرع إداري بلا راوتر

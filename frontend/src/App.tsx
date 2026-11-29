@@ -55,6 +55,7 @@ const Messages = lazy(() => import('./pages/Messages'));
 const Journal = lazy(() => import('./pages/Journal'));
 const LedgerReports = lazy(() => import('./pages/LedgerReports'));
 const LedgerImport = lazy(() => import('./pages/LedgerImport'));
+const SubscriberImport = lazy(() => import('./pages/SubscriberImport'));
 const HrEmployees = lazy(() => import('./pages/HrEmployees'));
 const HrAttendance = lazy(() => import('./pages/HrAttendance'));
 const HrPayroll = lazy(() => import('./pages/HrPayroll'));
@@ -160,6 +161,7 @@ function App() {
                                 <Route path="journal" element={<Suspense fallback={<LoadingFallback />}><Journal /></Suspense>} />
                                 <Route path="ledger-reports" element={<Suspense fallback={<LoadingFallback />}><LedgerReports /></Suspense>} />
                                 <Route path="ledger-import" element={<Suspense fallback={<LoadingFallback />}><LedgerImport /></Suspense>} />
+                                <Route path="subscriber-import" element={<Suspense fallback={<LoadingFallback />}><SubscriberImport /></Suspense>} />
                                 <Route path="hr/employees" element={<Suspense fallback={<LoadingFallback />}><HrEmployees /></Suspense>} />
                                 <Route path="hr/attendance" element={<Suspense fallback={<LoadingFallback />}><HrAttendance /></Suspense>} />
                                 <Route path="hr/payroll" element={<Suspense fallback={<LoadingFallback />}><HrPayroll /></Suspense>} />

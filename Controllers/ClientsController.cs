@@ -1375,6 +1375,9 @@ namespace ISPSystem.Controllers
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
 
+            if (await BelongsToAppliedImportAsync(id))
+                return BadRequest(ApiResponse<string>.Fail(ImportedClientDeleteMessage));
+
             // بلا هذا الحاجز يقع الحذف استثناءً خاماً من MySQL (مفتاح أجنبي بلا cascade)
             // وتُظهر اللوحة «فشل» بلا سبب: من اشترى فاتورةً لا يُحذف بزرّ.
             var blocking = await BlockingRecordsAsync(id);
@@ -1399,6 +1402,12 @@ namespace ISPSystem.Controllers
 
             return Ok(ApiResponse<string>.Ok("تم حذف العميل بنجاح"));
         }
+
+        private const string ImportedClientDeleteMessage =
+            "هذا العميل تابع لدفعة استيراد مطبّقة؛ تراجع الدفعة من شاشة استيراد المشتركين قبل حذفه حتى لا يفقد السجل القدرة على التراجع الآمن.";
+
+        private Task<bool> BelongsToAppliedImportAsync(int clientId) =>
+            _context.SubscriberImportRecords.AnyAsync(x => x.ClientId == clientId && x.Batch.Status == "Applied");
 
         /// <summary>
         /// ما يمنع حذف العميل: صفوف مرتبطة به بمفتاح أجنبي بلا cascade، وحذفها يعني
@@ -1432,6 +1441,9 @@ namespace ISPSystem.Controllers
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
+
+            if (await BelongsToAppliedImportAsync(id))
+                return BadRequest(ApiResponse<string>.Fail(ImportedClientDeleteMessage));
 
             // الفحص قبل لمس RADIUS: الحذف النهائي لا رجعة فيه، والرفض يجب أن يسبق أي أثر
             var blockingRows = await BlockingRecordsAsync(id);

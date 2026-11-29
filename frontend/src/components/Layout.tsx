@@ -150,6 +150,8 @@ type MenuLeaf = {
     icon: React.ReactNode;
     /** إن وُجدت يُعرض العنصر فقط إن امتلك المستخدم أحدها */
     permissions?: string[];
+    /** قيود الدور مستقلة عن الصلاحيات لأن المدير يتجاوز فحصها */
+    adminOnly?: boolean;
 };
 
 type MenuGroup = {
@@ -161,7 +163,7 @@ type MenuGroup = {
 };
 
 type MenuEntry =
-    | { type: 'item'; path: string; label: string; icon: React.ReactNode; permissions?: string[] }
+    | { type: 'item'; path: string; label: string; icon: React.ReactNode; permissions?: string[]; adminOnly?: boolean }
     | { type: 'group'; group: MenuGroup };
 
 const menuStructure: MenuEntry[] = [
@@ -194,6 +196,7 @@ const menuStructure: MenuEntry[] = [
             icon: <WifiIcon />,
             children: [
                 { path: '/clients', label: 'العملاء', icon: <PeopleIcon />, permissions: ['clients.view'] },
+                { path: '/subscriber-import', label: 'استيراد المشتركين', icon: <FileUploadIcon />, adminOnly: true },
                 { path: '/clients/duplicates', label: 'المكرّرون والدمج', icon: <MergeIcon />, permissions: ['clients.duplicates'] },
                 { path: '/plans', label: 'الباقات', icon: <ReceiptIcon />, permissions: ['plans.view', 'plans.manage'] },
                 { path: '/mikrotik-devices', label: 'أجهزة المايكروتيك', icon: <RouterIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
@@ -409,11 +412,13 @@ export default function Layout() {
         setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
     };
 
-    const canSee = (perms?: string[]) => {
+    const canSee = (perms?: string[], adminOnly = false) => {
         try {
+            const admin = isAdmin || (user?.role || '').toLowerCase() === 'admin';
+            if (adminOnly) return admin;
             // بدون متطلبات صلاحية → يظهر للجميع المسجّلين
             if (!perms || perms.length === 0) return true;
-            if (isAdmin || (user?.role || '').toLowerCase() === 'admin') return true;
+            if (admin) return true;
             if (typeof hasAnyPermission !== 'function') return false;
             return hasAnyPermission(...perms);
         } catch {
@@ -424,9 +429,9 @@ export default function Layout() {
     const visibleMenu: MenuEntry[] = menuStructure
         .map((entry) => {
             if (entry.type === 'item') {
-                return canSee(entry.permissions) ? entry : null;
+                return canSee(entry.permissions, entry.adminOnly) ? entry : null;
             }
-            const children = entry.group.children.filter((c) => canSee(c.permissions));
+            const children = entry.group.children.filter((c) => canSee(c.permissions, c.adminOnly));
             if (children.length === 0) return null;
             return { type: 'group' as const, group: { ...entry.group, children } };
         })

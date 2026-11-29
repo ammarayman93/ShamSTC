@@ -22,9 +22,31 @@ warn() { printf '  \033[33m!\033[0m %s\n' "$1"; WARNS=$((WARNS + 1)); }
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILS=$((FAILS + 1)); }
 head2() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 
-# قيمة مفتاح في ملف env، محذوفٍ منها الفراغ من الطرفين: compose يتجاهل الفراغ
-# نفسه، فسطر «KEY=   # نص» يعطي السرّ "# نص" وليس فراغاً.
-env_get() { sed -nE "s/^[[:space:]]*$2=//p" "$1" | tail -n1 | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'\''(.*)'\''$/\1/'; }
+# قيمةُ مفتاحٍ كما يقرؤها compose: فراغٌ محذوفٌ من الطرفين، واقتباسٌ مفكوك،
+# وتعليقٌ لاحقٌ مفصولٌ بمسافةٍ لا يدخلُ القيمة. لا نُصدر الملفَ أبداً: قد يحتوي أوامر.
+env_get() {
+  awk -v key="$2" '
+    BEGIN { sq = sprintf("%c", 39); found = 0; value = "" }
+    {
+      line = $0
+      sub(/^[[:space:]]+/, "", line)
+      if (line !~ ("^" key "=")) next
+      sub("^" key "=", "", line)
+      sub(/[[:space:]]+$/, "", line)
+      if (substr(line, 1, 1) == "\"") {
+        sub(/^"/, "", line); sub(/".*$/, "", line); value = line
+      } else if (substr(line, 1, 1) == sq) {
+        sub("^" sq, "", line); sub(sq ".*$", "", line); value = line
+      } else {
+        sub(/[[:space:]]+#.*$/, "", line)
+        sub(/[[:space:]]+$/, "", line)
+        value = line
+      }
+      found = 1
+    }
+    END { if (found) print value }
+  ' "$1"
+}
 
 # ============================================================================
 head2 "1) أدوات السيرفر"
@@ -63,6 +85,7 @@ else
     case "$k" in
       BACKUP_ENCRYPTION_PASSPHRASE) [ "$(env_get "$ENV_FILE" BACKUP_ENCRYPT)" = "true" ] || continue ;;
       DP_CERT_PASSWORD) [ -n "$(env_get "$ENV_FILE" DP_CERT_PATH)" ] || continue ;;
+      MESSAGING_HTTP_API_KEY) [ -n "$(env_get "$ENV_FILE" MESSAGING_HTTP_URL)" ] || continue ;;
       # طبقةُ التحليلات اختياريةٌ بالـ profile: سرّاها لا يُسأل عنهما إلا حين تُفعَّل،
       # وإلا صار كلُّ من لم يرفعها يفشل عنده الفحصُ بسبب مفتاحٍ لا يخصّه.
       ANALYTICS_INTERNAL_TOKEN|ANALYTICS_DB_PASSWORD)

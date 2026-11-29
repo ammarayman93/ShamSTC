@@ -5,8 +5,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Globalization;
+using System.Security.Cryptography;
 using ISPSystem.Models;
 
 namespace ISPSystem.Services
@@ -32,6 +34,25 @@ namespace ISPSystem.Services
             return string.IsNullOrWhiteSpace(radius)
                 ? config.GetConnectionString("DefaultConnection") ?? string.Empty
                 : radius;
+        }
+
+        public bool SharesDatabase(string applicationConnectionString) => SameDatabase(_connectionString, applicationConnectionString);
+
+        private static bool SameDatabase(string first, string second)
+        {
+            if (string.IsNullOrWhiteSpace(first) || string.IsNullOrWhiteSpace(second)) return false;
+            try
+            {
+                var a = new MySqlConnectionStringBuilder(first);
+                var b = new MySqlConnectionStringBuilder(second);
+                return string.Equals(a.Server, b.Server, StringComparison.OrdinalIgnoreCase) &&
+                       a.Port == b.Port &&
+                       string.Equals(a.Database, b.Database, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
         }
 
         private bool HasDatabase => !string.IsNullOrWhiteSpace(_connectionString);
@@ -126,8 +147,200 @@ namespace ISPSystem.Services
             }
         }
 
+        public async Task CreateUserInTransactionAsync(
+            MySqlConnection connection,
+            MySqlTransaction transaction,
+            string username,
+            string password,
+            string speed,
+            DateTime? expiration,
+            int simultaneousUse = 1,
+            bool accessAllowed = true)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+            if (string.IsNullOrWhiteSpace(username) || username.Trim().Length > 64)
+                throw new ArgumentException("اسم مستخدم RADIUS يجب أن يكون بين 1 و64 محرفاً.");
+            if (string.IsNullOrEmpty(password) || password.Length > 253)
+                throw new ArgumentException("كلمة مرور RADIUS يجب أن تكون بين 1 و253 محرفاً.");
+            if (simultaneousUse < 1 || simultaneousUse > 1000)
+                throw new ArgumentOutOfRangeException(nameof(simultaneousUse));
+
+            username = username.Trim();
+            var rate = NormalizeRateOrThrow(speed);
+            if (await IdentityExistsInTransactionAsync(connection, transaction, username))
+                throw new InvalidOperationException($"هوية RADIUS موجودة مسبقاً: {username}");
+
+            await Exec(connection, transaction,
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Cleartext-Password',':=',@p)",
+                ("@u", username), ("@p", password));
+            await Exec(connection, transaction,
+                "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Simultaneous-Use',':=',@l)",
+                ("@u", username), ("@l", simultaneousUse.ToString(CultureInfo.InvariantCulture)));
+            await Exec(connection, transaction,
+                "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Framed-Protocol',':=','PPP')",
+                ("@u", username));
+            await Exec(connection, transaction,
+                "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Service-Type',':=','Framed-User')",
+                ("@u", username));
+            await Exec(connection, transaction,
+                "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
+                ("@u", username), ("@s", rate));
+
+            if (expiration.HasValue)
+            {
+                var exp = expiration.Value.ToString("dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+                await Exec(connection, transaction,
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Expiration',':=',@e)",
+                    ("@u", username), ("@e", exp));
+            }
+
+            if (!accessAllowed)
+                await Exec(connection, transaction,
+                    "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Auth-Type',':=','Reject')",
+                    ("@u", username));
+        }
+
+        public async Task<bool> IdentityExistsInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return false;
+            await using var cmd = new MySqlCommand(
+                "SELECT 1 FROM radcheck WHERE username=@u " +
+                "UNION ALL SELECT 1 FROM radreply WHERE username=@u " +
+                "UNION ALL SELECT 1 FROM radusergroup WHERE username=@u " +
+                "LIMIT 1 FOR UPDATE", connection, transaction);
+            cmd.Parameters.AddWithValue("@u", username.Trim());
+            return await cmd.ExecuteScalarAsync() != null;
+        }
+
+        public async Task<bool> IdentityExistsAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return false;
+            await using var connection = new MySqlConnection(_connectionString);
+            await connection.OpenAsync();
+            return await IdentityExistsInTransactionAsync(connection, null, username);
+        }
+
+        public static async Task<List<string>> GetIdentitySpellingsInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            var names = new List<string>();
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (string.IsNullOrWhiteSpace(username)) return names;
+            await using var cmd = new MySqlCommand(
+                "SELECT username FROM radcheck WHERE " + IdentityWhere + " " +
+                "UNION SELECT username FROM radreply WHERE " + IdentityWhere + " " +
+                "UNION SELECT username FROM radusergroup WHERE " + IdentityWhere + " " +
+                "ORDER BY username FOR UPDATE", connection, transaction);
+            AddIdentityParams(cmd, username);
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var name = reader.GetString(0);
+                if (!string.IsNullOrWhiteSpace(name) && !names.Contains(name, StringComparer.OrdinalIgnoreCase))
+                    names.Add(name);
+            }
+            return names;
+        }
+
+        public async Task<bool> HasOtherIdentitySpellingInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return false;
+            var names = await GetIdentitySpellingsInTransactionAsync(connection, transaction, username);
+            return names.Any(name => !string.Equals(name.Trim(), username.Trim(), StringComparison.OrdinalIgnoreCase));
+        }
+
+        public async Task<bool> HasOtherIdentitySpellingAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return false;
+            await using var connection = new MySqlConnection(_connectionString);
+            await connection.OpenAsync();
+            return await HasOtherIdentitySpellingInTransactionAsync(connection, null, username);
+        }
+
+        public async Task<string> FingerprintIdentityInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("Username is required.", nameof(username));
+
+            var hash = new StringBuilder();
+            await FingerprintRowsAsync(connection, transaction, username, "radcheck",
+                "SELECT username, attribute, op, value FROM radcheck WHERE username=@u " +
+                "ORDER BY username, attribute, op, value FOR UPDATE", hash);
+            await FingerprintRowsAsync(connection, transaction, username, "radreply",
+                "SELECT username, attribute, op, value FROM radreply WHERE username=@u " +
+                "ORDER BY username, attribute, op, value FOR UPDATE", hash);
+            await FingerprintRowsAsync(connection, transaction, username, "radusergroup",
+                "SELECT username, groupname, priority FROM radusergroup WHERE username=@u " +
+                "ORDER BY username, groupname, priority FOR UPDATE", hash, true);
+
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hash.ToString())));
+        }
+
+        public async Task DeleteUserInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+            if (string.IsNullOrWhiteSpace(username)) return;
+
+            await Exec(connection, transaction, "DELETE FROM radcheck WHERE username=@u", ("@u", username.Trim()));
+            await Exec(connection, transaction, "DELETE FROM radreply WHERE username=@u", ("@u", username.Trim()));
+            await Exec(connection, transaction, "DELETE FROM radusergroup WHERE username=@u", ("@u", username.Trim()));
+        }
+
+        public async Task<bool> HasRadiusActivityInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return false;
+            await using var cmd = new MySqlCommand(
+                "SELECT 1 FROM radacct WHERE username=@u LIMIT 1 FOR UPDATE", connection, transaction);
+            cmd.Parameters.AddWithValue("@u", username.Trim());
+            return await cmd.ExecuteScalarAsync() != null;
+        }
+
+        public async Task<bool> HasRadiusActivityAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return false;
+            await using var connection = new MySqlConnection(_connectionString);
+            await connection.OpenAsync();
+            return await HasRadiusActivityInTransactionAsync(connection, null, username);
+        }
+
+        private static async Task FingerprintRowsAsync(
+            MySqlConnection connection,
+            MySqlTransaction transaction,
+            string username,
+            string table,
+            string sql,
+            StringBuilder hash,
+            bool groupRow = false)
+        {
+            await using var cmd = new MySqlCommand(sql, connection, transaction);
+            cmd.Parameters.AddWithValue("@u", username.Trim());
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                AppendFingerprintPart(hash, table);
+                AppendFingerprintPart(hash, reader.IsDBNull(0) ? "" : reader.GetString(0));
+                AppendFingerprintPart(hash, reader.IsDBNull(1) ? "" : Convert.ToString(reader.GetValue(1), CultureInfo.InvariantCulture));
+                AppendFingerprintPart(hash, groupRow ? "" : (reader.IsDBNull(2) ? "" : reader.GetString(2)));
+                AppendFingerprintPart(hash, groupRow
+                    ? (reader.IsDBNull(2) ? "" : Convert.ToString(reader.GetValue(2), CultureInfo.InvariantCulture))
+                    : (reader.IsDBNull(3) ? "" : reader.GetString(3)));
+            }
+        }
+
+        private static void AppendFingerprintPart(StringBuilder hash, string value)
+        {
+            value ??= "";
+            hash.Append(value.Length).Append(':').Append(value).Append('|');
+        }
+
         /// <summary>
-        /// يبدّل صفّ كلمة المرور وحده. CreateUser يفعل DELETE لكل radcheck/radreply
         /// ثم يعيد بناء ما يعرفه فقط، فاستعماله لتغيير باسورد كان يمحو عن العميل الحيّ
         /// ربط IP الثابت أو الماك والمجموعات. بلا صفوف أصلًا لهذا الاسم = حساب غير
         /// مُهيّأ في RADIUS، فلا نخلق اعتماداً نصف معدوم من بوابة العميل.
@@ -320,8 +533,8 @@ namespace ISPSystem.Services
                              MAX(attribute IN ('Cleartext-Password','User-Password','Crypt-Password','NT-Password')) AS creds,
                              MAX(attribute = 'Auth-Type' AND value = 'Reject') AS rejected
                       FROM radcheck
-                      WHERE " + IdentityWhere + " GROUP BY username", conn);
-                AddIdentityParams(cmd, username);
+                      WHERE username=@u GROUP BY username", conn);
+                cmd.Parameters.AddWithValue("@u", username.Trim());
                 var alive = false;
                 await using (var r = await cmd.ExecuteReaderAsync())
                 {
@@ -356,8 +569,7 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// كم خطّاً مفتوحاً لهذا الاسم في radacct — بالصيغتين: البطاقةُ تحفظ
-        /// «user@sham.net» والراوترُ قد يكتب «user»، والعدُّ بأحدهما يترك الشكّ كما هو.
+        /// كم خطّاً مفتوحاً للاسم الدقيق في radacct؛ اختلاف realm يعني حساباً مختلفاً.
         /// </summary>
         public async Task<int> CountOpenSessionsAsync(string username)
         {
@@ -367,8 +579,8 @@ namespace ISPSystem.Services
                 await using var conn = new MySqlConnection(_connectionString);
                 await conn.OpenAsync();
                 await using var cmd = new MySqlCommand(
-                    "SELECT COUNT(*) FROM radacct WHERE acctstoptime IS NULL AND " + IdentityWhere, conn);
-                AddIdentityParams(cmd, username);
+                    "SELECT COUNT(*) FROM radacct WHERE acctstoptime IS NULL AND username=@u", conn);
+                cmd.Parameters.AddWithValue("@u", username.Trim());
                 return Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0);
             }
             catch (Exception ex)
@@ -462,28 +674,19 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// صيغُ هويةٍ واحدةٍ كما هي مكتوبةٌ في radcheck الآن: «user» و«user@realm» شخصٌ
-        /// واحدٌ عند اللوحة والراوتر والحدّ، فإيقافُ بطاقةٍ بصيغةٍ وحدها يترك الأخرى
-        /// تفتح باباً بعد أن ظنّ الموظف أنه قطعها. الاسمُ الممرَّر يُضاف دائماً —
-        /// فبطاقةٌ بلا أسطرٍ في RADIUS يجب أن تُقفل هي الأخرى لا أن تُترك للصدفة.
+        /// صيغةٌ قديمةٌ واحدةٌ تُنظَّف كما كانت، أما وجود أكثر من realm لاسمٍ دقيق
+        /// فيعني حسابين مستقلين؛ العملياتُ على الاسم الدقيق لا تمسّ الآخر.
         /// </summary>
         private static async Task<List<string>> IdentitySpellingsAsync(MySqlConnection conn, string username)
         {
-            var names = new List<string>();
-            if (string.IsNullOrWhiteSpace(username)) return names;
-            var u = username.Trim();
-            await using (var cmd = new MySqlCommand(
-                "SELECT DISTINCT username FROM radcheck WHERE " + IdentityWhere, conn))
+            var names = await GetIdentitySpellingsInTransactionAsync(conn, null, username);
+            var u = (username ?? "").Trim();
+            if (names.Count > 1)
             {
-                AddIdentityParams(cmd, u);
-                await using var r = await cmd.ExecuteReaderAsync();
-                while (await r.ReadAsync())
-                {
-                    var n = r.GetString(0);
-                    if (!string.IsNullOrWhiteSpace(n) && !names.Contains(n, StringComparer.OrdinalIgnoreCase)) names.Add(n);
-                }
+                if (names.Contains(u, StringComparer.OrdinalIgnoreCase)) return new List<string> { u };
+                throw new InvalidOperationException("توجد أكثر من صيغة RADIUS لهذا الاسم؛ مرّر اسم المستخدم الدقيق بدل الاسم المجرد.");
             }
-            if (!names.Contains(u, StringComparer.OrdinalIgnoreCase)) names.Add(u);
+            if (names.Count == 0 && !string.IsNullOrWhiteSpace(u)) names.Add(u);
             return names;
         }
 
@@ -610,7 +813,16 @@ namespace ISPSystem.Services
 
         private async Task Exec(MySqlConnection conn, string sql, params (string n, object v)[] ps)
         {
-            await using var cmd = new MySqlCommand(sql, conn);
+            await Exec(conn, null, sql, ps);
+        }
+
+        private async Task Exec(
+            MySqlConnection conn,
+            MySqlTransaction transaction,
+            string sql,
+            params (string n, object v)[] ps)
+        {
+            await using var cmd = new MySqlCommand(sql, conn, transaction);
             foreach (var p in ps)
                 cmd.Parameters.AddWithValue(p.n, p.v ?? DBNull.Value);
             await cmd.ExecuteNonQueryAsync();

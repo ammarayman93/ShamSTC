@@ -114,6 +114,9 @@ namespace ISPSystem.Data
         public DbSet<ClientMerge> ClientMerges { get; set; }
         public DbSet<ClientMergeItem> ClientMergeItems { get; set; }
 
+        public DbSet<SubscriberImportBatch> SubscriberImportBatches { get; set; }
+        public DbSet<SubscriberImportRecord> SubscriberImportRecords { get; set; }
+
         // مستودعات + رصيد لكل مستودع + سجل حركة لا يُعدَّل + تذاكر التحويل
         public DbSet<Warehouse> Warehouses { get; set; }
         public DbSet<ProductStock> ProductStocks { get; set; }
@@ -1007,6 +1010,58 @@ namespace ISPSystem.Data
             modelBuilder.Entity<ClientMergeItem>()
                 .HasOne<ClientMerge>().WithMany(m => m.Items)
                 .HasForeignKey(i => i.MergeId).OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<SubscriberImportBatch>(b =>
+            {
+                b.Property(x => x.Batch).HasMaxLength(16).IsRequired();
+                b.Property(x => x.Status).HasMaxLength(16).IsRequired();
+                b.Property(x => x.SourceSystem).HasMaxLength(40).IsRequired();
+                b.Property(x => x.SourceHash).HasMaxLength(64).IsRequired();
+                b.Property(x => x.CreatedBy).HasMaxLength(80);
+                b.Property(x => x.UndoneBy).HasMaxLength(80);
+                b.HasIndex(x => x.Batch).IsUnique();
+                b.HasIndex(x => new { x.Status, x.CreatedAt });
+            });
+
+            modelBuilder.Entity<SubscriberImportRecord>(r =>
+            {
+                r.Property(x => x.SourceId).HasMaxLength(64).IsRequired();
+                r.Property(x => x.SourceUsername).HasMaxLength(128).IsRequired();
+                r.Property(x => x.AppliedUsername).HasMaxLength(128).IsRequired();
+                r.Property(x => x.Status).HasMaxLength(16).IsRequired();
+                r.Property(x => x.RawSpeed).HasMaxLength(64);
+                r.Property(x => x.NormalizedSpeed).HasMaxLength(64).IsRequired();
+                r.Property(x => x.Profile).HasMaxLength(128);
+                r.Property(x => x.Category).HasMaxLength(64);
+                r.Property(x => x.MaxSimUse).HasMaxLength(16);
+                r.Property(x => x.BalanceRaw).HasMaxLength(64);
+                r.Property(x => x.DueRaw).HasMaxLength(64);
+                r.Property(x => x.Currency).HasMaxLength(8);
+                r.Property(x => x.NationalIdRaw).HasMaxLength(300);
+                r.Property(x => x.AddressRaw).HasMaxLength(300);
+                r.Property(x => x.MatchMethod).HasMaxLength(32);
+                r.Property(x => x.SourceMetadataJson).HasColumnType("TEXT");
+                r.Property(x => x.SourceFingerprint).HasMaxLength(64).IsRequired();
+                r.Property(x => x.RadiusSnapshotHash).HasMaxLength(64);
+                r.Property(x => x.ClientSnapshotHash).HasMaxLength(64);
+                r.Property(x => x.SubscriptionSnapshotHash).HasMaxLength(64);
+                r.Property(x => x.PlanSnapshotHash).HasMaxLength(64);
+                r.Property(x => x.LegacyBalance).HasPrecision(18, 2);
+                r.Property(x => x.DueAmount).HasPrecision(18, 2);
+                r.HasIndex(x => new { x.BatchId, x.SourceId }).IsUnique();
+                r.HasIndex(x => new { x.SourceId, x.ClientId });
+                r.HasIndex(x => x.ClientId);
+                r.HasIndex(x => x.PlanId);
+                r.HasIndex(x => x.SubscriptionId);
+                r.HasOne(x => x.Batch).WithMany(b => b.Records)
+                    .HasForeignKey(x => x.BatchId).OnDelete(DeleteBehavior.Cascade);
+                r.HasOne(x => x.Client).WithMany()
+                    .HasForeignKey(x => x.ClientId).OnDelete(DeleteBehavior.SetNull);
+                r.HasOne(x => x.Plan).WithMany()
+                    .HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.SetNull);
+                r.HasOne(x => x.Subscription).WithMany()
+                    .HasForeignKey(x => x.SubscriptionId).OnDelete(DeleteBehavior.SetNull);
+            });
         }
     }
 }
