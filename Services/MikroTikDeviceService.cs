@@ -63,7 +63,7 @@ namespace ISPSystem.Services
                             ? (d.IsOnline ? "Online" : "Offline")
                             : d.Status,
                         d.LastCheckedAt,
-                        d.LastError,
+                        LastError = SafeLastError(d.LastError, d.IsOnline),
                         d.RouterIdentity,
                         d.RouterOsVersion,
                         d.Location
@@ -103,31 +103,14 @@ namespace ISPSystem.Services
             return device;
         }
 
-        public async Task<MikroTikDevice> Update(int id, MikroTikDevice dto)
+        public async Task<MikroTikDevice> Update(int id, DTOs.UpsertMikroTikDeviceRequest request)
         {
             var device = await _context.MikroTikDevices.FindAsync(id);
             if (device == null) return null;
 
             var previousHost = NasName(device);
 
-            device.Name = dto.Name;
-            device.Region = dto.Region;
-            device.IpAddress = dto.IpAddress;
-            device.VpnIp = string.IsNullOrWhiteSpace(dto.VpnIp) ? dto.IpAddress : dto.VpnIp;
-            device.PublicIp = dto.PublicIp;
-            device.Username = dto.Username;
-            if (!string.IsNullOrEmpty(dto.Password))
-                device.Password = dto.Password;
-            device.ApiPort = dto.ApiPort > 0 ? dto.ApiPort : device.ApiPort;
-            // الفراغ = "لا تغيير". الواجهة لم تعد تُرسل السر المخزّن، فلو قُبلت القيمة الفارغة
-            // لمسح كل RADIUS secret وتوقف auth جميع المشتركين.
-            if (!string.IsNullOrWhiteSpace(dto.RadiusSecret))
-                device.RadiusSecret = dto.RadiusSecret;
-            device.IsEnabled = dto.IsEnabled;
-            device.Location = dto.Location;
-            device.Notes = dto.Notes;
-            if (!string.IsNullOrWhiteSpace(dto.ConnectionType))
-                device.ConnectionType = dto.ConnectionType;
+            request.ApplyTo(device);
 
             await _context.SaveChangesAsync();
 
@@ -279,6 +262,11 @@ namespace ISPSystem.Services
             return rows;
         }
 
+        public static string SafeLastError(string error, bool isOnline)
+            => isOnline || string.IsNullOrWhiteSpace(error)
+                ? null
+                : "تعذّر الاتصال بالراوتر — راجع العنوان والمنفذ وبيانات API وسجل الخادم";
+
         private async Task ProbeAsync(MikroTikDevice device)
         {
             var host = NasName(device);
@@ -295,7 +283,7 @@ namespace ISPSystem.Services
             {
                 device.IsOnline = false;
                 device.Status = "Offline";
-                device.LastError = ex.Message;
+                device.LastError = SafeLastError(ex.Message, false);
                 // هويةٌ قديمة بجانب «غير متصل» تُقنع المشغّل أن العنوان ما زال هو
                 // هو، وهو ما لا يعرفه: الفحص هذه المرة لم يصل لأحد.
                 device.RouterIdentity = null;

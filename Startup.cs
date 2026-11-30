@@ -262,9 +262,6 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             // Repositories
             services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
 
-            // AutoMapper
-            services.AddAutoMapper(typeof(Startup));
-
             // HTTP Context
             services.AddHttpContextAccessor();
 

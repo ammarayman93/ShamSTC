@@ -6,6 +6,7 @@ using ISPSystem.Helpers;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace ISPSystem.Controllers
 {
@@ -15,10 +16,13 @@ namespace ISPSystem.Controllers
     public class MikroTikDevicesController : ControllerBase
     {
         private readonly MikroTikDeviceService _service;
+        private readonly ILogger<MikroTikDevicesController> _logger;
 
-        public MikroTikDevicesController(MikroTikDeviceService service)
+        public MikroTikDevicesController(MikroTikDeviceService service,
+            ILogger<MikroTikDevicesController> logger)
         {
             _service = service;
+            _logger = logger;
         }
 
         [HttpGet]
@@ -39,6 +43,7 @@ namespace ISPSystem.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
+            if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
             var device = await _service.GetById(id);
             if (device == null)
                 return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
@@ -49,31 +54,48 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Create([FromBody] UpsertMikroTikDeviceRequest request)
         {
-            if (string.IsNullOrWhiteSpace(request.Name))
-                return BadRequest(ApiResponse<string>.Fail("الاسم مطلوب"));
-            if (string.IsNullOrWhiteSpace(request.IpAddress) && string.IsNullOrWhiteSpace(request.VpnIp))
-                return BadRequest(ApiResponse<string>.Fail("عنوان IP أو VpnIp مطلوب"));
-            if (string.IsNullOrWhiteSpace(request.Password))
-                return BadRequest(ApiResponse<string>.Fail("كلمة مرور الجهاز مطلوبة عند الإضافة"));
+            var validation = ValidateRequest(request, true);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            var result = await _service.Create(request.ToEntity());
-            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم إضافة السيرفر بنجاح"));
+            try
+            {
+                var result = await _service.Create(request.ToEntity());
+                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم إضافة السيرفر بنجاح"));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Create MikroTik device failed");
+                return StatusCode(502, ApiResponse<string>.Fail("تعذّر حفظ جهاز MikroTik — راجع اتصال قاعدة البيانات وسجل الخادم"));
+            }
         }
 
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Update(int id, [FromBody] UpsertMikroTikDeviceRequest request)
         {
-            var result = await _service.Update(id, request.ToEntity());
-            if (result == null)
-                return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
-            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم التحديث"));
+            if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
+            var validation = ValidateRequest(request, false);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+
+            try
+            {
+                var result = await _service.Update(id, request);
+                if (result == null)
+                    return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
+                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم التحديث"));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Update MikroTik device {DeviceId} failed", id);
+                return StatusCode(502, ApiResponse<string>.Fail("تعذّر تحديث جهاز MikroTik — راجع اتصال قاعدة البيانات وسجل الخادم"));
+            }
         }
 
         [HttpDelete("{id}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Delete(int id)
         {
+            if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
             try
             {
                 var result = await _service.Delete(id);
@@ -83,13 +105,16 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                _logger.LogError(ex, "Delete MikroTik device {DeviceId} failed", id);
+                return BadRequest(ApiResponse<string>.Fail(
+                    "تعذّر حذف الجهاز — تأكد من عدم وجود عملاء مرتبطين به ثم حاول مرة أخرى"));
             }
         }
 
         [HttpPost("{id}/check")]
         public async Task<IActionResult> CheckConnection(int id)
         {
+            if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
             var device = await _service.CheckConnection(id);
             if (device == null)
                 return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
@@ -111,8 +136,16 @@ namespace ISPSystem.Controllers
         [HttpPost("check-all")]
         public async Task<IActionResult> CheckAll()
         {
-            var devices = await _service.CheckAllConnections();
-            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices)));
+            try
+            {
+                var devices = await _service.CheckAllConnections();
+                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices)));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Check all MikroTik devices failed");
+                return StatusCode(502, ApiResponse<string>.Fail("تعذّر فحص أجهزة MikroTik — راجع سجل الخادم"));
+            }
         }
 
         /// <summary>
@@ -134,6 +167,62 @@ namespace ISPSystem.Controllers
             }, ok == rows.Count
                 ? $"تم تسجيل {ok} من الراوترات في جدول nas"
                 : $"سُجِّل {ok} وفشل {rows.Count - ok} — راجع الرسائل في التفصيل"));
+        }
+
+        private static string? ValidateRequest(UpsertMikroTikDeviceRequest request, bool creating)
+        {
+            if (request == null) return "بيانات جهاز MikroTik غير صالحة";
+
+            var validation = NetworkInputValidation.Text(request.Name, "اسم الجهاز", 128, required: true)
+                ?? NetworkInputValidation.Text(request.Region, "المنطقة", 128)
+                ?? NetworkInputValidation.IpAddress(request.IpAddress, "عنوان IP")
+                ?? NetworkInputValidation.IpAddress(request.VpnIp, "عنوان VPN")
+                ?? NetworkInputValidation.IpAddress(request.PublicIp, "عنوان IP العام")
+                ?? NetworkInputValidation.Identifier(request.Username, "اسم مستخدم API", required: false)
+                ?? NetworkInputValidation.Text(request.Location, "الموقع", 200)
+                ?? NetworkInputValidation.Text(request.Notes, "ملاحظات الجهاز", 2000);
+            if (validation != null) return validation;
+
+            if (string.IsNullOrWhiteSpace(request.IpAddress) && string.IsNullOrWhiteSpace(request.VpnIp))
+                return "عنوان IP أو VpnIp مطلوب";
+
+            var connectionType = (request.ConnectionType ?? string.Empty).Trim();
+            if (connectionType.Length > 0 &&
+                !new[] { "L2TP", "WireGuard", "Direct" }.Contains(connectionType, StringComparer.OrdinalIgnoreCase))
+                return "نوع الاتصال يجب أن يكون L2TP أو WireGuard أو Direct";
+
+            if (request.ApiPort is < 1 or > 65535)
+                return "منفذ API يجب أن يكون بين 1 و65535";
+
+            if (creating)
+            {
+                validation = NetworkInputValidation.Secret(request.Password, "كلمة مرور الجهاز");
+                if (validation != null) return validation;
+            }
+            else if (!string.IsNullOrWhiteSpace(request.Password))
+            {
+                validation = NetworkInputValidation.Secret(request.Password, "كلمة مرور الجهاز");
+                if (validation != null) return validation;
+            }
+
+            if (!string.IsNullOrWhiteSpace(request.RadiusSecret))
+            {
+                validation = NetworkInputValidation.Secret(request.RadiusSecret, "سر RADIUS", 60);
+                if (validation != null) return validation;
+            }
+
+            request.Name = request.Name.Trim();
+            request.IpAddress = (request.IpAddress ?? string.Empty).Trim();
+            if (request.Region != null) request.Region = request.Region.Trim();
+            if (request.VpnIp != null) request.VpnIp = request.VpnIp.Trim();
+            if (request.PublicIp != null) request.PublicIp = request.PublicIp.Trim();
+            if (request.Username != null) request.Username = request.Username.Trim();
+            if (request.Location != null) request.Location = request.Location.Trim();
+            if (request.Notes != null) request.Notes = request.Notes.Trim();
+            if (connectionType.Length > 0)
+                request.ConnectionType = new[] { "L2TP", "WireGuard", "Direct" }
+                    .First(t => string.Equals(t, connectionType, StringComparison.OrdinalIgnoreCase));
+            return null;
         }
     }
 }

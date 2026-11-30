@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import {
   Box,
   Typography,
@@ -33,6 +33,7 @@ import {
   ArrowBack,
   ArrowForward,
   PersonAdd,
+  Save as SaveIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import {
@@ -70,7 +71,10 @@ interface FormState {
   birthDate: string;
   birthPlace: string;
   phone: string;
+  secondaryPhone: string;
   email: string;
+  macAddress: string;
+  ipAddress: string;
   city: string;
   area: string;
   street: string;
@@ -113,7 +117,10 @@ const empty: FormState = {
   birthDate: '',
   birthPlace: '',
   phone: '',
+  secondaryPhone: '',
   email: '',
+  macAddress: '',
+  ipAddress: '',
   city: '',
   area: '',
   street: '',
@@ -213,19 +220,26 @@ function ImageBox({
 
 export default function ClientForm() {
   const navigate = useNavigate();
-  const [step, setStep] = useState(0); // 0 = رقم وطني, 1 = بيانات
+  const { id } = useParams<{ id: string }>();
+  const routeId = id?.trim() ?? '';
+  const editId = Number(routeId);
+  const editing = /^\d+$/.test(routeId) && Number.isSafeInteger(editId) && editId > 0;
+  const invalidEditRoute = routeId.length > 0 && !editing;
+  const [step, setStep] = useState(editing ? 1 : 0); // 0 = رقم وطني, 1 = بيانات
   const [form, setForm] = useState<FormState>(empty);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [regions, setRegions] = useState<string[]>([]);
   const [servers, setServers] = useState<ServerDevice[]>([]);
   const [branches, setBranches] = useState<{ id: number; name: string; city: string }[]>([]);
   const [loading, setLoading] = useState(false);
+  const [clientLoading, setClientLoading] = useState(editing);
   const [identifiersLoading, setIdentifiersLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [successOpen, setSuccessOpen] = useState(false);
   const [created, setCreated] = useState<any>(null);
   const [welcomeLink, setWelcomeLink] = useState('');
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     api.get('/plans').then((res) => {
@@ -266,6 +280,70 @@ export default function ClientForm() {
     }).catch(() => setBranches([]));
   }, []);
 
+  useEffect(() => {
+    if (!editing) {
+      setClientLoading(false);
+      return;
+    }
+    let active = true;
+    setClientLoading(true);
+    setError('');
+    api.get(`/clients/${editId}`).then((res) => {
+      if (!active) return;
+      const body = res.data;
+      if (body?.success === false) throw new Error(body?.message || 'تعذّر تحميل العميل');
+      const data = body?.data ?? body;
+      const fullName = String(data.fullName ?? data.FullName ?? '').trim();
+      const nameParts = fullName.split(/\s+/);
+      setForm({
+        ...empty,
+        nationalId: String(data.nationalId ?? ''),
+        firstName: String(data.firstName ?? nameParts[0] ?? ''),
+        lastName: String(data.lastName ?? nameParts.slice(1).join(' ') ?? ''),
+        displayName: String(data.displayName ?? fullName),
+        title: String(data.title ?? ''),
+        fatherName: String(data.fatherName ?? ''),
+        motherName: String(data.motherName ?? ''),
+        gender: String(data.gender ?? 'ذكر'),
+        birthDate: String(data.birthDate ?? '').slice(0, 10),
+        birthPlace: String(data.birthPlace ?? ''),
+        phone: String(data.phone ?? ''),
+        secondaryPhone: String(data.secondaryPhone ?? ''),
+        email: String(data.email ?? ''),
+        macAddress: String(data.macAddress ?? ''),
+        ipAddress: String(data.ipAddress ?? ''),
+        city: String(data.city ?? ''),
+        area: String(data.area ?? ''),
+        apartment: String(data.apartment ?? ''),
+        street: String(data.street ?? ''),
+        address: String(data.address ?? ''),
+        contractNumber: String(data.contractNumber ?? ''),
+        notes: String(data.notes ?? ''),
+        username: String(data.username ?? ''),
+        planId: Number(data.activeSubscription?.planId ?? data.ActiveSubscription?.PlanId) || '',
+        isActive: String(data.status ?? 'Active') === 'Active',
+        freeSubscription: data.hasFreeSubscription === true,
+        freeSpeed: String(data.freeSpeed ?? '2M/2M'),
+        idFrontImage: String(data.idFrontImage ?? ''),
+        idBackImage: String(data.idBackImage ?? ''),
+        contractFrontImage: String(data.contractFrontImage ?? ''),
+        contractBackImage: String(data.contractBackImage ?? ''),
+        mikroTikServerId: Number(data.mikroTikServerId ?? data.MikroTikServerId) || '',
+        branchId: Number(data.branchId ?? data.BranchId) || '',
+        receiveType: data.receiveType === 'Dish' || data.receiveType === 'Box' ? data.receiveType : '',
+        dishIp: String(data.dishIp ?? ''),
+        distributionPointId: Number(data.distributionPointId ?? data.DistributionPointId) || '',
+        boxNumber: String(data.boxNumber ?? ''),
+      });
+      setStep(1);
+    }).catch((err: any) => {
+      if (active) setError(err.response?.data?.message || err.message || 'تعذّر تحميل بيانات العميل');
+    }).finally(() => {
+      if (active) setClientLoading(false);
+    });
+    return () => { active = false; };
+  }, [editId, editing]);
+
   /** اختيار أفضل سيرفر في المنطقة: مفعّل + أونلاين إن أمكن */
   const pickServerForRegion = (region: string): number | '' => {
     const inRegion = servers.filter((s) => s.region === region);
@@ -278,6 +356,7 @@ export default function ClientForm() {
   };
 
   const handleCityChange = (city: string) => {
+    setSaved(false);
     const serverId = city ? pickServerForRegion(city) : '';
     // المدينة هي سبب الانتساب للفرع، فتغييرها يُعيد الاشتقاق لا يُبقي فرعاً قديماً
     const autoBranch = branches.find((b) => b.city && b.city === city.trim())?.id ?? '';
@@ -351,6 +430,7 @@ export default function ClientForm() {
   };
 
   const set = (key: keyof FormState, value: any) => {
+    setSaved(false);
     setForm((prev) => {
       const next = { ...prev, [key]: value };
       // عند تغيير كلمة المرور يدوياً — مزامنة التأكيد تلقائياً إن كان مطابقاً للقيمة السابقة
@@ -379,27 +459,29 @@ export default function ClientForm() {
   const validateStep1 = () => {
     if (!form.firstName.trim()) return setError('الاسم الأول مطلوب'), false;
     if (!form.lastName.trim()) return setError('الاسم الأخير مطلوب'), false;
-    if (!form.fatherName.trim()) return setError('اسم الأب مطلوب'), false;
-    if (!form.motherName.trim()) return setError('اسم الأم مطلوب'), false;
     if (!form.phone.trim()) return setError('الهاتف مطلوب'), false;
-    if (!form.birthDate) return setError('تاريخ الولادة مطلوب'), false;
-    if (!form.birthPlace.trim()) return setError('محل الولادة مطلوب'), false;
-    if (!form.gender) return setError('الجنس مطلوب'), false;
-    if (!form.city.trim()) return setError('المدينة مطلوبة (من مناطق السيرفرات)'), false;
-    if (regions.length > 0 && !regions.includes(form.city))
-      return setError('اختر مدينة من قائمة مناطق السيرفرات فقط'), false;
-    if (!form.mikroTikServerId)
-      return setError('لا يوجد سيرفر MikroTik مرتبط بهذه المنطقة — أضف سيرفرًا للمنطقة أولاً'), false;
+    if (!editing) {
+      if (!form.fatherName.trim()) return setError('اسم الأب مطلوب'), false;
+      if (!form.motherName.trim()) return setError('اسم الأم مطلوب'), false;
+      if (!form.birthDate) return setError('تاريخ الولادة مطلوب'), false;
+      if (!form.birthPlace.trim()) return setError('محل الولادة مطلوب'), false;
+      if (!form.gender) return setError('الجنس مطلوب'), false;
+      if (!form.city.trim()) return setError('المدينة مطلوبة (من مناطق السيرفرات)'), false;
+      if (regions.length > 0 && !regions.includes(form.city))
+        return setError('اختر مدينة من قائمة مناطق السيرفرات فقط'), false;
+      if (!form.mikroTikServerId)
+        return setError('لا يوجد سيرفر MikroTik مرتبط بهذه المنطقة — أضف سيرفرًا للمنطقة أولاً'), false;
+      if (!form.idFrontImage || !form.idBackImage) return setError('صور الهوية للوجهين مطلوبة'), false;
+      if (!form.freeSubscription && !form.planId) return setError('يجب اختيار باقة أو تفعيل اشتراك مجاني'), false;
+      if (!form.password || form.password !== form.passwordConfirm)
+        return setError('كلمة المرور وتأكيدها مطلوبتان ومتطابقتان'), false;
+    }
     // نقطةُ الاستقبال تُرفض هنا لا بعد الحفظ: الخادمُ يرفضها هو أيضاً، والرسالةُ
     // التي تصل بعد ضياع الصور أسوأ من رسالةٍ تصل قبل الضغط.
     if (form.receiveType === 'Dish' && !isIPv4(form.dishIp))
       return setError(form.dishIp ? 'عنوان IP الصحن غير صالح — أربع خانات بفواصل' : 'عنوان IP الصحن مطلوب'), false;
     if (form.receiveType === 'Box' && (!form.distributionPointId || !form.boxNumber.trim()))
       return setError('حدّد اسم النقطة ورقم العلبة — أو اختر «لم تُحدَّد»'), false;
-    if (!form.idFrontImage || !form.idBackImage) return setError('صور الهوية للوجهين مطلوبة'), false;
-    if (!form.freeSubscription && !form.planId) return setError('يجب اختيار باقة أو تفعيل اشتراك مجاني'), false;
-    if (form.password && form.password !== form.passwordConfirm)
-      return setError('تأكيد كلمة المرور غير متطابق'), false;
     setError('');
     return true;
   };
@@ -408,29 +490,50 @@ export default function ClientForm() {
     if (!validateStep1()) return;
     setLoading(true);
     setError('');
+    setSaved(false);
     try {
       const fullName = `${form.firstName} ${form.lastName}`.trim();
-      const payload = {
+      const optionalText = (value: string) => editing ? value : (value.trim() || null);
+      const common = {
         nationalId: form.nationalId,
         firstName: form.firstName,
         lastName: form.lastName,
         fullName,
         displayName: form.displayName || fullName,
-        title: form.title || null,
-        fatherName: form.fatherName,
-        motherName: form.motherName,
+        title: optionalText(form.title),
+        fatherName: optionalText(form.fatherName),
+        motherName: optionalText(form.motherName),
         gender: form.gender,
         birthDate: form.birthDate || null,
-        birthPlace: form.birthPlace,
+        clearBirthDate: editing && !form.birthDate,
+        birthPlace: optionalText(form.birthPlace),
         phone: form.phone,
-        email: form.email || null,
-        city: form.city || null,
-        area: form.area || null,
-        street: form.street || null,
-        apartment: form.apartment || null,
-        address: form.address || null,
-        contractNumber: form.contractNumber || null,
-        notes: form.notes || null,
+        secondaryPhone: optionalText(form.secondaryPhone),
+        email: optionalText(form.email),
+        macAddress: form.macAddress.trim() || (editing ? '' : null),
+        ipAddress: form.ipAddress.trim() || (editing ? '' : null),
+        city: optionalText(form.city),
+        area: optionalText(form.area),
+        street: optionalText(form.street),
+        apartment: optionalText(form.apartment),
+        address: optionalText(form.address),
+        contractNumber: optionalText(form.contractNumber),
+        notes: optionalText(form.notes),
+        idFrontImage: form.idFrontImage,
+        idBackImage: form.idBackImage,
+        contractFrontImage: optionalText(form.contractFrontImage),
+        contractBackImage: optionalText(form.contractBackImage),
+        mikroTikServerId: form.mikroTikServerId ? Number(form.mikroTikServerId) : (editing ? 0 : null),
+        branchId: form.branchId ? Number(form.branchId) : (editing ? 0 : null),
+        receiveType: form.receiveType || (editing ? '' : null),
+        dishIp: form.receiveType === 'Dish' ? form.dishIp.trim() : null,
+        distributionPointId: form.receiveType === 'Box'
+          ? Number(form.distributionPointId)
+          : (editing ? 0 : null),
+        boxNumber: form.receiveType === 'Box' ? form.boxNumber.trim() : null,
+      };
+      const payload = editing ? common : {
+        ...common,
         username: form.username || null,
         password: form.password || null,
         isActive: form.isActive,
@@ -440,25 +543,19 @@ export default function ClientForm() {
         freeDays: form.freeDays,
         paymentMethod: form.freeSubscription ? 'Free' : 'Cash',
         paymentStatus: form.freeSubscription ? 'Paid' : 'Pending',
-        idFrontImage: form.idFrontImage,
-        idBackImage: form.idBackImage,
-        contractFrontImage: form.contractFrontImage || null,
-        contractBackImage: form.contractBackImage || null,
-        // ربط العميل بسيرفر المنطقة المختارة
-        mikroTikServerId: form.mikroTikServerId ? Number(form.mikroTikServerId) : null,
-        branchId: form.branchId ? Number(form.branchId) : null,
-        // نقطةُ الاستقبال: يُرسَل ما يخصّ النوع المختار وحده، فلا يُخزَّن عنوانُ صحنٍ
-        // على بطاقة علبة فيقرأه تقريرٌ لا يعنيه.
-        receiveType: form.receiveType || null,
-        dishIp: form.receiveType === 'Dish' ? form.dishIp.trim() : null,
-        distributionPointId: form.receiveType === 'Box' ? Number(form.distributionPointId) : null,
-        boxNumber: form.receiveType === 'Box' ? form.boxNumber.trim() : null,
       };
-      const res = await api.post('/clients', payload);
+      const res = editing
+        ? await api.put(`/clients/${editId}`, payload)
+        : await api.post('/clients', payload);
       const body = res.data;
       const ok = body?.success === true || body?.Success === true;
       if (!ok) {
-        setError(body?.message || body?.Message || 'فشل إنشاء العميل');
+        setError(body?.message || body?.Message || (editing ? 'فشل تحديث العميل' : 'فشل إنشاء العميل'));
+        return;
+      }
+      if (editing) {
+        setSaved(true);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
       setCreated(body?.data?.client ?? body?.data);
@@ -472,20 +569,43 @@ export default function ClientForm() {
     }
   };
 
+  if (invalidEditRoute) {
+    return (
+      <Box sx={{ direction: 'rtl', maxWidth: 640, mx: 'auto', mt: 4 }}>
+        <Alert severity="error" sx={{ mb: 2 }}>معرّف العميل في الرابط غير صالح</Alert>
+        <Button startIcon={<ArrowBack />} onClick={() => navigate('/clients')}>قائمة العملاء</Button>
+      </Box>
+    );
+  }
+
+  if (clientLoading) {
+    return (
+      <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: 320 }}>
+        <CircularProgress />
+      </Box>
+    );
+  }
+
   return (
     <Box sx={{ direction: 'rtl', maxWidth: 1100, mx: 'auto' }}>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-        <Typography variant="h4" sx={{ fontWeight: 700 }}>أضف عميل جديد</Typography>
-        {step === 1 && (
+        <Typography variant="h4" sx={{ fontWeight: 700 }}>
+          {editing ? 'تعديل بيانات العميل' : 'أضف عميل جديد'}
+        </Typography>
+        {step === 1 && !editing && (
           <Button onClick={() => setStep(0)}>تغيير الرقم الوطني</Button>
         )}
       </Box>
 
-      <Box display="flex" justifyContent="flex-end" gap={1} mb={2}>
-        <Chip label="رقم وطني" color={step === 0 ? 'success' : 'default'} />
-        <Typography color="text.secondary">›</Typography>
-        <Chip label="بيانات العميل" color={step === 1 ? 'warning' : 'default'} />
-      </Box>
+      {!editing && (
+        <Box display="flex" justifyContent="flex-end" gap={1} mb={2}>
+          <Chip label="رقم وطني" color={step === 0 ? 'success' : 'default'} />
+          <Typography color="text.secondary">›</Typography>
+          <Chip label="بيانات العميل" color={step === 1 ? 'warning' : 'default'} />
+        </Box>
+      )}
+
+      {saved && <Alert severity="success" sx={{ mb: 2 }}>تم حفظ تعديلات العميل بنجاح</Alert>}
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>
@@ -525,50 +645,56 @@ export default function ClientForm() {
       {step === 1 && (
         <Paper sx={{ p: 3 }}>
           <Alert severity="info" sx={{ mb: 3 }}>
-            مشترك جديد: أكمل جميع الحقول المطلوبة وصور الهوية لإنشاء المستخدم المحلي وحساب Radius.
+            {editing
+              ? 'تعديل البيانات الأساسية والعنوان ونقطة الاستقبال. الباقة وكلمة المرور والحالة تُدار من أزرارها الخاصة حتى تبقى متزامنة مع RADIUS.'
+              : 'مشترك جديد: أكمل جميع الحقول المطلوبة وصور الهوية لإنشاء المستخدم المحلي وحساب Radius.'}
             <Chip label={form.nationalId} size="small" sx={{ ml: 1 }} color="error" variant="outlined" />
           </Alert>
 
           {/* معلومات الاشتراك */}
           <Typography variant="subtitle1" fontWeight={700} mb={2}>معلومات الاشتراك</Typography>
           <Grid container spacing={2} mb={3}>
-            <Grid item xs={12} md={6}>
-              <TextField fullWidth label="اسم المستخدم" value={form.username}
-                onChange={(e) => set('username', e.target.value)}
-                helperText="تلقائي: الرقم الوطني-التسلسل@sham.net (يزيد إن وُجد حساب سابق)" />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <TextField fullWidth select label="الباقة" value={form.planId}
-                disabled={form.freeSubscription}
-                onChange={(e) => set('planId', e.target.value === '' ? '' : Number(e.target.value))}>
-                <MenuItem value="">— اختر باقة —</MenuItem>
-                {plans.map((p) => (
-                  <MenuItem key={p.id} value={p.id}>{p.name} — {p.speed} — {Number(p.price).toLocaleString()} ل.س</MenuItem>
-                ))}
-              </TextField>
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <TextField fullWidth label="كلمة المرور" type={showPass ? 'text' : 'password'} value={form.password}
-                onChange={(e) => set('password', e.target.value)}
-                helperText="مولَّدة تلقائياً — التعديل يحدّث التأكيد أيضاً"
-                InputProps={{
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton onClick={() => setShowPass((s) => !s)} edge="end">
-                        {showPass ? <VisibilityOff /> : <Visibility />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                }}
-              />
-            </Grid>
-            <Grid item xs={12} md={6}>
-              <TextField fullWidth label="تأكيد كلمة المرور" type={showPass ? 'text' : 'password'}
-                value={form.passwordConfirm}
-                onChange={(e) => set('passwordConfirm', e.target.value)}
-                helperText="يُملأ تلقائياً بنفس كلمة المرور المولَّدة"
-              />
-            </Grid>
+            {!editing && (
+              <>
+                <Grid item xs={12} md={6}>
+                  <TextField fullWidth label="اسم المستخدم" value={form.username}
+                    onChange={(e) => set('username', e.target.value)}
+                    helperText="تلقائي: الرقم الوطني-التسلسل@sham.net (يزيد إن وُجد حساب سابق)" />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <TextField fullWidth select label="الباقة" value={form.planId}
+                    disabled={form.freeSubscription}
+                    onChange={(e) => set('planId', e.target.value === '' ? '' : Number(e.target.value))}>
+                    <MenuItem value="">— اختر باقة —</MenuItem>
+                    {plans.map((p) => (
+                      <MenuItem key={p.id} value={p.id}>{p.name} — {p.speed} — {Number(p.price).toLocaleString()} ل.س</MenuItem>
+                    ))}
+                  </TextField>
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <TextField fullWidth label="كلمة المرور" type={showPass ? 'text' : 'password'} value={form.password}
+                    onChange={(e) => set('password', e.target.value)}
+                    helperText="مولَّدة تلقائياً — التعديل يحدّث التأكيد أيضاً"
+                    InputProps={{
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <IconButton onClick={() => setShowPass((s) => !s)} edge="end">
+                            {showPass ? <VisibilityOff /> : <Visibility />}
+                          </IconButton>
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+                </Grid>
+                <Grid item xs={12} md={6}>
+                  <TextField fullWidth label="تأكيد كلمة المرور" type={showPass ? 'text' : 'password'}
+                    value={form.passwordConfirm}
+                    onChange={(e) => set('passwordConfirm', e.target.value)}
+                    helperText="يُملأ تلقائياً بنفس كلمة المرور المولَّدة"
+                  />
+                </Grid>
+              </>
+            )}
             <Grid item xs={12} md={4}>
               <TextField
                 fullWidth
@@ -583,20 +709,45 @@ export default function ClientForm() {
               <TextField
                 fullWidth
                 select
-                label="المدينة *"
+                required={!editing}
+                label={editing ? 'المدينة' : 'المدينة *'}
                 value={form.city}
                 onChange={(e) => handleCityChange(e.target.value)}
                 helperText={
                   form.city && form.mikroTikServerId
                     ? `مرتبط بالسيرفر: ${servers.find((s) => s.id === form.mikroTikServerId)?.name || form.mikroTikServerId}`
                     : regions.length
-                      ? 'من مناطق السيرفرات — يُربط تلقائياً بسيرفر المنطقة'
+                      ? 'مناطق السيرفرات — اختر الراوتر صراحةً عند الحاجة'
                       : 'لا توجد مناطق — أضف سيرفرات MikroTik أولاً'
                 }
               >
                 <MenuItem value="">— اختر المدينة —</MenuItem>
+                {editing && form.city && !regions.includes(form.city) && (
+                  <MenuItem value={form.city}>{form.city}</MenuItem>
+                )}
                 {regions.map((r) => (
                   <MenuItem key={r} value={r}>{r}</MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField
+                fullWidth
+                select
+                required={!editing}
+                label={editing ? 'راوتر MikroTik' : 'راوتر MikroTik *'}
+                value={form.mikroTikServerId}
+                onChange={(e) => set('mikroTikServerId', e.target.value === '' ? '' : Number(e.target.value))}
+                helperText="الجهاز الذي يخدم العميل — مستقل عن الفرع الإداري"
+              >
+                <MenuItem value="">— بدون راوتر —</MenuItem>
+                {form.mikroTikServerId && !servers.some((s) => s.id === form.mikroTikServerId) && (
+                  <MenuItem value={form.mikroTikServerId}>الراوتر الحالي (#{form.mikroTikServerId})</MenuItem>
+                )}
+                {servers.map((s) => (
+                  <MenuItem key={s.id} value={s.id}>
+                    {s.name} — {s.region}{s.isEnabled ? (s.isOnline ? ' — متصل' : ' — غير متصل') : ' — معطل'}
+                  </MenuItem>
                 ))}
               </TextField>
             </Grid>
@@ -614,6 +765,9 @@ export default function ClientForm() {
                 }
               >
                 <MenuItem value="">— بدون فرع —</MenuItem>
+                {form.branchId && !branches.some((b) => b.id === form.branchId) && (
+                  <MenuItem value={form.branchId}>الفرع الحالي (#{form.branchId})</MenuItem>
+                )}
                 {branches.map((b) => (
                   <MenuItem key={b.id} value={b.id}>{b.name}{b.city ? ` — ${b.city}` : ''}</MenuItem>
                 ))}
@@ -642,38 +796,43 @@ export default function ClientForm() {
                   distributionPointId: form.distributionPointId,
                   boxNumber: form.boxNumber,
                 }}
-                onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+                onChange={(patch) => {
+                  setSaved(false);
+                  setForm((prev) => ({ ...prev, ...patch }));
+                }}
               />
             </Grid>
 
             {/* اشتراك مجاني */}
-            <Grid item xs={12}>
-              <Paper variant="outlined" sx={{ p: 2, bgcolor: form.freeSubscription ? 'success.50' : 'background.paper' }}>
-                <FormControlLabel
-                  control={
-                    <Checkbox
-                      checked={form.freeSubscription}
-                      onChange={(e) => set('freeSubscription', e.target.checked)}
-                      color="success"
-                    />
-                  }
-                  label={<Typography fontWeight={700}>طلب اشتراك مجاني (باقة مجانية بسرعة محددة)</Typography>}
-                />
-                {form.freeSubscription && (
-                  <Grid container spacing={2} mt={0.5}>
-                    <Grid item xs={12} md={6}>
-                      <TextField fullWidth label="سرعة الاشتراك المجاني" value={form.freeSpeed}
-                        onChange={(e) => set('freeSpeed', e.target.value)}
-                        helperText="مثال: 2M/2M أو 5M/5M" />
+            {!editing && (
+              <Grid item xs={12}>
+                <Paper variant="outlined" sx={{ p: 2, bgcolor: form.freeSubscription ? 'success.50' : 'background.paper' }}>
+                  <FormControlLabel
+                    control={
+                      <Checkbox
+                        checked={form.freeSubscription}
+                        onChange={(e) => set('freeSubscription', e.target.checked)}
+                        color="success"
+                      />
+                    }
+                    label={<Typography fontWeight={700}>طلب اشتراك مجاني (باقة مجانية بسرعة محددة)</Typography>}
+                  />
+                  {form.freeSubscription && (
+                    <Grid container spacing={2} mt={0.5}>
+                      <Grid item xs={12} md={6}>
+                        <TextField fullWidth label="سرعة الاشتراك المجاني" value={form.freeSpeed}
+                          onChange={(e) => set('freeSpeed', e.target.value)}
+                          helperText="مثال: 2M/2M أو 5M/5M" />
+                      </Grid>
+                      <Grid item xs={12} md={6}>
+                        <TextField fullWidth type="number" label="المدة بالأيام" value={form.freeDays}
+                          onChange={(e) => set('freeDays', Number(e.target.value) || 30)} />
+                      </Grid>
                     </Grid>
-                    <Grid item xs={12} md={6}>
-                      <TextField fullWidth type="number" label="المدة بالأيام" value={form.freeDays}
-                        onChange={(e) => set('freeDays', Number(e.target.value) || 30)} />
-                    </Grid>
-                  </Grid>
-                )}
-              </Paper>
-            </Grid>
+                  )}
+                </Paper>
+              </Grid>
+            )}
           </Grid>
 
           <Divider sx={{ my: 3 }} />
@@ -681,10 +840,12 @@ export default function ClientForm() {
           {/* معلومات المشترك */}
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
             <Typography variant="subtitle1" fontWeight={700}>معلومات المشترك</Typography>
-            <FormControlLabel
-              control={<Switch checked={form.isActive} onChange={(e) => set('isActive', e.target.checked)} color="error" />}
-              label="الحالة"
-            />
+            {!editing && (
+              <FormControlLabel
+                control={<Switch checked={form.isActive} onChange={(e) => set('isActive', e.target.checked)} color="error" />}
+                label="الحالة"
+              />
+            )}
           </Box>
           <Grid container spacing={2} mb={3}>
             <Grid item xs={12} md={4}>
@@ -699,7 +860,8 @@ export default function ClientForm() {
               </TextField>
             </Grid>
             <Grid item xs={12} md={4}>
-              <TextField fullWidth select label="الجنس *" value={form.gender} onChange={(e) => set('gender', e.target.value)}>
+              <TextField fullWidth select label={editing ? 'الجنس' : 'الجنس *'} value={form.gender}
+                onChange={(e) => set('gender', e.target.value)} required={!editing}>
                 <MenuItem value="ذكر">ذكر</MenuItem>
                 <MenuItem value="أنثى">أنثى</MenuItem>
               </TextField>
@@ -716,35 +878,57 @@ export default function ClientForm() {
             <Grid item xs={12} md={6}>
               <TextField fullWidth label="البريد الإلكتروني" value={form.email} onChange={(e) => set('email', e.target.value)} />
             </Grid>
-            <Grid item xs={12} md={6}>
-              <TextField fullWidth label="اسم الأب *" value={form.fatherName} onChange={(e) => set('fatherName', e.target.value)} required />
+            <Grid item xs={12} md={4}>
+              <TextField fullWidth label="هاتف إضافي" value={form.secondaryPhone}
+                onChange={(e) => set('secondaryPhone', e.target.value)} inputProps={{ inputMode: 'tel' }} />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField fullWidth label="عنوان MAC" value={form.macAddress}
+                onChange={(e) => set('macAddress', e.target.value)}
+                helperText="اختياري — مثال 00:11:22:33:44:55"
+                inputProps={{ dir: 'ltr', style: { textAlign: 'right' } }} />
+            </Grid>
+            <Grid item xs={12} md={4}>
+              <TextField fullWidth label="عنوان IP" value={form.ipAddress}
+                onChange={(e) => set('ipAddress', e.target.value)}
+                helperText="اختياري — عنوان العميل على الشبكة"
+                inputProps={{ dir: 'ltr', style: { textAlign: 'right' } }} />
             </Grid>
             <Grid item xs={12} md={6}>
-              <TextField fullWidth label="اسم الأم *" value={form.motherName} onChange={(e) => set('motherName', e.target.value)} required />
+              <TextField fullWidth label={editing ? 'اسم الأب' : 'اسم الأب *'} value={form.fatherName}
+                onChange={(e) => set('fatherName', e.target.value)} required={!editing} />
             </Grid>
             <Grid item xs={12} md={6}>
-              <TextField fullWidth type="date" label="تاريخ الولادة *" value={form.birthDate}
-                onChange={(e) => set('birthDate', e.target.value)} InputLabelProps={{ shrink: true }} required />
+              <TextField fullWidth label={editing ? 'اسم الأم' : 'اسم الأم *'} value={form.motherName}
+                onChange={(e) => set('motherName', e.target.value)} required={!editing} />
             </Grid>
             <Grid item xs={12} md={6}>
-              <TextField fullWidth label="محل الولادة *" value={form.birthPlace} onChange={(e) => set('birthPlace', e.target.value)} required />
+              <TextField fullWidth type="date" label={editing ? 'تاريخ الولادة' : 'تاريخ الولادة *'} value={form.birthDate}
+                onChange={(e) => set('birthDate', e.target.value)} InputLabelProps={{ shrink: true }} required={!editing} />
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <TextField fullWidth label={editing ? 'محل الولادة' : 'محل الولادة *'} value={form.birthPlace}
+                onChange={(e) => set('birthPlace', e.target.value)} required={!editing} />
             </Grid>
           </Grid>
 
           <Divider sx={{ my: 3 }} />
 
           {/* الهوية */}
-          <Typography variant="subtitle1" fontWeight={700} mb={0.5}>الهوية الشخصية *</Typography>
+          <Typography variant="subtitle1" fontWeight={700} mb={0.5}>
+            الهوية الشخصية{!editing ? ' *' : ''}
+          </Typography>
           <Typography variant="caption" color="text.secondary" display="block" mb={2}>
+            {editing ? 'يمكن تحديث الصور أو إبقاء المرفقات الحالية' : 'صورتا الهوية مطلوبتان — '}
             JPEG أو PNG أو GIF أو WebP — بحد أقصى 10 ميجابايت
           </Typography>
           <Grid container spacing={2} mb={3}>
             <Grid item xs={12} md={6}>
-              <ImageBox label="الوجه الأمامي للهوية الوطنية" required value={form.idFrontImage}
+              <ImageBox label="الوجه الأمامي للهوية الوطنية" required={!editing} value={form.idFrontImage}
                 onChange={(v) => set('idFrontImage', v)} onClear={() => set('idFrontImage', '')} />
             </Grid>
             <Grid item xs={12} md={6}>
-              <ImageBox label="الوجه الخلفي للهوية الوطنية" required value={form.idBackImage}
+              <ImageBox label="الوجه الخلفي للهوية الوطنية" required={!editing} value={form.idBackImage}
                 onChange={(v) => set('idBackImage', v)} onClear={() => set('idBackImage', '')} />
             </Grid>
           </Grid>
@@ -764,16 +948,20 @@ export default function ClientForm() {
           </Grid>
 
           <Box display="flex" justifyContent="space-between" mt={2}>
-            <Button startIcon={<ArrowBack />} onClick={() => setStep(0)}>رجوع</Button>
+            <Button startIcon={<ArrowBack />} onClick={() => editing ? navigate('/clients') : setStep(0)}>
+              {editing ? 'قائمة العملاء' : 'رجوع'}
+            </Button>
             <Button
               variant="contained"
               color="error"
               size="large"
-              startIcon={loading ? <CircularProgress size={18} color="inherit" /> : <PersonAdd />}
+              startIcon={loading
+                ? <CircularProgress size={18} color="inherit" />
+                : editing ? <SaveIcon /> : <PersonAdd />}
               disabled={loading}
               onClick={handleSubmit}
             >
-              {loading ? 'جاري الحفظ...' : 'أضف عميل جديد'}
+              {loading ? 'جاري الحفظ...' : editing ? 'حفظ التعديلات' : 'أضف عميل جديد'}
             </Button>
           </Box>
         </Paper>

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using ISPSystem.Models;
+using ISPSystem.Services;
 
 namespace ISPSystem.DTOs
 {
@@ -51,7 +52,7 @@ namespace ISPSystem.DTOs
             IsOnline = d.IsOnline,
             Status = d.Status,
             LastCheckedAt = d.LastCheckedAt,
-            LastError = d.LastError,
+            LastError = MikroTikDeviceService.SafeLastError(d.LastError, d.IsOnline),
             RouterIdentity = d.RouterIdentity,
             RouterOsVersion = d.RouterOsVersion,
             Location = d.Location,
@@ -86,21 +87,41 @@ namespace ISPSystem.DTOs
         public string Location { get; set; }
         public string Notes { get; set; }
 
+        public void ApplyTo(MikroTikDevice device)
+        {
+            device.Name = Name;
+            device.IpAddress = IpAddress;
+            if (Region != null) device.Region = Region;
+            if (VpnIp != null) device.VpnIp = string.IsNullOrWhiteSpace(VpnIp) ? IpAddress : VpnIp;
+            if (PublicIp != null) device.PublicIp = PublicIp;
+            if (Username != null) device.Username = Username;
+            if (!string.IsNullOrWhiteSpace(Password))
+                device.Password = Password;
+            device.ApiPort = ApiPort ?? device.ApiPort;
+            if (!string.IsNullOrWhiteSpace(RadiusSecret))
+                device.RadiusSecret = RadiusSecret;
+            device.IsEnabled = IsEnabled ?? device.IsEnabled;
+            if (Location != null) device.Location = Location;
+            if (Notes != null) device.Notes = Notes;
+            if (!string.IsNullOrWhiteSpace(ConnectionType))
+                device.ConnectionType = ConnectionType;
+        }
+
         public MikroTikDevice ToEntity() => new MikroTikDevice
         {
             Name = Name,
-            Region = Region,
+            Region = Region ?? string.Empty,
             IpAddress = IpAddress,
-            PublicIp = PublicIp,
-            VpnIp = VpnIp,
+            PublicIp = PublicIp ?? string.Empty,
+            VpnIp = string.IsNullOrWhiteSpace(VpnIp) ? IpAddress : VpnIp,
             ConnectionType = ConnectionType,
-            Username = Username,
+            Username = Username ?? string.Empty,
             Password = Password,
             ApiPort = ApiPort ?? 8728,
             RadiusSecret = RadiusSecret,
             IsEnabled = IsEnabled ?? true,
-            Location = Location,
-            Notes = Notes
+            Location = Location ?? string.Empty,
+            Notes = Notes ?? string.Empty
         };
     }
 }

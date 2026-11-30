@@ -70,6 +70,8 @@ namespace ISPSystem.Services
             var effective = perDevice.Length > 0 ? perDevice : _globalSecret;
             if (effective.Length == 0)
                 return NasSyncResult.Fail("لا سرّ RADIUS لهذا الراوتر ولا سرّ عام (RadiusServer:Secret) — اكتب أحدهما");
+            if (effective.Length > 60)
+                return NasSyncResult.Fail("سر RADIUS يتجاوز 60 محرفاً المسموح بها في جدول nas");
 
             var differs = perDevice.Length > 0 && _globalSecret.Length > 0
                 && !string.Equals(perDevice, _globalSecret, StringComparison.Ordinal);
@@ -119,7 +121,7 @@ namespace ISPSystem.Services
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "فشل تسجيل {Host} في جدول nas", nasname);
-                return NasSyncResult.Fail(ex.Message);
+                return NasSyncResult.Fail("تعذّر تسجيل الراوتر في جدول nas — راجع اتصال قاعدة RADIUS وسجل الخادم");
             }
         }
 
@@ -149,7 +151,7 @@ namespace ISPSystem.Services
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "فشل حذف {Host} من جدول nas", nasname);
-                return NasSyncResult.Fail(ex.Message);
+                return NasSyncResult.Fail("تعذّر حذف الراوتر من جدول nas — راجع اتصال قاعدة RADIUS وسجل الخادم");
             }
         }
 

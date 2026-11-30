@@ -87,6 +87,7 @@ export default function SpeedBoostDialog({ open, onClose, client, onDone }: Prop
                     </Grid>
                     <Grid item xs={12}>
                         <TextField fullWidth size="small" multiline minRows={2} label="ملاحظة" value={notes}
+                            inputProps={{ maxLength: 400 }}
                             placeholder="اسم من باع، أو سبب الهبة"
                             onChange={(e) => setNotes(e.target.value)} />
                     </Grid>

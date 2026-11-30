@@ -47,6 +47,7 @@ namespace ISPSystem.Services
         public const byte AttrNasIdentifier = 32;
         public const byte AttrMessageAuthenticator = 80;
         public const byte AttrErrorCause = 101;
+        private static readonly UTF8Encoding Utf8 = new(false, true);
 
         private readonly RadiusServerConfig _config;
         private readonly ILogger<RadiusCoaService> _logger;
@@ -81,7 +82,8 @@ namespace ISPSystem.Services
             try
             {
                 using var udp = new UdpClient();
-                await udp.SendAsync(packet, packet.Length, host, targetPort);
+                udp.Connect(host, targetPort);
+                await udp.SendAsync(packet, packet.Length);
 
                 // محاولات قراءة الرد حتى يتطابق المعرّف
                 for (int attempt = 0; attempt < _config.Retries + 1; attempt++)
@@ -100,7 +102,7 @@ namespace ISPSystem.Services
                     {
                         // لا رد — أعِد الإرسال بنفس المعرف (إعادة إرسال قانونية)
                         if (attempt < _config.Retries)
-                            await udp.SendAsync(packet, packet.Length, host, targetPort);
+                            await udp.SendAsync(packet, packet.Length);
                         else if (ex is SocketException)
                             _logger.LogDebug(ex, "CoA: خطأ شبكة أثناء القراءة من {Host}", host);
                         continue;
@@ -178,22 +180,43 @@ namespace ISPSystem.Services
         // =========================================================
 
         /// <summary>
-        /// CoA-/Disconnect-Request: Code + Id + RandomAuthenticator + [User-Name, NAS-Identifier?, MA].
-        /// Message-Authenticator = HMAC-MD5(secret, الحزمة كاملة وقيمة الـ MA صفرية).
+        /// CoA-/Disconnect-Request حسب RFC 5176: مصادق طلبٍ عشوائي، ثم HMAC-MD5 على
+        /// الحزمة كاملة مع تصفير قيمة الـ MA وحدها (RFC 2869 §2.2).
         /// </summary>
         public static byte[] BuildCoaRequest(byte code, byte identifier, string username,
             string nasIdentifier, string secret)
         {
-            var attrs = new List<byte>();
+            if (string.IsNullOrWhiteSpace(username))
+                throw new ArgumentException("CoA username must not be empty.", nameof(username));
+            if (string.IsNullOrEmpty(secret))
+                throw new ArgumentException("CoA secret must not be empty.", nameof(secret));
 
-            var userBytes = Encoding.ASCII.GetBytes(username ?? "");
-            attrs.Add(AttrUserName);
-            attrs.Add((byte)(userBytes.Length + 2));
-            attrs.AddRange(userBytes);
+            var userBytes = Utf8.GetBytes(username);
+            if (userBytes.Length == 0 || userBytes.Length > RadiusPacket.MaxAttributeValueLength)
+                throw new ArgumentException("CoA User-Name must contain 1 to 253 UTF-8 bytes.", nameof(username));
 
+            byte[] nasBytes = null;
             if (!string.IsNullOrWhiteSpace(nasIdentifier))
             {
-                var nasBytes = Encoding.ASCII.GetBytes(nasIdentifier);
+                nasBytes = Utf8.GetBytes(nasIdentifier);
+                if (nasBytes.Length > RadiusPacket.MaxAttributeValueLength)
+                    throw new ArgumentException("CoA NAS-Identifier must not exceed 253 UTF-8 bytes.", nameof(nasIdentifier));
+            }
+
+            var packetLength = RadiusPacket.HeaderLength + 2 + userBytes.Length + 18
+                + (nasBytes == null ? 0 : 2 + nasBytes.Length);
+            if (packetLength > RadiusPacket.MaxPacketLength)
+                throw new ArgumentException("CoA packet must not exceed 4096 bytes.", nameof(username));
+
+            var attrs = new List<byte>
+            {
+                AttrUserName,
+                (byte)(userBytes.Length + 2)
+            };
+            attrs.AddRange(userBytes);
+
+            if (nasBytes != null)
+            {
                 attrs.Add(AttrNasIdentifier);
                 attrs.Add((byte)(nasBytes.Length + 2));
                 attrs.AddRange(nasBytes);
@@ -204,56 +227,85 @@ namespace ISPSystem.Services
             attrs.Add(18);
             attrs.AddRange(new byte[16]);
 
-            // الرأس بمصادِق عشوائي
-            var random = new byte[16];
-            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(random);
-
             var packet = new List<byte>
             {
                 code,
                 identifier,
-                0, 0 // الطول placeholder
+                (byte)(packetLength >> 8),
+                (byte)(packetLength & 0xFF)
             };
-            packet.AddRange(random);
+            packet.AddRange(RandomNumberGenerator.GetBytes(16));
             packet.AddRange(attrs);
 
-            // الطول
-            int length = packet.Count;
-            packet[2] = (byte)(length >> 8);
-            packet[3] = (byte)(length & 0xFF);
-
-            // HMAC-MD5 على الحزمة كاملة
-            using var hmac = new HMACMD5(Encoding.ASCII.GetBytes(secret));
+            var secretBytes = Utf8.GetBytes(secret);
+            using var hmac = new HMACMD5(secretBytes);
             var mac = hmac.ComputeHash(packet.ToArray());
-
-            // استبدال قيمة الـ MA (آخر 16 بايت)
             var final = packet.ToArray();
             Array.Copy(mac, 0, final, final.Length - 16, 16);
             return final;
         }
 
         /// <summary>
-        /// التحقق من مصادِق رد CoA: MD5(Code+Id+RequestAuthenticator+Attributes+Secret)
+        /// التحقق من Response Authenticator وفق RFC 5176/RFC 2866:
+        /// MD5(Code + Identifier + Length + RequestAuthenticator + Attributes + Secret).
         /// </summary>
         public static bool VerifyResponseAuthenticator(byte[] response, byte[] requestAuthenticator, string secret)
         {
-            if (response == null || response.Length < 20) return false;
+            if (response == null || response.Length < 20 || response.Length > 4096) return false;
+            if (requestAuthenticator == null || requestAuthenticator.Length != 16 || string.IsNullOrEmpty(secret)) return false;
 
-            var responseAuth = response.Skip(4).Take(16).ToArray();
-            var withoutAuth = new List<byte>
-            {
-                response[0], response[1],
-                response[2], response[3]
-            };
-            withoutAuth.AddRange(requestAuthenticator);
-            withoutAuth.AddRange(response.Skip(20));
+            var responseLength = (response[2] << 8) | response[3];
+            if (responseLength != response.Length) return false;
+
+            var responseAuth = response.AsSpan(4, 16).ToArray();
+            var input = new byte[4 + 16 + (responseLength - 20) + Encoding.UTF8.GetByteCount(secret)];
+            Array.Copy(response, 0, input, 0, 4);
+            Array.Copy(requestAuthenticator, 0, input, 4, 16);
+            Array.Copy(response, 20, input, 20, responseLength - 20);
+            Encoding.UTF8.GetBytes(secret, 0, secret.Length, input, input.Length - Encoding.UTF8.GetByteCount(secret));
 
             using var md5 = MD5.Create();
-            var seed = Encoding.ASCII.GetBytes(secret);
-            var input = withoutAuth.Concat(seed).ToArray();
             var expected = md5.ComputeHash(input);
 
-            return expected.SequenceEqual(responseAuth);
+            return CryptographicOperations.FixedTimeEquals(responseAuth, expected)
+                && VerifyMessageAuthenticatorIfPresent(response, requestAuthenticator, secret);
+        }
+
+        private static bool VerifyMessageAuthenticatorIfPresent(
+            byte[] response, byte[] requestAuthenticator, string secret)
+        {
+            int position = 20;
+            bool found = false;
+            while (position < response.Length)
+            {
+                if (response.Length - position < 2) return false;
+                byte type = response[position];
+                byte length = response[position + 1];
+                if (length < 2 || length > response.Length - position) return false;
+
+                if (type == AttrMessageAuthenticator)
+                {
+                    if (found || length != 18) return false;
+                    found = true;
+
+                    var zeroed = (byte[])response.Clone();
+                    Array.Clear(zeroed, position + 2, 16);
+                    var input = new byte[4 + 16 + (response.Length - 20)];
+                    Array.Copy(zeroed, 0, input, 0, 4);
+                    Array.Copy(requestAuthenticator, 0, input, 4, 16);
+                    Array.Copy(zeroed, 20, input, 20, response.Length - 20);
+
+                    using var hmac = new HMACMD5(Encoding.UTF8.GetBytes(secret));
+                    var expected = hmac.ComputeHash(input);
+                    if (!CryptographicOperations.FixedTimeEquals(
+                            response.AsSpan(position + 2, 16), expected))
+                        return false;
+                }
+
+                position += length;
+            }
+
+            return true;
         }
 
         /// <summary>قراءة Error-Cause (السمة 101) من رد NAK</summary>

@@ -133,7 +133,7 @@ export default function LedgerImport() {
         setBusy('preview'); setError(''); setResult(null);
         try {
             const res = await api.post('/ledger-import/preview', formData(), {
-                params: query, headers: { 'Content-Type': 'multipart/form-data' },
+                params: query, headers: { 'Content-Type': 'multipart/form-data' }, timeout: 600000,
             });
             setPlan(res?.data?.data ?? null);
         } catch (e: any) {
@@ -150,7 +150,7 @@ export default function LedgerImport() {
         try {
             const res = await api.post('/ledger-import/apply', formData(), {
                 params: { ...query, confirm: 'true' },
-                headers: { 'Content-Type': 'multipart/form-data' },
+                headers: { 'Content-Type': 'multipart/form-data' }, timeout: 600000,
             });
             setResult(res?.data?.data ?? null);
             setConfirmApply(false);
@@ -167,7 +167,7 @@ export default function LedgerImport() {
         setBusy('undo'); setError('');
         try {
             const res = await api.post('/ledger-import/undo', null, {
-                params: { batch: undoBatch, confirm: 'true' },
+                params: { batch: undoBatch, confirm: 'true' }, timeout: 600000,
             });
             setResult(res?.data?.data ?? null);
             setPlan(null);
@@ -188,6 +188,20 @@ export default function LedgerImport() {
             a.click();
             URL.revokeObjectURL(url);
         } catch (e: any) {
+            const data = e?.response?.data;
+            if (data instanceof Blob) {
+                let text = '';
+                try {
+                    text = await data.text();
+                    const body = JSON.parse(text);
+                    setError(body?.message || body?.Message || 'تعذّر تنزيل النموذج');
+                } catch {
+                    setError(text && text.length <= 300 && !text.trimStart().startsWith('<')
+                        ? text
+                        : 'تعذّر تنزيل النموذج');
+                }
+                return;
+            }
             fail(e, 'تعذّر تنزيل النموذج');
         }
     };

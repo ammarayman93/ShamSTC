@@ -464,6 +464,26 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync();
         }
 
+        public async Task<(int Id, int? MikroTikServerId)?> ClientNetworkByUsernameAsync(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return null;
+            var client = await _context.Clients.AsNoTracking()
+                .Where(x => x.Username == username)
+                .Select(x => new { x.Id, x.MikroTikServerId })
+                .FirstOrDefaultAsync();
+            return client == null ? null : (client.Id, client.MikroTikServerId);
+        }
+
+        internal static int? AuthorizeSubscriberRouter(
+            int? assignedDeviceId, int? requestedDeviceId, string what)
+        {
+            if (!assignedDeviceId.HasValue || assignedDeviceId.Value <= 0)
+                throw new BranchScopeException($"{what} يتطلب ربط العميل براوتر MikroTik أولاً");
+            if (requestedDeviceId.HasValue && requestedDeviceId.Value != assignedDeviceId.Value)
+                throw new BranchScopeException($"{what} مسموح على راوتر العميل المرتبط فقط");
+            return assignedDeviceId;
+        }
+
         /// <summary>
         /// مركز موظفٍ بعينه — null إن لم يُسند أو لم يوجد الحساب. تُقرأ من المخزن لا من
         /// الطلب: شاشات الصلاحيات تُعطى معرّفاً وحده، ومن يعرض صلاحياتِ جارٍ يعرض خريطةَ

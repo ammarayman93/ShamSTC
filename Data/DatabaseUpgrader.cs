@@ -4,7 +4,11 @@ using System.Data;
 using System.Data.Common;
 using ISPSystem.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
+using MySqlConnector;
 
 namespace ISPSystem.Data
 {
@@ -48,6 +52,23 @@ namespace ISPSystem.Data
             Console.Error.WriteLine("⛔ DatabaseUpgrader: تهيئة القاعدة أكملت نصفاً — " + line);
         }
 
+        internal static string MakeResumable(string sql)
+        {
+            if (string.IsNullOrWhiteSpace(sql)) return sql;
+            var trimmed = sql.TrimStart();
+            return trimmed.StartsWith("CREATE TABLE ", StringComparison.OrdinalIgnoreCase)
+                ? trimmed.Insert(12, " IF NOT EXISTS")
+                : sql;
+        }
+
+        internal static bool IsCreateIndex(string sql)
+        {
+            if (string.IsNullOrWhiteSpace(sql)) return false;
+            var trimmed = sql.TrimStart();
+            return trimmed.StartsWith("CREATE INDEX ", StringComparison.OrdinalIgnoreCase)
+                || trimmed.StartsWith("CREATE UNIQUE INDEX ", StringComparison.OrdinalIgnoreCase);
+        }
+
         private static void Fail(string sql, Exception ex)
         {
             var statement = sql.Length > 160 ? sql.Substring(0, 160) + "…" : sql;
@@ -69,6 +90,47 @@ namespace ISPSystem.Data
             try
             {
                 using var cmd = conn.CreateCommand();
+
+                // EnsureCreated يتخطّى القاعدة إن وجد جدول RADIUS؛ لا جدول تطبيق يعني أن النموذج يُبنى كاملاً.
+                var modelTables = context.Model.GetEntityTypes()
+                    .Select(entity => entity.GetTableName())
+                    .Where(table => !string.IsNullOrEmpty(table))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+                cmd.CommandText = "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()";
+                cmd.Parameters.Clear();
+                var existingTables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using (var tableReader = cmd.ExecuteReader())
+                    while (tableReader.Read()) existingTables.Add(tableReader.GetString(0));
+                if (modelTables.Any(table => !existingTables.Contains(table)))
+                {
+                    try
+                    {
+                        var model = context.GetService<IDesignTimeModel>().Model;
+                        var operations = context.GetService<IMigrationsModelDiffer>()
+                            .GetDifferences(null, model.GetRelationalModel());
+                        var commands = context.GetService<IMigrationsSqlGenerator>()
+                            .Generate(operations, model);
+                        foreach (var command in commands)
+                        {
+                            try
+                            {
+                                cmd.CommandText = MakeResumable(command.CommandText);
+                                cmd.Transaction = null;
+                                cmd.Parameters.Clear();
+                                cmd.ExecuteNonQuery();
+                            }
+                            catch (MySqlException ex) when (ex.Number == 1061 && IsCreateIndex(command.CommandText))
+                            {
+                                // EF emits indexes separately; a preserved table already has them.
+                            }
+                            catch (Exception ex)
+                            {
+                                Fail(command.CommandText, ex);
+                            }
+                        }
+                    }
+                    catch (Exception ex) { Fail("CREATE TABLES for application model", ex); }
+                }
 
                 bool TableExists(string name)
                 {

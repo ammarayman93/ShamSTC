@@ -48,15 +48,22 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> Authenticate([FromBody] RadiusAuthenticateDto dto)
         {
-            if (string.IsNullOrEmpty(dto.Username) || string.IsNullOrEmpty(dto.Password))
-            {
-                return BadRequest(new { message = "Username and password are required" });
-            }
+            if (dto == null)
+                return BadRequest(new { message = "بيانات المصادقة مطلوبة" });
 
+            var validation = NetworkInputValidation.Identifier(dto.Username, "اسم المستخدم", 253)
+                ?? NetworkInputValidation.Utf8ByteLength(dto.Username?.Trim(), "اسم المستخدم", 253)
+                ?? NetworkInputValidation.PapPassword(dto.Password);
+            if (validation != null) return BadRequest(new { message = validation });
+
+            var networkError = UserService.ValidateNetworkFields(dto.MacAddress, dto.NasIp);
+            if (networkError != null) return BadRequest(new { message = networkError });
+
+            var username = dto.Username.Trim();
             try
             {
                 var response = await _radiusClient.AuthenticateAsync(
-                    dto.Username,
+                    username,
                     dto.Password,
                     dto.NasIp,
                     dto.MacAddress
@@ -73,7 +80,7 @@ namespace ISPSystem.Controllers
             catch (Exception ex)
             {
                 _logger.LogError(ex, "RADIUS authentication error");
-                return StatusCode(500, new { message = "RADIUS server error", error = ex.Message });
+                return StatusCode(500, new { message = "تعذّر الاتصال بخادم RADIUS — راجع سجل الخادم" });
             }
         }
 
@@ -98,10 +105,11 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
+                _logger.LogError(ex, "RADIUS connection test failed");
                 return StatusCode(500, new
                 {
                     connected = false,
-                    error = ex.Message,
+                    error = "تعذّر الاتصال بخادم RADIUS — راجع سجل الخادم",
                     server = _config.Host,
                     port = _config.Port
                 });
@@ -115,7 +123,10 @@ namespace ISPSystem.Controllers
         [HasPermission("radius.view")]
         public async Task<IActionResult> GetSessions([FromQuery] string? search = null)
         {
-            var rows = await _sessions.GetSessionsAsync(search);
+            var validation = NetworkInputValidation.Text(search, "بحث الجلسات", 200);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+
+            var rows = await _sessions.GetSessionsAsync(search?.Trim());
             return Ok(ApiResponse<object>.Ok(new { data = rows, total = rows.Count }));
         }
 
@@ -133,7 +144,11 @@ namespace ISPSystem.Controllers
         [HttpGet("session-policy")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetSessionPolicy([FromQuery] int take = 50)
-            => Ok(ApiResponse<object>.Ok(await _sessions.GetSessionPolicyAsync(false, take)));
+        {
+            if (take is < 1 or > 500)
+                return BadRequest(ApiResponse<string>.Fail("عدد سجلات الجرد يجب أن يكون بين 1 و500"));
+            return Ok(ApiResponse<object>.Ok(await _sessions.GetSessionPolicyAsync(false, take)));
+        }
 
         /// <summary>
         /// الكتابةُ للحدّ وحده: لا تُنشئ حساباً لم يُهيَّأ، ولا تلمس هويةً لا بطاقة
@@ -144,6 +159,9 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> ApplySessionPolicy([FromQuery] int take = 50)
         {
+            if (take is < 1 or > 500)
+                return BadRequest(ApiResponse<string>.Fail("عدد سجلات الجرد يجب أن يكون بين 1 و500"));
+
             var report = await _sessions.GetSessionPolicyAsync(true, take);
             await _audit.Log("RadiusSessionPolicy", "System", 0,
                 $"ضبط {RadiusService.SessionLimitAttribute}={RadiusService.SessionLimit}: " +
@@ -162,8 +180,8 @@ namespace ISPSystem.Controllers
         [HasPermission("radius.disconnect")]
         public async Task<IActionResult> Disconnect([FromBody] DisconnectSessionDto dto)
         {
-            if (string.IsNullOrWhiteSpace(dto?.Username))
-                return BadRequest(ApiResponse<string>.Fail("اسم المستخدم مطلوب"));
+            var validation = NetworkInputValidation.Identifier(dto?.Username, "اسم المستخدم", 253);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
             var username = dto.Username.Trim();
 
@@ -226,7 +244,16 @@ namespace ISPSystem.Controllers
             [FromQuery] int page = 1,
             [FromQuery] int pageSize = 25)
         {
-            var (items, total) = await _boosts.ListAsync(clientId, status, search, page, pageSize);
+            if (clientId is <= 0)
+                return BadRequest(ApiResponse<string>.Fail("معرّف العميل يجب أن يكون رقماً موجباً"));
+            if (page < 1 || pageSize is < 1 or > 200)
+                return BadRequest(ApiResponse<string>.Fail("رقم الصفحة يجب أن يكون موجباً وحجم الصفحة بين 1 و200"));
+
+            var validation = NetworkInputValidation.Identifier(status, "حالة الرفع", 32, required: false)
+                ?? NetworkInputValidation.Text(search, "بحث الرفع", 200);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+
+            var (items, total) = await _boosts.ListAsync(clientId, status, search?.Trim(), page, pageSize);
             return Ok(ApiResponse<object>.Ok(new
             {
                 data = items.Select(SpeedBoostService.ToDto),
@@ -241,6 +268,9 @@ namespace ISPSystem.Controllers
         [HasPermission("radius.view")]
         public async Task<IActionResult> GetActiveBoost(int clientId)
         {
+            if (clientId <= 0)
+                return BadRequest(ApiResponse<string>.Fail("معرّف العميل يجب أن يكون رقماً موجباً"));
+
             var boost = await _boosts.GetActiveAsync(clientId);
             return Ok(ApiResponse<object>.Ok(boost == null ? null : SpeedBoostService.ToDto(boost)));
         }
@@ -251,24 +281,52 @@ namespace ISPSystem.Controllers
         {
             if (dto == null || dto.ClientId <= 0)
                 return BadRequest(ApiResponse<string>.Fail("اختر المشترك"));
+            if (dto.Days is < 1 or > 365)
+                return BadRequest(ApiResponse<string>.Fail("مدة رفع السرعة يجب أن تكون بين يوم و365 يوماً"));
+            if (dto.Amount < 0 || dto.Amount > 9_999_999_999_999_999.99m)
+                return BadRequest(ApiResponse<string>.Fail("مبلغ رفع السرعة غير صالح"));
+
+            var validation = NetworkInputValidation.Text(dto.Speed, "السرعة", 64, required: true)
+                ?? NetworkInputValidation.Text(dto.Notes, "ملاحظات الرفع", 400);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+
+            string speed;
+            try
+            {
+                speed = RadiusService.NormalizeRateOrThrow(dto.Speed);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
 
             try
             {
-                var boost = await _boosts.CreateAsync(dto.ClientId, dto.Speed, dto.Days,
+                var boost = await _boosts.CreateAsync(dto.ClientId, speed, dto.Days,
                     dto.Amount, dto.Notes, CurrentUserId, CurrentUserName);
 
-                await _audit.Log("SpeedBoost", "Client", boost.ClientId,
-                    $"رفع سرعة «{boost.Username}»: {boost.FromRate} ← {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd HH:mm} بمبلغ {boost.Amount}");
+                try
+                {
+                    await _audit.Log("SpeedBoost", "Client", boost.ClientId,
+                        $"رفع سرعة «{boost.Username}»: {boost.FromRate} ← {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd HH:mm} بمبلغ {boost.Amount}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Speed boost audit failed for client {ClientId}", boost.ClientId);
+                }
 
                 return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost),
                     "تم رفع السرعة. تُطبَّق على جلسته عند إعادة الاتصال أو بعد فصلها من لوحة الجلسات"));
             }
-            // رفضُ النطاق قرارُ صلاحية لا خطأ إدخال: لفّه في 400 يُقرأ في النافذة
-            // كأن المبلغ أو الصيغة مكسورة، لا كأن المشترك ليس في مراكز الموظّف.
             catch (BranchScopeException) { throw; }
-            catch (Exception ex)
+            catch (SpeedBoostRejectionException ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Create speed boost failed for client {ClientId}", dto.ClientId);
+                return StatusCode(502, ApiResponse<string>.Fail("تعذّر تنفيذ رفع السرعة — راجع اتصال RADIUS وسجل الخادم"));
             }
         }
 
@@ -276,17 +334,32 @@ namespace ISPSystem.Controllers
         [HasPermission("radius.boost")]
         public async Task<IActionResult> CancelBoost(int id)
         {
+            if (id <= 0)
+                return BadRequest(ApiResponse<string>.Fail("معرّف رفع السرعة يجب أن يكون رقماً موجباً"));
+
             try
             {
                 var boost = await _boosts.CancelAsync(id, CurrentUserName);
-                await _audit.Log("SpeedBoostCancel", "Client", boost.ClientId,
-                    $"إلغاء رفع سرعة «{boost.Username}» ورجوع الحد إلى {boost.FromRate}");
+                try
+                {
+                    await _audit.Log("SpeedBoostCancel", "Client", boost.ClientId,
+                        $"إلغاء رفع سرعة «{boost.Username}» ورجوع الحد إلى {boost.FromRate}");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Speed boost cancellation audit failed for {BoostId}", id);
+                }
                 return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost), "تم إلغاء الرفع ورجعت السرعة السابقة"));
             }
             catch (BranchScopeException) { throw; }
-            catch (Exception ex)
+            catch (SpeedBoostRejectionException ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Cancel speed boost failed for {BoostId}", id);
+                return StatusCode(502, ApiResponse<string>.Fail("تعذّر إلغاء رفع السرعة — راجع اتصال RADIUS وسجل الخادم"));
             }
         }
 

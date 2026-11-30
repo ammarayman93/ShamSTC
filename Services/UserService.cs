@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Net;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
@@ -291,6 +293,20 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync(c => c.Id == id);
         }
 
+        public static string ValidateNetworkFields(string macAddress, string ipAddress)
+        {
+            var mac = (macAddress ?? "").Trim();
+            if (mac.Length > 0 && !Regex.IsMatch(mac,
+                @"^(?:[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}|[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}|[0-9A-Fa-f]{12})$"))
+                return "عنوان MAC غير صالح";
+
+            var ip = (ipAddress ?? "").Trim();
+            if (ip.Length > 0 && !IPAddress.TryParse(ip, out _))
+                return "عنوان IP غير صالح";
+
+            return null;
+        }
+
         // ========== 🔥 الطريقة الرئيسية: إنشاء عميل مع إضافته إلى MikroTik و Radius ==========
         // ========== 🔥 إنشاء عميل مع RADIUS كمسؤول رئيسي ==========
         // ========== 🔥 إنشاء عميل مع RADIUS كمسؤول رئيسي فقط ==========
@@ -301,6 +317,9 @@ namespace ISPSystem.Services
 
             if (string.IsNullOrWhiteSpace(dto.Phone))
                 throw new Exception("رقم الهاتف مطلوب");
+
+            var networkError = ValidateNetworkFields(dto.MacAddress, dto.IpAddress);
+            if (networkError != null) throw new Exception(networkError);
 
             // الاسم: FullName أو FirstName + LastName
             var hasFull = !string.IsNullOrWhiteSpace(dto.FullName);
@@ -437,8 +456,12 @@ namespace ISPSystem.Services
                 Address = dto.Address ?? "",
                 Status = dto.IsActive ? "Active" : "Suspended",
                 CreatedAt = DateTime.Now,
-                MacAddress = RandomPasswordService.GenerateRandomMacAddress(),
-                IpAddress = RandomPasswordService.GenerateRandomIpAddress(),
+                MacAddress = !string.IsNullOrWhiteSpace(dto.MacAddress)
+                    ? dto.MacAddress.Trim()
+                    : RandomPasswordService.GenerateRandomMacAddress(),
+                IpAddress = !string.IsNullOrWhiteSpace(dto.IpAddress)
+                    ? dto.IpAddress.Trim()
+                    : RandomPasswordService.GenerateRandomIpAddress(),
                 FatherName = dto.FatherName,
                 MotherName = dto.MotherName,
                 Gender = dto.Gender,

@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Data;
+using System.Data.Common;
 using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
+using MySqlConnector;
 
 namespace ISPSystem.Services
 {
@@ -79,23 +83,8 @@ namespace ISPSystem.Services
             decimal amount, string notes, int? userId, string userName)
         {
             if (days <= 0) days = 1;
-            if (days > 365) throw new Exception("مدة رفع السرعة لا تتجاوز سنة في عملية واحدة");
-            if (amount < 0) throw new Exception("المبلغ لا يكون سالباً");
-
-            var client = await _db.Clients.FirstOrDefaultAsync(c => c.Id == clientId);
-            if (client == null) throw new Exception("العميل غير موجود");
-            // الحارس قبل كل كتابة: الرفع يمسّ radreply الحيّ والصندوق والدفتر،
-            // ونصفُ إذنٍ هناك نصفُ إنترنتٍ مقصوصٍ في مركزٍ جارٍ.
-            _branches.EnsureVisible(await _branches.CurrentAsync(), client.BranchId, "رفع السرعة");
-            if (string.IsNullOrWhiteSpace(client.Username)) throw new Exception("لا اسم مستخدم RADIUS لهذا العميل");
-
-            // رفعٌ فوق رفع: الثاني يمحو حدّ الأول، وإلغاء الأول لاحقاً يُرجع السرعة إلى
-            // ما كانت قبل كليهما — فيخسر المشترك ما دفع له. فل يلغِ السابق أولاً.
-            var now = DateTime.Now;
-            var running = await _db.SpeedBoosts.FirstOrDefaultAsync(
-                b => b.ClientId == clientId && b.Status == "Active" && b.ExpiresAt > now);
-            if (running != null)
-                throw new Exception($"لديه رفعٌ سارٍ حتى {running.ExpiresAt:yyyy-MM-dd HH:mm} ({running.ToRate}) — ألغِه قبل تسجيل رفعٍ آخر");
+            if (days > 365) throw new SpeedBoostRejectionException("مدة رفع السرعة لا تتجاوز سنة في عملية واحدة");
+            if (amount < 0) throw new SpeedBoostRejectionException("المبلغ لا يكون سالباً");
 
             // الصيغة تُتحقّق هنا لا في المتصفح: «10» و«10M» و«5M/20M» كلها تقبل،
             // و«10X» تُرفض قبل أن تكتب شيئاً في RADIUS.
@@ -106,35 +95,54 @@ namespace ISPSystem.Services
             }
             catch (ArgumentException ex)
             {
-                throw new Exception(ex.Message);
+                throw new SpeedBoostRejectionException(ex.Message);
             }
 
-            // الصندوق قبل كتابة RADIUS: من اكتُشف غيابه بعد الرفع صار المشترك مرفوعاً
-            // بلا قبض، ومن وُجد قبلها رُفض الطلب ولم يُمسّ شيء.
-            CashBox box = null;
-            if (amount > 0)
-            {
-                box = await _db.CashBoxes.FirstOrDefaultAsync(c => c.Code == CashBoxCode && c.IsActive);
-                if (box == null)
-                    throw new Exception($"صندوق التفعيلات ({CashBoxCode}) غير موجود — أعد تهيئة المحاسبة");
-            }
+            if (!_radius.SharesDatabase(_db.Database.GetConnectionString()))
+                throw new InvalidOperationException("رفع السرعة يحتاج RADIUS وبيانات التطبيق على قاعدة MySQL واحدة");
 
-            var fromRate = await _radius.GetRateLimit(client.Username);
-            if (string.IsNullOrWhiteSpace(fromRate))
-                throw new Exception($"لا حدّ سرعة مسجّل لـ «{client.Username}» في RADIUS — أضف الاشتراك أولاً");
+            var now = DateTime.Now;
+            await _db.Database.OpenConnectionAsync();
+            // READ COMMITTED: تحت REPEATABLE READ يقفل FOR UPDATE على صفي RADIUS
+            // متجاورين فجوةً بينهما، فتموت معاملات رفعٍ لعملاء آخرين معها.
+            using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var connection = (MySqlConnection)_db.Database.GetDbConnection();
+            var mysqlTransaction = (MySqlTransaction)transaction.GetDbTransaction();
 
-            var applied = await _radius.UpdateSpeed(client.Username, toRate);
-            if (!applied) throw new Exception("فشل كتابة الحد الجديد في RADIUS");
-
-            var check = await _radius.GetRateLimit(client.Username);
-            if (!string.Equals(check, toRate, StringComparison.OrdinalIgnoreCase))
-                throw new Exception($"كُتب الحدّ لكنه رجع مختلفاً: «{check}» بدل «{toRate}»");
-
-            // السطرُ والمال في معاملة واحدة، والكتابة في RADIUS خارجها: إن سقط نصفُها
-            // رُفع السطرُ والمال معاً، ثم رُدّ الحدّ المكتوب إلى ما كان.
-            using var tx = await _db.Database.BeginTransactionAsync();
             try
             {
+                // قفلُ العميل يمنع رفعين متزامنين له، وبعد انتظاره تُنشأ لقطة القراءة فترى أثر المعاملة السابقة.
+                // لا قفلَ صفوفِ الرفع: غيابها يضع أقفال فجوات تتعارض مع إدراج رفعٍ لعميلٍ مجاور.
+                var client = await _db.Clients
+                    .FromSqlInterpolated($"SELECT * FROM `Clients` WHERE `Id` = {clientId} LIMIT 1 FOR UPDATE")
+                    .FirstOrDefaultAsync();
+                if (client == null) throw new SpeedBoostRejectionException("العميل غير موجود");
+                _branches.EnsureVisible(await _branches.CurrentAsync(), client.BranchId, "رفع السرعة");
+                if (string.IsNullOrWhiteSpace(client.Username)) throw new SpeedBoostRejectionException("لا اسم مستخدم RADIUS لهذا العميل");
+
+                var running = await _db.SpeedBoosts.AsNoTracking()
+                    .FirstOrDefaultAsync(b => b.ClientId == clientId && b.Status == "Active");
+                if (running != null)
+                {
+                    var message = running.ExpiresAt <= now
+                        ? $"لديه رفعٌ سابق حان وقت رجوعه ({running.ToRate}) ولم يُسترجع بعد — شغّل الجدولة أو ألغِه قبل تسجيل رفعٍ جديد"
+                        : $"لديه رفعٌ سارٍ حتى {running.ExpiresAt:yyyy-MM-dd HH:mm} ({running.ToRate}) — ألغِه قبل تسجيل رفعٍ آخر";
+                    throw new SpeedBoostRejectionException(message);
+                }
+
+                CashBox box = null;
+                if (amount > 0)
+                {
+                    box = await _db.CashBoxes.AsNoTracking()
+                        .FirstOrDefaultAsync(c => c.Code == CashBoxCode && c.IsActive);
+                    if (box == null)
+                        throw new SpeedBoostRejectionException($"صندوق التفعيلات ({CashBoxCode}) غير موجود — أعد تهيئة المحاسبة");
+                }
+
+                var fromRate = await _radius.GetRateLimitInTransactionAsync(connection, mysqlTransaction, client.Username);
+                if (string.IsNullOrWhiteSpace(fromRate))
+                    throw new SpeedBoostRejectionException($"لا حدّ سرعة مسجّل لـ «{client.Username}» في RADIUS — أضف الاشتراك أولاً");
+
                 var boost = new SpeedBoost
                 {
                     ClientId = client.Id,
@@ -155,15 +163,19 @@ namespace ISPSystem.Services
                 await _db.SaveChangesAsync();
 
                 if (amount > 0)
-                    await PostMoneyAsync(boost, client, box);
+                    await PostMoneyAsync(boost, client, box, connection, mysqlTransaction);
 
-                await tx.CommitAsync();
+                await _radius.UpdateSpeedInTransactionAsync(connection, mysqlTransaction, client.Username, toRate);
+                var check = await _radius.GetRateLimitInTransactionAsync(connection, mysqlTransaction, client.Username);
+                if (!string.Equals(check, toRate, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("كُتب حدّ رفع السرعة لكن قراءة التحقق أعادت قيمة مختلفة");
+
+                await transaction.CommitAsync();
                 return boost;
             }
             catch
             {
-                await tx.RollbackAsync();
-                await _radius.UpdateSpeed(client.Username, fromRate);
+                await transaction.RollbackAsync();
                 throw;
             }
         }
@@ -173,7 +185,8 @@ namespace ISPSystem.Services
         /// تجديد الاشتراك. تُلغى كلها مع سطر الرفع إن سقطت، فلا يبقى قبضٌ بلا رفع
         /// ولا رفعٌ بلا قبض.
         /// </summary>
-        private async Task PostMoneyAsync(SpeedBoost boost, Client client, CashBox box)
+        private async Task PostMoneyAsync(SpeedBoost boost, Client client, CashBox box,
+            MySqlConnection connection, MySqlTransaction transaction)
         {
             var invoice = new Invoice
             {
@@ -192,6 +205,15 @@ namespace ISPSystem.Services
             _db.Invoices.Add(invoice);
             await _db.SaveChangesAsync();
 
+            // قفل الصندوق يسبق الدفعة: إدراجُ دفعةٍ تحمل مفتاحه قبل القفل يأخذ قفلاً
+            // مشتركاً، فتحاول معاملاتٌ متعددة ترقيته إلى كتابة فيموت بعضها.
+            var revenue = await _db.Accounts.FirstOrDefaultAsync(a => a.Code == RevenueAccountCode && a.IsActive);
+            await _cashBoxes.PostReferenceInTransactionAsync(
+                box.Id, "In", boost.Amount, revenue?.Id ?? box.AccountId,
+                "SpeedBoost", boost.Id,
+                $"رفع سرعة — {client.FullName ?? client.Username} — {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd}",
+                boost.CreatedBy, connection, transaction);
+
             var payment = new Payment
             {
                 ClientId = client.Id,
@@ -206,13 +228,6 @@ namespace ISPSystem.Services
             _db.Payments.Add(payment);
             await _db.SaveChangesAsync();
 
-            var revenue = await _db.Accounts.FirstOrDefaultAsync(a => a.Code == RevenueAccountCode && a.IsActive);
-            await _cashBoxes.PostReference(
-                box.Id, "In", boost.Amount, revenue?.Id ?? box.AccountId,
-                "SpeedBoost", boost.Id,
-                $"رفع سرعة — {client.FullName ?? client.Username} — {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd}",
-                boost.CreatedBy);
-
             boost.InvoiceId = invoice.Id;
             boost.PaymentId = payment.Id;
             await _db.SaveChangesAsync();
@@ -225,14 +240,13 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<SpeedBoost> CancelAsync(int boostId, string byName)
         {
-            var boost = await _db.SpeedBoosts.FirstOrDefaultAsync(b => b.Id == boostId);
-            if (boost == null) throw new Exception("الرفع غير موجود");
+            var boost = await _db.SpeedBoosts.AsNoTracking().FirstOrDefaultAsync(b => b.Id == boostId);
+            if (boost == null) throw new SpeedBoostRejectionException("الرفع غير موجود");
             // الإلغاء يرجع حدّ مشتركٍ آخر على RADIUS: معرّفُ السجل لا يملك صاحبه بالضرورة.
             await _branches.EnsureClientVisible(await _branches.CurrentAsync(), boost.ClientId, "إلغاء الرفع");
-            if (boost.Status != "Active") throw new Exception($"هذا الرفع {(boost.Status == "Cancelled" ? "ملغى سابقاً" : "منتهٍ")}");
+            if (boost.Status != "Active") throw new SpeedBoostRejectionException($"هذا الرفع {(boost.Status == "Cancelled" ? "ملغى سابقاً" : "منتهٍ")}");
 
-            await RestoreAsync(boost, byName, "Cancelled");
-            return boost;
+            return await RestoreAsync(boost, byName, "Cancelled");
         }
 
         /// <summary>
@@ -242,15 +256,17 @@ namespace ISPSystem.Services
         public async Task<int> ExpireDueAsync(string byName = "النظام")
         {
             var now = DateTime.Now;
-            var due = await _db.SpeedBoosts
+            var due = await _db.SpeedBoosts.AsNoTracking()
                 .Where(b => b.Status == "Active" && b.ExpiresAt <= now)
                 .ToListAsync();
 
+            var restored = 0;
             foreach (var boost in due)
             {
                 try
                 {
                     await RestoreAsync(boost, byName, "Expired");
+                    restored++;
                 }
                 catch (Exception ex)
                 {
@@ -259,23 +275,60 @@ namespace ISPSystem.Services
                     Console.WriteLine($"SpeedBoost expire {boost.Id}: {ex.Message}");
                 }
             }
-            return due.Count;
+            return restored;
         }
 
-        private async Task RestoreAsync(SpeedBoost boost, string byName, string newStatus)
+        private async Task<SpeedBoost> RestoreAsync(
+            SpeedBoost snapshot, string byName, string newStatus)
         {
-            var client = await _db.Clients.FirstOrDefaultAsync(c => c.Id == boost.ClientId);
-            var username = client?.Username ?? boost.Username;
+            if (!_radius.SharesDatabase(_db.Database.GetConnectionString()))
+                throw new InvalidOperationException("تراجع رفع السرعة يحتاج RADIUS وبيانات التطبيق على قاعدة MySQL واحدة");
 
-            // الرجوع إلى ما كان مكتوباً حرفياً: لا إلى باقة المشترك، فقد تكون تبدّلت.
-            var ok = await _radius.UpdateSpeed(username, boost.FromRate);
-            if (!ok)
-                throw new Exception($"رُجوع الحدّ السابق «{boost.FromRate}» فشل في RADIUS");
+            var now = DateTime.Now;
+            await _db.Database.OpenConnectionAsync();
+            using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
+            var connection = (MySqlConnection)_db.Database.GetDbConnection();
+            var mysqlTransaction = (MySqlTransaction)transaction.GetDbTransaction();
 
-            boost.Status = newStatus;
-            boost.EndedAt = DateTime.Now;
-            boost.EndedBy = byName;
-            await _db.SaveChangesAsync();
+            try
+            {
+                var client = await _db.Clients
+                    .FromSqlInterpolated($"SELECT * FROM `Clients` WHERE `Id` = {snapshot.ClientId} LIMIT 1 FOR UPDATE")
+                    .FirstOrDefaultAsync();
+                var boost = await _db.SpeedBoosts
+                    .FromSqlInterpolated($"SELECT * FROM `SpeedBoosts` WHERE `Id` = {snapshot.Id} LIMIT 1 FOR UPDATE")
+                    .FirstOrDefaultAsync();
+                if (boost == null) throw new SpeedBoostRejectionException("الرفع غير موجود");
+                if (boost.Status != "Active")
+                    throw new SpeedBoostRejectionException($"هذا الرفع {(boost.Status == "Cancelled" ? "ملغى سابقاً" : "منتهٍ")}");
+                if (newStatus == "Expired" && boost.ExpiresAt > now)
+                    throw new SpeedBoostRejectionException("لم يحن وقت رجوع هذا الرفع بعد");
+
+                var username = client?.Username ?? boost.Username;
+                var currentRate = await _radius.GetRateLimitInTransactionAsync(
+                    connection, mysqlTransaction, username);
+                if (!string.Equals(currentRate, boost.ToRate, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("حدّ RADIUS الحالي يختلف عن حدّ الرفع المسجّل — أُلغي الاستعادة لحماية السرعة");
+
+                await _radius.UpdateSpeedInTransactionAsync(
+                    connection, mysqlTransaction, username, boost.FromRate);
+                var check = await _radius.GetRateLimitInTransactionAsync(
+                    connection, mysqlTransaction, username);
+                if (!string.Equals(check, boost.FromRate, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException("كُتب حدّ الاستعادة لكن قراءة التحقق أعادت قيمة مختلفة");
+
+                boost.Status = newStatus;
+                boost.EndedAt = now;
+                boost.EndedBy = byName;
+                await _db.SaveChangesAsync();
+                await transaction.CommitAsync();
+                return boost;
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
         }
 
         /// <summary>سطرٌ للقراءة في الواجهة، بعلامة «حان وقت رجوعه» حين تطالب الجدولة.</summary>
@@ -302,5 +355,12 @@ namespace ISPSystem.Services
             endedAt = b.EndedAt,
             endedBy = b.EndedBy
         };
+    }
+
+    public sealed class SpeedBoostRejectionException : Exception
+    {
+        public SpeedBoostRejectionException(string message) : base(message)
+        {
+        }
     }
 }

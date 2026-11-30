@@ -7,6 +7,7 @@ using System;
 using System.Threading.Tasks;
 using System.Collections.Generic;
 using System.Linq;
+using Microsoft.Extensions.Logging;
 
 namespace ISPSystem.Controllers
 {
@@ -17,11 +18,14 @@ namespace ISPSystem.Controllers
     {
         private readonly MikroTikService _mikroTik;
         private readonly BranchScopeService _branches;
+        private readonly ILogger<MikroTikController> _logger;
 
-        public MikroTikController(MikroTikService mikroTik, BranchScopeService branches)
+        public MikroTikController(MikroTikService mikroTik, BranchScopeService branches,
+            ILogger<MikroTikController> logger)
         {
             _mikroTik = mikroTik;
             _branches = branches;
+            _logger = logger;
         }
 
         /// <summary>
@@ -32,12 +36,19 @@ namespace ISPSystem.Controllers
         /// الجلساتِ من الجهازِ فسعةٌ مشتركةٌ لا هويةُ مشترك، فتبقى على مستوى الشركة؛
         /// الهويَّةُ محروسةٌ حيث تُقرأ من القاعدة: /radius/sessions و /traffic/top.
         /// </summary>
-        private async Task GuardSubscriber(string username, string what)
+        private async Task<int?> ResolveSubscriberDeviceAsync(
+            string username, int? requestedDeviceId, string what)
         {
             var scope = await _branches.CurrentAsync();
-            if (scope == null || scope.Unrestricted) return;
-            await _branches.EnsureClientVisible(scope,
-                await _branches.ClientIdByUsernameAsync(username), what);
+            if (scope == null || scope.Unrestricted) return requestedDeviceId;
+
+            var client = await _branches.ClientNetworkByUsernameAsync(username);
+            if (!client.HasValue)
+                throw new BranchScopeException($"{what} غير منسوب إلى عميل معروف");
+
+            await _branches.EnsureClientVisible(scope, client.Value.Id, what);
+            return BranchScopeService.AuthorizeSubscriberRouter(
+                client.Value.MikroTikServerId, requestedDeviceId, what);
         }
 
         /// <summary>
@@ -48,6 +59,11 @@ namespace ISPSystem.Controllers
         [HttpGet("active")]
         public async Task<IActionResult> GetActiveUsers([FromQuery] int? deviceId = null, [FromQuery] bool all = false)
         {
+            var validation = NetworkInputValidation.DeviceId(deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+            if (all && deviceId.HasValue)
+                return BadRequest(ApiResponse<string>.Fail("اختر كل الأجهزة أو جهازاً محدداً، وليس الاثنين معاً"));
+
             try
             {
                 if (all)
@@ -59,7 +75,9 @@ namespace ISPSystem.Controllers
                         deviceName = r.Device?.Name ?? "default",
                         region = r.Device?.Region,
                         count = r.Users.Count,
-                        error = r.Error,
+                        error = string.IsNullOrWhiteSpace(r.Error)
+                            ? null
+                            : "تعذّر جلب الجلسات من هذا الراوتر — راجع سجل الخادم",
                         list = r.Users
                     }).ToList();
                     var total = results.Sum(r => r.Users.Count);
@@ -81,13 +99,17 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail($"فشل جلب اتصالات ميكروتيك: {ex.Message}"));
+                _logger.LogError(ex, "Get MikroTik active users failed");
+                return BadRequest(ApiResponse<string>.Fail("تعذّر جلب اتصالات MikroTik — تحقق من إعدادات الأجهزة"));
             }
         }
 
         [HttpGet("users")]
         public async Task<IActionResult> GetAllUsers([FromQuery] int? deviceId = null)
         {
+            var validation = NetworkInputValidation.DeviceId(deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+
             try
             {
                 var users = deviceId.HasValue && deviceId.Value > 0
@@ -97,7 +119,8 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                _logger.LogError(ex, "Get MikroTik PPP users failed");
+                return BadRequest(ApiResponse<string>.Fail("تعذّر جلب مستخدمي MikroTik — تحقق من إعدادات الجهاز"));
             }
         }
 
@@ -105,146 +128,256 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> DisableUser(string username, [FromQuery] int? deviceId = null)
         {
-            await GuardSubscriber(username, "تعطيل حساب");
-            bool result;
-            if (deviceId.HasValue && deviceId.Value > 0)
-                result = await _mikroTik.DisablePppUserByDeviceId(username, deviceId.Value);
-            else
-                result = await _mikroTik.DisablePppUser(username);
+            var validation = ValidateSubscriberRequest(username, deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم تعطيل حساب المستخدم {username} بنجاح"));
+            try
+            {
+                var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), deviceId, "تعطيل حساب");
+                bool result;
+                if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
+                    result = await _mikroTik.DisablePppUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                else
+                    result = await _mikroTik.DisablePppUser(username.Trim());
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل تعطيل حساب المستخدم {username}"));
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم تعطيل حساب المستخدم {username} بنجاح"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل تعطيل حساب المستخدم {username}"));
+            }
+            catch (Exception ex) when (ex is not BranchScopeException)
+            {
+                return RouterFailure(ex, "تعطيل حساب MikroTik");
+            }
         }
 
         [HttpPost("enable/{username}")]
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> EnableUser(string username, [FromQuery] int? deviceId = null)
         {
-            await GuardSubscriber(username, "تفعيل حساب");
-            bool result;
-            if (deviceId.HasValue && deviceId.Value > 0)
-                result = await _mikroTik.EnablePppUserByDeviceId(username, deviceId.Value);
-            else
-                result = await _mikroTik.EnablePppUser(username);
+            var validation = ValidateSubscriberRequest(username, deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم تفعيل حساب المستخدم {username} بنجاح"));
+            try
+            {
+                var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), deviceId, "تفعيل حساب");
+                bool result;
+                if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
+                    result = await _mikroTik.EnablePppUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                else
+                    result = await _mikroTik.EnablePppUser(username.Trim());
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل تفعيل حساب المستخدم {username}"));
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم تفعيل حساب المستخدم {username} بنجاح"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل تفعيل حساب المستخدم {username}"));
+            }
+            catch (Exception ex) when (ex is not BranchScopeException)
+            {
+                return RouterFailure(ex, "تفعيل حساب MikroTik");
+            }
         }
 
         [HttpDelete("user/{username}")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> DeleteUser(string username, [FromQuery] int? deviceId = null)
         {
-            await GuardSubscriber(username, "حذف حساب");
-            bool result;
-            if (deviceId.HasValue && deviceId.Value > 0)
-                result = await _mikroTik.RemovePppUserByDeviceId(username, deviceId.Value);
-            else
-                result = await _mikroTik.RemovePppUser(username);
+            var validation = ValidateSubscriberRequest(username, deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم حذف المستخدم {username} من السيرفر بنجاح"));
+            try
+            {
+                var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), deviceId, "حذف حساب");
+                bool result;
+                if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
+                    result = await _mikroTik.RemovePppUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                else
+                    result = await _mikroTik.RemovePppUser(username.Trim());
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل حذف المستخدم {username}"));
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم حذف المستخدم {username} من السيرفر بنجاح"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل حذف المستخدم {username}"));
+            }
+            catch (Exception ex) when (ex is not BranchScopeException)
+            {
+                return RouterFailure(ex, "حذف حساب MikroTik");
+            }
         }
 
         [HttpPost("user")]
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> AddUser([FromBody] AddUserRequest request)
         {
-            if (request == null || string.IsNullOrEmpty(request.Username))
+            if (request == null)
                 return BadRequest(ApiResponse<string>.Fail("بيانات طلب إضافة مستخدم غير صالحة"));
 
-            // اسمٌ لا بطاقةَ عميلٍ له ليس قرارَ مركز: يُنشئُه المالك وحده، وإلا صار
-            // كلُّ موظّفٍ يسمّي ما شاء على حساباتِ الجار.
-            await GuardSubscriber(request.Username, "إنشاء حساب");
+            var validation = NetworkInputValidation.Identifier(request.Username, "اسم المستخدم", 253)
+                ?? NetworkInputValidation.Secret(request.Password, "كلمة مرور PPP")
+                ?? NetworkInputValidation.Identifier(request.Profile, "البروفايل")
+                ?? NetworkInputValidation.Text(request.Comment, "ملاحظة الحساب")
+                ?? NetworkInputValidation.DeviceId(request.DeviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            bool result;
-            if (request.DeviceId.HasValue && request.DeviceId.Value > 0)
-                result = await _mikroTik.AddPppUserByDeviceId(
-                    request.Username, request.Password, request.Profile, request.Comment ?? "", request.DeviceId.Value);
-            else
-                result = await _mikroTik.AddPppUser(request.Username, request.Password, request.Profile, request.Comment);
+            var username = request.Username.Trim();
+            var profile = request.Profile.Trim();
+            var comment = (request.Comment ?? string.Empty).Trim();
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم إنشاء حساب المستخدم {request.Username} بنجاح"));
+            try
+            {
+                // اسمٌ لا بطاقةَ عميلٍ له ليس قرارَ مركز: يُنشئُه المالك وحده، وإلا صار
+                // كلُّ موظّفٍ يسمّي ما شاء على حساباتِ الجار.
+                var targetDeviceId = await ResolveSubscriberDeviceAsync(username, request.DeviceId, "إنشاء حساب");
 
-            return BadRequest(ApiResponse<string>.Fail("فشل إنشاء حساب المستخدم، قد يكون الاسم مكررًا بالسيرفر"));
+                bool result;
+                if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
+                    result = await _mikroTik.AddPppUserByDeviceId(
+                        username, request.Password, profile, comment, targetDeviceId.Value);
+                else
+                    result = await _mikroTik.AddPppUser(username, request.Password, profile, comment);
+
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم إنشاء حساب المستخدم {username} بنجاح"));
+
+                return BadRequest(ApiResponse<string>.Fail("فشل إنشاء حساب المستخدم، قد يكون الاسم مكررًا بالسيرفر"));
+            }
+            catch (Exception ex) when (ex is not BranchScopeException)
+            {
+                return RouterFailure(ex, "إنشاء حساب MikroTik");
+            }
         }
 
         [HttpPut("user/{username}/speed")]
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> UpdateUserSpeed(string username, [FromBody] UpdateSpeedRequest request, [FromQuery] int? deviceId = null)
         {
-            if (request == null || string.IsNullOrEmpty(request.Profile))
-                return BadRequest(ApiResponse<string>.Fail("البروفايل المختار غير صالح"));
+            if (request == null)
+                return BadRequest(ApiResponse<string>.Fail("بيانات تحديث السرعة غير صالحة"));
 
-            await GuardSubscriber(username, "رفع سرعة");
+            var validation = ValidateSubscriberRequest(username, deviceId)
+                ?? NetworkInputValidation.DeviceId(request.DeviceId)
+                ?? NetworkInputValidation.Identifier(request.Profile, "البروفايل");
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
+            if (deviceId.HasValue && request.DeviceId.HasValue && deviceId.Value != request.DeviceId.Value)
+                return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز في الطلب يختلف عن معرّف الجهاز في الاستعلام"));
 
             var id = deviceId ?? request.DeviceId;
-            bool result;
-            if (id.HasValue && id.Value > 0)
-                result = await _mikroTik.UpdateUserSpeedByDeviceId(username, request.Profile, id.Value);
-            else
-                result = await _mikroTik.UpdateUserSpeed(username, request.Profile);
+            var profile = request.Profile.Trim();
+            try
+            {
+                var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), id, "رفع سرعة");
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم تحديث سرعة الحساب {username} إلى {request.Profile}"));
+                bool result;
+                if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
+                    result = await _mikroTik.UpdateUserSpeedByDeviceId(username.Trim(), profile, targetDeviceId.Value);
+                else
+                    result = await _mikroTik.UpdateUserSpeed(username.Trim(), profile);
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل تحديث سرعة الحساب {username}"));
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم تحديث سرعة الحساب {username} إلى {profile}"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل تحديث سرعة الحساب {username}"));
+            }
+            catch (Exception ex) when (ex is not BranchScopeException)
+            {
+                return RouterFailure(ex, "تحديث سرعة MikroTik");
+            }
         }
 
         [HttpPost("block/{address}")]
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> BlockAddress(string address, [FromQuery] string comment = "Blocked by ISP System", [FromQuery] int? deviceId = null)
         {
-            ISPSystem.Models.MikroTikDevice device = null;
-            if (deviceId.HasValue && deviceId.Value > 0)
-                device = await _mikroTik.GetDeviceAsync(deviceId.Value);
+            var validation = NetworkInputValidation.AddressListAddress(address)
+                ?? NetworkInputValidation.Text(comment, "ملاحظة الحظر")
+                ?? NetworkInputValidation.DeviceId(deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            var result = await _mikroTik.BlockUserByAddress(address, comment, device);
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم إدراج العنوان {address} في قائمة الحظر بنجاح"));
+            try
+            {
+                ISPSystem.Models.MikroTikDevice device = null;
+                if (deviceId.HasValue && deviceId.Value > 0)
+                    device = await _mikroTik.GetDeviceAsync(deviceId.Value);
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل حظر العنوان {address}"));
+                var result = await _mikroTik.BlockUserByAddress(address.Trim(), comment.Trim(), device);
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم إدراج العنوان {address} في قائمة الحظر بنجاح"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل حظر العنوان {address}"));
+            }
+            catch (Exception ex)
+            {
+                return RouterFailure(ex, "حظر عنوان على MikroTik");
+            }
         }
 
         [HttpDelete("block/{address}")]
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> UnblockAddress(string address, [FromQuery] int? deviceId = null)
         {
-            ISPSystem.Models.MikroTikDevice device = null;
-            if (deviceId.HasValue && deviceId.Value > 0)
-                device = await _mikroTik.GetDeviceAsync(deviceId.Value);
+            var validation = NetworkInputValidation.AddressListAddress(address)
+                ?? NetworkInputValidation.DeviceId(deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            var result = await _mikroTik.UnblockUserByAddress(address, device);
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم إلغاء حظر العنوان {address} وسماح المرور له"));
+            try
+            {
+                ISPSystem.Models.MikroTikDevice device = null;
+                if (deviceId.HasValue && deviceId.Value > 0)
+                    device = await _mikroTik.GetDeviceAsync(deviceId.Value);
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل إلغاء حظر العنوان {address}"));
+                var result = await _mikroTik.UnblockUserByAddress(address.Trim(), device);
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم إلغاء حظر العنوان {address} وسماح المرور له"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل إلغاء حظر العنوان {address}"));
+            }
+            catch (Exception ex)
+            {
+                return RouterFailure(ex, "إلغاء حظر عنوان على MikroTik");
+            }
         }
 
         [HttpPost("profile")]
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> AddProfile([FromBody] AddProfileRequest request)
         {
-            if (request == null || string.IsNullOrEmpty(request.Name))
+            if (request == null)
                 return BadRequest(ApiResponse<string>.Fail("بيانات البروفايل غير مكتملة"));
 
-            bool result;
-            if (request.DeviceId.HasValue && request.DeviceId.Value > 0)
-                result = await _mikroTik.AddProfileByDeviceId(request.Name, request.RateLimit, request.DeviceId.Value, request.ParentQueue);
-            else
-                result = await _mikroTik.AddProfile(request.Name, request.RateLimit, request.ParentQueue);
+            var validation = NetworkInputValidation.Identifier(request.Name, "اسم البروفايل", allowSpaces: true)
+                ?? NetworkInputValidation.Identifier(request.ParentQueue, "الصف الأب", required: false, allowSpaces: true)
+                ?? NetworkInputValidation.DeviceId(request.DeviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم إنشاء بروفايل السرعة {request.Name} بنجاح على ميكروتيك"));
+            string rateLimit;
+            try
+            {
+                rateLimit = RadiusService.NormalizeRateOrThrow(request.RateLimit);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
 
-            return BadRequest(ApiResponse<string>.Fail($"فشل إنشاء بروفايل السرعة {request.Name}"));
+            var parentQueue = string.IsNullOrWhiteSpace(request.ParentQueue) ? "none" : request.ParentQueue.Trim();
+            try
+            {
+                bool result;
+                if (request.DeviceId.HasValue && request.DeviceId.Value > 0)
+                    result = await _mikroTik.AddProfileByDeviceId(
+                        request.Name.Trim(), rateLimit, request.DeviceId.Value, parentQueue);
+                else
+                    result = await _mikroTik.AddProfile(request.Name.Trim(), rateLimit, parentQueue);
+
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم إنشاء بروفايل السرعة {request.Name} بنجاح على ميكروتيك"));
+
+                return BadRequest(ApiResponse<string>.Fail($"فشل إنشاء بروفايل السرعة {request.Name}"));
+            }
+            catch (Exception ex)
+            {
+                return RouterFailure(ex, "إنشاء بروفايل MikroTik");
+            }
         }
 
         /// <summary>فصل جلسة نشطة (Kick)</summary>
@@ -252,16 +385,37 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Support")]
         public async Task<IActionResult> KickUser(string username, [FromQuery] int? deviceId = null)
         {
-            await GuardSubscriber(username, "فصل جلسة");
-            bool result;
-            if (deviceId.HasValue && deviceId.Value > 0)
-                result = await _mikroTik.KickActiveUserByDeviceId(username, deviceId.Value);
-            else
-                result = await _mikroTik.KickActiveUser(username);
+            var validation = ValidateSubscriberRequest(username, deviceId);
+            if (validation != null) return BadRequest(ApiResponse<string>.Fail(validation));
 
-            if (result)
-                return Ok(ApiResponse<string>.Ok($"تم فصل الجلسة {username}"));
-            return BadRequest(ApiResponse<string>.Fail($"فشل فصل الجلسة {username}"));
+            try
+            {
+                var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), deviceId, "فصل جلسة");
+                bool result;
+                if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
+                    result = await _mikroTik.KickActiveUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                else
+                    result = await _mikroTik.KickActiveUser(username.Trim());
+
+                if (result)
+                    return Ok(ApiResponse<string>.Ok($"تم فصل الجلسة {username}"));
+                return BadRequest(ApiResponse<string>.Fail($"فشل فصل الجلسة {username}"));
+            }
+            catch (Exception ex) when (ex is not BranchScopeException)
+            {
+                return RouterFailure(ex, "فصل جلسة MikroTik");
+            }
+        }
+
+        private static string? ValidateSubscriberRequest(string username, int? deviceId)
+            => NetworkInputValidation.Identifier(username, "اسم المستخدم", 253)
+                ?? NetworkInputValidation.DeviceId(deviceId);
+
+        private IActionResult RouterFailure(Exception ex, string action)
+        {
+            _logger.LogError(ex, "{Action} failed", action);
+            return StatusCode(502, ApiResponse<string>.Fail(
+                "تعذّر تنفيذ الأمر على راوتر MikroTik — تحقق من اتصال الجهاز وإعداداته"));
         }
     }
 

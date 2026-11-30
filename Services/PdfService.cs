@@ -76,7 +76,7 @@ namespace ISPSystem.Services
                         .Row(row =>
                         {
                             var banner = row.ConstantItem(100);
-                            if (logo != null) banner.Image(logo, ImageScaling.FitArea);
+                            if (logo != null) banner.Image(logo).FitArea();
                             else banner.Text(brand.NameLatin).Bold().FontSize(12);
 
                             row.RelativeItem().AlignRight().Column(col =>

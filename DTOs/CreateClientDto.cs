@@ -30,6 +30,8 @@ namespace ISPSystem.DTOs
         public string Area { get; set; }
         public string Street { get; set; }
         public string Apartment { get; set; }
+        public string MacAddress { get; set; }
+        public string IpAddress { get; set; }
         public string ContractNumber { get; set; }
         public string Notes { get; set; }
 

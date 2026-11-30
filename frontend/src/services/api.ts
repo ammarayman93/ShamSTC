@@ -23,7 +23,11 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
     (response) => response,
     (error) => {
-        console.error('API Error:', error);
+        console.error('API request failed', {
+            method: error.config?.method,
+            url: error.config?.url,
+            status: error.response?.status,
+        });
         // كلمة مرور خاطئة في شاشة الدخول 401 أيضاً، وإعادة التوجيه كانت تمسح
         // ما كتبه المستخدم ورسالة الخطأ معاً قبل أن يقرأها.
         const url = error.config?.url || '';

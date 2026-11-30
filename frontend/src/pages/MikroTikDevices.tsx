@@ -217,7 +217,7 @@ export default function MikroTikDevices() {
             const body = {
                 ...form,
                 vpnIp: form.vpnIp || form.ipAddress,
-                apiPort: Number(form.apiPort) || 8728,
+                apiPort: Number(form.apiPort),
                 connectionType: form.connectionType || 'WireGuard',
             };
             if (editingId) {
@@ -589,9 +589,11 @@ export default function MikroTikDevices() {
                         />
                         <TextField
                             label={editingId ? 'Radius Secret (اتركه فارغاً إن لم يتغير)' : 'Radius Secret (لهذا الراوتر)'}
+                            type="password"
                             fullWidth
                             value={form.radiusSecret}
                             onChange={(e) => setForm({ ...form, radiusSecret: e.target.value })}
+                            inputProps={{ autoComplete: 'new-password' }}
                             helperText={
                                 editingId && !form.radiusSecret
                                     ? 'السر الحالي محفوظ ومشفّر في قاعدة البيانات ولا يُعرض هنا.'

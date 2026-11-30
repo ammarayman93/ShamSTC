@@ -5,6 +5,10 @@ VisualStudioVersion = 16.0.30128.74
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ISPSystem", "ISPSystem.csproj", "{6DC7F69A-C706-4CD2-929B-ABCD19607BC3}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{B948A6E7-CEEC-456C-A6D3-324DA58FFFEE}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "ISPSystem.Tests", "tests\ISPSystem.Tests\ISPSystem.Tests.csproj", "{CE0A3F0D-04BD-4B0B-B5F5-0CE937C4C4FA}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,5 +25,12 @@ Global
 		{6DC7F69A-C706-4CD2-929B-ABCD19607BC3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{6DC7F69A-C706-4CD2-929B-ABCD19607BC3}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{6DC7F69A-C706-4CD2-929B-ABCD19607BC3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{CE0A3F0D-04BD-4B0B-B5F5-0CE937C4C4FA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{CE0A3F0D-04BD-4B0B-B5F5-0CE937C4C4FA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{CE0A3F0D-04BD-4B0B-B5F5-0CE937C4C4FA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{CE0A3F0D-04BD-4B0B-B5F5-0CE937C4C4FA}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{CE0A3F0D-04BD-4B0B-B5F5-0CE937C4C4FA} = {B948A6E7-CEEC-456C-A6D3-324DA58FFFEE}
 	EndGlobalSection
 EndGlobal

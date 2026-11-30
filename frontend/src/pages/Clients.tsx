@@ -456,18 +456,18 @@ export default function Clients() {
                 motherName: editFormData.motherName,
                 gender: editFormData.gender,
                 birthDate: editFormData.birthDate || null,
+                clearBirthDate: !editFormData.birthDate,
                 birthPlace: editFormData.birthPlace,
                 contractNumber: editFormData.contractNumber,
                 notes: editFormData.notes,
                 paymentStatus: editFormData.paymentStatus,
                 nationalId: editFormData.nationalId,
-                macAddress: editFormData.macAddress,
-                ipAddress: editFormData.ipAddress,
-                status: editFormData.status,
-                idFrontImage: editFormData.idFrontImage || null,
-                idBackImage: editFormData.idBackImage || null,
-                contractFrontImage: editFormData.contractFrontImage || null,
-                contractBackImage: editFormData.contractBackImage || null,
+                macAddress: editFormData.macAddress || '',
+                ipAddress: editFormData.ipAddress || '',
+                idFrontImage: editFormData.idFrontImage || '',
+                idBackImage: editFormData.idBackImage || '',
+                contractFrontImage: editFormData.contractFrontImage || '',
+                contractBackImage: editFormData.contractBackImage || '',
                 // 0 = فصل العميل عن فرعه (null تُقرأ «لم يُرسَل الحقل» في الـ DTO)
                 branchId: editFormData.branchId ? Number(editFormData.branchId) : 0,
                 // نقطةُ الاستقبال تُرسَل كاملةً: 0 و"" يعنيان «لا شيء بهذا النوع»،
@@ -1344,12 +1344,9 @@ const handleResetPasswordConfirm = async () => {
                                 <TextField fullWidth size="small" label="الرقم الوطني" value={editFormData.nationalId || ''}
                                     onChange={(e) => setEditField('nationalId', e.target.value)}
                                     InputProps={{ readOnly: detailMode === 'view' }} />
-                                <TextField fullWidth size="small" select label="الحالة" value={editFormData.status || 'Active'}
-                                    onChange={(e) => setEditField('status', e.target.value)}
-                                    disabled={detailMode === 'view'}>
-                                    <MenuItem value="Active">نشط</MenuItem>
-                                    <MenuItem value="Suspended">موقوف</MenuItem>
-                                </TextField>
+                                <TextField fullWidth size="small" label="الحالة" value={editFormData.status || '—'}
+                                    InputProps={{ readOnly: true }}
+                                    helperText="التفعيل والإيقاف من أزرارهما الخاصة لمزامنة RADIUS" />
                                 <TextField fullWidth size="small" select label="حالة الدفع" value={editFormData.paymentStatus || 'Pending'}
                                     onChange={(e) => setEditField('paymentStatus', e.target.value)}
                                     disabled={detailMode === 'view'}>

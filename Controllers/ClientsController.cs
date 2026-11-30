@@ -2,6 +2,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
@@ -31,6 +32,7 @@ namespace ISPSystem.Controllers
         private readonly AuthSecurityService _auth;
         private readonly BranchScopeService _branches;
         private readonly MessagingService _messaging;
+        private readonly ILogger<ClientsController> _logger;
 
         public ClientsController(
             UserService userService,
@@ -43,7 +45,8 @@ namespace ISPSystem.Controllers
             CashBoxService cashBoxes,
             AuthSecurityService auth,
             BranchScopeService branches,
-            MessagingService messaging)
+            MessagingService messaging,
+            ILogger<ClientsController> logger)
         {
             _userService = userService;
             _context = context;
@@ -56,6 +59,7 @@ namespace ISPSystem.Controllers
             _auth = auth;
             _branches = branches;
             _messaging = messaging;
+            _logger = logger;
         }
 
         /// <summary>
@@ -354,7 +358,7 @@ namespace ISPSystem.Controllers
             if (client == null)
                 return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
 
-            // البطاقة الكاملة أخطر من القائمة: فيها العقد وصورة الهوية والكلمة الصريحة.
+            // البطاقة الكاملة أخطر من القائمة: فيها العقد وصور الهوية، لذلك تُفحص نطاق المركز قبل إرجاعها.
             var cardScope = await _branches.ResolveAsync(User);
             if (!cardScope.Sees(client.BranchId))
                 return new ObjectResult(new
@@ -445,6 +449,7 @@ namespace ISPSystem.Controllers
                 client.ContractBackImage,
                 client.BranchId,
                 branchName = client.Branch?.Name,
+                client.MikroTikServerId,
                 // نقطةُ الاستقبال على البطاقة: بلا هذه لا تعرف النافذةُ ما تحفظه،
                 // فتُظهر «غير محدد» لمشتركٍ مسجَّلٍ صحنُه من أول يوم.
                 client.ReceiveType,
@@ -593,9 +598,13 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                _logger.LogError(ex, "Create client failed");
+                return BadRequest(ApiResponse<string>.Fail("تعذّر إنشاء العميل — تحقق من البيانات وحاول مرة أخرى"));
             }
         }
+
+        private static string? OptionalText(string? value)
+            => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
         // 🔄 تحديث بيانات العميل
         [HttpPut("{id}")]
@@ -608,55 +617,94 @@ namespace ISPSystem.Controllers
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
 
-            if (dto.FullName != null) client.FullName = dto.FullName;
-            if (dto.FirstName != null) client.FirstName = dto.FirstName;
-            if (dto.LastName != null) client.LastName = dto.LastName;
-            if (dto.DisplayName != null) client.DisplayName = dto.DisplayName;
-            if (dto.Title != null) client.Title = dto.Title;
-            if (dto.Phone != null) client.Phone = dto.Phone;
-            if (dto.SecondaryPhone != null) client.SecondaryPhone = dto.SecondaryPhone;
-            if (dto.Email != null) client.Email = dto.Email;
-            if (dto.Address != null) client.Address = dto.Address;
-            if (dto.Status != null) client.Status = dto.Status;
-            if (!string.IsNullOrEmpty(dto.MacAddress)) client.MacAddress = dto.MacAddress;
-            if (!string.IsNullOrEmpty(dto.IpAddress)) client.IpAddress = dto.IpAddress;
-            if (dto.FatherName != null) client.FatherName = dto.FatherName;
-            if (dto.MotherName != null) client.MotherName = dto.MotherName;
-            if (dto.Gender != null) client.Gender = dto.Gender;
-            if (dto.BirthDate.HasValue) client.BirthDate = dto.BirthDate;
-            if (dto.BirthPlace != null) client.BirthPlace = dto.BirthPlace;
-            if (dto.City != null) client.City = dto.City;
-            if (dto.Area != null) client.Area = dto.Area;
-            if (dto.Street != null) client.Street = dto.Street;
-            if (dto.Apartment != null) client.Apartment = dto.Apartment;
-            if (dto.ContractNumber != null) client.ContractNumber = dto.ContractNumber;
-            if (dto.Notes != null) client.Notes = dto.Notes;
+            if (dto.Status != null && !string.Equals(client.Status, dto.Status.Trim(), StringComparison.OrdinalIgnoreCase))
+                return BadRequest(ApiResponse<string>.Fail("تغيير حالة العميل يتم من زر التفعيل أو الإيقاف لمزامنة RADIUS"));
+            if (dto.NationalId != null && (dto.NationalId.Length != 11 || !dto.NationalId.All(char.IsDigit)))
+                return BadRequest(ApiResponse<string>.Fail("الرقم الوطني يجب أن يكون 11 خانة رقمية"));
+            if (dto.FirstName != null && string.IsNullOrWhiteSpace(dto.FirstName))
+                return BadRequest(ApiResponse<string>.Fail("الاسم الأول مطلوب"));
+            if (dto.LastName != null && string.IsNullOrWhiteSpace(dto.LastName))
+                return BadRequest(ApiResponse<string>.Fail("الاسم الأخير مطلوب"));
+            if (dto.Phone != null && string.IsNullOrWhiteSpace(dto.Phone))
+                return BadRequest(ApiResponse<string>.Fail("رقم الهاتف مطلوب"));
+            if (dto.ClearBirthDate && dto.BirthDate.HasValue)
+                return BadRequest(ApiResponse<string>.Fail("لا يمكن إرسال تاريخ ميلاد ومسحه في الطلب نفسه"));
+
+            var networkError = UserService.ValidateNetworkFields(dto.MacAddress, dto.IpAddress);
+            if (networkError != null) return BadRequest(ApiResponse<string>.Fail(networkError));
+
+            if (dto.FullName != null) client.FullName = dto.FullName.Trim();
+            if (dto.FirstName != null) client.FirstName = dto.FirstName.Trim();
+            if (dto.LastName != null) client.LastName = dto.LastName.Trim();
+            if (dto.DisplayName != null) client.DisplayName = OptionalText(dto.DisplayName);
+            if (dto.Title != null) client.Title = OptionalText(dto.Title);
+            if (dto.Phone != null) client.Phone = dto.Phone.Trim();
+            if (dto.SecondaryPhone != null) client.SecondaryPhone = OptionalText(dto.SecondaryPhone);
+            if (dto.Email != null) client.Email = OptionalText(dto.Email);
+            if (dto.Address != null) client.Address = OptionalText(dto.Address);
+            if (dto.MacAddress != null)
+                client.MacAddress = string.IsNullOrWhiteSpace(dto.MacAddress) ? null : dto.MacAddress.Trim();
+            if (dto.IpAddress != null)
+                client.IpAddress = string.IsNullOrWhiteSpace(dto.IpAddress) ? null : dto.IpAddress.Trim();
+            if (dto.FatherName != null) client.FatherName = OptionalText(dto.FatherName);
+            if (dto.MotherName != null) client.MotherName = OptionalText(dto.MotherName);
+            if (dto.Gender != null) client.Gender = OptionalText(dto.Gender);
+            if (dto.ClearBirthDate) client.BirthDate = null;
+            else if (dto.BirthDate.HasValue) client.BirthDate = dto.BirthDate;
+            if (dto.BirthPlace != null) client.BirthPlace = OptionalText(dto.BirthPlace);
+            if (dto.City != null) client.City = OptionalText(dto.City);
+            if (dto.Area != null) client.Area = OptionalText(dto.Area);
+            if (dto.Street != null) client.Street = OptionalText(dto.Street);
+            if (dto.Apartment != null) client.Apartment = OptionalText(dto.Apartment);
+            if (dto.ContractNumber != null) client.ContractNumber = OptionalText(dto.ContractNumber);
+            if (dto.Notes != null) client.Notes = OptionalText(dto.Notes);
             if (dto.PaymentStatus != null) client.PaymentStatus = dto.PaymentStatus;
             if (dto.NationalId != null && dto.NationalId.Length == 11)
                 client.NationalId = dto.NationalId;
-            if (dto.IdFrontImage != null) client.IdFrontImage = dto.IdFrontImage;
-            if (dto.IdBackImage != null) client.IdBackImage = dto.IdBackImage;
-            if (dto.ContractFrontImage != null) client.ContractFrontImage = dto.ContractFrontImage;
-            if (dto.ContractBackImage != null) client.ContractBackImage = dto.ContractBackImage;
+            if (dto.IdFrontImage != null) client.IdFrontImage = OptionalText(dto.IdFrontImage);
+            if (dto.IdBackImage != null) client.IdBackImage = OptionalText(dto.IdBackImage);
+            if (dto.ContractFrontImage != null) client.ContractFrontImage = OptionalText(dto.ContractFrontImage);
+            if (dto.ContractBackImage != null) client.ContractBackImage = OptionalText(dto.ContractBackImage);
 
             // الفرع وجودٌ حقيقي لا رقمٌ مكتوب: تعيين فرعٍ محذوف يترك العميل معلّقاً
             // على معرّف لا يصفه شيء، فيظهر في التقارير بلا فرع ولا خطأ.
             if (dto.BranchId.HasValue)
             {
-                // نقل عميل بين المراكز — أو فصله عن مركزه — ليس تعديلاً على بطاقة:
-                // هو نقلُ حسابٍ ودفتر وصندوق مع العميل. للمالك لا لموظّف نافذة.
-                var moveScope = await _branches.ResolveAsync(User);
-                if (!moveScope.Unrestricted)
-                    return new ObjectResult(new
-                    {
-                        success = false,
-                        message = "نقل العميل بين المراكز من صلاحية المالك"
-                    }) { StatusCode = 403 };
+                if (dto.BranchId.Value <= 0)
+                {
+                    if (client.BranchId.HasValue && !(await _branches.ResolveAsync(User)).Unrestricted)
+                        return new ObjectResult(new
+                        {
+                            success = false,
+                            message = "نقل العميل بين المراكز من صلاحية المالك"
+                        }) { StatusCode = 403 };
+                    client.BranchId = null;
+                }
+                else
+                {
+                    if (!await _context.Branches.AnyAsync(b => b.Id == dto.BranchId.Value))
+                        return BadRequest(ApiResponse<string>.Fail("الفرع المحدد غير موجود"));
 
-                if (dto.BranchId.Value <= 0) client.BranchId = null;
-                else if (!await _context.Branches.AnyAsync(b => b.Id == dto.BranchId.Value))
-                    return BadRequest(ApiResponse<string>.Fail("الفرع المحدد غير موجود"));
-                else client.BranchId = dto.BranchId.Value;
+                    // إبقاء العميل في فرعه ليس نقلاً؛ الموظف يستطيع تعديل بطاقته
+                    // من دون أن يُمنع لأن النموذج أعاد إرسال الفرع الحالي.
+                    if (client.BranchId != dto.BranchId && !(await _branches.ResolveAsync(User)).Unrestricted)
+                        return new ObjectResult(new
+                        {
+                            success = false,
+                            message = "نقل العميل بين المراكز من صلاحية المالك"
+                        }) { StatusCode = 403 };
+                    client.BranchId = dto.BranchId;
+                }
+            }
+
+            if (dto.MikroTikServerId.HasValue)
+            {
+                if (dto.MikroTikServerId.Value <= 0)
+                    client.MikroTikServerId = null;
+                else if (!await _context.MikroTikDevices.AnyAsync(d => d.Id == dto.MikroTikServerId.Value))
+                    return BadRequest(ApiResponse<string>.Fail("الراوتر المحدد غير موجود"));
+                else
+                    client.MikroTikServerId = dto.MikroTikServerId;
             }
 
             // نقطةُ الاستقبال تُقرأ كتلةً واحدة: نوعٌ تبدّل يمسح حقول النوع القديم،
@@ -1192,7 +1240,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>عرض كلمة مرور العميل من RADIUS (Cleartext-Password) — للأدمن فقط</summary>
         [HttpGet("{id}/password")]
-        [Authorize(Roles = "Admin,Employee")]
+        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetPassword(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
@@ -1216,6 +1264,9 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin,Employee")]
         public async Task<IActionResult> ResetPassword(int id)
         {
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
             // المسار المشترك نفسه الذي يمرّ منه منفذ /api/auth/reset-password: هاشٌ في
             // القاعدة ومثله في RADIUS وسطرٌ باسم الفاعل — لا نسخةٌ ثانية تنسى واحداً منها.
             var reset = await _auth.ResetClientPasswordAsync(id, "شاشة العملاء");

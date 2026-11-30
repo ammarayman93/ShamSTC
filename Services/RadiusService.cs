@@ -735,6 +735,22 @@ namespace ISPSystem.Services
             }
         }
 
+        public async Task UpdateSpeedInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username, string speed)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+            if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("Username is required.", nameof(username));
+
+            var rate = NormalizeSpeed(speed);
+            await Exec(connection, transaction,
+                "DELETE FROM radreply WHERE username=@u AND attribute='Mikrotik-Rate-Limit'", ("@u", username));
+            await Exec(connection, transaction,
+                "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
+                ("@u", username), ("@s", rate));
+            await EnsurePppReplyAttrs(connection, username, transaction);
+        }
+
         public async Task<bool> UpdateExpiration(string username, DateTime expiration)
         {
             try
@@ -783,28 +799,29 @@ namespace ISPSystem.Services
             }
         }
 
-        private async Task EnsurePppReplyAttrs(MySqlConnection conn, string username)
+        private async Task EnsurePppReplyAttrs(
+            MySqlConnection conn, string username, MySqlTransaction transaction = null)
         {
             await using (var cmd = new MySqlCommand(
-                "SELECT COUNT(*) FROM radreply WHERE username=@u AND attribute='Framed-Protocol'", conn))
+                "SELECT COUNT(*) FROM radreply WHERE username=@u AND attribute='Framed-Protocol'", conn, transaction))
             {
                 cmd.Parameters.AddWithValue("@u", username);
                 var c = Convert.ToInt32(await cmd.ExecuteScalarAsync());
                 if (c == 0)
                 {
-                    await Exec(conn,
+                    await Exec(conn, transaction,
                         "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Framed-Protocol',':=','PPP')",
                         ("@u", username));
                 }
             }
             await using (var cmd = new MySqlCommand(
-                "SELECT COUNT(*) FROM radreply WHERE username=@u AND attribute='Service-Type'", conn))
+                "SELECT COUNT(*) FROM radreply WHERE username=@u AND attribute='Service-Type'", conn, transaction))
             {
                 cmd.Parameters.AddWithValue("@u", username);
                 var c = Convert.ToInt32(await cmd.ExecuteScalarAsync());
                 if (c == 0)
                 {
-                    await Exec(conn,
+                    await Exec(conn, transaction,
                         "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Service-Type',':=','Framed-User')",
                         ("@u", username));
                 }
@@ -1124,6 +1141,21 @@ namespace ISPSystem.Services
                 return o == null ? null : o.ToString();
             }
             catch { return null; }
+        }
+
+        public async Task<string> GetRateLimitInTransactionAsync(
+            MySqlConnection connection, MySqlTransaction transaction, string username)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+            if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("Username is required.", nameof(username));
+
+            await using var cmd = new MySqlCommand(
+                "SELECT value FROM radreply WHERE username=@u AND attribute='Mikrotik-Rate-Limit' LIMIT 1 FOR UPDATE",
+                connection, transaction);
+            cmd.Parameters.AddWithValue("@u", username);
+            var value = await cmd.ExecuteScalarAsync();
+            return value?.ToString();
         }
 
         private static string FormatBytes(long bytes)

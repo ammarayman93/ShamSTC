@@ -20,6 +20,8 @@ namespace ISPSystem.DTOs
         public string? MotherName { get; set; }
         public string? Gender { get; set; }
         public System.DateTime? BirthDate { get; set; }
+        /// <summary>true = مسح تاريخ الولادة؛ false أو null = إبقاء الحالة الحالية</summary>
+        public bool ClearBirthDate { get; set; }
         public string? BirthPlace { get; set; }
 
         public string? City { get; set; }
@@ -38,6 +40,9 @@ namespace ISPSystem.DTOs
 
         /// <summary>الفرع؛ 0 = إلغاء الالتحاق (null وحدها لا تكفي، فالحقول تُقرأ «لم تُمَسّ»)</summary>
         public int? BranchId { get; set; }
+
+        /// <summary>الراوتر الذي يخدم العميل؛ 0 = فصل الارتباط، null = لا تغيير</summary>
+        public int? MikroTikServerId { get; set; }
 
         /// <summary>نقطة الاستقبال: Dish | Box — null = لا تغيير، "" = تركها بلا تحديد</summary>
         public string? ReceiveType { get; set; }

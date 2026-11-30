@@ -113,8 +113,8 @@ using Microsoft.AspNetCore.Http;
                 Response.Cookies.Append("token", token, new CookieOptions
                 {
                     HttpOnly = true,
-                    Secure = false,                    // ← غيّرها لـ false للتطوير
-                    SameSite = SameSiteMode.Lax,       // ← غيّرها لـ Lax
+                    Secure = Request.IsHttps,
+                    SameSite = SameSiteMode.Lax,
                     // نفس عمر التوكن: ملف تعريفٌ يبقى أطول من التوقيع كان يُعيد إرسال
                     // توكناً ميتاً في كل طلب بدل أن يُعيد المدير إلى الدخول.
                     Expires = DateTime.UtcNow.AddHours(_jwt.SessionHours)

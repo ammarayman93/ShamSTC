@@ -7,7 +7,9 @@ using ISPSystem.DTOs;
 using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using MySqlConnector;
 
 namespace ISPSystem.Services
 {
@@ -364,6 +366,29 @@ namespace ISPSystem.Services
             string notes, int? userId)
         {
             var box = await _context.CashBoxes.FindAsync(cashBoxId);
+            if (box == null || !box.IsActive)
+                throw new Exception("الصندوق غير موجود أو غير نشط");
+            if (direction == "Out" && box.Balance < amount)
+                throw new Exception($"رصيد {box.Name} غير كافٍ");
+
+            return await AddTransactionInternal(box, direction, amount, accountId,
+                referenceType, referenceId, notes, userId);
+        }
+
+        public async Task<CashBoxTransaction> PostReferenceInTransactionAsync(
+            int cashBoxId, string direction, decimal amount,
+            int? accountId, string referenceType, int? referenceId,
+            string notes, int? userId, MySqlConnection connection, MySqlTransaction transaction)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+            if (!ReferenceEquals(_context.Database.CurrentTransaction?.GetDbTransaction(), transaction))
+                throw new InvalidOperationException("حركة الصندوق يجب أن تستخدم معاملة قاعدة التطبيق نفسها");
+
+            var box = await _context.CashBoxes
+                .FromSqlInterpolated($"SELECT * FROM `CashBoxes` WHERE `Id` = {cashBoxId} LIMIT 1 FOR UPDATE")
+                .FirstOrDefaultAsync();
+            if (box != null) await _context.Entry(box).ReloadAsync();
             if (box == null || !box.IsActive)
                 throw new Exception("الصندوق غير موجود أو غير نشط");
             if (direction == "Out" && box.Balance < amount)
