@@ -43,6 +43,9 @@ services:
       - mysql_data:/var/lib/mysql
       # مستخدم RADIUS بلا صلاحيات admin (يُنفَّذ مرة واحدة عند إنشاء القاعدة)
       - ./infra/mysql:/docker-entrypoint-initdb.d:ro
+      # 03-radius-schema.sh يقرأ radius_schema.sql من هنا عند أول تهيئة: بلا هذا
+      # المونتاج تُنشأ قاعدةٌ بلا جداول RADIUS وتُرفض كل حزمةٍ بصمت.
+      - ./radius/database:/docker-entrypoint-initdb.d-radius:ro
     networks:
       - isp_network
     healthcheck:
@@ -103,7 +106,10 @@ services:
       RADIUS_SHARED_SECRET: ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in .env}
       # شبكات الراوترات المسموح لها فقط مخاطبة RADIUS — لا 0.0.0.0/0
       RADIUS_ALLOWED_CLIENTS: ${RADIUS_ALLOWED_CLIENTS:-10.50.0.0/24 127.0.0.1}
-      RADIUS_DEBUG: "no"
+      # لا "no" ثابتة: التشخيص كان يتطلب تعديل compose نفسه. الافتراضي مطفوءٌ
+      # لأن -X يطبع الحزم وكلمات المرور في السجل — يُشغَّل لحظياً فقط:
+      #   RADIUS_DEBUG=yes docker compose up -d --force-recreate radius
+      RADIUS_DEBUG: ${RADIUS_DEBUG:-no}
       RADIUS_LISTEN_IP: ${RADIUS_LISTEN_IP:-*}
     volumes:
       - radius_logs:/var/log/freeradius

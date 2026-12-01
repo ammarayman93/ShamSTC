@@ -79,6 +79,12 @@ docker compose config --quiet    # يفشل إن نقص مفتاح إلزامي 
   `docker compose exec -T mysql sh /docker-entrypoint-initdb.d/01-radius-user.sh`
   ثم `docker compose restart radius`، وتحقّق بـ
   `SHOW GRANTS FOR 'radius_user'@'%';` — سطر واحد `SELECT,INSERT,UPDATE,DELETE`.
+- جداول RADIUS (`radcheck`/`radreply`/`radacct`/`radpostauth`/`nas` …) تنشأ من
+  `radius/database/radius_schema.sql` عبر `infra/mysql/03-radius-schema.sh` عند **أول**
+  تهيئةٍ لحجم mysql. على قاعدةٍ موجودةٍ لا يعمل وحده:
+  `docker compose exec -T mysql sh /docker-entrypoint-initdb.d/03-radius-schema.sh`.
+  بلا جداولٍ تقلع حاوية الراديوس وتقول «Ready to process requests» ثم ترفض كل حزمةٍ
+  بصمتٍ لا سطر فيه — ولهذا صار الإنشاء تلقائياً لا خطوةً في دليلٍ يُقرأ مرةً واحدة.
 
 إعادة تشغيل الحاويات بعد أي تعديل في `.env`: `docker compose up -d`.
 
