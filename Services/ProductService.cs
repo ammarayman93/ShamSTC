@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -48,6 +49,8 @@ namespace ISPSystem.Services
                     p.SerialNumber,
                     p.CostPrice,
                     p.SellPrice,
+                    // لا عملةً محفوظة = سعرٌ قديم بالليرة (عبارةٌ تُرجم في SQL).
+                    PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
                     p.Quantity,
                     p.Description,
                     p.MinStockAlert,
@@ -80,6 +83,9 @@ namespace ISPSystem.Services
                 SerialNumber = dto.SerialNumber?.Trim(),
                 CostPrice = dto.CostPrice,
                 SellPrice = dto.SellPrice,
+                // شاشةُ المنتجات القديمة تكتب في نفس البطاقة التي تكتبها شاشة المواد:
+                // عملةُ السعر واحدةٌ في المسارين، وإلا قرأ كلُّ شاشةٍ الرقم بلغة.
+                PriceCurrency = GoodsPricing.Default,
                 Quantity = dto.Quantity,
                 Description = dto.Description,
                 MinStockAlert = dto.MinStockAlert ?? 5,

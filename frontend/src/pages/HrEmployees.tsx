@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-    Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
+    Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
     Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Stack, Switch, Tab, Table,
     TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip,
     Typography,
@@ -14,6 +14,7 @@ import { useAuth } from '../context/AuthContext';
 import {
     DAY_LABELS, LEAVE_STATUS, LEAVE_TYPE, apiError, fmtDay, fmtMoney, fmtNum, shiftLabel, todayIso, workDaysLabel,
 } from '../services/hrMeta';
+import { SALARY_CURRENCIES, currencySymbol, currencyLabel, priced, useLatestRate } from '../services/money';
 
 interface EmployeeRow {
     id: number;
@@ -28,6 +29,7 @@ interface EmployeeRow {
     annualLeaveDays?: number;
     hireDate: string;
     baseSalary: number;
+    salaryCurrency?: string | null;
     dailySalary: number;
     status: string;
     shiftId?: number | null;
@@ -70,7 +72,7 @@ interface Option { id: number; label: string }
 const emptyEmployee = {
     fullName: '', nationalId: '', phone: '', jobTitle: '', department: '',
     departmentId: '', managerId: '', annualLeaveDays: '21',
-    hireDate: todayIso(), baseSalary: '', shiftId: '', userId: '',
+    hireDate: todayIso(), baseSalary: '', salaryCurrency: 'USD', shiftId: '', userId: '',
     fingerprintPin: '', status: 'Active', notes: '',
 };
 
@@ -106,6 +108,14 @@ export default function HrEmployees() {
     const [editing, setEditing] = useState<EmployeeRow | null>(null);
     const [form, setForm] = useState({ ...emptyEmployee });
     const [saving, setSaving] = useState(false);
+    // تغييرُ عملة الراتب تحويلٌ لا إعادةُ قراءة: ثمانمئةُ ألفِ ليرةٍ تُقرأ ثمانمئةَ
+    // ألفِ دولار ترفع تكلفةَ العمل ثلاثينَ ألفَ مرّةٍ ولا تظهر إلا في مسيرِ الشهر،
+    // فالشاشة لا ترسل العملة الجديدة إلا ومعها سعرُ صرفٍ أو تصريحٌ بالكتابة بها.
+    const [salaryConversion, setSalaryConversion] = useState('');
+    const [salariesRewritten, setSalariesRewritten] = useState(false);
+    const [savedCurrency, setSavedCurrency] = useState('USD');
+    const { rate: marketRate } = useLatestRate(form.salaryCurrency);
+    const currencyChanged = !!editing && form.salaryCurrency !== savedCurrency;
 
     const [detail, setDetail] = useState<EmployeeDetail | null>(null);
     const [confirmDelete, setConfirmDelete] = useState<EmployeeRow | null>(null);
@@ -193,6 +203,9 @@ export default function HrEmployees() {
     const openCreate = () => {
         setEditing(null);
         setForm({ ...emptyEmployee, hireDate: todayIso() });
+        setSavedCurrency(emptyEmployee.salaryCurrency);
+        setSalaryConversion('');
+        setSalariesRewritten(false);
         setFormOpen(true);
     };
 
@@ -203,6 +216,10 @@ export default function HrEmployees() {
             const d = res?.data?.data;
             if (!d) return;
             setEditing(row);
+            const currency = (d.salaryCurrency || 'USD').toUpperCase();
+            setSavedCurrency(currency);
+            setSalaryConversion('');
+            setSalariesRewritten(false);
             setForm({
                 fullName: d.fullName || '',
                 nationalId: d.nationalId || '',
@@ -214,6 +231,7 @@ export default function HrEmployees() {
                 annualLeaveDays: String(d.annualLeaveDays ?? 21),
                 hireDate: fmtDay(d.hireDate),
                 baseSalary: String(d.baseSalary ?? ''),
+                salaryCurrency: currency,
                 shiftId: d.shiftId ? String(d.shiftId) : '',
                 userId: d.userId ? String(d.userId) : '',
                 fingerprintPin: d.fingerprintPin || '',
@@ -230,7 +248,7 @@ export default function HrEmployees() {
         if (!form.fullName.trim()) { setError('اسم الموظف مطلوب'); return; }
         setSaving(true);
         try {
-            const body = {
+            const body: Record<string, unknown> = {
                 fullName: form.fullName.trim(),
                 nationalId: form.nationalId.trim() || null,
                 phone: form.phone.trim() || null,
@@ -241,12 +259,17 @@ export default function HrEmployees() {
                 annualLeaveDays: form.annualLeaveDays === '' ? null : Number(form.annualLeaveDays),
                 hireDate: form.hireDate || todayIso(),
                 baseSalary: Number(form.baseSalary) || 0,
+                salaryCurrency: form.salaryCurrency || 'USD',
                 shiftId: form.shiftId === '' ? null : Number(form.shiftId),
                 userId: form.userId === '' ? null : Number(form.userId),
                 fingerprintPin: form.fingerprintPin.trim() || null,
                 status: form.status,
                 notes: form.notes.trim() || null,
             };
+            if (currencyChanged) {
+                if (salariesRewritten) body.salariesRewritten = true;
+                else body.salaryConversionRate = Number(salaryConversion) || null;
+            }
             if (editing) {
                 await api.put(`/hr/employees/${editing.id}`, body);
                 notify('تم تحديث بيانات الموظف');
@@ -356,17 +379,23 @@ export default function HrEmployees() {
         }
     };
 
-    const payrollTotal = rows.reduce((s, r) => s + Number(r.baseSalary || 0), 0);
+    // جمعُ الليرةِ مع الدولارِ في خانةٍ واحدة رقمٌ لا في صندوقٍ ولا في دفتر، كما
+    // يرفض الخادمُ مسيراً بعملتين — فكلُ عملةٍ تُعرض وحدَها.
+    const salaryTotals = rows.reduce<Record<string, number>>((acc, r) => {
+        const cur = (r.salaryCurrency || 'SYP').toUpperCase();
+        acc[cur] = (acc[cur] || 0) + Number(r.baseSalary || 0);
+        return acc;
+    }, {});
 
     return (
         <Box sx={{ direction: 'rtl', maxWidth: 1320, mx: 'auto' }}>
             <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
                 <Typography variant="h4" sx={{ fontWeight: 700 }}>الموظفون</Typography>
                 <Chip size="small" label={`${total} موظف`} />
-                {tab === 0 && (
-                    <Chip size="small" color="info" variant="outlined"
-                        label={`إجمالي الرواتب الأساسية المعروضة: ${fmtMoney(payrollTotal)}`} />
-                )}
+                {tab === 0 && Object.entries(salaryTotals).map(([cur, sum]) => (
+                    <Chip key={cur} size="small" color="info" variant="outlined"
+                        label={`رواتب المعروض (${currencyLabel(cur)}): ${priced(sum, cur)}`} />
+                ))}
                 <Box sx={{ flexGrow: 1 }} />
                 <Button size="small" startIcon={<RefreshIcon />}
                     onClick={() => { loadEmployees(); loadShifts(); }}>تحديث</Button>
@@ -464,7 +493,7 @@ export default function HrEmployees() {
                                                 <TableCell align="center">
                                                     <Typography variant="body2" sx={{ direction: 'ltr' }}>{fmtDay(r.hireDate)}</Typography>
                                                 </TableCell>
-                                                <TableCell align="right">{fmtMoney(r.baseSalary)}</TableCell>
+                                                <TableCell align="right">{fmtMoney(r.baseSalary, r.salaryCurrency)}</TableCell>
                                                 <TableCell align="right">{fmtNum(r.dailySalary)}</TableCell>
                                                 <TableCell align="center">
                                                     <Typography variant="caption" sx={{ direction: 'ltr' }}>{r.fingerprintPin || '—'}</Typography>
@@ -632,12 +661,46 @@ export default function HrEmployees() {
                                 InputLabelProps={{ shrink: true }}
                                 value={form.hireDate} onChange={(e) => setForm({ ...form, hireDate: e.target.value })} />
                         </Grid>
-                        <Grid item xs={12} sm={4}>
-                            <TextField fullWidth required size="small" type="number" label="الراتب الأساسي الشهري (ل.س)"
-                                inputProps={{ min: 0, step: 1000 }}
+                        <Grid item xs={12} sm={3}>
+                            <TextField fullWidth required size="small" type="number"
+                                label={`الراتب الأساسي (${currencySymbol(form.salaryCurrency)})`}
+                                inputProps={{ min: 0, step: form.salaryCurrency === 'USD' ? 50 : 1000 }}
                                 value={form.baseSalary} onChange={(e) => setForm({ ...form, baseSalary: e.target.value })}
                                 helperText="اليومي = الأساسي ÷ 30، والساعي = اليومي ÷ 8" />
                         </Grid>
+                        <Grid item xs={12} sm={2}>
+                            <TextField fullWidth size="small" select label="عملة الراتب"
+                                value={form.salaryCurrency} onChange={(e) => {
+                                    setForm({ ...form, salaryCurrency: e.target.value });
+                                    setSalariesRewritten(false);
+                                }}
+                                helperText={currencyChanged
+                                    ? `الملف محفوظ بـ${currencyLabel(savedCurrency)} — لا تُحفظ العملة الجديدة بلا تحويلٍ أو تصريح`
+                                    : 'الرواتبُ بالدولار أو الليرة، والدفاترُ كلها ليرة'}>
+                                {SALARY_CURRENCIES.map((c) => <MenuItem key={c} value={c}>{currencyLabel(c)}</MenuItem>)}
+                            </TextField>
+                        </Grid>
+                        {currencyChanged && (
+                            <>
+                                <Grid item xs={12} sm={3}>
+                                    <TextField fullWidth size="small" type="number"
+                                        label="ليرةٌ لكل دولار (تحويلُ الراتب)"
+                                        value={salaryConversion} disabled={salariesRewritten}
+                                        onChange={(e) => setSalaryConversion(e.target.value)}
+                                        placeholder={marketRate ? String(marketRate) : ''}
+                                        helperText={marketRate
+                                            ? `آخر سعرٍ مسجَّل: ${Number(marketRate).toLocaleString('ar-SY')}`
+                                            : 'سجّله من شاشة الصناديق أولاً'} />
+                                </Grid>
+                                <Grid item xs={12} sm={4}>
+                                    <FormControlLabel
+                                        control={<Checkbox checked={salariesRewritten}
+                                            onChange={(e) => setSalariesRewritten(e.target.checked)} />}
+                                        label={`الراتبُ بالأعلى مكتوبٌ أصلاً بـ${currencyLabel(form.salaryCurrency)}، فلا تضربه في سعرِ صرف`}
+                                    />
+                                </Grid>
+                            </>
+                        )}
                         <Grid item xs={12} sm={4}>
                             <TextField fullWidth size="small" select label="الوردية"
                                 value={form.shiftId} onChange={(e) => setForm({ ...form, shiftId: e.target.value })}
@@ -708,8 +771,8 @@ export default function HrEmployees() {
                                 <Grid item xs={6}><Field label="رقم الهوية" value={detail.nationalId} ltr /></Grid>
                                 <Grid item xs={6}><Field label="تاريخ التعيين" value={fmtDay(detail.hireDate)} ltr /></Grid>
                                 <Grid item xs={6}><Field label="الوردية" value={detail.shiftName} /></Grid>
-                                <Grid item xs={6}><Field label="الراتب الأساسي" value={fmtMoney(detail.baseSalary)} /></Grid>
-                                <Grid item xs={6}><Field label="اليومي" value={fmtMoney(detail.dailySalary)} /></Grid>
+                                <Grid item xs={6}><Field label="الراتب الأساسي" value={fmtMoney(detail.baseSalary, detail.salaryCurrency)} /></Grid>
+                                <Grid item xs={6}><Field label="اليومي" value={fmtMoney(detail.dailySalary, detail.salaryCurrency)} /></Grid>
                                 <Grid item xs={6}><Field label="رقم البصمة" value={detail.fingerprintPin} ltr /></Grid>
                                 <Grid item xs={6}><Field label="حساب الدخول" value={detail.username} ltr /></Grid>
                             </Grid>
@@ -790,7 +853,7 @@ export default function HrEmployees() {
                                                         label={a.type === 'Addition' ? 'إضافة' : 'خصم'} />
                                                 </TableCell>
                                                 <TableCell>{a.category}</TableCell>
-                                                <TableCell align="right">{fmtMoney(a.amount)}</TableCell>
+                                                <TableCell align="right">{fmtMoney(a.amount, detail.salaryCurrency)}</TableCell>
                                                 <TableCell>{a.reason || '—'}</TableCell>
                                             </TableRow>
                                         ))}

@@ -73,6 +73,9 @@ namespace ISPSystem.Services
                     Currency = i.Currency,
                     ExchangeRate = i.ExchangeRate,
                     TotalBase = i.TotalBase,
+                    SettlementCurrency = i.SettlementCurrency,
+                    SettlementRate = i.SettlementRate,
+                    SettlementAmount = i.SettlementAmount,
                     PaymentChannel = i.PaymentChannel,
                     CashBoxName = i.CashBox != null ? i.CashBox.Name : null,
                     BranchId = i.BranchId,
@@ -123,6 +126,7 @@ namespace ISPSystem.Services
 
                 var items = new List<PurchaseInvoiceItem>();
                 decimal subTotal = 0;
+                var priceCurrencies = new List<string>();
                 var products = await LoadProductsAsync(dto.Items.Select(l => l.ProductId));
                 var received = new List<MaterialMovement>();
 
@@ -134,6 +138,10 @@ namespace ISPSystem.Services
                     // خاطئاً أو البند أُدخل بالخطأ — كليهما يُصحَّح بالتفعيل لا بالتجاوز.
                     if (!product.IsActive)
                         throw new Exception($"المادة «{product.Name}» معطّلة — أعِد تفعيلها من بطاقة المادة إن كنت تقصد شراءها");
+
+                    // سعرُ الشراء مكتوبٌ بعملة بطاقة المادة: رقمٌ ليرٌ في فاتورةٍ دولارية
+                    // يُقيَّم بعشرات الأضعاف بصمت.
+                    priceCurrencies.Add(product.PriceCurrency);
 
                     var lineTotal = Math.Round(line.Quantity * line.UnitCost, 2);
                     subTotal += lineTotal;
@@ -180,6 +188,7 @@ namespace ISPSystem.Services
                         Supplier = dto.SupplierName,
                         InvoiceNumber = invoiceNumber,
                         Date = dto.Date ?? DateTime.Now,
+                        Currency = GoodsPricing.Effective(product.PriceCurrency),
                         Notes = dto.Notes,
                         WarehouseId = warehouseId,
                         CreatedBy = userId
@@ -197,46 +206,52 @@ namespace ISPSystem.Services
                     : status == "Unpaid" ? 0
                     : Math.Min(dto.PaidAmount ?? 0, total);
 
-                // عملةُ الشراء تُقرَّر قبل المال: الدفعُ بالدولار من صندوقِ العملات لا
-                // من خزنة الليرة، والدفترُ يقرأ ليرتها. بلا سعرٍ مسجَّل رفضٌ لا
-                // تقييمٌ بواحد — دولارٌ بليرةٍ واحدة مخزونٌ بأقلَّ من كلفته بعشرات المرّات.
-                var currency = InvoiceCurrency.Normalize(dto.Currency);
+                // عملةُ المستند تُقرأ من موادّه لا من الخانة: الشراءُ بالدولار لأن
+                // البضاعة تُشترى بالدولار، والدفترُ يقرأ ليرتها. بلا سعرٍ مسجَّل
+                // رفضٌ لا تقييمٌ بواحد — دولارٌ بليرةٍ واحدة مخزونٌ بأقلَّ من كلفته.
+                var currency = GoodsPricing.ResolveDocumentCurrency(priceCurrencies);
+                if (!string.IsNullOrWhiteSpace(dto.Currency) && InvoiceCurrency.Normalize(dto.Currency) != currency)
+                    throw new Exception(
+                        $"أسعار مواد هذه الفاتورة بـ{InvoiceCurrency.Label(currency)} فلا تُختم بعملة " +
+                        $"{InvoiceCurrency.Label(dto.Currency)} — حوّل سعر المادة من بطاقتها أو اجعل لكل عملةٍ فاتورتها");
+
                 var channel = InvoiceCurrency.NormalizeChannel(dto.PaymentChannel);
-                var rate = dto.ExchangeRate > 0 ? dto.ExchangeRate : await _accounting.LatestRateAsync(currency);
+                var moment = dto.Date ?? DateTime.Now;
+                var rate = dto.ExchangeRate > 0 ? dto.ExchangeRate : await _accounting.LatestRateAsync(currency, moment);
+                if (InvoiceCurrency.IsForeign(currency) && rate <= 0m)
+                    throw new Exception(
+                        $"لا سعر صرفٍ مسجَّل لـ{InvoiceCurrency.Label(currency)} بتاريخ {moment:yyyy-MM-dd} " +
+                        "— سجّله من شاشة أسعار الصرف ثم احفظ الفاتورة");
                 var money = CurrencyConverter.ToBase(total, currency, rate);
-                var wallet = channel == InvoiceCurrency.ShamCash;
-                var viaLedgerAccount = money.IsForeign || (wallet && dto.CashBoxId == null);
 
-                // صندوق المشتريات افتراضياً — وصندوق المركز إن كان له واحد يصرف منه
-                int? cashBoxId = dto.CashBoxId;
-                if (cashBoxId == null && paid > 0 && !viaLedgerAccount)
-                {
-                    cashBoxId = branchId.HasValue
-                        ? await _context.CashBoxes
-                            .Where(c => c.BranchId == branchId && c.IsActive)
-                            .Select(c => (int?)c.Id).FirstOrDefaultAsync()
-                        : null;
-                    if (cashBoxId == null)
-                    {
-                        var purBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "PUR" && c.IsActive);
-                        cashBoxId = purBox?.Id;
-                    }
-                }
+                // عملةُ الفاتورة غير عملةِ المال المدفوع: مورّدٌ يُقاد بالدولار يُدفع
+                // من خزنة الليرة بسعر اللحظة، فيُحصَّل الفرق في الصندوق لا في الدفتر.
+                var askedSettle = string.IsNullOrWhiteSpace(dto.SettlementCurrency)
+                    ? null : InvoiceCurrency.Normalize(dto.SettlementCurrency);
+                var box = (paid > 0 || dto.CashBoxId.HasValue)
+                    ? await _cashBoxes.PickSettlementBoxAsync(dto.CashBoxId, branchId,
+                        askedSettle ?? currency, channel, "PUR")
+                    : null;
+                if (box != null && dto.CashBoxId.HasValue)
+                    _branches.EnsureVisible(scope, box.BranchId, "صندوق الدفع");
 
-                if (cashBoxId.HasValue && dto.CashBoxId.HasValue)
-                {
-                    var box = await _context.CashBoxes.Where(c => c.Id == cashBoxId)
-                        .Select(c => new { c.BranchId, c.Code }).FirstOrDefaultAsync();
-                    _branches.EnsureVisible(scope, box?.BranchId, "صندوق الدفع");
-                    InvoiceCurrency.EnsureWalletBoxMatches(box?.Code, currency);
-                }
+                var settleCurrency = InvoiceCurrency.Normalize(box?.Currency ?? askedSettle ?? currency);
+                var settleRate = settleCurrency == money.Currency
+                    ? money.Rate
+                    : (dto.SettlementRate > 0 ? dto.SettlementRate : await _accounting.LatestRateAsync(settleCurrency, moment));
+                var settleAmount = paid > 0
+                    ? CurrencyConverter.Convert(paid, money.Currency, money.Rate, settleCurrency, settleRate)
+                    : 0m;
+                // لا صندوقَ بعملة المال: المدفوعُ نقداً بلا خزنةٍ مُعَدَّة يذهب إلى حساب
+                // الدفتر (1101/1103/1104/1105) لا إلى لا شيء — مالٌ خرج وجيبٌ لا يعلم.
+                var viaLedgerAccount = box == null;
 
                 var invoice = new PurchaseInvoice
                 {
                     InvoiceNumber = invoiceNumber,
                     SupplierName = dto.SupplierName.Trim(),
                     SupplierPhone = dto.SupplierPhone,
-                    Date = dto.Date ?? DateTime.Now,
+                    Date = moment,
                     SubTotal = subTotal,
                     Tax = tax,
                     Discount = discount,
@@ -248,7 +263,7 @@ namespace ISPSystem.Services
                     TotalBase = money.BaseAmount,
                     PaymentChannel = channel,
                     PaymentReference = string.IsNullOrWhiteSpace(dto.PaymentReference) ? null : dto.PaymentReference.Trim(),
-                    CashBoxId = cashBoxId,
+                    CashBoxId = box?.Id,
                     WarehouseId = warehouseId,
                     BranchId = branchId,
                     Notes = dto.Notes,
@@ -268,24 +283,33 @@ namespace ISPSystem.Services
                     await _context.SaveChangesAsync();
                 }
 
-                // خصم من صندوق المشتريات — أو من حساب المحفظة/صندوق العملات حين كان
-                // الدفعُ إلكترونياً أو بعملةٍ أجنبية، فذلك مالٌ لا في خزنةٍ ولا في يَد.
+                // خصمٌ من صندوقِ المشتريات بعملةِ الصندوق، أو من حساب المحفظة/صندوق
+                // العملات حين لم يُوجَّه مالٌ إلى خزنةٍ بعينها.
                 if (paid > 0)
                 {
                     var note = $"فاتورة مشتريات {invoice.InvoiceNumber} — {invoice.SupplierName}"
                         + (string.IsNullOrWhiteSpace(invoice.PaymentReference)
-                            ? $" ({InvoiceCurrency.ChannelLabel(channel, currency)})"
-                            : $" ({InvoiceCurrency.ChannelLabel(channel, currency)} — {invoice.PaymentReference})");
+                            ? $" ({InvoiceCurrency.ChannelLabel(channel, settleCurrency)})"
+                            : $" ({InvoiceCurrency.ChannelLabel(channel, settleCurrency)} — {invoice.PaymentReference})");
 
-                    if (viaLedgerAccount)
+                    if (box != null)
+                    {
+                        // لقطةُ التسوية من الحركة نفسها: ما خرج من الصندوق هو ما يُرَدّ
+                        // عند الإلغاء، لا سعرُ اليوم الذي تحرّك بعده.
+                        var settled = await _cashBoxes.SettleReferenceAsync(
+                            box.Id, "Out", paid, money.Currency, settleCurrency, null,
+                            "PurchaseInvoice", invoice.Id, note, userId, invoice.Date,
+                            money.Rate, settleRate);
+                        invoice.SettlementCurrency = settled.Currency;
+                        invoice.SettlementRate = settled.SettlementRate;
+                        invoice.SettlementAmount = settled.Amount;
+                        await _context.SaveChangesAsync();
+                    }
+                    else if (viaLedgerAccount)
                         await _cashBoxes.PostForeignAsync(
-                            InvoiceCurrency.LedgerAccountFor(currency, channel),
-                            money.Currency, paid, money.Rate, "Out",
+                            InvoiceCurrency.LedgerAccountFor(settleCurrency, channel),
+                            settleCurrency, settleAmount, settleRate, "Out",
                             "PurchaseInvoice", invoice.Id, "1201", note, invoice.Date);
-                    else if (cashBoxId.HasValue)
-                        await _cashBoxes.PostReference(
-                            cashBoxId.Value, "Out", paid, null,
-                            "PurchaseInvoice", invoice.Id, note, userId);
                 }
 
                 // البضاعة دخلت المخزون في الحلقة أعلاه. المدفوع يقابله حركة الصندوق
@@ -389,6 +413,8 @@ namespace ISPSystem.Services
 
                 // المدفوع نقداً كان قد خرج من الصندوق عند الإصدار؛ بلا هذا العكس يبقى
                 // الخارج مصروفاً لا سند له (وهو ما ترك الصناديق تتورّم في قاعدة التجربة).
+                await _cashBoxes.ReverseSettlementAsync("PurchaseInvoice", invoice.Id, userId,
+                    $"فاتورة مشتريات {invoice.InvoiceNumber}");
                 await _cashBoxes.ReverseReferenceAsync("PurchaseInvoice", invoice.Id, userId,
                     $"فاتورة مشتريات {invoice.InvoiceNumber}");
 
@@ -485,7 +511,14 @@ namespace ISPSystem.Services
             Currency = i.Currency,
             ExchangeRate = i.ExchangeRate,
             TotalBase = i.TotalBase,
-            PaidBase = Math.Round(i.PaidAmount * (i.ExchangeRate > 0 ? i.ExchangeRate : 1m), 2),
+            // الليرةُ المدفوعة فعلاً لا الدولار المكتوب: صندوقُ الليرة خرج منه عددٌ
+            // من الليرات بسعر يومه، والميزانُ يقرأ ذلك لا قيمةَ السطور.
+            PaidBase = i.SettlementAmount.HasValue && i.SettlementRate.HasValue
+                ? Math.Round(i.SettlementAmount.Value * i.SettlementRate.Value, 2)
+                : Math.Round(i.PaidAmount * (i.ExchangeRate > 0 ? i.ExchangeRate : 1m), 2),
+            SettlementCurrency = i.SettlementCurrency,
+            SettlementRate = i.SettlementRate,
+            SettlementAmount = i.SettlementAmount,
             PaymentChannel = i.PaymentChannel,
             PaymentChannelLabel = InvoiceCurrency.ChannelLabel(i.PaymentChannel, i.Currency),
             PaymentReference = i.PaymentReference,

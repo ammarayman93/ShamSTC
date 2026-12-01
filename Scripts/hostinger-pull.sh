@@ -196,6 +196,17 @@ dump)
       R_OK=1
     fi
   fi
+  # على مضيفٍ سُندِبَ حجمُه بمفتاحٍ مختلفٍ عن .env يُرفضُ root بالرمزِ 1045 وإن كانتْ
+  # صحّةُ الحاويةِ خضراء (mysqladmin ping ينجحُ حتى مع رفضِ الدخول). مستخدمُ التطبيقِ
+  # يملكُ القاعدةَ كلَّها فيكفي للنسخِ، وحاويةُ mysql تحملُ اسمه وسرَّه في بيئتِها أصلاً،
+  # فلا يخرجُ سرٌّ في سطرِ الأوامرِ لا هنا ولا هناك.
+  if [ ! -s "$OUT" ] || ! gzip -t "$OUT" 2>/dev/null; then
+    warn "نسخُ root مرفوضٌ على هذا المضيفِ — أُجرّبُ مستخدمَ التطبيقِ داخلَ حاويةِ mysql"
+    rm -f "$OUT"
+    if ssh "$TARGET" "cd $COMPOSE_DIR && docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_PASSWORD\" mysqldump -h127.0.0.1 -u\"\$MYSQL_USER\" --single-transaction --routines --triggers --default-character-set=utf8mb4 --databases $DB'" | gzip >"$OUT"; then
+      R_OK=1
+    fi
+  fi
   if [ -s "$OUT" ] && gzip -t "$OUT" 2>/dev/null; then
     ok "الملفُ سليمٌ ($(wc -c <"$OUT" | tr -d ' ') بايت)"
     gunzip -c "$OUT" | tail -n 5 | grep -q 'Dump completed' \

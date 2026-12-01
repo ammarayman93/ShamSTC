@@ -46,6 +46,16 @@ namespace ISPSystem.DTOs
         public string PaymentStatus { get; set; } = "Paid";
         public decimal? PaidAmount { get; set; }
         public int? CashBoxId { get; set; }
+
+        /// <summary>عملةُ المال المدفوع. الفاتورة تُختم بعملة مواد العرض، فلا تُختار هنا.</summary>
+        public string Currency { get; set; }
+
+        /// <summary>سعرُ يوم الدفع لعملةٍ أجنبية؛ صفرٌ = أحدث سعرٍ مسجَّل.</summary>
+        public decimal ExchangeRate { get; set; }
+
+        /// <summary>Cash | ShamCash | Bank | Card — القناة تقرّر أيَّ جيبٍ يَدين به.</summary>
+        public string PaymentChannel { get; set; }
+
         public string Notes { get; set; }
     }
 
@@ -57,6 +67,10 @@ namespace ISPSystem.DTOs
         public DateTime Date { get; set; }
         public DateTime? ValidUntil { get; set; }
         public decimal Total { get; set; }
+
+        /// <summary>عملةُ أسعار العرض؛ بلاهما يُقارَن رقمٌ برقمٍ لا معنى لجمعها.</summary>
+        public string Currency { get; set; }
+
         public string Status { get; set; }
         public int ItemsCount { get; set; }
         public string InvoiceNumber { get; set; }
@@ -88,6 +102,10 @@ namespace ISPSystem.DTOs
         public decimal Tax { get; set; }
         public decimal Discount { get; set; }
         public decimal Total { get; set; }
+
+        /// <summary>عملةُ الأسعار المكتوبة في الأسطر، لا عملةُ المال المدفوع.</summary>
+        public string Currency { get; set; }
+
         public string Status { get; set; }
         public string Notes { get; set; }
         public int? SourceOrderId { get; set; }

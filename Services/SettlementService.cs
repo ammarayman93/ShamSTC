@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -56,7 +57,7 @@ namespace ISPSystem.Services
 
             var boxes = await _context.CashBoxes.AsNoTracking()
                 .OrderBy(b => b.Id)
-                .Select(b => new { b.Id, b.Code, b.Name, b.Balance, b.IsActive, b.IsMain, b.BranchId, b.CustodianUserId })
+                .Select(b => new { b.Id, b.Code, b.Name, b.Balance, b.Currency, b.IsActive, b.IsMain, b.BranchId, b.CustodianUserId })
                 .ToListAsync();
 
             var userIds = boxes.Where(b => b.CustodianUserId != null)
@@ -75,6 +76,9 @@ namespace ISPSystem.Services
                        ?? boxes.FirstOrDefault(b => b.IsMain && b.IsActive);
 
             var settledBy = await SettledSumsAsync(null);
+            // التصفيةُ تحويلٌ بين الصندوق وصندوق الشركة: بعملتين لا يمرّ، فصندوقٌ
+            // دولارٌ لا يُصفّى في جيبٍ ليرِيّ — الشاشة تُريه لا يُصفّى وسببُه ظاهر.
+            var mainCurrency = main == null ? null : InvoiceCurrency.Normalize(main.Currency);
 
             var rows = pool
                 .Where(b => b.IsActive && !b.IsMain && (b.BranchId != null || b.CustodianUserId != null))
@@ -84,20 +88,22 @@ namespace ISPSystem.Services
                     b.Code,
                     b.Name,
                     b.Balance,
+                    b.Currency,
                     b.BranchId,
                     BranchName = b.BranchId != null ? branchNames.GetValueOrDefault(b.BranchId.Value) : null,
                     b.CustodianUserId,
                     CustodianName = b.CustodianUserId != null ? names.GetValueOrDefault(b.CustodianUserId.Value) : null,
                     Kind = b.CustodianUserId != null ? "Custodian" : "Branch",
                     Settled = settledBy.GetValueOrDefault(b.Id),
-                    Settlable = b.Balance > 0m
+                    Settlable = b.Balance > 0m && mainCurrency != null
+                                && InvoiceCurrency.Normalize(b.Currency) == mainCurrency
                 })
                 .OrderBy(r => r.Kind).ThenBy(r => r.Name)
                 .ToList();
 
             return new
             {
-                mainBox = main == null ? null : new { main.Id, main.Code, main.Name, main.Balance },
+                mainBox = main == null ? null : new { main.Id, main.Code, main.Name, main.Balance, main.Currency },
                 boxes = rows,
                 branches = await _branches.OptionsAsync(scope),
                 canSettle = main != null && rows.Any(r => r.Settlable),
@@ -170,7 +176,7 @@ namespace ISPSystem.Services
                             (b.BranchId == null && b.CustodianUserId != null &&
                              centerStaff.Contains(b.CustodianUserId.Value)))
                 .OrderBy(b => b.Name)
-                .Select(b => new { b.Id, b.Code, b.Name, b.Balance, b.IsMain, b.CustodianUserId })
+                .Select(b => new { b.Id, b.Code, b.Name, b.Balance, b.Currency, b.IsMain, b.CustodianUserId })
                 .ToListAsync();
 
             var ids = boxes.Select(b => b.Id).ToList();
@@ -207,6 +213,9 @@ namespace ISPSystem.Services
                     .Select(u => new { u.Id, u.FullName, u.Username }).ToListAsync())
                     .ToDictionary(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? u.Username : u.FullName);
 
+            var currencyOf = boxes.GroupBy(b => b.Id)
+                .ToDictionary(g => g.Key, g => InvoiceCurrency.Normalize(g.First().Currency));
+
             return new
             {
                 branch = (await _branches.NamesAsync(new List<int> { branchId })).GetValueOrDefault(branchId),
@@ -228,16 +237,21 @@ namespace ISPSystem.Services
                         b.CustodianUserId,
                         CustodianName = b.CustodianUserId != null ? names.GetValueOrDefault(b.CustodianUserId.Value) : null,
                         b.Balance,
+                        b.Currency,
                         Collected = s?.In ?? 0m,
                         PaidOut = s?.Out ?? 0m,
                         Settled = settledBy.GetValueOrDefault(b.Id)
                     };
                 }).ToList(),
+                // رقمٌ واحدٌ يجمع الليرةَ والدولارَ لا يصدّقه ميزان: كلُ عملةٍ تُجمَع
+                // وحدها وتُعرَض وحدها، والصندوقُ بلا عملةٍ محفوظةٍ ليرةٌ كبقيةِ الدفاتر.
                 totals = new
                 {
-                    inBoxes = boxes.Sum(b => b.Balance),
-                    settled = settlements.Where(x => x.Status == "Settled").Sum(x => x.Amount),
-                    reverted = settlements.Where(x => x.Status == "Reverted").Sum(x => x.Amount)
+                    inBoxes = ByCurrency(boxes.Select(b => (b.Currency, b.Balance))),
+                    settled = ByCurrency(settlements.Where(x => x.Status == "Settled")
+                        .Select(x => (currencyOf.GetValueOrDefault(x.FromCashBoxId), x.Amount))),
+                    reverted = ByCurrency(settlements.Where(x => x.Status == "Reverted")
+                        .Select(x => (currencyOf.GetValueOrDefault(x.FromCashBoxId), x.Amount)))
                 },
                 settlements = await MapAsync(settlements)
             };
@@ -436,6 +450,12 @@ namespace ISPSystem.Services
                 .ToDictionary(g => g.Key, g => g.Sum(x => x.Amount));
         }
 
+        /// <summary>مجموعٌ لكل عملةٍ وحدها: الليرةُ مع الدولارِ في خانةٍ واحدة رقمٌ لا
+        /// يقرؤه صندوقٌ ولا ميزان.</summary>
+        private static Dictionary<string, decimal> ByCurrency(IEnumerable<(string Currency, decimal Amount)> rows)
+            => rows.GroupBy(r => InvoiceCurrency.Normalize(r.Currency))
+                   .ToDictionary(g => g.Key, g => Math.Round(g.Sum(x => x.Amount), 2));
+
         private async Task<List<SettlementDto>> MapAsync(List<BranchSettlement> rows)
         {
             if (rows.Count == 0) return new List<SettlementDto>();
@@ -445,9 +465,10 @@ namespace ISPSystem.Services
 
             var boxIds = rows.Select(r => r.FromCashBoxId).Concat(rows.Select(r => r.ToCashBoxId))
                 .Distinct().ToList();
-            var boxNames = (await _context.CashBoxes.AsNoTracking().Where(b => boxIds.Contains(b.Id))
-                    .Select(b => new { b.Id, b.Name }).ToListAsync())
-                .ToDictionary(b => b.Id, b => b.Name);
+            var boxRows = await _context.CashBoxes.AsNoTracking().Where(b => boxIds.Contains(b.Id))
+                    .Select(b => new { b.Id, b.Name, b.Currency }).ToListAsync();
+            var boxNames = boxRows.ToDictionary(b => b.Id, b => b.Name);
+            var boxCurrencies = boxRows.ToDictionary(b => b.Id, b => InvoiceCurrency.Normalize(b.Currency));
 
             var userIds = rows.Where(r => r.CustodianUserId != null).Select(r => r.CustodianUserId.Value)
                 .Concat(rows.Where(r => r.CreatedBy != null).Select(r => r.CreatedBy.Value))
@@ -472,6 +493,7 @@ namespace ISPSystem.Services
                 ToCashBoxId = s.ToCashBoxId,
                 ToCashBoxName = boxNames.GetValueOrDefault(s.ToCashBoxId),
                 Amount = s.Amount,
+                Currency = boxCurrencies.GetValueOrDefault(s.FromCashBoxId),
                 BalanceBefore = s.BalanceBefore,
                 BalanceAfter = s.BalanceAfter,
                 Status = s.Status,

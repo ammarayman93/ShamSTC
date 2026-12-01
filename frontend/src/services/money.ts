@@ -18,6 +18,11 @@ export const CHANNELS = [
   { value: 'Card', label: 'بطاقة' },
 ];
 
+// عملتان تُقام بهما البضاعةُ والرواتب فقط: اليورو والتركية عملتا صناديقَ لا أسعارَ رفّ،
+// ودخولهما في بطاقة مادةٍ يترك فاتورةً لا تُقوَّم بسعرٍ واحد — نفس الحارس في الخادم.
+export const PRICE_CURRENCIES = ['USD', 'SYP'];
+export const SALARY_CURRENCIES = ['USD', 'SYP'];
+
 // شام كاش محفظتان: الليرة في 1104 والدولار في 1105. الواجهة تقول أين يرسو المال
 // قبل الحفظ، لا بعده — وإلا ظنّ الموظّف أنّ دولاره دخل جيب الليرة.
 export const walletTarget = (channel?: string, currency?: string): string => {
@@ -42,6 +47,12 @@ export function amount(n: number | string | null | undefined, digits = 2): strin
   return Number(n || 0).toLocaleString('ar-SY', {
     minimumFractionDigits: digits, maximumFractionDigits: digits,
   });
+}
+
+// رقمٌ ورمزُ عملتِه معاً: عددٌ بلا عملةٍ يُقرأ ليرةً في دفترٍ ليرِيّ، وهو أخطأ ما
+// يقع على بطاقةِ بضاعةٍ صار سعرُها دولاراً.
+export function priced(n: number | string | null | undefined, currency?: string | null): string {
+  return `${Number(n || 0).toLocaleString('ar-SY')} ${currencySymbol(currency)}`;
 }
 
 // ما يراه الموظّف في سطر الإجمالي: رقمُ العملة الأصلية، والليرة تحته إن اختلفتا.
@@ -71,4 +82,77 @@ export function useLatestRate(currency?: string) {
     return () => { alive = false; };
   }, [currency]);
   return { rate, loading };
+}
+
+// صندوقٌ كما يصل من /cash-boxes أو /hr/payroll/cashboxes. بلا currency يعني صندوقاً
+// قديماً بالليرة — والاختيار الأعمى عن العملة هو ما كان يخصم دولار الموظّف من جيب الليرة.
+export interface BoxLite {
+  id: number;
+  name: string;
+  code?: string | null;
+  balance?: number | null;
+  currency?: string | null;
+  branchId?: number | null;
+}
+
+export const boxCurrency = (b?: Pick<BoxLite, 'currency'> | null) =>
+  (b?.currency || 'SYP').toUpperCase();
+
+// اسمُ الصندوق وحده كان يُقنع الموظّف أنه يعرف أين يرسو المال.
+export const boxLabel = (b: BoxLite, withBalance = false) => {
+  const cur = boxCurrency(b);
+  const base = `${b.name} — ${currencyLabel(cur)}`;
+  return withBalance && b.balance != null ? `${base} · ${amount(b.balance, cur === 'SYP' ? 0 : 2)} ${currencySymbol(cur)}` : base;
+};
+
+/** قوائم الصناديق تُطلب في أربع شاشات على الأقل، ومرةً واحدة تُقرأ عملتُها هنا. */
+export function useCashBoxes(path = '/cash-boxes') {
+  const [boxes, setBoxes] = useState<BoxLite[]>([]);
+  const [loading, setLoading] = useState(false);
+  const load = () => {
+    setLoading(true);
+    return api.get(path)
+      .then((r) => {
+        const d = r.data?.data ?? r.data;
+        const rows = Array.isArray(d) ? d : (d?.items || d?.rows || d?.data || []);
+        setBoxes(Array.isArray(rows) ? rows : []);
+      })
+      .catch(() => setBoxes([]))
+      .finally(() => setLoading(false));
+  };
+  useEffect(() => { load(); }, [path]);
+  return { boxes, loading, reload: load };
+}
+
+// «أي جيبٍ تطلب؟» — القيمُ صريحةٌ بالعملة (لا فراغَ يُخمَّن): الخادمُ يقرأ عملةَ التسوية
+// كما هي، ومن أرسل عملةً غيرَ عملةِ الصندوق الذي سمّاه يُرفض، فلتكن القيمةُ مطابقةً
+// لما يقوله الحقل في الشاشة.
+export const SETTLEMENT_CHOICES = [
+  { value: 'SYP', label: 'ليرةٌ سورية — صندوق الليرة' },
+  { value: 'USD', label: 'دولارٌ أمريكي — صندوق الدولار' },
+];
+
+// اليورو والليرة التركية عملتا صناديقَ، ومن سمّى جيباً بهما فقد سمّى التسوية:
+// القائمةُ تُوسَّم بالقيمةِ لا تُقوَّم بها، وإلا بدا الحقلُ فارغاً تحت صندوقٍ مسمّى.
+export const settleChoices = (current?: string | null) => {
+  const cur = (current || 'SYP').toUpperCase();
+  return SETTLEMENT_CHOICES.some((c) => c.value === cur)
+    ? SETTLEMENT_CHOICES
+    : [...SETTLEMENT_CHOICES, { value: cur, label: currencyLabel(cur) }];
+};
+
+// سطرٌ صادقٌ تحت الزر: كم خرج من الجيب وبأي سعر، لا ما كُتب على المستند.
+export function settleNote(pay?: {
+  amount?: number | null;
+  settlementCurrency?: string | null;
+  settlementRate?: number | null;
+  settlementAmount?: number | null;
+} | null): string {
+  if (!pay) return '';
+  const cur = (pay.settlementCurrency || 'SYP').toUpperCase();
+  const lira = Number(pay.amount || 0);
+  if (cur === 'SYP' || !pay.settlementAmount) return `${amount(lira, 0)} ل.س`;
+  return `${amount(Number(pay.settlementAmount), 2)} ${currencySymbol(cur)}`
+    + (pay.settlementRate ? ` بسعر ${amount(Number(pay.settlementRate), 0)}` : '')
+    + ` (${amount(lira, 0)} ل.س)`;
 }

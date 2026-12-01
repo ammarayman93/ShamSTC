@@ -7,12 +7,16 @@ import {
 import { Search as SearchIcon, Visibility as VisibilityIcon } from '@mui/icons-material';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
 
 interface OrderSummary {
   id: number;
   orderNumber: string;
   status: string;
   total: number;
+  // عملةُ مواد الطلب تصل من الخادم (ClientOrderSummaryDto.Currency)؛ بلاها يُقرأ
+  // الدولارُ ليرةً في شاشةٍ تجمع العملتين.
+  currency?: string | null;
   itemsCount: number;
   createdAt: string;
   handledAt?: string | null;
@@ -173,7 +177,10 @@ export default function Requests() {
   const [staffNotes, setStaffNotes] = useState('');
   const [saving, setSaving] = useState(false);
   const [convertOpen, setConvertOpen] = useState(false);
-  const [convertForm, setConvertForm] = useState({ paymentStatus: 'Paid', paidAmount: '', discount: '0', tax: '0', cashBoxId: '', notes: '' });
+  const [convertForm, setConvertForm] = useState({
+    paymentStatus: 'Paid', paidAmount: '', discount: '0', tax: '0', cashBoxId: '',
+    paymentChannel: 'Cash', paymentReference: '', exchangeRate: '', settlementCurrency: '', notes: '',
+  });
 
   const [install, setInstall] = useState<InstallDetail | null>(null);
   const [installLoading, setInstallLoading] = useState(false);
@@ -303,12 +310,21 @@ export default function Requests() {
   const openConvert = () => {
     setError('');
     const total = Number(order?.total || 0);
+    // صندوقُ المبيعات المُهيّأ قد يكون جيبَ ليرةٍ وطلبُ اليوم دولاراً: الخادمُ يرفض
+    // الجيبَ مخالفَ العملة، فالشاشةُ تُخليه ويُختارُ تلقائياً بدل أن تُفاجئ بالخطأ.
+    const cur = (order?.currency || 'SYP').toUpperCase();
+    const preselected = cashBoxes.find((b: any) => String(b.id) === String(convertForm.cashBoxId));
+    const box = preselected && boxCurrency(preselected) !== cur ? '' : convertForm.cashBoxId;
     setConvertForm({
       paymentStatus: 'Paid',
       paidAmount: String(total),
       discount: '0',
       tax: '0',
-      cashBoxId: cashBoxes.find((x: any) => x.code === 'SALES')?.id?.toString() || '',
+      cashBoxId: box,
+      paymentChannel: 'Cash',
+      paymentReference: '',
+      exchangeRate: '',
+      settlementCurrency: '',
       notes: '',
     });
     setConvertOpen(true);
@@ -325,6 +341,14 @@ export default function Requests() {
         discount: Number(convertForm.discount) || 0,
         tax: Number(convertForm.tax) || 0,
         cashBoxId: convertForm.cashBoxId ? Number(convertForm.cashBoxId) : null,
+        paymentChannel: convertForm.paymentChannel,
+        paymentReference: convertForm.paymentReference.trim() || null,
+        // صفرٌ = «آخرُ سعرٍ مسجَّل» عند الخادم، وبلا سعرٍ مسجَّل يرفضُ التحويل كلَّه:
+        // الشاشةُ تترك للموظّف أن يسمّيَ السعرَ بدل أن يُفاجأ بالرفضِ بعد الضغط.
+        exchangeRate: Number(convertForm.exchangeRate) || 0,
+        // عملةُ المالِ لا عملةُ المستند: الخادمُ يقرأُها تسويةً، وإهمالُها يترك
+        // الفاتورةَ تُقيَّم في أيِّ جيبٍ يختارُه هو.
+        currency: convertSettleCur,
         notes: convertForm.notes.trim() || null,
       });
       const invoiceNumber = res.data?.data?.invoiceNumber;
@@ -338,6 +362,19 @@ export default function Requests() {
       setSaving(false);
     }
   };
+
+  // عملةُ مواد الطلب هي عملةُ الفاتورة المولّدة، والصندوقُ هو جيبُ المال: الخادمُ
+  // يرفض جيباً بعملةٍ مخالفة، فتُقال هنا قبل الضغط لا بعدَه.
+  const orderCurrency = (order?.currency || 'SYP').toUpperCase();
+  const convertBox = cashBoxes.find((b: any) => String(b.id) === String(convertForm.cashBoxId));
+  const convertClash = !!convertBox && boxCurrency(convertBox) !== orderCurrency;
+  // الجيبُ يسيرُ خلف الصندوق: بلاهُ تبقى التسويةُ عملةَ المستند كما يقرّر الخادم،
+  // ومن سمّى صندوقاً فقد سمّى جيبَه — فلا تُعرض عليه عملةٌ يخالفها فيُرفض التحويل.
+  const convertSettleCur = convertBox
+    ? boxCurrency(convertBox)
+    : (convertForm.settlementCurrency || orderCurrency).toUpperCase();
+  const showConvertSettle = isForeign(orderCurrency) || convertSettleCur !== orderCurrency;
+  const { rate: orderDocRate } = useLatestRate(orderCurrency);
 
   const openInstall = async (id: number) => {
     setInstallLoading(true);
@@ -542,7 +579,7 @@ export default function Requests() {
                   <TableRow key={o.id} hover>
                     <TableCell sx={{ fontWeight: 700 }}>{o.orderNumber}</TableCell>
                     <TableCell>{o.itemsCount}</TableCell>
-                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{money(o.total)}</TableCell>
+                    <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>{priced(o.total, o.currency)}</TableCell>
                     <TableCell>
                       <Chip size="small" label={ORDER_STATUS[o.status]?.label || o.status} color={ORDER_STATUS[o.status]?.tone || 'default'} />
                     </TableCell>
@@ -728,7 +765,7 @@ export default function Requests() {
                 </Grid>
                 <Grid item xs={6} sm={4}>
                   <Typography variant="caption" color="text.secondary">الإجمالي</Typography>
-                  <Typography variant="body2" fontWeight={800} color="primary.main">{money(order.total)}</Typography>
+                  <Typography variant="body2" fontWeight={800} color="primary.main">{priced(order.total, order.currency)}</Typography>
                 </Grid>
                 <Grid item xs={12} sm={4}>
                   <Typography variant="caption" color="text.secondary">ملاحظة العميل</Typography>
@@ -755,8 +792,8 @@ export default function Requests() {
                         <TableRow key={l.productId}>
                           <TableCell>{dash(l.productName)}</TableCell>
                           <TableCell align="center">{Number(l.quantity)}</TableCell>
-                          <TableCell align="right">{money(l.unitPrice)}</TableCell>
-                          <TableCell align="right">{money(l.lineTotal)}</TableCell>
+                          <TableCell align="right">{priced(l.unitPrice, order.currency)}</TableCell>
+                          <TableCell align="right">{priced(l.lineTotal, order.currency)}</TableCell>
                           <TableCell align="center">
                             <Chip
                               size="small"
@@ -869,10 +906,32 @@ export default function Requests() {
                 fullWidth
                 size="small"
                 type="number"
-                label="المبلغ المدفوع"
+                label={`المبلغ المدفوع (${currencySymbol(order?.currency)})`}
                 value={convertForm.paidAmount}
                 onChange={(e) => setConvertForm({ ...convertForm, paidAmount: e.target.value })}
                 inputProps={{ min: 0, max: Number(order?.total || 0) }}
+              />
+            )}
+            <TextField
+              select
+              fullWidth
+              size="small"
+              label="طريقة الدفع"
+              value={convertForm.paymentChannel}
+              onChange={(e) => setConvertForm({ ...convertForm, paymentChannel: e.target.value })}
+              helperText={walletTarget(convertForm.paymentChannel, order?.currency)}
+            >
+              {CHANNELS.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+            </TextField>
+            {convertForm.paymentChannel !== 'Cash' && (
+              <TextField
+                fullWidth
+                size="small"
+                label="رقم العملية الخارجي"
+                value={convertForm.paymentReference}
+                onChange={(e) => setConvertForm({ ...convertForm, paymentReference: e.target.value })}
+                inputProps={{ maxLength: 80 }}
+                helperText="يُطبع في الفاتورة للرجوع إليه"
               />
             )}
             {cashBoxes.length > 0 && (
@@ -882,13 +941,42 @@ export default function Requests() {
                 size="small"
                 label="الصندوق"
                 value={convertForm.cashBoxId}
+                helperText="اتركه على «الافتراضي» ليُختار صندوقُ عملةِ الطلب تلقائياً"
                 onChange={(e) => setConvertForm({ ...convertForm, cashBoxId: e.target.value })}
               >
                 <MenuItem value="">الافتراضي (صندوق المبيعات)</MenuItem>
                 {cashBoxes.map((b: any) => (
-                  <MenuItem key={b.id} value={String(b.id)}>{b.name || b.code}</MenuItem>
+                  <MenuItem key={b.id} value={String(b.id)} disabled={boxCurrency(b) !== orderCurrency}>
+                    {`${b.name || b.code} — ${currencyLabel(boxCurrency(b))}`}
+                  </MenuItem>
                 ))}
               </TextField>
+            )}
+            {showConvertSettle && (
+              <TextField
+                select
+                fullWidth
+                size="small"
+                label="تسوية بـ"
+                value={convertSettleCur}
+                disabled={!!convertBox}
+                helperText={convertBox ? 'عملةُ الصندوق المختار' : 'جيبُ المالِ الذي يدخله ثمنُ الطلب'}
+                onChange={(e) => setConvertForm({ ...convertForm, settlementCurrency: e.target.value })}
+              >
+                {settleChoices(convertSettleCur).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+              </TextField>
+            )}
+            {isForeign(orderCurrency) && (
+              <TextField
+                fullWidth
+                size="small"
+                type="number"
+                label={`سعر ${currencySymbol(orderCurrency)} يومَ التحويل`}
+                value={convertForm.exchangeRate}
+                onChange={(e) => setConvertForm({ ...convertForm, exchangeRate: e.target.value })}
+                placeholder={orderDocRate ? String(orderDocRate) : ''}
+                helperText={orderDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظةَ التحويل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التحويل'}
+              />
             )}
             <Grid container spacing={1.5}>
               <Grid item xs={6}>
@@ -896,7 +984,7 @@ export default function Requests() {
                   fullWidth
                   size="small"
                   type="number"
-                  label="خصم"
+                  label={`خصم (${currencySymbol(order?.currency)})`}
                   value={convertForm.discount}
                   onChange={(e) => setConvertForm({ ...convertForm, discount: e.target.value })}
                   inputProps={{ min: 0 }}
@@ -907,7 +995,7 @@ export default function Requests() {
                   fullWidth
                   size="small"
                   type="number"
-                  label="ضريبة"
+                  label={`ضريبة (${currencySymbol(order?.currency)})`}
                   value={convertForm.tax}
                   onChange={(e) => setConvertForm({ ...convertForm, tax: e.target.value })}
                   inputProps={{ min: 0 }}
@@ -925,14 +1013,23 @@ export default function Requests() {
               onChange={(e) => setConvertForm({ ...convertForm, notes: e.target.value })}
               inputProps={{ maxLength: 1000 }}
             />
+            {convertClash && (
+              <Alert severity="error">
+                {`الصندوقُ بـ${currencyLabel(boxCurrency(convertBox))} وموادُ الطلبِ بـ${currencyLabel(orderCurrency)} — `
+                    + 'اختر صندوقَ عملتِه أو اتركه على «الافتراضي».'}
+              </Alert>
+            )}
             <Typography variant="body2" fontWeight={700}>
-              {`الإجمالي بعد الخصم والضريبة: ${money(Math.max(0, Number(order?.total || 0) + (Number(convertForm.tax) || 0) - (Number(convertForm.discount) || 0)))}`}
+              {`الإجمالي بعد الخصم والضريبة: ${priced(
+                Math.max(0, Number(order?.total || 0) + (Number(convertForm.tax) || 0) - (Number(convertForm.discount) || 0)),
+                order?.currency,
+              )}`}
             </Typography>
           </Stack>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setConvertOpen(false)}>إلغاء</Button>
-          <Button onClick={submitConvert} variant="contained" disabled={saving}>
+          <Button onClick={submitConvert} variant="contained" disabled={saving || convertClash}>
             {saving ? 'جارٍ الإنشاء…' : 'إنشاء الفاتورة'}
           </Button>
         </DialogActions>

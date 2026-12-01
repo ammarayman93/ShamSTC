@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -678,6 +679,10 @@ namespace ISPSystem.Services
                             && a.Date >= from && a.Date < to)
                 .ToListAsync();
 
+            // عملةُ المسير تُختام مع أسطره: موظفٌ على ليرةٍ وموظفٌ على دولارٍ صافٍ واحدٌ
+            // لا يقرؤه صندوقٌ ولا ميزان، فالخلطُ رفضٌ هنا لا جمعٌ على العمود.
+            var currency = SalaryPricing.ResolveRunCurrency(employees.Select(e => e.SalaryCurrency));
+
             using var tx = await _context.Database.BeginTransactionAsync();
 
             if (run == null)
@@ -687,6 +692,7 @@ namespace ISPSystem.Services
                     Year = year,
                     Month = month,
                     Status = "Draft",
+                    Currency = currency,
                     CreatedBy = userId,
                     CreatedAt = DateTime.Now
                 };
@@ -694,6 +700,8 @@ namespace ISPSystem.Services
             }
             else
             {
+                run.Currency = currency;
+
                 await _context.PayrollItems.Where(i => i.PayrollRunId == run.Id).ExecuteDeleteAsync();
 
                 // حركات الغياب/التأخير/الإضافي تُعاد توليدتها؛ الحركات اليدوية تبقى في مكانها.
@@ -756,7 +764,7 @@ namespace ISPSystem.Services
             await tx.CommitAsync();
 
             await _audit.Log("GeneratePayroll", "PayrollRun", run.Id,
-                $"{year}-{month:00} | {run.EmployeeCount} موظف | صافي {Format(run.NetTotal)}");
+                $"{year}-{month:00} | {run.EmployeeCount} موظف | صافي {Format(run.NetTotal)} {SalaryPricing.Label(currency)}");
 
             return run;
         }
@@ -882,10 +890,14 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// صرف المسير: حركة واحدة من الصندوق لكل موظف، ثم يرحّلها CashBoxService
-        /// تلقائياً إلى القيد المزدوج على حساب الرواتب. فشل الرصيد يوقف الصرف كله.
+        /// صرفُ المسير: حركةٌ واحدةٌ لكل موظفٍ من صندوقِ الصرف، يرحّلها CashBoxService
+        /// إلى الدفتر على حساب الرواتب. عملةُ المستند شيءٌ وجيبُ المدفوعِ شيءٌ آخر: راتبٌ
+        /// دولاريٌّ يُدفع ليراتٍ فيُخصم من صندوق الليرة بعددِ الليراتِ التي دُفعت فعلاً
+        /// بسعرِ الصرفِ لحظةَ الدفع — لا بسعرِ يومِ التوليد ولا بسعرِ الغد. لقطةُ ما خرج
+        /// تُحفظ على المسير، لأن من يراجعه بعد سنةٍ يقرأ ما دُفع لا ما يساويه السوق الآن.
+        /// فشلُ الرصيد يوقف الصرفَ كله.
         /// </summary>
-        public async Task<PayrollRun> PayRunAsync(int id, int cashBoxId, int userId)
+        public async Task<PayrollRun> PayRunAsync(int id, PayPayrollDto dto, int userId)
         {
             var run = await _context.PayrollRuns
                 .Include(r => r.Items).ThenInclude(i => i.Employee)
@@ -896,32 +908,70 @@ namespace ISPSystem.Services
             if (run.Status == "Cancelled") throw new Exception("مسير ملغى لا يُصرف");
             if (run.Items == null || run.Items.Count == 0) throw new Exception("المسير فارغ");
 
+            var currency = SalaryPricing.Effective(run.Currency);
+            var askedSettlement = string.IsNullOrWhiteSpace(dto?.SettlementCurrency)
+                ? null
+                : InvoiceCurrency.Normalize(dto.SettlementCurrency);
+
+            // الصندوقُ باليد هو الجيبُ المدفوعُ منه ولو خالف عملةَ المسير — هذا هو الدفعُ
+            // بالسوري. وبلا يدٍ تُلتمس عملةُ الدفعِ المطلوبة، ثم عملةُ المسير نفسِها.
+            // بلا صندوقٍ في اليد يُطلب جيبُ الرواتب الطبيعي، لا أولُ صندوقٍ ليرِيٍّ في
+            // الجدول: كان ذلك يُخرج المرتّبات من جيبِ التفعيلات.
+            var wanted = askedSettlement ?? currency;
+            var box = dto?.CashBoxId > 0
+                ? await _cashBoxes.PickSettlementBoxAsync(dto.CashBoxId.Value, null, null, null, null)
+                : await _cashBoxes.PickSettlementBoxAsync(null, null, wanted, null, PreferredBoxCode(wanted));
+            if (box == null)
+                throw new Exception(
+                    $"لا صندوقُ صرفٍ نشطٌ بـ{InvoiceCurrency.Label(wanted)} — " +
+                    "أنشئ صندوقاً بتلك العملة أو اختر صندوقاً بعينِه");
+
+            var settleCurrency = InvoiceCurrency.Normalize(box.Currency);
+            if (askedSettlement != null && askedSettlement != settleCurrency)
+                throw new Exception(
+                    $"الصندوقُ «{box.Code}» بـ{InvoiceCurrency.Label(settleCurrency)} والدفعُ مطلوبٌ " +
+                    $"بـ{InvoiceCurrency.Label(askedSettlement)} — اختر صندوقَ عملتِه أو اترك العملة");
+
             var monthName = MonthNameAr(run.Month);
             var accountId = await PayrollExpenseAccountIdAsync();
             var paidCount = 0;
+            var settledTotal = 0m;
+            var baseTotal = 0m;
+            decimal? docRate = null, settleRate = null;
 
             using var tx = await _context.Database.BeginTransactionAsync();
 
             foreach (var item in run.Items.Where(i => i.Net > 0).OrderBy(i => i.EmployeeId))
             {
-                await _cashBoxes.PostReference(
-                    cashBoxId, "Out", item.Net,
-                    accountId,
+                var settled = await _cashBoxes.SettleReferenceAsync(
+                    box.Id, "Out", item.Net, currency, settleCurrency, accountId,
                     "Payroll", item.Id,
                     $"راتب {monthName} {run.Year} — {item.Employee?.FullName}",
-                    userId);
+                    userId, DateTime.Now, dto?.ExchangeRate, dto?.SettlementRate);
+
+                docRate ??= settled.ExchangeRate;
+                settleRate ??= settled.SettlementRate;
+                settledTotal += settled.Amount;
+                baseTotal += settled.BaseAmount;
                 paidCount++;
             }
 
             run.Status = "Paid";
             run.PaidAt = DateTime.Now;
             run.PaidBy = userId;
-            run.CashBoxId = cashBoxId;
+            run.CashBoxId = box.Id;
+            run.Currency = currency;
+            run.ExchangeRate = docRate;
+            run.SettlementCurrency = paidCount > 0 ? settleCurrency : null;
+            run.SettlementRate = settleRate;
+            run.SettlementAmount = paidCount > 0 ? Math.Round(settledTotal, 2) : null;
+            run.NetBase = Math.Round(baseTotal, 2);
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 
             await _audit.Log("PayPayroll", "PayrollRun", id,
-                $"صرف {paidCount} موظف من صندوق #{cashBoxId} بمبلغ {Format(run.NetTotal)}");
+                $"صرف {paidCount} موظف من «{box.Code}» | {Format(run.NetTotal)} {SalaryPricing.Label(currency)}" +
+                $" = {Format(run.NetBase)} ليرة @{Format(docRate ?? 1m)}");
 
             return run;
         }
@@ -932,6 +982,59 @@ namespace ISPSystem.Services
             var acc = await _context.Accounts.AsNoTracking()
                 .FirstOrDefaultAsync(a => a.Code == PayrollExpenseCode && a.IsActive);
             return acc?.Id;
+        }
+
+        /// <summary>جيبُ الرواتب الطبيعي لكل عملة، أو null ليُترك الاختيارُ لأولِ صندوقٍ
+        /// نشِطٍ بعملتِه. الصناديقُ المزروعة معروفةُ الرمز، والتفضيلُ رجحانٌ لا شرط:
+        /// لا صندوقَ يُرفض لأنه سُمّي لاحقاً.</summary>
+        private static string PreferredBoxCode(string currency) => currency switch
+        {
+            InvoiceCurrency.Base => "CASH",
+            "USD" => "USD",
+            _ => null
+        };
+
+        /// <summary>
+        /// عملةُ راتبِ الموظفِ ورقمُه بعد طلبِ تعديل. تغييرُ العملة تحويلٌ لا إعادةُ
+        /// قراءة: شاشةُ الموظفين تُعيد رقمَها كما تقرأه، فـ«أُرسل راتبٌ جديد» لا يعني
+        /// «كُتب بالعملة الجديدة». بلا سعرٍ صريحٍ أو تصريحٍ بإعادة الكتابة يبقى الرقمُ
+        /// ثمانمئةِ ألفِ ليرةٍ نفسه مُعاداً تفسيره ثمانمئةَ ألفِ دولار — تكلفةُ عملٍ
+        /// مضاعفةٌ ثلاثينَ ألفَ مرةٍ لا يصرخ فيها أحدٌ حتى يأتي مسيرُ الشهر.
+        /// المسيرُ المفتوح حاجزٌ آخر: أسطرُه جُمّدت بعملةٍ، فقلبُ العملة تحتها يترك
+        /// صافياً بعملتين، والأصدقُ أن يُلغى المسيرُ أو يُصرف ثم يُعاد توليده.
+        /// </summary>
+        public async Task<(string Currency, decimal Salary)> ResolveSalaryAsync(
+            Employee employee, string askedCurrency, decimal? conversionRate,
+            bool? salariesRewritten, decimal askedSalary)
+        {
+            var current = SalaryPricing.Effective(employee.SalaryCurrency);
+            var asked = string.IsNullOrWhiteSpace(askedCurrency)
+                ? current
+                : SalaryPricing.EnsurePayable(askedCurrency);
+
+            if (asked == current) return (asked, askedSalary);
+
+            var openRun = await _context.PayrollItems.AsNoTracking()
+                .Where(i => i.EmployeeId == employee.Id
+                            && i.PayrollRun.Status != "Paid" && i.PayrollRun.Status != "Cancelled")
+                .Select(i => new { i.PayrollRun.Id, i.PayrollRun.Year, i.PayrollRun.Month, i.PayrollRun.Status })
+                .FirstOrDefaultAsync();
+            if (openRun != null)
+                throw new Exception(
+                    $"له سطورٌ في مسير {MonthNameAr(openRun.Month)} {openRun.Year} وهو {StatusLabel(openRun.Status)} — " +
+                    "ألغِ المسيرَ أو اصرفه قبل تغيير العملة، ثم أعد توليدَه بها");
+
+            if (salariesRewritten == true) return (asked, askedSalary);
+
+            if (employee.BaseSalary == 0m && askedSalary == 0m) return (asked, askedSalary);
+
+            var rate = conversionRate ?? 0m;
+            if (rate <= 0m)
+                throw new Exception(
+                    $"تحويلُ راتب {employee.FullName} من {SalaryPricing.Label(current)} إلى " +
+                    $"{SalaryPricing.Label(asked)} يحتاج سعرَ صرفٍ صريحاً (كم ليرةٌ للدولار) " +
+                    "— أو اكتب الراتبَ الجديد بالعملة الجديدة وصرّح به");
+            return (asked, SalaryPricing.Convert(askedSalary, current, asked, rate));
         }
 
         // ===================== أدوات =====================

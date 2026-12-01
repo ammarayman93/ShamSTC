@@ -165,15 +165,16 @@ namespace ISPSystem.backend.Controllers
         }
 
         /// <summary>
-        /// سداد فاتورة اشتراك → صندوق التفعيلات
+        /// سداد فاتورة اشتراك → الصندوق المختار (التفعيلات ما لم يُطلب غيره أو تُطلب عملة)
         /// </summary>
         [HttpPut("{id}/pay")]
         [Authorize(Roles = "Admin,Accountant")]
-        public async Task<IActionResult> MarkAsPaid(int id)
+        public async Task<IActionResult> MarkAsPaid(int id, [FromBody] MarkInvoicePaidDto dto = null)
         {
             try
             {
-                var result = await _invoiceService.MarkAsPaid(id, UserId);
+                var result = await _invoiceService.MarkAsPaid(
+                    id, UserId, dto?.CashBoxId, dto?.SettlementCurrency, dto?.SettlementRate);
                 return Ok(ApiResponse<object>.Ok(result));
             }
             // رفض النطاق 403 لا خطأ إدخال 400: «الفاتورة لمركزٍ آخر» قرارُ صلاحية،

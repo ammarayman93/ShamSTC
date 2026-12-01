@@ -1,6 +1,7 @@
 // الطباعة من المتصفّح ومن جهاز Sunmi بنفس المسار: ورقةٌ مخفيّةٌ في iframe تُطبع
 // بلا نافذةٍ منبثقة يحجبها المتصفّح. الطابع الحرارية لا تعرف A4، فكلُّ مستندٍ
 // يختار عرضه: 80mm للإيصال اليومي وA4 للتقرير.
+import { currencyLabel, currencySymbol } from './money';
 
 export type PaperWidth = '80mm' | 'a4';
 
@@ -105,8 +106,11 @@ export function receiptHtml(opts: {
   subTotal: number; tax: number; discount: number; grand: number; paid: number;
   currency?: string; rate?: number; base?: number; channelLabel?: string; reference?: string;
   cashBox?: string; notes?: string; footer?: string;
+  // الجيبُ الذي دُفع منه حين يختلف عن عملة المستند: فاتورةٌ ليرِيّةٌ تُقْبَض دولاراً.
+  settle?: { currency?: string | null; rate?: number | null; amount?: number | null };
 }): string {
-  const cur = opts.currency === 'SYP' || !opts.currency ? '' : ` ${opts.currency}`;
+  const cur = opts.currency === 'SYP' || !opts.currency
+    ? '' : ` ${currencySymbol(opts.currency)}`;
   const rows = opts.lines.map((l) =>
     `<tr><td>${l.name}</td><td class="num">${money(l.qty, 0)}</td>`
     + `<td class="num">${money(l.price)}</td><td class="num">${money(l.total)}</td></tr>`).join('');
@@ -115,6 +119,11 @@ export function receiptHtml(opts: {
   if (opts.rate && opts.currency && opts.currency !== 'SYP') {
     extra.push(`<div><b>سعر الصرف:</b> ${money(opts.rate)}</div>`);
     extra.push(`<div><b>بالليرة:</b> ${money(opts.base)} ل.س</div>`);
+  }
+  if (opts.settle?.currency && opts.settle.currency !== 'SYP' && opts.settle.amount) {
+    extra.push(`<div><b>قُبِض في جيب ${currencyLabel(opts.settle.currency)}:</b> `
+      + `${money(opts.settle.amount)}${currencySymbol(opts.settle.currency)}`
+      + (opts.settle.rate ? ` بسعر ${money(opts.settle.rate)}` : '') + `</div>`);
   }
   if (opts.channelLabel) extra.push(`<div><b>طريقة الدفع:</b> ${opts.channelLabel}</div>`);
   if (opts.reference) extra.push(`<div><b>مرجع التحويل:</b> ${opts.reference}</div>`);

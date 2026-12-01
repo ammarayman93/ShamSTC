@@ -110,16 +110,19 @@ namespace ISPSystem.backend.Controllers
                 }
                 catch { }
 
-                // صندوق التفعيلات
+                // صندوقُ القبض — التفعيلات افتراضياً، وعملةُ الدفع إن طُولبت
                 decimal amount = plan.Price;
+                Payment payment = null;
+                CashBox receiptBox = null;
                 // مثل مسار التجديد: أربع حفظات متتالية بلا معاملة، وغياب ACT كان يعني
                 // فاتورة ودفعة بلا أي قبض في الصندوق — خطأ صامت في الدفتر.
                 using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
-                    var actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
-                    if (actBox == null)
-                        throw new Exception("صندوق التفعيلات (ACT) غير موجود — أعد تهيئة المحاسبة");
+                    receiptBox = await _cashBoxes.PickReceiptBoxAsync(
+                        dto.CashBoxId, client.BranchId, dto.SettlementCurrency, null, "ACT");
+                    if (receiptBox.BranchId.HasValue)
+                        _branches.EnsureVisible(await _branches.CurrentAsync(), receiptBox.BranchId, "الصندوق");
 
                     var invoice = new Invoice
                     {
@@ -139,7 +142,7 @@ namespace ISPSystem.backend.Controllers
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();
 
-                    var payment = new Payment
+                    payment = new Payment
                     {
                         ClientId = client.Id,
                         SubscriptionId = sub.Id,
@@ -149,22 +152,26 @@ namespace ISPSystem.backend.Controllers
                         PaymentMethod = "Cash",
                         Status = "Completed",
                         Notes = $"تفعيل/تجديد — {plan.Name} — {plan.Speed}",
-                        CashBoxId = actBox.Id
+                        CashBoxId = receiptBox.Id
                     };
                     _context.Payments.Add(payment);
                     await _context.SaveChangesAsync();
 
                     var revenueAccount = await _context.Accounts
                         .FirstOrDefaultAsync(a => a.Code == "4103" && a.IsActive);
-                    await _cashBoxes.PostReference(
-                        actBox.Id,
-                        "In",
+                    var settled = await _cashBoxes.PostLiraReceiptAsync(
+                        receiptBox.Id,
                         amount,
-                        revenueAccount?.Id ?? actBox.AccountId,
+                        revenueAccount?.Id ?? receiptBox.AccountId,
                         "Activation",
                         sub.Id,
                         $"تفعيل اشتراك — {client.FullName ?? client.Username} — {plan.Name} ({plan.Speed})",
-                        null);
+                        null,
+                        payment.Date,
+                        dto.SettlementRate);
+                    payment.SettlementCurrency = settled.Currency;
+                    payment.SettlementRate = settled.SettlementRate;
+                    payment.SettlementAmount = settled.Amount;
                 }
 
                 client.Status = "Active";
@@ -176,13 +183,20 @@ namespace ISPSystem.backend.Controllers
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
-                    message = "تم تفعيل/تجديد الاشتراك وإضافته لصندوق التفعيل",
+                    message = amount > 0
+                        ? $"تم تفعيل/تجديد الاشتراك وقُبِض المبلغ في {receiptBox.Name}"
+                        : "تم تفعيل/تجديد الاشتراك (باقة بلا ثمن)",
                     subscription = sub,
                     newEndDate = sub.EndDate,
                     planName = plan.Name,
                     planSpeed = plan.Speed,
                     amount,
-                    cashBox = "صندوق التفعيلات"
+                    paymentId = payment?.Id,
+                    cashBox = receiptBox?.Name,
+                    cashBoxCode = receiptBox?.Code,
+                    settlementCurrency = payment?.SettlementCurrency,
+                    settlementRate = payment?.SettlementRate,
+                    settlementAmount = payment?.SettlementAmount
                 }));
             }
             catch (BranchScopeException) { throw; }

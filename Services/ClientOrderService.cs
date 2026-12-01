@@ -29,15 +29,12 @@ namespace ISPSystem.Services
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
         private readonly BranchScopeService _branches;
-        private readonly AccountingService _accounting;
 
-        public ClientOrderService(AppDbContext context, AuditService audit, BranchScopeService branches,
-            AccountingService accounting)
+        public ClientOrderService(AppDbContext context, AuditService audit, BranchScopeService branches)
         {
             _context = context;
             _audit = audit;
             _branches = branches;
-            _accounting = accounting;
         }
 
         public async Task<ClientOrderDetailDto> Create(int clientId, CreateClientOrderDto dto)
@@ -64,6 +61,7 @@ namespace ISPSystem.Services
                 .ToDictionary(p => p.Id);
 
             var items = new List<ClientOrderItem>();
+            var priceCurrencies = new List<string>();
             decimal subTotal = 0;
 
             foreach (var line in lines)
@@ -86,6 +84,10 @@ namespace ISPSystem.Services
                 var lineTotal = Math.Round(line.Quantity * p.SellPrice, 2);
                 subTotal += lineTotal;
 
+                // الطلبُ وعدٌ بسعر البطاقة: عملتُه تُقرأ من مواده لا من جهاز العميل،
+                // وإلا جُمعت ليراتٌ ودولاراتٌ في رقمٍ واحد عند التحويل إلى فاتورة.
+                priceCurrencies.Add(p.PriceCurrency);
+
                 items.Add(new ClientOrderItem
                 {
                     ProductId = p.Id,
@@ -103,6 +105,7 @@ namespace ISPSystem.Services
                 Status = "New",
                 SubTotal = Math.Round(subTotal, 2),
                 Total = Math.Round(subTotal, 2),
+                Currency = GoodsPricing.ResolveDocumentCurrency(priceCurrencies),
                 Notes = Trim(dto.Notes, 1000),
                 CreatedAt = DateTime.Now,
                 Items = items,
@@ -129,6 +132,8 @@ namespace ISPSystem.Services
                     OrderNumber = o.OrderNumber,
                     Status = o.Status,
                     Total = o.Total,
+                    // عبارةٌ تُترجم في SQL: لا عملةً محفوظة = طلبٌ قديم بالليرة.
+                    Currency = o.Currency == null || o.Currency == "" ? InvoiceCurrency.Base : o.Currency,
                     ItemsCount = o.Items.Count,
                     CreatedAt = o.CreatedAt,
                     HandledAt = o.HandledAt,
@@ -196,6 +201,7 @@ namespace ISPSystem.Services
                     OrderNumber = o.OrderNumber,
                     Status = o.Status,
                     Total = o.Total,
+                    Currency = o.Currency == null || o.Currency == "" ? InvoiceCurrency.Base : o.Currency,
                     ItemsCount = o.Items.Count,
                     CreatedAt = o.CreatedAt,
                     HandledAt = o.HandledAt,
@@ -239,6 +245,8 @@ namespace ISPSystem.Services
                 Status = o.Status,
                 SubTotal = o.SubTotal,
                 Total = o.Total,
+                // رقمٌ بلا عملته في شاشةٍ تجمع الليرة بالدولار يُقارَن بلا معنى.
+                Currency = GoodsPricing.Effective(o.Currency),
                 Notes = o.Notes,
                 StaffNotes = o.StaffNotes,
                 CreatedAt = o.CreatedAt,
@@ -323,17 +331,9 @@ namespace ISPSystem.Services
             if (lines.Any(l => !l.ProductId.HasValue))
                 throw new Exception("إحدى مواد الطلب حُذفت من بطاقة المادة — عدّل الطلب ثم حوّله");
 
-            // عملةُ التحويل تُقرَّر هنا لا في الفاتورة وحدها: أسعارُ السطور الليراتية
-            // يجب أن تُحوَّل بالسعر الذي ستقيَّم به الوثيقة، وإلا طُبعت فاتورةٌ بمبلغٍ
-            // غير الذي وعد به تطبيقُ العميل فرقَ سنتين لا يبرّرهما أحد.
-            var currency = InvoiceCurrency.Normalize(dto?.Currency);
-            var foreign = InvoiceCurrency.IsForeign(currency);
-            var rate = (dto?.ExchangeRate ?? 0) > 0
-                ? dto.ExchangeRate
-                : await _accounting.LatestRateAsync(currency);
-            // السعرُ الصفريُّ قسمةٌ على لا شيء: الرفضُ قبل أن تُحوَّل أسطرٌ إلى ما لا يُسمَّى.
-            if (foreign && rate <= 0)
-                throw new Exception($"لا سعر صرف مسجَّل لـ {currency} — سجّله من شاشة الصناديق أو حوّل الطلب بالليرة");
+            // عملةُ الطلب كُتبت مع مواده: أسعارُ السطور بها، فلا تُقسم على سعرٍ لتصل
+            // إلى الفاتورة. ما يقرّره الموظّف الآن جيبُ المال لا قيمةُ البضاعة.
+            var currency = GoodsPricing.Effective(order.Currency);
 
             var invoice = await invoices.Create(new CreateSalesInvoiceDto
             {
@@ -344,7 +344,8 @@ namespace ISPSystem.Services
                 PaymentStatus = string.IsNullOrWhiteSpace(dto?.PaymentStatus) ? "Paid" : dto.PaymentStatus,
                 PaidAmount = dto?.PaidAmount,
                 Currency = currency,
-                ExchangeRate = rate,
+                ExchangeRate = dto?.ExchangeRate ?? 0,
+                SettlementCurrency = dto?.Currency,
                 PaymentChannel = dto?.PaymentChannel,
                 PaymentReference = dto?.PaymentReference,
                 CashBoxId = dto?.CashBoxId,
@@ -354,7 +355,7 @@ namespace ISPSystem.Services
                 {
                     ProductId = l.ProductId.Value,
                     Quantity = l.Quantity,
-                    UnitPrice = foreign ? Math.Round(l.UnitPrice / rate, 2) : l.UnitPrice,
+                    UnitPrice = l.UnitPrice,
                 }).ToList(),
             }, userId);
 

@@ -32,6 +32,13 @@ namespace ISPSystem.Models
 
         public DateTime HireDate { get; set; } = DateTime.Today;
         public decimal BaseSalary { get; set; }
+
+        /// <summary>
+        /// عملةُ الراتب. الفراغُ راتبٌ قديمٌ بالليرة لا يُعاد تفسيره، والجديدةُ دولارٌ.
+        /// عملةُ الراتب ليست عملةَ الجيب: الصرفُ قد يقع ليراتٍ بسعرِ لحظته.
+        /// </summary>
+        public string SalaryCurrency { get; set; }
+
         public int? ShiftId { get; set; }
 
         /// <summary>الرقم/المعرّف الذي يُخزّنه جهاز البصمة للإصبع نفسه على كل الأجهزة.</summary>
@@ -197,6 +204,24 @@ namespace ISPSystem.Models
         public decimal AdditionsTotal { get; set; }
         public decimal DeductionsTotal { get; set; }
         public decimal NetTotal { get; set; }
+
+        /// <summary>
+        /// عملةُ المسير، تُختام مع أسطره لحظةَ التوليد. لا يُمزج دولارٌ وليرةٌ في صافٍ
+        /// واحد، والفراغُ مسيرٌ قديمٌ بالليرة.
+        /// </summary>
+        public string Currency { get; set; }
+
+        /// <summary>سعرُ عملةِ المستند إلى الليرة لحظةَ الصرف، محفوظٌ لا مستعاد.</summary>
+        public decimal? ExchangeRate { get; set; }
+
+        /// <summary>قيمةُ الصافي بالليرة — ما يقرؤه الدفترُ والميزان.</summary>
+        public decimal NetBase { get; set; }
+
+        /// <summary>لقطةُ التسوية: العملةُ والعددُ اللذان خرجا من الصندوق فعلاً.</summary>
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
+
         public string Notes { get; set; }
         public int? CreatedBy { get; set; }
         public int? PaidBy { get; set; }

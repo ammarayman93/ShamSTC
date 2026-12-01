@@ -35,12 +35,16 @@ namespace ISPSystem.DTOs
 
         public decimal? PaidAmount { get; set; }
 
-        /// <summary>عملة الفاتورة؛ null = ليرة. الأسعار في السطور مكتوبةٌ بهذه العملة.</summary>
+        /// <summary>عملة الفاتورة؛ الفواتير الجديدة بالدولار فقط.</summary>
         public string Currency { get; set; }
 
         /// <summary>كم تبلغ الليرة وحدةَ العملة. صفرٌ على عملة أجنبية يعني «استخدم
         /// آخر سعر مسجَّل»، لا «قيّم الدولار بالدولار».</summary>
         public decimal ExchangeRate { get; set; }
+
+        /// <summary>عملة الصندوق الذي يُسوَّى فيه المبلغ، منفصلة عن عملة الفاتورة.</summary>
+        public string SettlementCurrency { get; set; }
+        public decimal SettlementRate { get; set; }
 
         /// <summary>Cash | ShamCash | Bank | Card</summary>
         public string PaymentChannel { get; set; }
@@ -74,6 +78,9 @@ namespace ISPSystem.DTOs
         public string Currency { get; set; }
         public decimal ExchangeRate { get; set; }
         public decimal TotalBase { get; set; }
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
         public string PaymentChannel { get; set; }
         public string CashBoxName { get; set; }
         public int? BranchId { get; set; }
@@ -97,6 +104,9 @@ namespace ISPSystem.DTOs
         public decimal ExchangeRate { get; set; }
         public decimal TotalBase { get; set; }
         public decimal PaidBase { get; set; }
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
         public string PaymentChannel { get; set; }
         public string PaymentChannelLabel { get; set; }
         public string PaymentReference { get; set; }

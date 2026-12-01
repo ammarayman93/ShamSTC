@@ -8,7 +8,7 @@ import { Add, Refresh, Delete, Visibility, Print, ContentCopy } from '@mui/icons
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import {
-  CURRENCIES, CHANNELS, currencyLabel, channelLabel, walletTarget, isForeign, amount, dualValue, useLatestRate,
+  CURRENCIES, CHANNELS, settleChoices, currencyLabel, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, dualValue, useLatestRate,
 } from '../services/money';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 
@@ -42,14 +42,21 @@ export default function PurchaseInvoices() {
     paidAmount: '',
     cashBoxId: '',
     notes: '',
-    currency: 'SYP',
+    currency: 'USD',
     exchangeRate: '',
     paymentChannel: 'Cash',
     paymentReference: '',
+    settlementCurrency: 'SYP',
+    settlementRate: '',
   });
   const [lines, setLines] = useState<Line[]>([{ productId: '', quantity: '1', unitCost: '0' }]);
 
   const { rate: latestRate, loading: rateLoading } = useLatestRate(form.currency);
+  // الصندوقُ المختار هو الجيبُ المدفوعُ منه: تسويةٌ بعملةٍ غيرِ عملتِه يرفضها الخادم،
+  // فتُرسل عملتُه هو حين يكون الموظّف قد سمّاه.
+  const selectedBox = cashBoxes.find((b) => String(b.id) === String(form.cashBoxId));
+  const settleCur = selectedBox ? boxCurrency(selectedBox) : form.settlementCurrency;
+  const { rate: settleRate } = useLatestRate(settleCur);
 
   const load = async () => {
     setLoading(true);
@@ -91,17 +98,33 @@ export default function PurchaseInvoices() {
   const grandBase = isForeign(form.currency) ? grand * rate : grand;
   const noRate = isForeign(form.currency) && !rateLoading && rate === 0;
 
-  // قائمةُ التكلفة ليرة: من بدّل الفاتورة إلى دولار وترك التكلفة كما نسخها صارت
-  // قطعةٌ بآلاف الدولارات. تنبيهٌ صريحٌ بدل تصحيحٍ صامتٍ لأرقام الدفاتر.
-  const isLiraCost = (l: Line) => {
+  // تكلفةُ الرفّ قد تكون ليرةً أو دولاراً (بحسب بطاقة المادة)، فإذا بدّل الموظّف
+  // عملةَ الفاتورة وبقيت التكلفة كما نُسخَت من قائمةٍ بعملةٍ أخرى صار الراوترُ بمئةٍ
+  // وعشرين ألف دولارٍ أو بعشرة آلاف ليرة. التحذيرُ يعدّ الأسطرَ المأخوذة حرفياً
+  // من قائمةٍ بعملةٍ مختلفة، والتحويلُ لا يحدث إلا بنقرةٍ صريحة.
+  const isShelfCost = (l: Line) => {
     if (!l.productId) return false;
     const m = materials.find((x) => String(x.id) === String(l.productId));
-    return !!m && Number(m.costPrice) > 0 && Number(l.unitCost) === Number(m.costPrice);
+    if (!m || Number(m.costPrice) <= 0) return false;
+    const mCur = (m.priceCurrency || 'SYP').toUpperCase();
+    const fCur = (form.currency || 'SYP').toUpperCase();
+    return mCur !== fCur && Number(l.unitCost) === Number(m.costPrice);
   };
-  const shelfLines = isForeign(form.currency) ? lines.filter(isLiraCost) : [];
-  const divideShelfCosts = () =>
-    setLines((prev) => prev.map((l) =>
-      isLiraCost(l) ? { ...l, unitCost: String(Math.round((Number(l.unitCost) / rate) * 100) / 100) } : l));
+  const shelfLines = lines.filter(isShelfCost);
+  const convertShelfCosts = () =>
+    setLines((prev) => prev.map((l) => {
+      if (!isShelfCost(l)) return l;
+      const m = materials.find((x) => String(x.id) === String(l.productId));
+      const mCur = (m.priceCurrency || 'SYP').toUpperCase();
+      const fCur = (form.currency || 'SYP').toUpperCase();
+      // USD → SYP: × rate. SYP → USD: ÷ rate.
+      const converted = mCur === 'USD' && fCur === 'SYP'
+        ? Number(l.unitCost) * rate
+        : mCur === 'SYP' && fCur === 'USD'
+          ? Number(l.unitCost) / rate
+          : Number(l.unitCost);
+      return { ...l, unitCost: String(Math.round(converted * 100) / 100) };
+    }));
 
   const save = async () => {
     try {
@@ -120,6 +143,8 @@ export default function PurchaseInvoices() {
         ...(isForeign(form.currency) && rate > 0 ? { exchangeRate: rate } : {}),
         paymentChannel: form.paymentChannel,
         paymentReference: form.paymentReference || null,
+        settlementCurrency: settleCur || null,
+        settlementRate: Number(form.settlementRate) || null,
         items: lines.filter((l) => l.productId).map((l) => ({
           productId: Number(l.productId),
           quantity: Number(l.quantity),
@@ -171,6 +196,8 @@ export default function PurchaseInvoices() {
       exchangeRate: detail.exchangeRate && detail.currency !== 'SYP' ? String(detail.exchangeRate) : '',
       paymentChannel: detail.paymentChannel || 'Cash',
       paymentReference: '',
+      settlementCurrency: detail.settlementCurrency || 'SYP',
+      settlementRate: detail.settlementRate ? String(detail.settlementRate) : '',
     });
     const copied = (detail.items || []).map((it: any) => ({
       productId: String(it.productId), quantity: String(it.quantity), unitCost: String(it.unitCost),
@@ -215,6 +242,9 @@ export default function PurchaseInvoices() {
     reference: d.paymentReference,
     cashBox: d.cashBoxName,
     notes: d.notes,
+    settle: d.settlementCurrency && d.settlementCurrency !== 'SYP'
+      ? { currency: d.settlementCurrency, rate: d.settlementRate, amount: d.settlementAmount }
+      : undefined,
   }), width);
 
   const statusLabel = (s: string) =>
@@ -329,13 +359,13 @@ export default function PurchaseInvoices() {
               <Grid item xs={12}>
                 <Alert severity="error" sx={{ py: 0.25 }}
                   action={
-                    <Button color="inherit" size="small" disabled={rate <= 0} onClick={divideShelfCosts}>
-                      اقسم على السعر
+                    <Button color="inherit" size="small" disabled={rate <= 0} onClick={convertShelfCosts}>
+                      حوّل الأسعار
                     </Button>
                   }>
-                  {`${shelfLines.length} ${shelfLines.length === 1 ? 'سطرٌ' : 'أسطرٌ'} ما زالت تكلفتها من قائمة الليرة`}
+                  {`${shelfLines.length} ${shelfLines.length === 1 ? 'سطرٌ' : 'أسطرٌ'} ما زالت تكلفتها بعملةِ قائمة المادة`}
                   {rate > 0
-                    ? ` — إن كان المقصود شراؤها بـ${form.currency} فالثمن = الليرة ÷ ${amount(rate)}`
+                    ? ` — إن كان المقصود شراؤها بـ${form.currency} فالثمنُ يُحوَّل بسعر ${amount(rate)}`
                     : ' — سجّل سعر الصرف ثم اضغط التحويل'}
                 </Alert>
               </Grid>
@@ -409,9 +439,33 @@ export default function PurchaseInvoices() {
             )}
             <Grid item xs={4}>
               <TextField fullWidth select label="الصندوق" value={form.cashBoxId} onChange={(e) => setForm({ ...form, cashBoxId: e.target.value })}>
-                {cashBoxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+                {cashBoxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name} — {currencySymbol(boxCurrency(b))}</MenuItem>)}
               </TextField>
             </Grid>
+            {(() => {
+              // من سمّى الصندوق فقد سمّى الجيب: لا يُسأل عن عملة التسوية وإلا خالف
+              // عملتَه فرُفض الحفظ بعد الضغط.
+              const needsSettle = (settleCur || 'SYP').toUpperCase() !== (form.currency || 'SYP').toUpperCase();
+              return needsSettle ? (
+                <>
+                  <Grid item xs={2}>
+                    <TextField fullWidth select label="تسوية بـ" value={settleCur} disabled={!!selectedBox}
+                      onChange={(e) => setForm({ ...form, settlementCurrency: e.target.value, settlementRate: '' })}
+                      helperText={selectedBox ? 'عملةُ الصندوق المختار' : 'اترك الصندوق فارغاً ليُختار جيبُ هذه العملة'}>
+                      {settleChoices(settleCur).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                    </TextField>
+                  </Grid>
+                  {isForeign(settleCur) && (
+                    <Grid item xs={2}>
+                      <TextField fullWidth type="number" label="سعر التسوية" value={form.settlementRate}
+                        onChange={(e) => setForm({ ...form, settlementRate: e.target.value })}
+                        placeholder={settleRate ? String(settleRate) : ''}
+                        helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                    </Grid>
+                  )}
+                </>
+              ) : null;
+            })()}
             {form.paymentChannel !== 'Cash' && (
               <Grid item xs={4}>
                 <TextField fullWidth label="مرجع التحويل" value={form.paymentReference}

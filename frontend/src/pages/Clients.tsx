@@ -59,6 +59,7 @@ import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { ReceivePointFields } from '../components/ReceivePointFields';
 import { useAuth } from '../context/AuthContext';
+import { boxCurrency, currencySymbol, isForeign, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
 
 interface Plan {
     id: number;
@@ -134,6 +135,10 @@ export default function Clients() {
     const [verifyDialogOpen, setVerifyDialogOpen] = useState(false);
     const [verifyForm, setVerifyForm] = useState({ status: 'verified', note: '' });
     const [renewPlanId, setRenewPlanId] = useState<number | ''>('');
+    // التجديدُ ليرةٌ في المستند وجيبٌ في الواقع: الخادمُ يقرأ الصندوقَ والتسويةَ
+    // والسعرَ من هذا الطلب، وبلا إرسالِها يرسو المالُ حيث شاءَ رمزُ «ACT» وحده.
+    const [renewPay, setRenewPay] = useState({ cashBoxId: '', settlementCurrency: 'SYP', settlementRate: '' });
+    const { boxes: cashBoxes } = useCashBoxes();
     const [speedDialogOpen, setSpeedDialogOpen] = useState(false);
     const [resetPasswordDialogOpen, setResetPasswordDialogOpen] = useState(false);
     const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -539,9 +544,17 @@ export default function Clients() {
     };
 
     // ========== Renew ==========
+    // من سمّى الصندوقَ فقد سمّى الجيب: الشاشةُ تُرسلُ عملةَ الصندوقِ نفسه فتختفي
+    // إمكانيةُ أن يقبضَ موظفٌ ليرةً في جيبٍ دولارٍ ويُرَفَضَ الحفظُ بعد الضغط.
+    const renewSelectedBox = cashBoxes.find((b) => String(b.id) === String(renewPay.cashBoxId));
+    const renewSettleCur = renewSelectedBox ? boxCurrency(renewSelectedBox) : renewPay.settlementCurrency;
+    const renewPlan = plans.find((p) => String(p.id) === String(renewPlanId));
+    const { rate: renewSettleRate } = useLatestRate(renewSettleCur);
+
     const handleRenewClick = () => {
         const currentPlanId = selectedClient?.activeSubscription?.planId;
         setRenewPlanId(currentPlanId && currentPlanId > 0 ? currentPlanId : '');
+        setRenewPay({ cashBoxId: '', settlementCurrency: 'SYP', settlementRate: '' });
         setRenewDialogOpen(true);
         handleMenuClose();
     };
@@ -555,11 +568,25 @@ export default function Clients() {
         setSubmitting(true);
         setError('');
         try {
-            await api.post(`/clients/${selectedClient.id}/renew`, {
+            const res = await api.post(`/clients/${selectedClient.id}/renew`, {
                 planId: Number(renewPlanId),
+                cashBoxId: renewPay.cashBoxId ? Number(renewPay.cashBoxId) : null,
+                settlementCurrency: renewSettleCur || null,
+                settlementRate: Number(renewPay.settlementRate) || null,
             });
-            setSuccess('تم تجديد الاشتراك وإضافته لصندوق التفعيل');
-            setTimeout(() => setSuccess(''), 3000);
+            const d = res.data?.data ?? {};
+            const paid = Number(d.amount || 0) > 0;
+            setSuccess(
+                paid
+                    ? `تم تجديد الاشتراك وقُبِض ${settleNote({
+                        amount: d.amount,
+                        settlementCurrency: d.settlementCurrency,
+                        settlementRate: d.settlementRate,
+                        settlementAmount: d.settlementAmount,
+                    })} في ${d.cashBox || 'صندوق القبض'}`
+                    : 'تم تجديد الاشتراك (باقةٌ بلا ثمن)',
+            );
+            setTimeout(() => setSuccess(''), 5000);
             setRenewDialogOpen(false);
             setRenewPlanId('');
             fetchClients();
@@ -1645,8 +1672,8 @@ const handleResetPasswordConfirm = async () => {
                         <strong>{selectedClient?.fullName}</strong>
                     </Typography>
                     <Typography variant="body2" color="text.secondary" sx={{ mt: 1, mb: 2 }}>
-                        اختر الباقة (السرعة). سيتم التمديد حتى الساعة 12 ظهراً في يوم الانتهاء،
-                        وإضافة المبلغ إلى صندوق التفعيلات.
+                        اختر الباقة (السرعة) وجيبَ القبض. سيتم التمديد حتى الساعة 12 ظهراً في يوم الانتهاء،
+                        ويُضاف ثمنُ الباقة ليراتِها إلى الصندوق الذي تسمّيه.
                     </Typography>
                     <FormControl fullWidth>
                         <InputLabel>الباقة / السرعة</InputLabel>
@@ -1663,6 +1690,44 @@ const handleResetPasswordConfirm = async () => {
                             ))}
                         </Select>
                     </FormControl>
+                    <Grid container spacing={2} sx={{ mt: 0.5 }}>
+                        <Grid item xs={6}>
+                            <TextField fullWidth select size="small" label="صندوق القبض" value={renewPay.cashBoxId}
+                                onChange={(e) => setRenewPay({ ...renewPay, cashBoxId: e.target.value })}>
+                                <MenuItem value="">— يُختار بجيبِ العملة —</MenuItem>
+                                {cashBoxes.map((b) => (
+                                    <MenuItem key={b.id} value={String(b.id)}>{b.name} — {currencySymbol(boxCurrency(b))}</MenuItem>
+                                ))}
+                            </TextField>
+                        </Grid>
+                        <Grid item xs={6}>
+                            <TextField fullWidth select size="small" label="تسوية بـ" value={renewSettleCur}
+                                disabled={!!renewSelectedBox}
+                                onChange={(e) => setRenewPay({ ...renewPay, settlementCurrency: e.target.value, settlementRate: '' })}
+                                helperText={renewSelectedBox
+                                    ? 'عملةُ الصندوق المختار'
+                                    : 'اترك الصندوق ليُختار جيبُ هذه العملة'}>
+                                {settleChoices(renewSettleCur).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                            </TextField>
+                        </Grid>
+                        {isForeign(renewSettleCur) && (
+                            <Grid item xs={6}>
+                                <TextField fullWidth size="small" type="number" label="سعر التسوية"
+                                    value={renewPay.settlementRate}
+                                    onChange={(e) => setRenewPay({ ...renewPay, settlementRate: e.target.value })}
+                                    placeholder={renewSettleRate ? String(renewSettleRate) : ''}
+                                    helperText={renewSettleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التجديد'} />
+                            </Grid>
+                        )}
+                    </Grid>
+                    {renewPlan && Number(renewPlan.price) > 0 && (
+                        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                            {`يُدفع ${priced(renewPlan.price)} في الفاتورة والدفعة،`}
+                            {isForeign(renewSettleCur)
+                                ? `وتُقبَض قيمتُها في جيبٍ بـ${currencySymbol(renewSettleCur)} بسعرِ يومِها.`
+                                : 'وهي الليرةُ نفسها التي تدخل الصندوق.'}
+                        </Typography>
+                    )}
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setRenewDialogOpen(false)}>

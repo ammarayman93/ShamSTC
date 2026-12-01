@@ -24,6 +24,11 @@ namespace ISPSystem.Services
         public int? CashBoxId { get; set; }
         public string CashBoxName { get; set; }
         public string CashBoxCode { get; set; }
+
+        /// <summary>كم دخل الصندوقَ فعلياً: عملتُه عددُها وسعرُ يومِ القبض.</summary>
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
         public int? InvoiceId { get; set; }
         public string InvoiceNumber { get; set; }
         public int? SubscriptionId { get; set; }
@@ -78,13 +83,18 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// تحصيل اشتراك / دفعة عميل → صندوق التفعيلات (ACT) دائماً ما لم يُحدد صندوق آخر.
+        /// تحصيل اشتراك / دفعة عميل → صندوق التفعيلات (ACT) ما لم يُحدد صندوقٌ أو عملةُ دفع.
         /// يربط الفاتورة إن وُجدت، ويمدّد الاشتراك حتى الساعة 12 ظهراً.
         /// </summary>
         /// <param name="wallet">
         /// لا شيءَ حين يمرّ المالُ في صندوق. وحين يكون القبض في محفظة شام كاش تُمرَّر
         /// الحسابُ والمبلغُ بعملتِه وسعرُه، فتُكتب قيمتُه بالليرة في الدفتر من طبقة
         /// العملة بلا حركةِ صندوقٍ لا يملكها أحد.
+        /// </param>
+        /// <param name="settlementCurrency">
+        /// المبلغُ ليرةٌ دائماً لأن الباقات ليرة، لكن اليدَ قد تحمل دولاراً: تُسجَّل
+        /// الدفعةُ في صندوقِ عملةِ الدفع بسعرِ يومِها. الفراغُ يعني جيبَ التفعيلات
+        /// كما كان، وصندوقٌ صريحٌ يُكرَّم وإن خالف تلك العملة.
         /// </param>
         public async Task<PaymentReceipt> Pay(
             int clientId,
@@ -96,7 +106,9 @@ namespace ISPSystem.Services
             bool extendSubscription = true,
             string paymentMethod = null,
             WalletCollection wallet = null,
-            string referenceNumber = null)
+            string referenceNumber = null,
+            string settlementCurrency = null,
+            decimal? settlementRate = null)
         {
             var client = await _context.Clients.FindAsync(clientId);
             if (client == null)
@@ -163,22 +175,23 @@ namespace ISPSystem.Services
                 activeSubscription.RenewedAt = DateTime.Now;
             }
 
-            // صندوق التفعيلات افتراضي — ما عدا القبض في محفظةٍ إلكترونية فلا صندوقَ له:
-            // المالُ لم يدخل يداً، وعدُّه ليراتٍ في رصيد صندوقٍ يُقرِّئ الميزان كذباً.
-            // يُسأل الصندوقُ المُنتقى عن عملته قبل أي شيء.
+            // صندوقُ القبض: محفظةٌ إلكترونيةٌ لا جيبَ لها — المالُ لم يدخل يداً، وعدُّه
+            // ليراتٍ في رصيد صندوقٍ يُقرِّئ الميزان كذباً. وإلا يُنتقى الجيبُ من الطلب:
+            // صندوقٌ صريحٌ، أو عملةُ الدفع، أو التفعيلات كما كان.
             CashBox box = null;
-            if (cashBoxId.HasValue && cashBoxId.Value > 0)
-                box = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Id == cashBoxId.Value && c.IsActive);
-
-            if (wallet == null)
+            if (wallet != null)
             {
-                if (box == null)
-                    box = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
-                if (box == null)
-                    throw new Exception("صندوق التفعيلات (ACT) غير موجود — أعد تهيئة المحاسبة");
+                if (cashBoxId.HasValue && cashBoxId.Value > 0)
+                {
+                    box = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Id == cashBoxId.Value && c.IsActive);
+                    if (box == null)
+                        throw new Exception("الصندوق غير موجود أو غير نشط");
+                    InvoiceCurrency.EnsureWalletBoxMatches(box.Code, wallet.Money.Currency);
+                }
             }
-            else if (box != null)
-                InvoiceCurrency.EnsureWalletBoxMatches(box.Code, wallet.Money.Currency);
+            else
+                box = await _cashBoxes.PickReceiptBoxAsync(
+                    cashBoxId, client.BranchId, settlementCurrency, null, "ACT");
 
             // قبضُ مركزٍ في صندوق مركزٍ آخر يُجوّف رفّ هذا وتُنفّخ رفّ ذاك. الصندوق
             // المركزي (بلا فرع) يبقى مشروعاً للمُقيَّد إلى أن تُفتح صناديق المراكز.
@@ -247,15 +260,17 @@ namespace ISPSystem.Services
                     wallet.Money.Rate, "In", "Payment", payment.Id,
                     revenueAccount?.Code ?? "4103", payment.Notes, payment.Date);
             else
-                await _cashBoxes.PostReference(
-                    box.Id,
-                    "In",
-                    amount,
-                    revenueAccount?.Id ?? box.AccountId,
-                    "Payment",
-                    payment.Id,
-                    payment.Notes,
-                    userId);
+            {
+                // الليرةُ هي السطرُ والجيبُ قد يكون بالدولار: ما يُضاف لصندوق الدولار
+                // عددُ ما دُفع منه لا عددُ ما كُتب على الفاتورة.
+                var settled = await _cashBoxes.PostLiraReceiptAsync(
+                    box.Id, amount, revenueAccount?.Id ?? box.AccountId,
+                    "Payment", payment.Id, payment.Notes, userId, payment.Date, settlementRate);
+                payment.SettlementCurrency = settled.Currency;
+                payment.SettlementRate = settled.SettlementRate;
+                payment.SettlementAmount = settled.Amount;
+                await _context.SaveChangesAsync();
+            }
 
             tx.Commit();
 
@@ -274,6 +289,9 @@ namespace ISPSystem.Services
                 CashBoxId = payment.CashBoxId,
                 CashBoxName = box?.Name,
                 CashBoxCode = box?.Code,
+                SettlementCurrency = payment.SettlementCurrency,
+                SettlementRate = payment.SettlementRate,
+                SettlementAmount = payment.SettlementAmount,
                 InvoiceId = invoice?.Id,
                 InvoiceNumber = invoice?.InvoiceNumber,
                 SubscriptionId = activeSubscription?.Id,
@@ -291,7 +309,9 @@ namespace ISPSystem.Services
                 userId,
                 dto.InvoiceId,
                 extendSubscription: true,
-                referenceNumber: dto.ReferenceNumber);
+                referenceNumber: dto.ReferenceNumber,
+                settlementCurrency: dto.SettlementCurrency,
+                settlementRate: dto.SettlementRate);
         }
 
         public async Task<IEnumerable<object>> GetAll(int? branchId = null)
@@ -322,6 +342,10 @@ namespace ISPSystem.Services
                     p.CashBoxId,
                     CashBoxName = p.CashBox != null ? p.CashBox.Name : null,
                     CashBoxCode = p.CashBox != null ? p.CashBox.Code : null,
+                    // الجيبُ الذي نزل فيه المال: الدفعةُ ليرِيّةُ السطر وقد دُفعت دولاراً.
+                    p.SettlementCurrency,
+                    p.SettlementRate,
+                    p.SettlementAmount,
                     p.InvoiceId,
                     InvoiceNumber = p.Invoice != null ? p.Invoice.InvoiceNumber : null,
                     p.SubscriptionId

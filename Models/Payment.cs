@@ -19,6 +19,16 @@ namespace ISPSystem.Models
         public int? CashBoxId { get; set; }
         public CashBox CashBox { get; set; }
 
+        /// <summary>
+        /// لقطةُ التسوية: الباقةُ ليرِيّةُ الثمن دائماً، لكن يدَ الدافع قد تحمل دولاراً.
+        /// Amount يبقى ليرتَه — بها تُقرأ الديون والإيرادات — وما هنا هو ما دخل الصندوق
+        /// فعلاً وعددُ عمله وسعرُ يومها. بلا هذه اللقطة يُعكَس السندُ عند الحذف بسعر
+        /// السوق الغد فيترك في الصندوق فجوةً لا يشرحها سطرٌ في الدفتر.
+        /// </summary>
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
+
         public Client Client { get; set; }
         public Subscription Subscription { get; set; }
         public Invoice Invoice { get; set; }

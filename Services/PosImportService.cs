@@ -392,6 +392,8 @@ namespace ISPSystem.Services
                         {
                             Code = NextCode(),
                             Unit = "قطعة",
+                            // لا PriceCurrency هنا عمداً: دفترُ POS المستورَد كلُّه ليرة،
+                            // والفراغ يُقرأ ليرةً — ووسمُ المستورد دولاراً يُضاعف أسعاراً قديمة.
                             InventoryAccountId = inventoryAccountId,
                             RevenueAccountId = revenueAccountId,
                             IsActive = true,

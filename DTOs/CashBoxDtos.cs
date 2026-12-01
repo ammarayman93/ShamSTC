@@ -13,6 +13,8 @@ namespace ISPSystem.DTOs
         [StringLength(100)]
         public string Name { get; set; }
 
+        public string Currency { get; set; } = "SYP";
+
         public int? AccountId { get; set; }
 
         public decimal OpeningBalance { get; set; }
@@ -87,6 +89,7 @@ namespace ISPSystem.DTOs
         public int Id { get; set; }
         public string Code { get; set; }
         public string Name { get; set; }
+        public string Currency { get; set; }
         public int? AccountId { get; set; }
         public string AccountName { get; set; }
 
@@ -112,6 +115,13 @@ namespace ISPSystem.DTOs
         public string CashBoxName { get; set; }
         public string Direction { get; set; }
         public decimal Amount { get; set; }
+        public string Currency { get; set; }
+        public string SourceCurrency { get; set; }
+        public decimal? SourceAmount { get; set; }
+        public decimal ExchangeRate { get; set; }
+        public decimal SettlementRate { get; set; }
+        public decimal BaseAmount { get; set; }
+        public int? ReversesTransactionId { get; set; }
         public decimal BalanceAfter { get; set; }
         public int? AccountId { get; set; }
         public string AccountName { get; set; }

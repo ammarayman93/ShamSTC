@@ -27,8 +27,13 @@ namespace ISPSystem.DTOs
         public decimal Discount { get; set; }
         public string PaymentStatus { get; set; } = "Paid";
         public decimal? PaidAmount { get; set; }
+        /// <summary>عملة أسعار البضاعة؛ الفواتير الجديدة بالدولار فقط.</summary>
         public string Currency { get; set; }
         public decimal ExchangeRate { get; set; }
+
+        /// <summary>عملة الصندوق الذي يُسوَّى فيه المبلغ، منفصلة عن عملة الفاتورة.</summary>
+        public string SettlementCurrency { get; set; }
+        public decimal SettlementRate { get; set; }
         public string PaymentChannel { get; set; }
         public string PaymentReference { get; set; }
         public int? CashBoxId { get; set; }
@@ -57,6 +62,9 @@ namespace ISPSystem.DTOs
         public string Currency { get; set; }
         public decimal ExchangeRate { get; set; }
         public decimal TotalBase { get; set; }
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
         public string PaymentChannel { get; set; }
         public string CashBoxName { get; set; }
         public int? BranchId { get; set; }
@@ -81,6 +89,9 @@ namespace ISPSystem.DTOs
         public decimal ExchangeRate { get; set; }
         public decimal TotalBase { get; set; }
         public decimal PaidBase { get; set; }
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
         public string PaymentChannel { get; set; }
         public string PaymentChannelLabel { get; set; }
         public string PaymentReference { get; set; }

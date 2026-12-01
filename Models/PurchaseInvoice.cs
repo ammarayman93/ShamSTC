@@ -34,6 +34,12 @@ namespace ISPSystem.Models
         /// <summary>الإجمالي بالليرة — ما يدخل الدفتر والميزان.</summary>
         public decimal TotalBase { get; set; }
 
+        /// <summary>لقطة التسوية؛ null في الفواتير التاريخية التي سبقت فصل العملتين.</summary>
+        [MaxLength(8)]
+        public string SettlementCurrency { get; set; }
+        public decimal? SettlementRate { get; set; }
+        public decimal? SettlementAmount { get; set; }
+
         /// <summary>Cash | ShamCash | Bank | Card: من أي يدٍ خرج المال.</summary>
         [MaxLength(20)]
         public string PaymentChannel { get; set; } = "Cash";

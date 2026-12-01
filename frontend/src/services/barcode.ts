@@ -2,6 +2,7 @@
 // خطأٍ في رقم التحقق يعني ماسحاً يرفض بضاعته أو — أسوأ — يبيع بضاعةَ غيره.
 // البادئة 200–299 داخلية بحسب GS1: تتولّد من معرّف المادة، فلا يتغيّر رقمُها إذا
 // ضاعت الملصقة وأعيد طبعها.
+import { currencySymbol } from './money';
 
 const L = ['0001101', '0011001', '0010011', '0111101', '0100011',
            '0110001', '0101111', '0111011', '0110111', '0001011'];
@@ -95,11 +96,15 @@ const GROUPS = (code: string) => `${code.slice(0, 1)} ${code.slice(1, 7)} ${code
 // ملصقةٌ واحدة: البند والسعرُ ورقمٌ يُقرأ بالعين قبل أن يُقرأ بالماسح.
 export function priceLabelText(item: {
   name?: string; code?: string; barcode: string; price?: number; currencyLabel?: string;
+  currency?: string;
 }): string {
   const price = Number(item.price || 0).toLocaleString('ar-SY');
+  // رمزُ العملة من بطاقةِ المادة لا من عادةِ الطابع: ملصقةٌ تكتب سعرَ رفٍّ بالدولار
+  // وتلصقُ تحته «ل.س» بيعٌ بخسارةٍ لا يفسّره أحد حتى يُجرَّد الصندوق.
+  const symbol = item.currencyLabel || currencySymbol(item.currency);
   return `<div class="lbl-name">${item.name || ''}</div>`
     + `<div class="lbl-code">${item.code || ''}</div>`
     + `<div class="lbl-bars">${ean13Svg(item.barcode, 14)}</div>`
     + `<div class="lbl-digits">${GROUPS(item.barcode)}</div>`
-    + `<div class="lbl-price">${price} ${item.currencyLabel || 'ل.س'}</div>`;
+    + `<div class="lbl-price">${price} ${symbol}</div>`;
 }

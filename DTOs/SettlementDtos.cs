@@ -57,6 +57,7 @@ namespace ISPSystem.DTOs
         public int ToCashBoxId { get; set; }
         public string ToCashBoxName { get; set; }
         public decimal Amount { get; set; }
+        public string Currency { get; set; }
         public decimal BalanceBefore { get; set; }
         public decimal BalanceAfter { get; set; }
         public string Status { get; set; }

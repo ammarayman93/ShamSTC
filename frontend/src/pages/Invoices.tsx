@@ -41,6 +41,7 @@ import {
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
+import { currencySymbol, boxCurrency, isForeign, settleChoices, useLatestRate } from '../services/money';
 
 interface Client {
   id: number;
@@ -92,6 +93,15 @@ export default function Invoices() {
   const [branches, setBranches] = useState<any[]>([]);
   const [seeAllBranches, setSeeAllBranches] = useState(false);
   const [branchFilter, setBranchFilter] = useState('');
+  const [cashBoxes, setCashBoxes] = useState<any[]>([]);
+  const [payOpen, setPayOpen] = useState(false);
+  const [payInvoice, setPayInvoice] = useState<Invoice | null>(null);
+  const [payForm, setPayForm] = useState({ cashBoxId: '', settlementCurrency: 'SYP', settlementRate: '' });
+  // الصندوقُ المسمّى هو الجيبُ المقبوضُ فيه، ومن سمّاه ثم أرسل عملةً غيرَ عملته
+  // يُرفض بعد الضغط: الشاشةُ تسألُ الجيبَ الذي اختاره الموظف، لا تفترضُ ليرةً فيه.
+  const paySelectedBox = cashBoxes.find((b) => String(b.id) === String(payForm.cashBoxId));
+  const paySettleCur = paySelectedBox ? boxCurrency(paySelectedBox) : payForm.settlementCurrency;
+  const { rate: settleRate } = useLatestRate(paySettleCur);
 
   const [formData, setFormData] = useState({
     clientId: '',
@@ -107,6 +117,7 @@ export default function Invoices() {
   useEffect(() => {
     fetchBranchScope();
     fetchClients();
+    fetchCashBoxes();
   }, []);
 
   const fetchBranchScope = async () => {
@@ -175,6 +186,16 @@ export default function Invoices() {
     }
   };
 
+  const fetchCashBoxes = async () => {
+    try {
+      const res = await api.get('/cash-boxes');
+      const d = res.data?.data ?? res.data;
+      setCashBoxes(Array.isArray(d) ? d : []);
+    } catch {
+      setCashBoxes([]);
+    }
+  };
+
   const handleSubmit = async () => {
     setSubmitting(true);
     setError('');
@@ -197,15 +218,30 @@ export default function Invoices() {
     }
   };
 
-  const handleMarkAsPaid = async (id: number) => {
-    if (await ask('هل أنت متأكد من تحديد هذه الفاتورة كمدفوعة؟')) {
-      try {
-        await api.put(`/invoices/${id}/pay`);
-        setSuccess('تم تحديث حالة الفاتورة');
-        fetchInvoices();
-      } catch (error: any) {
-        setError(error?.response?.data?.message || 'تعذّر تحديث حالة الفاتورة، فلم يُسجَّل دفع.');
-      }
+  const openPayDialog = (inv: Invoice) => {
+    setPayInvoice(inv);
+    setPayForm({ cashBoxId: '', settlementCurrency: 'SYP', settlementRate: '' });
+    setPayOpen(true);
+  };
+
+  const handlePaySubmit = async () => {
+    if (!payInvoice) return;
+    setSubmitting(true);
+    setError('');
+    try {
+      await api.put(`/invoices/${payInvoice.id}/pay`, {
+        cashBoxId: payForm.cashBoxId ? Number(payForm.cashBoxId) : null,
+        settlementCurrency: paySettleCur || null,
+        settlementRate: Number(payForm.settlementRate) || null,
+      });
+      setSuccess('تم تحصيل الفاتورة');
+      setPayOpen(false);
+      fetchInvoices();
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (error: any) {
+      setError(error?.response?.data?.message || 'تعذّر تحصيل الفاتورة، فلم يُسجَّل دفع.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -435,7 +471,7 @@ export default function Invoices() {
                   </Tooltip>
                   {!invoice.isPaid && (
                     <Tooltip title="تحصيل الفاتورة">
-                      <IconButton size="small" color="success" onClick={() => handleMarkAsPaid(invoice.id)}>
+                      <IconButton size="small" color="success" onClick={() => openPayDialog(invoice)}>
                         <PaidIcon fontSize="small" />
                       </IconButton>
                     </Tooltip>
@@ -556,6 +592,56 @@ export default function Invoices() {
             </>
           )}
           <Button onClick={() => setViewDialogOpen(false)}>إغلاق</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* نافذة تحصيل الفاتورة */}
+      <Dialog open={payOpen} onClose={() => setPayOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>تحصيل فاتورة {payInvoice?.invoiceNumber}</DialogTitle>
+        <DialogContent>
+          {payInvoice && (
+            <Grid container spacing={2} sx={{ mt: 1 }}>
+              <Grid item xs={12}>
+                <Typography variant="body2" color="text.secondary">
+                  المبلغ: {payInvoice.total.toLocaleString()} ل.س
+                </Typography>
+              </Grid>
+              <Grid item xs={12}>
+                <TextField fullWidth select label="الصندوق" value={payForm.cashBoxId}
+                  onChange={(e) => setPayForm({ ...payForm, cashBoxId: e.target.value })}>
+                  <MenuItem value="">— اختر صندوقاً —</MenuItem>
+                  {cashBoxes.map((b) => (
+                    <MenuItem key={b.id} value={b.id}>{b.name} — {currencySymbol(boxCurrency(b))}</MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+              <Grid item xs={6}>
+                <TextField fullWidth select label="تسوية بـ" value={paySettleCur}
+                  onChange={(e) => setPayForm({ ...payForm, settlementCurrency: e.target.value, settlementRate: '' })}
+                  disabled={!!paySelectedBox}
+                  helperText={paySelectedBox
+                    ? 'عملةُ الصندوق المختار'
+                    : 'اترك الصندوق ليُختار جيبُ هذه العملة'}>
+                  {settleChoices(paySettleCur).map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                </TextField>
+              </Grid>
+              {/* الفاتورةُ ليرةٌ دائماً، فلا معنى لسعرِ تسويةٍ بليرةٍ إلى ليرة. */}
+              {isForeign(paySettleCur) && (
+                <Grid item xs={6}>
+                  <TextField fullWidth type="number" label="سعر التسوية" value={payForm.settlementRate}
+                    onChange={(e) => setPayForm({ ...payForm, settlementRate: e.target.value })}
+                    placeholder={settleRate ? String(settleRate) : ''}
+                    helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                </Grid>
+              )}
+            </Grid>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setPayOpen(false)}>إلغاء</Button>
+          <Button onClick={handlePaySubmit} variant="contained" disabled={submitting}>
+            {submitting ? <CircularProgress size={24} /> : 'تحصيل'}
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

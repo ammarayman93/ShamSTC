@@ -23,6 +23,12 @@ namespace ISPSystem.DTOs
 
         /// <summary>قيمة المخزون بسعر التكلفة، لتُقرأ من الشاشة لا من تقرير.</summary>
         public decimal StockValue { get; set; }
+
+        /// <summary>
+        /// عملةُ الرقم أعلاه، أو null حين يخلط الرفّ ليرةً قديمة بدولارٍ جديد فلا يكون له
+        /// رقمٌ واحدٌ بعملةٍ واحدة (يُعرض حينها بليرة الدفاتر بسعر الصرف المحفوظ).
+        /// </summary>
+        public string StockValueCurrency { get; set; }
     }
 
     public class CreateWarehouseDto
@@ -67,6 +73,9 @@ namespace ISPSystem.DTOs
         public decimal CostPrice { get; set; }
         public decimal SellPrice { get; set; }
 
+        /// <summary>عملةُ السعرين: «USD» للمواد الجديدة، و«SYP» للبطاقات القديمة.</summary>
+        public string PriceCurrency { get; set; }
+
         /// <summary>مجموع أرصدة المستودعات. يختلف عن Total عند انحرافٍ لم يُردَم بعد.</summary>
         public int Allocated { get; set; }
 
@@ -95,6 +104,10 @@ namespace ISPSystem.DTOs
 
         public int? ReferenceId { get; set; }
         public decimal? UnitCost { get; set; }
+
+        /// <summary>عملةُ تكلفة الحركة: null التاريخية تُقرأ ليرة، والجديدةٌ دولار.</summary>
+        public string CostCurrency { get; set; }
+
         public DateTime Date { get; set; }
         public string Notes { get; set; }
         public int? CreatedBy { get; set; }

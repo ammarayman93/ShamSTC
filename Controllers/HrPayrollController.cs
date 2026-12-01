@@ -67,6 +67,13 @@ namespace ISPSystem.Controllers
                     r.DeductionsTotal,
                     r.NetTotal,
                     r.CashBoxId,
+                    // الأعمدةُ تُقرأ هنا كما هي: فراغُ Currency مسيرٌ قديمٌ بالليرة،
+                    // والقيمةُ بالليرة محفوظةٌ في NetBase ولا تُستعاد من سعرِ اليوم.
+                    r.Currency,
+                    r.ExchangeRate,
+                    r.NetBase,
+                    r.SettlementCurrency,
+                    r.SettlementAmount,
                     r.CreatedAt,
                     r.ApprovedAt,
                     r.PaidAt,
@@ -84,6 +91,9 @@ namespace ISPSystem.Controllers
                 r.Id, r.Year, r.Month, r.Status, r.EmployeeCount,
                 r.BaseTotal, r.AdditionsTotal, r.DeductionsTotal, r.NetTotal,
                 r.CashBoxId,
+                r.Currency, r.ExchangeRate, r.NetBase, r.SettlementCurrency, r.SettlementAmount,
+                CurrencyLabel = SalaryPricing.Label(r.Currency),
+                SettlementCurrencyLabel = r.SettlementCurrency == null ? null : InvoiceCurrency.Label(r.SettlementCurrency),
                 CashBoxName = r.CashBoxId.HasValue && boxNames.TryGetValue(r.CashBoxId.Value, out var name) ? name : null,
                 r.CreatedAt, r.ApprovedAt, r.PaidAt, r.Notes
             }).ToList();
@@ -136,6 +146,13 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
+            var cashBoxName = run.CashBoxId.HasValue
+                ? await _context.CashBoxes.AsNoTracking()
+                    .Where(c => c.Id == run.CashBoxId.Value)
+                    .Select(c => c.Name)
+                    .FirstOrDefaultAsync()
+                : null;
+
             return Ok(ApiResponse<object>.Ok(new
             {
                 run.Id,
@@ -148,7 +165,21 @@ namespace ISPSystem.Controllers
                 run.AdditionsTotal,
                 run.DeductionsTotal,
                 run.NetTotal,
+                // عملةُ المسير وسعرُ لحظتِه: الأرقامُ أعلاه بعملة الرواتب، وما يقرؤه
+                // الدفترُ هو NetBase وحده — ومن يقرأ NetTotal بلا عملةٍ يقرأ خُدعةً لا مبلغاً.
+                run.Currency,
+                CurrencyLabel = SalaryPricing.Label(run.Currency),
+                run.ExchangeRate,
+                run.NetBase,
+                run.SettlementCurrency,
+                // عملةُ الجيب قد تكون يوروً أو تركيةً، فقياسُها قائمةُ InvoiceCurrency
+                // لا قياسُ الراتب الذي لا يعرف إلا دولاراً وليرة.
+                SettlementCurrencyLabel = run.SettlementCurrency == null
+                    ? null : InvoiceCurrency.Label(run.SettlementCurrency),
+                run.SettlementRate,
+                run.SettlementAmount,
                 run.CashBoxId,
+                CashBoxName = cashBoxName,
                 run.CreatedAt,
                 run.ApprovedAt,
                 run.PaidAt,
@@ -177,7 +208,10 @@ namespace ISPSystem.Controllers
                     run.BaseTotal,
                     run.AdditionsTotal,
                     run.DeductionsTotal,
-                    run.NetTotal
+                    run.NetTotal,
+                    // الصافي بلا عملةٍ رقمٌ يتّفق مرّتين: أربعُ مئةِ دولارٍ وأربعُ مئةِ ليرة.
+                    run.Currency,
+                    CurrencyLabel = SalaryPricing.Label(run.Currency)
                 }, $"تم توليد مسير {monthName} {dto.Year} — {run.EmployeeCount} موظف"));
             }
             catch (Exception ex)
@@ -206,14 +240,27 @@ namespace ISPSystem.Controllers
         [HasPermission("hr.payroll.pay")]
         public async Task<IActionResult> Pay(int id, [FromBody] PayPayrollDto dto)
         {
-            if (dto == null || dto.CashBoxId <= 0)
-                return BadRequest(ApiResponse<string>.Fail("اختر صندوق الصرف"));
-
             try
             {
-                var run = await _hr.PayRunAsync(id, dto.CashBoxId, UserId ?? 0);
-                return Ok(ApiResponse<object>.Ok(new { run.Id, run.Status, run.NetTotal, run.CashBoxId },
-                    "تم صرف الرواتب وتسجيلها في الصندوق والدفتر العام"));
+                // لا صندوقَ مطلقاً: المسيرُ يُدفع من صندوق عمله، ومن يريد «الدفع بالسوري»
+                // يختار صندوق الليرة ويُرفق سعرَ اللحظة.
+                var run = await _hr.PayRunAsync(id, dto, UserId ?? 0);
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    run.Id,
+                    run.Status,
+                    run.NetTotal,
+                    run.Currency,
+                    CurrencyLabel = SalaryPricing.Label(run.Currency),
+                    run.ExchangeRate,
+                    run.NetBase,
+                    run.SettlementCurrency,
+                    SettlementCurrencyLabel = run.SettlementCurrency == null
+                        ? null : InvoiceCurrency.Label(run.SettlementCurrency),
+                    run.SettlementRate,
+                    run.SettlementAmount,
+                    run.CashBoxId
+                }, "تم صرف الرواتب وتسجيلها في الصندوق والدفتر العام"));
             }
             catch (Exception ex)
             {
@@ -236,16 +283,27 @@ namespace ISPSystem.Controllers
             }
         }
 
-        /// <summary>الصناديق المتاحة للصرف مع أرصدتها.</summary>
+        /// <summary>
+        /// الصناديق المتاحة للصرف مع أرصدتها. العملةُ تُعرض هنا لأنها القرار:
+        /// مسيرٌ دولاريٌّ يُدفع من صندوق ليرةٍ بسعرِ اللحظة، وصندوقٌ فارغٌ لا يُفيده الاسم.
+        /// </summary>
         [HttpGet("cashboxes")]
         public async Task<IActionResult> CashBoxes()
         {
             var boxes = await _context.CashBoxes.AsNoTracking()
                 .Where(c => c.IsActive)
                 .OrderBy(c => c.Name)
-                .Select(c => new { c.Id, c.Name, c.Balance })
+                .Select(c => new { c.Id, c.Code, c.Name, c.Balance, c.Currency, c.BranchId })
                 .ToListAsync();
-            return Ok(ApiResponse<object>.Ok(boxes));
+
+            return Ok(ApiResponse<object>.Ok(boxes.Select(b => new
+            {
+                b.Id, b.Code, b.Name, b.Balance,
+                // صندوقٌ بلا عملةٍ محفوظة صندوقٌ ليرِيّ، ولا يُترك العُرضة للتفسير.
+                Currency = InvoiceCurrency.Normalize(b.Currency),
+                CurrencyLabel = InvoiceCurrency.Label(b.Currency),
+                b.BranchId
+            }).ToList()));
         }
 
         // ===================== الإضافات والخصومات =====================

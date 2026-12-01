@@ -129,6 +129,7 @@ namespace ISPSystem.Services
                 {
                     Code = "USD",
                     Name = "صندوق الدولار",
+                    Currency = "USD",
                     AccountId = (await _context.Accounts.FirstOrDefaultAsync(a => a.Code == "1103"))?.Id,
                     Balance = 0,
                     IsActive = true,
@@ -151,6 +152,7 @@ namespace ISPSystem.Services
                 {
                     Code = code,
                     Name = name,
+                    Currency = code == "SHAMCASH-USD" ? "USD" : "SYP",
                     AccountId = (await _context.Accounts.FirstOrDefaultAsync(a => a.Code == accCode))?.Id,
                     Balance = 0,
                     IsActive = true,

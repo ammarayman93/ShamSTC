@@ -15,6 +15,9 @@ namespace ISPSystem.Models
 
         public string Name { get; set; }
 
+        /// <summary>عملة رصيد الصندوق الفعلية، وليست عملة دفتر الأستاذ.</summary>
+        public string Currency { get; set; } = "SYP";
+
         /// <summary>ربط اختياري بحساب في دليل الحسابات (نقدية)</summary>
         public int? AccountId { get; set; }
         public Account Account { get; set; }

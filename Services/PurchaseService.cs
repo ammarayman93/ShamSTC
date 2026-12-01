@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -61,6 +62,7 @@ namespace ISPSystem.Services
                     p.Supplier,
                     p.InvoiceNumber,
                     p.Date,
+                    Currency = p.Currency == null || p.Currency == "" ? InvoiceCurrency.Base : p.Currency,
                     p.Notes,
                     p.WarehouseId
                 })
@@ -103,6 +105,9 @@ namespace ISPSystem.Services
                         ModelNumber = dto.ModelNumber?.Trim(),
                         CostPrice = dto.CostPerUnit,
                         SellPrice = dto.CostPerUnit * 1.3m,
+                        // وُلدت البطاقة من عملية شراء: التكلفة والبيع يكتبهما الموظّف
+                        // بالدولار، لا بليرةٍ تُقرأ لاحقاً على أنها دولار.
+                        PriceCurrency = GoodsPricing.Default,
                         Quantity = 0,
                         IsActive = true,
                         CreatedAt = DateTime.Now
@@ -125,6 +130,7 @@ namespace ISPSystem.Services
                     Supplier = dto.Supplier?.Trim(),
                     InvoiceNumber = dto.InvoiceNumber?.Trim(),
                     Date = DateTime.Now,
+                    Currency = GoodsPricing.Effective(product.PriceCurrency),
                     Notes = dto.Notes,
                     WarehouseId = dto.WarehouseId,
                     CreatedBy = userId

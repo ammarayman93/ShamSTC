@@ -72,7 +72,7 @@ namespace ISPSystem.DTOs
         public decimal? PaidAmount { get; set; }
         public int? CashBoxId { get; set; }
 
-        /// <summary>عملة الفاتورة؛ الفراغ = ليرة كما كانت التحويلات دائماً.</summary>
+        /// <summary>عملةُ المال المدفوع. الفاتورة تُختم بعملة مواد الطلب، فلا تُختار هنا.</summary>
         public string Currency { get; set; }
 
         /// <summary>سعرُ يوم التحويل لعملةٍ أجنبية؛ صفرٌ = أحدث سعرٍ مسجَّل.</summary>
@@ -157,6 +157,10 @@ namespace ISPSystem.DTOs
         public string OrderNumber { get; set; }
         public string Status { get; set; }
         public decimal Total { get; set; }
+
+        /// <summary>عملةُ مواد الطلب: بلا عملتها يبدو الإجمالي رقماً معلّقاً.</summary>
+        public string Currency { get; set; }
+
         public int ItemsCount { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? HandledAt { get; set; }
@@ -170,6 +174,10 @@ namespace ISPSystem.DTOs
         public string Status { get; set; }
         public decimal SubTotal { get; set; }
         public decimal Total { get; set; }
+
+        /// <summary>عملةُ الأسعار المكتوبة في الأسطر، لا عملةُ المال المدفوع.</summary>
+        public string Currency { get; set; }
+
         public string Notes { get; set; }
         public string StaffNotes { get; set; }
         public DateTime CreatedAt { get; set; }

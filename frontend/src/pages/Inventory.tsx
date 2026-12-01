@@ -8,6 +8,7 @@ import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, Refresh as Refr
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import ImageThumbnail from '../components/ImageThumbnail';
+import { currencyLabel, currencySymbol, priced as priceText } from '../services/money';
 
 interface Product {
     id: number;
@@ -16,6 +17,8 @@ interface Product {
     serialNumber?: string;
     costPrice: number;
     sellPrice: number;
+    // null/قديم = ليرة؛ الخادم يُرجعها صريحةً في القائمة.
+    priceCurrency?: string | null;
     quantity: number;
     description?: string;
     minStockAlert?: number;
@@ -155,8 +158,18 @@ export default function Inventory() {
         }
     };
 
-    const totalValue = products.reduce((sum, p) => sum + p.quantity * p.costPrice, 0);
+    // جمعُ ليرةٍ مع دولارٍ في خانةٍ واحدة يُخرج رقماً لا يساوي شيئاً: القيمةُ تُعرض
+    // لكل عملةٍ من عملات البطاقات المعروضة على حدة.
+    const valueByCurrency = products.reduce<Record<string, number>>((acc, p) => {
+        const cur = (p.priceCurrency || 'SYP').toUpperCase();
+        acc[cur] = (acc[cur] || 0) + p.quantity * p.costPrice;
+        return acc;
+    }, {});
+    const valueCurrencies = Object.keys(valueByCurrency);
     const lowStock = products.filter((p) => p.quantity <= (p.minStockAlert ?? 5));
+    // شاشةُ المنتجات تكتب في بطاقةِ المواد نفسها، والبطاقةُ الجديدة تُفتح بالدولار كما
+    // يقرّر الخادم: فالأمانةُ أن تُسمّي الشاشةُ عملتَها بدل أن تكتب «ل.س» فوق رقمٍ دولاريّ.
+    const formCurrency = (editingProduct?.priceCurrency || 'USD').toUpperCase();
 
     return (
         <Box>
@@ -179,8 +192,13 @@ export default function Inventory() {
             <Grid container spacing={2} mb={3}>
                 <Grid item xs={12} md={4}>
                     <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'primary.main', color: 'primary.contrastText' }}>
-                        <Typography variant="body2">قيمة المخزون</Typography>
-                        <Typography variant="h5">{totalValue.toLocaleString()} ل.س</Typography>
+                        <Typography variant="body2">قيمة المخزون (بهذه البطاقات)</Typography>
+                        <Typography variant="h5">
+                            {valueCurrencies.length === 0
+                                ? `0 ${currencySymbol('SYP')}`
+                                : valueCurrencies.map((c) =>
+                                    `${valueByCurrency[c].toLocaleString('ar-SY')} ${currencySymbol(c)}`).join(' + ')}
+                        </Typography>
                     </Paper>
                 </Grid>
                 <Grid item xs={12} md={4}>
@@ -239,8 +257,8 @@ export default function Inventory() {
                                             </TableCell>
                                             <TableCell>{p.modelNumber || '-'}</TableCell>
                                             <TableCell>{p.serialNumber || '-'}</TableCell>
-                                            <TableCell>{p.costPrice.toLocaleString()} ل.س</TableCell>
-                                            <TableCell>{p.sellPrice.toLocaleString()} ل.س</TableCell>
+                                            <TableCell>{priceText(p.costPrice, p.priceCurrency)}</TableCell>
+                                            <TableCell>{priceText(p.sellPrice, p.priceCurrency)}</TableCell>
                                             <TableCell>{p.quantity}</TableCell>
                                             <TableCell>
                                                 <Chip
@@ -278,16 +296,20 @@ export default function Inventory() {
                         onChange={(e) => setFormData({ ...formData, modelNumber: e.target.value })} />
                     <TextField fullWidth label="سيريال نمبر" margin="normal" value={formData.serialNumber}
                         onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })} />
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+                        السعران بـ{currencyLabel(formCurrency)} كما في بطاقة المادة —
+                        تغييرُ عملة البطاقة وتسعيرُها بالليرة من شاشة «المواد»، فالخلطُ بين العملتين تقييمٌ لا يرضاه الدفتر.
+                    </Typography>
                     <Grid container spacing={2}>
                         <Grid item xs={6}>
                             <TextField fullWidth label="سعر الشراء" type="number" margin="normal" value={formData.costPrice}
                                 onChange={(e) => setFormData({ ...formData, costPrice: e.target.value })}
-                                InputProps={{ endAdornment: <InputAdornment position="end">ل.س</InputAdornment> }} />
+                                InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol(formCurrency)}</InputAdornment> }} />
                         </Grid>
                         <Grid item xs={6}>
                             <TextField fullWidth label="سعر المبيع" type="number" margin="normal" value={formData.sellPrice}
                                 onChange={(e) => setFormData({ ...formData, sellPrice: e.target.value })}
-                                InputProps={{ endAdornment: <InputAdornment position="end">ل.س</InputAdornment> }} />
+                                InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol(formCurrency)}</InputAdornment> }} />
                         </Grid>
                     </Grid>
                     <Grid container spacing={2}>

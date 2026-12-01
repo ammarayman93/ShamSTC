@@ -32,6 +32,11 @@ namespace ISPSystem.DTOs
         [Range(0, double.MaxValue)]
         public decimal SellPrice { get; set; }
 
+        /// <summary>عملةُ السعرين على البطاقة: البطاقةُ الجديدة بالدولار (USD)، والليرة
+        /// لمن يسعّر بها. لا تُقبل قيمةٌ بلا تحويلٍ صريح عند تغيير عملة بطاقةٍ قائمة.</summary>
+        [StringLength(8)]
+        public string PriceCurrency { get; set; }
+
         [Range(0, int.MaxValue)]
         public int Quantity { get; set; }
 
@@ -75,6 +80,20 @@ namespace ISPSystem.DTOs
 
         public decimal? CostPrice { get; set; }
         public decimal? SellPrice { get; set; }
+
+        /// <summary>تغييرُ عملة البطاقة. رقمٌ ليرِيٌّ يُقرأ دولارياً بلا سعرٍ يُحوّله
+        /// يخفض السعر بعشرات المرّات بصمت، فلا يُقبل إلا مع PriceConversionRate
+        /// أو مع PricesRewritten تصريحاً بأن الأسعار المرسَلة مكتوبةٌ بالعملة الجديدة.</summary>
+        [StringLength(8)]
+        public string PriceCurrency { get; set; }
+
+        /// <summary>كم تبلغ الليرةُ الدولار الواحد، لتحويل السعرين عند تغيير العملة.</summary>
+        public decimal? PriceConversionRate { get; set; }
+
+        /// <summary>تصريحُ المُدخِل بأن السعرين المرسَلين كُتبا أصلاً بالعملة الجديدة،
+        /// فلا يُضربا في سعر صرفٍ وهو لا يحتاجانِه.</summary>
+        public bool? PricesRewritten { get; set; }
+
         public int? MinStockAlert { get; set; }
         public string Description { get; set; }
         public bool? IsActive { get; set; }
@@ -111,6 +130,9 @@ namespace ISPSystem.DTOs
         public string Barcode { get; set; }
         public decimal CostPrice { get; set; }
         public decimal SellPrice { get; set; }
+
+        /// <summary>عملةُ السعرين كما تُقرأ البطاقة: null القديم = ليرة.</summary>
+        public string PriceCurrency { get; set; }
         public int Quantity { get; set; }
 
         /// <summary>

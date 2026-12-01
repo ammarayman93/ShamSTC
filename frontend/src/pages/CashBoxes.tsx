@@ -11,13 +11,14 @@ import {
 } from '@mui/icons-material';
 import api from '../services/api';
 import { printHtml, printNode, receiptHtml, money, type PaperWidth } from '../services/printing';
-import { currencySymbol } from '../services/money';
+import { boxCurrency, currencyLabel, currencySymbol } from '../services/money';
 
 interface CashBox {
   id: number;
   code: string;
   name: string;
   balance: number;
+  currency?: string | null;
   isActive: boolean;
   accountName?: string;
   isMain?: boolean;
@@ -27,8 +28,13 @@ interface CashBox {
   custodianName?: string | null;
 }
 
-function totalOf(rows: CashBox[]): number {
-  return Math.round(rows.reduce((s, b) => s + Number(b.balance || 0), 0) * 100) / 100;
+function totalsByCurrency(rows: CashBox[]): Array<[string, number]> {
+  const acc: Record<string, number> = {};
+  for (const b of rows) {
+    const cur = boxCurrency(b);
+    acc[cur] = (acc[cur] || 0) + Number(b.balance || 0);
+  }
+  return Object.entries(acc).map(([c, v]) => [c, Math.round(v * 100) / 100]);
 }
 
 /**
@@ -46,6 +52,9 @@ interface Tx {
   id: number;
   direction: string;
   amount: number;
+  currency?: string | null;
+  baseAmount?: number | null;
+  exchangeRate?: number | null;
   balanceAfter: number;
   date: string;
   notes?: string;
@@ -195,6 +204,30 @@ export default function CashBoxes() {
     loadTx(b.id);
   };
 
+  // جمعُ الليرةِ مع الدولارِ في خانةٍ واحدةٍ رقمٌ لا يصدّقه دفتر: كلُ عملةٍ تُجمَع
+  // وحدها وتُعرَض وحدها، والاسمُ يظهر حين تتعدّد العملات فقط حتى لا يثقل الصف.
+  const groupChips = (
+    label: string, rows: CashBox[],
+    color: 'primary' | 'info' | 'warning', variant?: 'outlined',
+  ) => {
+    const groups = totalsByCurrency(rows);
+    if (groups.length === 0) groups.push(['SYP', 0]);
+    const mixed = groups.length > 1;
+    return groups.map(([cur, sum]) => (
+      <Chip key={cur} color={color} variant={variant}
+        label={`${label}${mixed ? ` بـ${currencyLabel(cur)}` : ''}: ${sum.toLocaleString()} ${currencySymbol(cur)}`} />
+    ));
+  };
+
+  // التحويلُ نقدٌ ينتقل بين جيبين، لا عملتان تلتقيان في سطرٍ واحد: الخادم يرفض
+  // اختلافَ العملتين، والشاشة تقول ذلك قبل الإرسال لا بعد رفضه.
+  const transferFrom = boxes.find((b) => String(b.id) === String(transferForm.fromCashBoxId));
+  const transferTo = boxes.find((b) => String(b.id) === String(transferForm.toCashBoxId));
+  const moveBox = boxes.find((b) => String(b.id) === String(moveForm.cashBoxId));
+  const transferClash = !!transferFrom && !!transferTo
+    && transferFrom.id !== transferTo.id
+    && boxCurrency(transferFrom) !== boxCurrency(transferTo);
+
   const submitMove = async () => {
     try {
       await api.post('/cash-boxes/movement', {
@@ -285,6 +318,8 @@ export default function CashBoxes() {
     if (!selected || !bodyRef.current) return;
     if (txs.length === 0) { setError('لا حركة على الشاشة ليُطبع كشفها.'); return; }
     const owner = ownerOf(selected);
+    const cur = boxCurrency(selected);
+    const sym = currencySymbol(cur);
     const sum = (dir: string) => txs.filter((t) => t.direction === dir).reduce((s, x) => s + Number(x.amount || 0), 0);
     const cut = txs.length >= TX_PAGE_SIZE;
     const header = `<div class="doc-head">
@@ -295,10 +330,11 @@ export default function CashBoxes() {
         <div><b>الصندوق:</b> ${esc(selected.name)} (${esc(selected.code)})</div>
         <div><b>الصفة:</b> ${owner.label}${owner.who ? ` — ${esc(owner.who)}` : ''}</div>
         <div><b>المركز:</b> ${esc(selected.branchName || 'بلا مركز')}</div>
-        <div><b>الرصيد عند الطباعة:</b> ${money(selected.balance)} ل.س</div>
+        <div><b>عملةُ الصندوق:</b> ${currencyLabel(cur)}</div>
+        <div><b>الرصيد عند الطباعة:</b> ${money(selected.balance)} ${sym}</div>
         <div><b>الفترة:</b> كلُّ المحمَّل — الشاشة لا تُرشِّح بالتاريخ</div>
-        <div><b>وارد المعروض:</b> ${money(sum('In'))} ل.س</div>
-        <div><b>صادر المعروض:</b> ${money(sum('Out'))} ل.س</div>
+        <div><b>وارد المعروض:</b> ${money(sum('In'))} ${sym}</div>
+        <div><b>صادر المعروض:</b> ${money(sum('Out'))} ${sym}</div>
       </div>
       <div class="muted" style="margin-bottom:3mm">الصفوف المطبوعة ${txs.length}${cut
         ? ` — الخادم يعيد أحدث ${TX_PAGE_SIZE} حركةً فقط، فالكشفُ ما على الشاشة لا الدفتر كلّه`
@@ -313,6 +349,8 @@ export default function CashBoxes() {
     const ref = (t.referenceType || '').trim();
     const paired = ref === 'Transfer' || ref === 'Settlement';
     const amt = Number(t.amount || 0);
+    const cur = boxCurrency(selected);
+    const sym = currencySymbol(cur);
     printHtml(receiptHtml({
       title: isIn ? 'سند قبض' : 'سند صرف',
       number: `${selected?.code ?? 'CB'}-${t.id}`,
@@ -326,8 +364,9 @@ export default function CashBoxes() {
         qty: 1, price: amt, total: amt,
       }],
       subTotal: amt, tax: 0, discount: 0, grand: amt, paid: amt,
+      currency: cur, rate: Number(t.exchangeRate || 0), base: Number(t.baseAmount || 0),
       notes: t.notes ? esc(t.notes) : undefined,
-      footer: `الرصيد بعد الحركة: ${money(t.balanceAfter)} ل.س`
+      footer: `الرصيد بعد الحركة: ${money(t.balanceAfter)} ${sym}`
         + (paired ? ' — الطرفُ الآخر صندوقٌ لا عميل' : '')
         + (t.accountName ? ` — الحساب المقابل: ${esc(t.accountName)}` : '')
         + (ref && !REF_LABELS[ref] ? ` — مرجعُ السجل: ${esc(ref)}` : ''),
@@ -374,11 +413,9 @@ export default function CashBoxes() {
       ) : (
         <>
           <Box display="flex" gap={1} flexWrap="wrap" mb={2}>
-            <Chip color="primary" label={`النقدية بيد الشركة: ${totalOf(boxes.filter((b) => b.isMain)).toLocaleString()} ل.س`} />
-            <Chip color="info" variant="outlined"
-              label={`صناديق المراكز: ${totalOf(boxes.filter((b) => !b.isMain && !b.custodianUserId && b.branchId)).toLocaleString()} ل.س`} />
-            <Chip color="warning" variant="outlined"
-              label={`عهد الموظفين: ${totalOf(boxes.filter((b) => !b.isMain && b.custodianUserId)).toLocaleString()} ل.س`} />
+            {groupChips('النقدية بيد الشركة', boxes.filter((b) => b.isMain), 'primary')}
+            {groupChips('صناديق المراكز', boxes.filter((b) => !b.isMain && !b.custodianUserId && b.branchId), 'info', 'outlined')}
+            {groupChips('عهد الموظفين', boxes.filter((b) => !b.isMain && b.custodianUserId), 'warning', 'outlined')}
           </Box>
           <Grid container spacing={2} mb={3}>
             {boxes.map((b) => {
@@ -404,7 +441,7 @@ export default function CashBoxes() {
                       </Box>
                       <Typography variant="caption" color="text.secondary">{b.code}</Typography>
                       <Typography variant="h5" fontWeight={800} mt={1}>
-                        {Number(b.balance).toLocaleString()} ل.س
+                        {Number(b.balance).toLocaleString()} {currencySymbol(b.currency)}
                       </Typography>
                       <Typography variant="caption" color="text.secondary" display="block" mt={0.5}>
                         {b.branchName ? `مركز: ${b.branchName}` : 'بلا مركز'}
@@ -453,8 +490,8 @@ export default function CashBoxes() {
                     <Chip size="small" color={t.direction === 'In' ? 'success' : 'error'}
                       label={t.direction === 'In' ? 'وارد' : 'صادر'} />
                   </TableCell>
-                  <TableCell align="right">{Number(t.amount).toLocaleString()}</TableCell>
-                  <TableCell align="right">{Number(t.balanceAfter).toLocaleString()}</TableCell>
+                  <TableCell align="right">{Number(t.amount).toLocaleString()} {currencySymbol(t.currency || boxCurrency(selected))}</TableCell>
+                  <TableCell align="right">{Number(t.balanceAfter).toLocaleString()} {currencySymbol(t.currency || boxCurrency(selected))}</TableCell>
                   <TableCell>{t.referenceType || '—'}</TableCell>
                   <TableCell>{t.notes || '—'}</TableCell>
                   <TableCell align="center" className="no-print">
@@ -680,7 +717,11 @@ export default function CashBoxes() {
             <Grid item xs={12}>
               <TextField fullWidth select label="الصندوق" value={moveForm.cashBoxId}
                 onChange={(e) => setMoveForm({ ...moveForm, cashBoxId: e.target.value })}>
-                {boxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name}</MenuItem>)}
+                {boxes.map((b) => (
+                  <MenuItem key={b.id} value={b.id}>
+                    {b.name} — {currencyLabel(boxCurrency(b))} · {Number(b.balance).toLocaleString()} {currencySymbol(boxCurrency(b))}
+                  </MenuItem>
+                ))}
               </TextField>
             </Grid>
             <Grid item xs={6}>
@@ -691,8 +732,11 @@ export default function CashBoxes() {
               </TextField>
             </Grid>
             <Grid item xs={6}>
-              <TextField fullWidth type="number" label="المبلغ" value={moveForm.amount}
-                onChange={(e) => setMoveForm({ ...moveForm, amount: e.target.value })} />
+              <TextField fullWidth type="number"
+                label={`المبلغ (${currencySymbol(boxCurrency(moveBox))})`}
+                value={moveForm.amount}
+                onChange={(e) => setMoveForm({ ...moveForm, amount: e.target.value })}
+                helperText="المبلغُ بعملةِ الصندوق نفسه، والدفترُ يُقيّمه لحظةَ الحفظ" />
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth label="ملاحظات" value={moveForm.notes}
@@ -713,19 +757,37 @@ export default function CashBoxes() {
             <Grid item xs={12}>
               <TextField fullWidth select label="من صندوق" value={transferForm.fromCashBoxId}
                 onChange={(e) => setTransferForm({ ...transferForm, fromCashBoxId: e.target.value })}>
-                {boxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name} — {ownerOf(b).label}</MenuItem>)}
+                {boxes.map((b) => (
+                  <MenuItem key={b.id} value={b.id}>
+                    {b.name} — {ownerOf(b).label} · {currencyLabel(boxCurrency(b))}
+                  </MenuItem>
+                ))}
               </TextField>
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth select label="إلى صندوق" value={transferForm.toCashBoxId}
                 onChange={(e) => setTransferForm({ ...transferForm, toCashBoxId: e.target.value })}>
-                {boxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name} — {ownerOf(b).label}</MenuItem>)}
+                {boxes.map((b) => (
+                  <MenuItem key={b.id} value={b.id}
+                    disabled={!!transferFrom && boxCurrency(b) !== boxCurrency(transferFrom)}>
+                    {b.name} — {ownerOf(b).label} · {currencyLabel(boxCurrency(b))}
+                  </MenuItem>
+                ))}
               </TextField>
             </Grid>
             <Grid item xs={12}>
-              <TextField fullWidth type="number" label="المبلغ" value={transferForm.amount}
+              <TextField fullWidth type="number"
+                label={`المبلغ (${currencySymbol(boxCurrency(transferFrom))})`} value={transferForm.amount}
                 onChange={(e) => setTransferForm({ ...transferForm, amount: e.target.value })} />
             </Grid>
+            {transferClash && (
+              <Grid item xs={12}>
+                <Alert severity="warning">
+                  لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — اجعل الطرفَين بالليرة أو بالدولار،
+                  وحرِّك الفرق بحركةِ صرفٍ مستقلة من «حركات العملات».
+                </Alert>
+              </Grid>
+            )}
             <Grid item xs={12}>
               <TextField fullWidth label="ملاحظات" value={transferForm.notes}
                 onChange={(e) => setTransferForm({ ...transferForm, notes: e.target.value })} />
@@ -734,7 +796,7 @@ export default function CashBoxes() {
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setTransferOpen(false)}>إلغاء</Button>
-          <Button variant="contained" onClick={submitTransfer}>تحويل</Button>
+          <Button variant="contained" onClick={submitTransfer} disabled={transferClash}>تحويل</Button>
         </DialogActions>
       </Dialog>
     </Box>

@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -62,6 +63,7 @@ namespace ISPSystem.Services
                     ClientName = s.ClientName ?? (s.Client != null ? s.Client.FullName : null),
                     s.SerialNumber,
                     s.Date,
+                    Currency = s.Currency == null || s.Currency == "" ? InvoiceCurrency.Base : s.Currency,
                     s.Notes,
                     s.WarehouseId
                 })
@@ -111,6 +113,9 @@ namespace ISPSystem.Services
                 ClientName = clientName,
                 SerialNumber = dto.SerialNumber,
                 Date = DateTime.Now,
+                // رقمٌ بلا عملةٍ في هذا السجل يُقرأ ليرة، فتُجمع أرقامٌ لا تُجمع في
+                // تقرير المشتريات: السطر يحمل عملةَ بطاقته.
+                Currency = GoodsPricing.Effective(product.PriceCurrency),
                 Notes = dto.Notes,
                 WarehouseId = dto.WarehouseId,
                 CreatedBy = userId

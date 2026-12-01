@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,6 +32,10 @@ namespace ISPSystem.Services
         public string ReferenceType { get; set; } = "Manual";
         public int? ReferenceId { get; set; }
         public decimal? UnitCost { get; set; }
+
+        /// <summary>عملةُ التكلفة. null = costingٌ تاريخيٌّ بالليرة، فلا يُعاد تقييمه.</summary>
+        public string CostCurrency { get; set; }
+
         public string Notes { get; set; }
         public int? UserId { get; set; }
 
@@ -126,6 +131,7 @@ namespace ISPSystem.Services
             public string ReferenceType { get; set; }
             public int? ReferenceId { get; set; }
             public decimal? UnitCost { get; set; }
+            public string CostCurrency { get; set; }
             public DateTime Date { get; set; }
             public string Notes { get; set; }
             public int? CreatedBy { get; set; }
@@ -258,6 +264,7 @@ namespace ISPSystem.Services
                     BalanceAfter = product.Quantity,
                     ReferenceType = "Opening",
                     UnitCost = product.CostPrice,
+                    CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                     Date = DateTime.Now,
                     Notes = "رصيد المادة المُرحَّل من بطاقتها عند تفعيل المستودعات",
                     CreatedAt = DateTime.Now,
@@ -380,6 +387,7 @@ namespace ISPSystem.Services
                     ReferenceType = string.IsNullOrWhiteSpace(p.ReferenceType) ? "Manual" : p.ReferenceType.Trim(),
                     ReferenceId = p.ReferenceId,
                     UnitCost = p.UnitCost,
+                    CostCurrency = p.CostCurrency ?? Helpers.GoodsPricing.Effective(p.Product?.PriceCurrency),
                     Date = DateTime.Now,
                     Notes = Truncate(p.Notes, 400),
                     CreatedBy = p.UserId,
@@ -468,12 +476,20 @@ namespace ISPSystem.Services
                 .Select(g => new { g.Key, Count = g.Count(), Units = g.Sum(x => x.Quantity) })
                 .ToListAsync();
 
-            var values = await _context.ProductStocks.AsNoTracking()
+            // قيمةُ الرفّ تُجمَع لكل عملةٍ على حدة: رفٌّ فيه موادٌ تُسعَّر بالليرة وأخرى
+            // بالدولار ليس له رقمٌ واحد، وجمعُهما يخترع من فرق السعرين ثروةً لا يملكها
+            // أحد. عملةٌ واحدة تُعرض كما هي، والمختلط يُرد إلى ليرة الدفاتر بسعرها
+            // المحفوظ — وبلا سعرٍ لا رقمَ يُدَّعى.
+            var valued = await _context.ProductStocks.AsNoTracking()
                 .Where(s => ids.Contains(s.WarehouseId))
-                .Join(_context.Products, s => s.ProductId, p => p.Id, (s, p) => new { s.WarehouseId, Value = s.Quantity * p.CostPrice })
-                .GroupBy(x => x.WarehouseId)
-                .Select(g => new { g.Key, Value = g.Sum(x => x.Value) })
+                .Join(_context.Products, s => s.ProductId, p => p.Id,
+                    (s, p) => new { s.WarehouseId, p.PriceCurrency, Value = s.Quantity * p.CostPrice })
+                .GroupBy(x => new { x.WarehouseId, x.PriceCurrency })
+                .Select(g => new { g.Key.WarehouseId, g.Key.PriceCurrency, Value = g.Sum(x => x.Value) })
                 .ToListAsync();
+
+            var hasForeign = valued.Any(x => GoodsPricing.Effective(x.PriceCurrency) != InvoiceCurrency.Base);
+            var foreignRate = hasForeign ? await ClosingRateAsync(GoodsPricing.Default) : 1m;
 
             var branchIds = list.Where(w => w.BranchId != null).Select(w => w.BranchId.Value).Distinct().ToList();
             var branches = branchIds.Count == 0
@@ -484,7 +500,30 @@ namespace ISPSystem.Services
             return list.Select(w =>
             {
                 var s = stock.FirstOrDefault(x => x.Key == w.Id);
-                var v = values.FirstOrDefault(x => x.Key == w.Id);
+                var parts = valued.Where(x => x.WarehouseId == w.Id)
+                    .GroupBy(x => GoodsPricing.Effective(x.PriceCurrency), StringComparer.Ordinal)
+                    .Select(g => new { Currency = g.Key, Value = g.Sum(x => x.Value) })
+                    .ToList();
+                var only = parts.Count == 1 ? parts.Single() : default;
+                var foreign = parts.Where(x => x.Currency != InvoiceCurrency.Base).Sum(x => x.Value);
+
+                string currency;
+                decimal value;
+                if (parts.Count == 0) { currency = null; value = 0m; }
+                else if (only != null) { currency = only.Currency; value = Math.Round(only.Value, 2); }
+                else if (foreign > 0m && foreignRate <= 0m)
+                {
+                    // خلاطٌ بلا سعرٍ يُردّ به الدولار: صفرٌ صادق خيرٌ من رقمٍ ضُرب بواحد.
+                    currency = null; value = 0m;
+                }
+                else
+                {
+                    currency = InvoiceCurrency.Base;
+                    value = Math.Round(parts.Sum(x => x.Currency == InvoiceCurrency.Base
+                        ? x.Value
+                        : x.Value * foreignRate), 2);
+                }
+
                 return new WarehouseDto
                 {
                     Id = w.Id,
@@ -498,9 +537,23 @@ namespace ISPSystem.Services
                     CreatedAt = w.CreatedAt,
                     ProductCount = s?.Count ?? 0,
                     TotalUnits = s?.Units ?? 0,
-                    StockValue = Math.Round(v?.Value ?? 0m, 2),
+                    StockValue = value,
+                    StockValueCurrency = currency,
                 };
             }).ToList();
+        }
+
+        /// <summary>أحدث سعرٍ محفوظٍ لعملةٍ — لتقويم المخزون لا لتسوية مستند.</summary>
+        private async Task<decimal> ClosingRateAsync(string currency)
+        {
+            var cur = InvoiceCurrency.Normalize(currency);
+            if (cur == InvoiceCurrency.Base) return 1m;
+            var endOfDay = DateTime.Now.Date.AddDays(1);
+            return await _context.ExchangeRates.AsNoTracking()
+                .Where(r => r.Currency == cur && r.EffectiveDate < endOfDay)
+                .OrderByDescending(r => r.EffectiveDate)
+                .Select(r => r.Rate)
+                .FirstOrDefaultAsync();
         }
 
         public async Task<WarehouseDto> CreateWarehouseAsync(CreateWarehouseDto dto)
@@ -992,6 +1045,7 @@ namespace ISPSystem.Services
                     IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
                     CostPrice = p.CostPrice,
                     SellPrice = p.SellPrice,
+                    PriceCurrency = GoodsPricing.Effective(p.PriceCurrency),
                     // التسوية تُقارن بكل الرفوف لا برفوفِه وحده: بطاقةُ المادة رقمُ
                     // الشركة، فقسمةُ المقارنة تُبدّي التقسيمَ انحرافاً وهمياً.
                     Allocated = allocated,
@@ -1104,6 +1158,7 @@ namespace ISPSystem.Services
                     ReferenceType = m.ReferenceType,
                     ReferenceId = m.ReferenceId,
                     UnitCost = m.UnitCost,
+                    CostCurrency = m.CostCurrency,
                     Date = m.Date,
                     Notes = m.Notes,
                     CreatedBy = m.CreatedBy,
@@ -1131,6 +1186,7 @@ namespace ISPSystem.Services
                     ReferenceType = x.ReferenceType,
                     ReferenceId = x.ReferenceId,
                     UnitCost = x.UnitCost,
+                    CostCurrency = x.CostCurrency,
                     Date = x.Date,
                     Notes = x.Notes,
                     CreatedBy = x.CreatedBy,
@@ -1174,6 +1230,7 @@ namespace ISPSystem.Services
                 ReferenceLabel = Label(r.ReferenceType),
                 ReferenceId = r.ReferenceId,
                 UnitCost = r.UnitCost,
+                CostCurrency = GoodsPricing.Effective(r.CostCurrency),
                 Date = r.Date,
                 Notes = r.Notes,
                 CreatedBy = r.CreatedBy,

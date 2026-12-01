@@ -1579,6 +1579,14 @@ namespace ISPSystem.Data
 
                 if (TableExists("CashBoxes"))
                 {
+                    if (!ColumnExists("CashBoxes", "Currency"))
+                        Exec("ALTER TABLE CashBoxes ADD COLUMN Currency VARCHAR(8) NOT NULL DEFAULT 'SYP'");
+                    if (TableExists("Accounts"))
+                    {
+                        Exec(@"UPDATE CashBoxes SET Currency = 'USD'
+                            WHERE Code IN ('USD', 'SHAMCASH-USD')
+                               OR AccountId IN (SELECT Id FROM Accounts WHERE Code IN ('1103', '1105'))");
+                    }
                     if (!ColumnExists("CashBoxes", "IsMain"))
                         Exec("ALTER TABLE CashBoxes ADD COLUMN IsMain TINYINT(1) NOT NULL DEFAULT 0");
                     if (!ColumnExists("CashBoxes", "BranchId"))
@@ -1598,6 +1606,30 @@ namespace ISPSystem.Data
                     Exec(@"UPDATE CashBoxes SET IsMain = 1
                         WHERE (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes) AS allb) = 1
                           AND (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE IsMain = 1) AS mains) = 0");
+                }
+
+                if (TableExists("CashBoxTransactions"))
+                {
+                    if (!ColumnExists("CashBoxTransactions", "Currency"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN Currency VARCHAR(8) NOT NULL DEFAULT 'SYP'");
+                    if (!ColumnExists("CashBoxTransactions", "SourceCurrency"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN SourceCurrency VARCHAR(8) NULL");
+                    if (!ColumnExists("CashBoxTransactions", "SourceAmount"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN SourceAmount DECIMAL(18,2) NULL");
+                    if (!ColumnExists("CashBoxTransactions", "ExchangeRate"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN ExchangeRate DECIMAL(18,4) NOT NULL DEFAULT 1");
+                    if (!ColumnExists("CashBoxTransactions", "SettlementRate"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN SettlementRate DECIMAL(18,4) NOT NULL DEFAULT 1");
+                    if (!ColumnExists("CashBoxTransactions", "BaseAmount"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN BaseAmount DECIMAL(18,2) NOT NULL DEFAULT 0");
+                    if (!ColumnExists("CashBoxTransactions", "ReversesTransactionId"))
+                        Exec("ALTER TABLE CashBoxTransactions ADD COLUMN ReversesTransactionId INT NULL");
+                    Exec(@"UPDATE CashBoxTransactions t
+                        JOIN CashBoxes b ON b.Id = t.CashBoxId
+                        SET t.Currency = b.Currency");
+                    Exec("UPDATE CashBoxTransactions SET BaseAmount = Amount WHERE BaseAmount = 0");
+                    if (!IndexExists("CashBoxTransactions", "UX_CashBoxTransactions_Reversal"))
+                        Exec("CREATE UNIQUE INDEX UX_CashBoxTransactions_Reversal ON CashBoxTransactions (ReversesTransactionId)");
                 }
 
                 void LinkBranchDoc(string table)
@@ -1769,6 +1801,121 @@ namespace ISPSystem.Data
                 AddCurrencyColumns("SalesInvoices");
                 AddCurrencyColumns("PurchaseInvoices");
 
+                // ===== عملةُ أسعار البضاعة =====
+                // بطاقةُ المادة هي صاحبة القرار: تُشترى البضاعة وتُبيع بالدولار، والليرةُ
+                // استثناءٌ يُقوَّم بسعر يومه. الأعمدة nullable عمداً — الفراغُ يعني
+                // «سعرٌ قديمٌ بالليرة»، أمّا وسمُ الصفوف القديمة دولاراً فيُضاعف أسعارها
+                // بصمتٍ في كل تقريرٍ وميزان.
+                void AddGoodsCurrencyColumn(string table, string column)
+                {
+                    if (TableExists(table) && !ColumnExists(table, column))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN `{column}` VARCHAR(8) NULL");
+                }
+
+                AddGoodsCurrencyColumn("Products", "PriceCurrency");
+                AddGoodsCurrencyColumn("MaterialMovements", "CostCurrency");
+                AddGoodsCurrencyColumn("Sales", "Currency");
+                AddGoodsCurrencyColumn("Purchases", "Currency");
+                AddGoodsCurrencyColumn("ClientOrders", "Currency");
+                AddGoodsCurrencyColumn("Quotations", "Currency");
+
+                // لقطةُ التسوية: ما خرج أو دخل في يد الموظف فعلياً، لا ما يوازيه سعرُ
+                // اليوم التالي. بلا هذه الأعمدة يُعكَس السندُ عند الحذف بسعرٍ متحرّك
+                // فيترك في الصندوق فجوةً لا يشرحها سطرٌ في الدفتر.
+                // والدفعةُ تُضاف إليهما لأن الباقةَ ليرِيّةُ الثمن ويدُ الدافع قد تحمل
+                // دولاراً: Amount يبقى ليرتَه، وما هنا عددُ الدولارات التي دخلت الصندوق.
+                foreach (var settleTable in new[] { "SalesInvoices", "PurchaseInvoices", "Payments" })
+                {
+                    if (!TableExists(settleTable)) continue;
+                    if (!ColumnExists(settleTable, "SettlementCurrency"))
+                        Exec($"ALTER TABLE `{settleTable}` ADD COLUMN SettlementCurrency VARCHAR(8) NULL");
+                    if (!ColumnExists(settleTable, "SettlementRate"))
+                        Exec($"ALTER TABLE `{settleTable}` ADD COLUMN SettlementRate DECIMAL(18,4) NULL");
+                    if (!ColumnExists(settleTable, "SettlementAmount"))
+                        Exec($"ALTER TABLE `{settleTable}` ADD COLUMN SettlementAmount DECIMAL(18,2) NULL");
+                }
+
+                // تحويلُ الدفتر القديم إلى الدولار بابٌ مُطفأ: الأسعار لا تُعاد قيمتُها إلا
+                // بسعرٍ صريحٍ يكتبه المالك، وشرطُ `IS NULL` يمنع مزدوجَ التحويل لو أعيد
+                // تشغيل الترقية. الحركاتُ والفواتيرُ السابقة لا يلمسها أحدٌ أبداً — تاريخٌ
+                // قُوِّم بسعر يومه، وتغييره كذبٌ على الميزان.
+                decimal cutoverRate;
+                decimal.TryParse(config?["Accounting:GoodsUsdCutoverRate"],
+                    System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out cutoverRate);
+                if (IsTrueConfig("Accounting:GoodsUsdCutoverEnabled") && cutoverRate > 0m
+                    && TableExists("Products"))
+                {
+                    var rateText = cutoverRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    Exec($@"UPDATE Products SET
+                            CostPrice = ROUND(CostPrice / {rateText}, 2),
+                            SellPrice = ROUND(SellPrice / {rateText}, 2),
+                            PriceCurrency = 'USD'
+                        WHERE PriceCurrency IS NULL");
+                    Console.WriteLine($"🔄 DatabaseUpgrader: حُوِّلت أسعارُ البطاقاتِ القديمةِ إلى الدولار " +
+                        $"بسعر {rateText} ليرةٍ للدولار — الموادُ المُحوَّلةُ هي ما لم تكن موسومةً من قبل.");
+                }
+                else if (IsTrueConfig("Accounting:GoodsUsdCutoverEnabled"))
+                {
+                    Console.Error.WriteLine(
+                        "⚠️ DatabaseUpgrader: بابُ تحويلِ الأسعارِ مفتوحٌ بلا Accounting:GoodsUsdCutoverRate " +
+                        "— لم تَتَحَوَّل مادةٌ خوفاً من تقييمٍ عشوائي.");
+                }
+
+                // ===== عملةُ الرواتب =====
+                // الراتبُ يُقام بالدولار كما تُقام البضاعة، وصندوقُ الدفع قد يكون ليرياً.
+                // الأعمدة nullable عمداً: الفراغُ «راتبٌ قديمٌ بالليرة»، ووسمُ الرواتبِ
+                // القديمة دولاراً يرفع تكلفةَ العملِ عشراتِ الآلافِ من المرّات بصمت.
+                // مسيراتُ المدفوعِ لا تُمسّ — كلٌّ دُفع من صندوقه بسعرِ يومه.
+                if (TableExists("Employees") && !ColumnExists("Employees", "SalaryCurrency"))
+                    Exec("ALTER TABLE Employees ADD COLUMN SalaryCurrency VARCHAR(8) NULL");
+
+                if (TableExists("PayrollRuns"))
+                {
+                    if (!ColumnExists("PayrollRuns", "Currency"))
+                        Exec("ALTER TABLE PayrollRuns ADD COLUMN Currency VARCHAR(8) NULL");
+                    if (!ColumnExists("PayrollRuns", "ExchangeRate"))
+                        Exec("ALTER TABLE PayrollRuns ADD COLUMN ExchangeRate DECIMAL(18,4) NULL");
+                    if (!ColumnExists("PayrollRuns", "NetBase"))
+                        Exec("ALTER TABLE PayrollRuns ADD COLUMN NetBase DECIMAL(18,2) NOT NULL DEFAULT 0");
+                    if (!ColumnExists("PayrollRuns", "SettlementCurrency"))
+                        Exec("ALTER TABLE PayrollRuns ADD COLUMN SettlementCurrency VARCHAR(8) NULL");
+                    if (!ColumnExists("PayrollRuns", "SettlementRate"))
+                        Exec("ALTER TABLE PayrollRuns ADD COLUMN SettlementRate DECIMAL(18,4) NULL");
+                    if (!ColumnExists("PayrollRuns", "SettlementAmount"))
+                        Exec("ALTER TABLE PayrollRuns ADD COLUMN SettlementAmount DECIMAL(18,2) NULL");
+
+                    // المسيرُ المدفوعُ قبل هذا العمود ليرِيٌّ حتماً: لم يكن للدولارِ في
+                    // الرواتبِ ذكرٌ، فقيمَتُه بالليرة هي عددُ ما خرج من الصندوق يومَها.
+                    Exec("UPDATE PayrollRuns SET NetBase = NetTotal " +
+                         "WHERE NetBase = 0 AND Currency IS NULL AND Status = 'Paid'");
+                }
+
+                // تحويلُ الرواتبِ القديمة إلى الدولار بابٌ مُطفأ هو الآخر: لا رقمٌ يُعاد
+                // قيمتُه إلا بسعرٍ صريحٍ يكتبه المالك، وشرطُ IS NULL يمنع مزدوجَ التحويل
+                // لو أعيد تشغيلُ الترقية على القاعدة نفسها.
+                decimal payrollCutoverRate;
+                decimal.TryParse(config?["Accounting:PayrollUsdCutoverRate"],
+                    System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture, out payrollCutoverRate);
+                if (IsTrueConfig("Accounting:PayrollUsdCutoverEnabled") && payrollCutoverRate > 0m
+                    && TableExists("Employees"))
+                {
+                    var rateText = payrollCutoverRate.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    Exec($@"UPDATE Employees SET
+                            BaseSalary = ROUND(BaseSalary / {rateText}, 2),
+                            SalaryCurrency = 'USD'
+                        WHERE SalaryCurrency IS NULL");
+                    Console.WriteLine($"🔄 DatabaseUpgrader: حُوِّلت رواتبُ الموظفينَ القديمةِ إلى الدولار " +
+                        $"بسعر {rateText} ليرةٍ للدولار — من لم يكن راتبُه موسوماً من قبل.");
+                }
+                else if (IsTrueConfig("Accounting:PayrollUsdCutoverEnabled"))
+                {
+                    Console.Error.WriteLine(
+                        "⚠️ DatabaseUpgrader: بابُ تحويلِ الرواتبِ مفتوحٌ بلا Accounting:PayrollUsdCutoverRate " +
+                        "— لم يَتَحَوَّل راتبٌ خوفاً من تقييمٍ عشوائي.");
+                }
+
                 // حساب 1104 «محفظة شام كاش» موجودٌ في الدليل منذ البداية بلا صندوقٍ
                 // يُمسكه: القبض بالمحفظة كان يسري في صندوق النقد فيختلط ما في الجيب
                 // بما في التطبيق. الصندوق يُنشَأ مرةً واحدة ويُربَط بالحساب نفسه.
@@ -1776,14 +1923,14 @@ namespace ISPSystem.Data
                 // ما بالليرة، وجمعهما في سطرٍ واحد يُقرِّئ الدفترَ دولاراً بليرة.
                 if (TableExists("CashBoxes") && TableExists("Accounts"))
                 {
-                    Exec(@"INSERT INTO CashBoxes (Code, Name, AccountId, Balance, IsActive, Notes, CreatedAt, IsMain)
-                            SELECT 'SHAMCASH', 'محفظة الشام كاش بالليرة',
+                    Exec(@"INSERT INTO CashBoxes (Code, Name, Currency, AccountId, Balance, IsActive, Notes, CreatedAt, IsMain)
+                            SELECT 'SHAMCASH', 'محفظة الشام كاش بالليرة', 'SYP',
                                    (SELECT Id FROM Accounts WHERE Code = '1104' LIMIT 1),
                                    0, 1, 'نقدٌ إلكتروني: ما في التطبيق لا ما في الجيب', NOW(), 0
                             WHERE (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE Code = 'SHAMCASH') AS existing) = 0
                               AND (SELECT COUNT(*) FROM (SELECT Id FROM Accounts WHERE Code = '1104') AS acc) = 1");
-                    Exec(@"INSERT INTO CashBoxes (Code, Name, AccountId, Balance, IsActive, Notes, CreatedAt, IsMain)
-                            SELECT 'SHAMCASH-USD', 'محفظة الشام كاش بالدولار',
+                    Exec(@"INSERT INTO CashBoxes (Code, Name, Currency, AccountId, Balance, IsActive, Notes, CreatedAt, IsMain)
+                            SELECT 'SHAMCASH-USD', 'محفظة الشام كاش بالدولار', 'USD',
                                    (SELECT Id FROM Accounts WHERE Code = '1105' LIMIT 1),
                                    0, 1, 'محفظة الدولار في تطبيق الشام كاش — لا تُجمع مع الليرة', NOW(), 0
                             WHERE (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE Code = 'SHAMCASH-USD') AS existing) = 0

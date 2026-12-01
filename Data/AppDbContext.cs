@@ -348,6 +348,22 @@ namespace ISPSystem.Data
 
             // CashBoxes
             modelBuilder.Entity<CashBox>().HasIndex(c => c.Code).IsUnique();
+            modelBuilder.Entity<CashBox>().Property(c => c.Code).HasMaxLength(20);
+            modelBuilder.Entity<CashBox>().Property(c => c.Name).HasMaxLength(100);
+            modelBuilder.Entity<CashBox>().Property(c => c.Currency).HasMaxLength(8).IsRequired();
+            modelBuilder.Entity<CashBox>().Property(c => c.Balance).HasPrecision(18, 2);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.Direction).HasMaxLength(8);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.Amount).HasPrecision(18, 2);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.BalanceAfter).HasPrecision(18, 2);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.Currency).HasMaxLength(8).IsRequired();
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.SourceCurrency).HasMaxLength(8);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.SourceAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.ExchangeRate).HasPrecision(18, 4);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.SettlementRate).HasPrecision(18, 4);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.BaseAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.ReferenceType).HasMaxLength(40);
+            modelBuilder.Entity<CashBoxTransaction>().Property(t => t.Notes).HasMaxLength(400);
+            modelBuilder.Entity<CashBoxTransaction>().HasIndex(t => t.ReversesTransactionId).IsUnique();
 
             modelBuilder.Entity<Permission>().HasIndex(p => p.Code).IsUnique();
             modelBuilder.Entity<RolePermission>().HasIndex(rp => new { rp.Role, rp.PermissionId }).IsUnique();
@@ -409,6 +425,10 @@ namespace ISPSystem.Data
             modelBuilder.Entity<PurchaseInvoice>().Property(p => p.PaidAmount).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseInvoice>().Property(p => p.ExchangeRate).HasPrecision(18, 4);
             modelBuilder.Entity<PurchaseInvoice>().Property(p => p.TotalBase).HasPrecision(18, 2);
+            // لقطةُ التسوية أرقامٌ لا زينة: بلا اتّساعٍ معلن تبنيها EnsureCreated
+            // DECIMAL(65,30) فتخرج ستّةٌ وعشرون صفراً في كلّ ردٍّ وكلّ طبعة.
+            modelBuilder.Entity<PurchaseInvoice>().Property(p => p.SettlementRate).HasPrecision(18, 4);
+            modelBuilder.Entity<PurchaseInvoice>().Property(p => p.SettlementAmount).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.UnitCost).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.LineTotal).HasPrecision(18, 2);
@@ -427,6 +447,8 @@ namespace ISPSystem.Data
             modelBuilder.Entity<SalesInvoice>().Property(p => p.PaidAmount).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoice>().Property(p => p.ExchangeRate).HasPrecision(18, 4);
             modelBuilder.Entity<SalesInvoice>().Property(p => p.TotalBase).HasPrecision(18, 2);
+            modelBuilder.Entity<SalesInvoice>().Property(p => p.SettlementRate).HasPrecision(18, 4);
+            modelBuilder.Entity<SalesInvoice>().Property(p => p.SettlementAmount).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.UnitPrice).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.LineTotal).HasPrecision(18, 2);
@@ -447,6 +469,9 @@ namespace ISPSystem.Data
             modelBuilder.Entity<Invoice>().Property(p => p.Total).HasPrecision(18, 2);
             modelBuilder.Entity<InvoiceItem>().Property(p => p.Price).HasPrecision(18, 2);
             modelBuilder.Entity<Payment>().Property(p => p.Amount).HasPrecision(18, 2);
+            modelBuilder.Entity<Payment>().Property(p => p.SettlementCurrency).HasMaxLength(8);
+            modelBuilder.Entity<Payment>().Property(p => p.SettlementRate).HasPrecision(18, 4);
+            modelBuilder.Entity<Payment>().Property(p => p.SettlementAmount).HasPrecision(18, 2);
             modelBuilder.Entity<Expense>().Property(p => p.Amount).HasPrecision(18, 2);
             modelBuilder.Entity<Plan>().Property(p => p.Price).HasPrecision(18, 2);
             modelBuilder.Entity<Subscription>().Property(p => p.PaidAmount).HasPrecision(18, 2);
@@ -669,6 +694,7 @@ namespace ISPSystem.Data
             modelBuilder.Entity<Employee>().Property(e => e.Status).HasMaxLength(20);
             modelBuilder.Entity<Employee>().Property(e => e.Notes).HasMaxLength(500);
             modelBuilder.Entity<Employee>().Property(e => e.BaseSalary).HasPrecision(18, 2);
+            modelBuilder.Entity<Employee>().Property(e => e.SalaryCurrency).HasMaxLength(8);
             modelBuilder.Entity<Employee>().HasIndex(e => e.UserId).IsUnique();
             modelBuilder.Entity<Employee>()
                 .HasOne(e => e.User).WithMany()
@@ -753,6 +779,12 @@ namespace ISPSystem.Data
             modelBuilder.Entity<PayrollRun>().Property(r => r.AdditionsTotal).HasPrecision(18, 2);
             modelBuilder.Entity<PayrollRun>().Property(r => r.DeductionsTotal).HasPrecision(18, 2);
             modelBuilder.Entity<PayrollRun>().Property(r => r.NetTotal).HasPrecision(18, 2);
+            modelBuilder.Entity<PayrollRun>().Property(r => r.Currency).HasMaxLength(8);
+            modelBuilder.Entity<PayrollRun>().Property(r => r.ExchangeRate).HasPrecision(18, 4);
+            modelBuilder.Entity<PayrollRun>().Property(r => r.NetBase).HasPrecision(18, 2);
+            modelBuilder.Entity<PayrollRun>().Property(r => r.SettlementCurrency).HasMaxLength(8);
+            modelBuilder.Entity<PayrollRun>().Property(r => r.SettlementRate).HasPrecision(18, 4);
+            modelBuilder.Entity<PayrollRun>().Property(r => r.SettlementAmount).HasPrecision(18, 2);
             modelBuilder.Entity<PayrollRun>().HasIndex(r => new { r.Year, r.Month }).IsUnique();
             modelBuilder.Entity<PayrollRun>()
                 .HasOne<CashBox>().WithMany()

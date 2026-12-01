@@ -77,6 +77,10 @@ namespace ISPSystem.Controllers
                     e.HireDate,
                     e.BaseSalary,
                     DailySalary = e.BaseSalary / HrService.SalaryDaysPerMonth,
+                    // الشرطُ هنا لا دالةٌ سي#: الإسقاطُ يُترجَم في القاعدة، ودعوتُ
+                    // SalaryPricing من داخله كانت تسحبُ جدولَ الموظفين كاملاً إلى الذاكرة.
+                    SalaryCurrency = e.SalaryCurrency == "USD" ? "USD" : "SYP",
+                    SalaryCurrencyLabel = e.SalaryCurrency == "USD" ? "دولار" : "ليرة",
                     e.Status,
                     e.ShiftId,
                     ShiftName = e.Shift != null ? e.Shift.Name : null,
@@ -147,6 +151,8 @@ namespace ISPSystem.Controllers
                 e.HireDate,
                 e.BaseSalary,
                 DailySalary = e.BaseSalary / HrService.SalaryDaysPerMonth,
+                SalaryCurrency = SalaryPricing.Effective(e.SalaryCurrency),
+                SalaryCurrencyLabel = SalaryPricing.Label(e.SalaryCurrency),
                 e.Status,
                 e.ShiftId,
                 ShiftName = e.Shift != null ? e.Shift.Name : null,
@@ -174,6 +180,18 @@ namespace ISPSystem.Controllers
                 dto.ShiftId, dto.UserId, dto.Status, dto.DepartmentId, dto.ManagerId, dto.AnnualLeaveDays);
             if (error != null) return error;
 
+            string salaryCurrency;
+            try
+            {
+                salaryCurrency = string.IsNullOrWhiteSpace(dto.SalaryCurrency)
+                    ? SalaryPricing.Default
+                    : SalaryPricing.EnsurePayable(dto.SalaryCurrency);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+
             var employee = new Employee
             {
                 FullName = dto.FullName.Trim(),
@@ -186,6 +204,8 @@ namespace ISPSystem.Controllers
                 AnnualLeaveDays = Math.Max(0, dto.AnnualLeaveDays ?? 21),
                 HireDate = dto.HireDate == default ? DateTime.Today : dto.HireDate.Date,
                 BaseSalary = dto.BaseSalary,
+                // ملفٌّ جديدٌ على دولار: الرواتبُ كلُها بالدولار، والليرةُ استثناءٌ يُصرَّح به.
+                SalaryCurrency = salaryCurrency,
                 ShiftId = dto.ShiftId,
                 UserId = dto.UserId,
                 FingerprintPin = Trim(dto.FingerprintPin),
@@ -216,6 +236,21 @@ namespace ISPSystem.Controllers
                 dto.ShiftId, dto.UserId, dto.Status, dto.DepartmentId, dto.ManagerId, dto.AnnualLeaveDays);
             if (error != null) return error;
 
+            // الراتبُ وعملته يُحسمان معاً قبل أي كتابة: تحويلٌ بلا سعرٍ رفضٌ لا تقدير.
+            string salaryCurrency;
+            decimal salary;
+            try
+            {
+                var resolved = await _hr.ResolveSalaryAsync(employee, dto.SalaryCurrency,
+                    dto.SalaryConversionRate, dto.SalariesRewritten, dto.BaseSalary);
+                salaryCurrency = resolved.Currency;
+                salary = resolved.Salary;
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+
             employee.FullName = dto.FullName.Trim();
             employee.NationalId = Trim(dto.NationalId);
             employee.Phone = Trim(dto.Phone);
@@ -225,7 +260,8 @@ namespace ISPSystem.Controllers
             employee.ManagerId = dto.ManagerId;
             if (dto.AnnualLeaveDays.HasValue) employee.AnnualLeaveDays = Math.Max(0, dto.AnnualLeaveDays.Value);
             employee.HireDate = dto.HireDate == default ? employee.HireDate : dto.HireDate.Date;
-            employee.BaseSalary = dto.BaseSalary;
+            employee.BaseSalary = salary;
+            employee.SalaryCurrency = salaryCurrency;
             employee.ShiftId = dto.ShiftId;
             employee.UserId = dto.UserId;
             employee.FingerprintPin = Trim(dto.FingerprintPin);
@@ -235,7 +271,8 @@ namespace ISPSystem.Controllers
 
             await _context.SaveChangesAsync();
 
-            await _audit.Log("Update", "Employee", id, employee.FullName);
+            await _audit.Log("Update", "Employee", id,
+                $"{employee.FullName} | {employee.BaseSalary:0.##} {SalaryPricing.Label(employee.SalaryCurrency)}");
             return Ok(ApiResponse<string>.Ok(null, "تم تحديث بيانات الموظف"));
         }
 

@@ -1,4 +1,5 @@
 // أدوات مشتركة لصفحات الموظفين: تسميات عربية وحسّابات لا تكرّر في كل صفحة.
+import { currencySymbol } from './money';
 
 export const DAY_LABELS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 export const DAY_SHORT = ['أحد', 'اثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت'];
@@ -114,8 +115,10 @@ export const fmtDateTime = (v?: string | null) => {
     return `${isoDate(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 
-export const fmtMoney = (v?: number | null) =>
-    `${Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ل.س`;
+// الرواتبُ الآن بالدولار: رقمٌ بلا عملتِه يقرؤه المحاسبُ ليرةً فيضاعف تكلفةَ العمل
+// ثلاثينَ ألفَ مرّةٍ بصمت. الفراغُ ليرةٌ لأن الدفاترَ ليرِيّة.
+export const fmtMoney = (v?: number | null, currency?: string | null) =>
+    `${Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ${currencySymbol(currency)}`;
 
 export const fmtNum = (v?: number | null) =>
     Number(v ?? 0).toLocaleString('en-US', { maximumFractionDigits: 2 });

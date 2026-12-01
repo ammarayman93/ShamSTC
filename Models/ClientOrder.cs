@@ -25,6 +25,10 @@ namespace ISPSystem.Models
         public decimal SubTotal { get; set; }
         public decimal Total { get; set; }
 
+        /// <summary>null = طلب تاريخي بالليرة؛ الطلب الجديد ينسخ أسعار المواد بالدولار.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(8)]
+        public string Currency { get; set; }
+
         /// <summary>كلمة العميل عند الطلب — تظهر له وللموظف.</summary>
         public string Notes { get; set; }
 

@@ -15,7 +15,28 @@ namespace ISPSystem.Models
         /// <summary>In = وارد | Out = صادر</summary>
         public string Direction { get; set; }
 
+        /// <summary>المبلغ بعملة الصندوق.</summary>
         public decimal Amount { get; set; }
+
+        /// <summary>عملة الصندوق الذي تغيّر رصيده.</summary>
+        public string Currency { get; set; } = "SYP";
+
+        /// <summary>عملة المستند الأصلي؛ null للحركات القديمة قبل توحيد التسوية.</summary>
+        public string SourceCurrency { get; set; }
+
+        public decimal? SourceAmount { get; set; }
+
+        /// <summary>سعر الليرة لوحدة عملة المستند وقت الحركة.</summary>
+        public decimal ExchangeRate { get; set; } = 1;
+
+        /// <summary>سعر الليرة لوحدة عملة الصندوق وقت الحركة.</summary>
+        public decimal SettlementRate { get; set; } = 1;
+
+        /// <summary>قيمة الحركة بالليرة في دفتر الأستاذ.</summary>
+        public decimal BaseAmount { get; set; }
+
+        /// <summary>الحركة الأصلية التي عكسها هذا السطر.</summary>
+        public int? ReversesTransactionId { get; set; }
 
         /// <summary>رصيد الصندوق بعد الحركة</summary>
         public decimal BalanceAfter { get; set; }

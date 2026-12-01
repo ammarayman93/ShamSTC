@@ -18,6 +18,10 @@ namespace ISPSystem.Models
         public decimal UnitSellPrice { get; set; }
         public decimal Total { get; set; }
 
+        /// <summary>null = سجل تاريخي بالليرة؛ البيع الجديد بالدولار.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(8)]
+        public string Currency { get; set; }
+
         public int? ClientId { get; set; }
         public Client Client { get; set; }
         public string ClientName { get; set; }   // للعرض السريع

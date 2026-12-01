@@ -6,5 +6,8 @@ export default defineConfig({
         setupFiles: ['./src/setupTests.ts'],
         clearMocks: true,
         restoreMocks: true,
+        // userEvent ينتظر مؤقّتات حقيقية للنقر، وعلى قرصٍ بطيء تتجاوز الرحلة 5 ثوانٍ
+        // الافتراضية فيسقط الاختبار بلا سببٍ في الشيفرة.
+        testTimeout: 20000,
     },
 });

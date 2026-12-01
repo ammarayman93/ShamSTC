@@ -230,6 +230,10 @@ namespace ISPSystem.Services
                 Barcode = dto.Barcode?.Trim(),
                 CostPrice = dto.CostPrice,
                 SellPrice = dto.SellPrice,
+                // البضاعة تُشترى وتُباع بالدولار: البطاقة الجديدة تُولَد دولارية،
+                // ومن يسعّر ليرةً صرّح بها. لا عملةَ ضمنية مجهولة.
+                PriceCurrency = string.IsNullOrWhiteSpace(dto.PriceCurrency)
+                    ? GoodsPricing.Default : GoodsPricing.EnsurePricable(dto.PriceCurrency),
                 // الرصيد لا يُكتب في البطاقة مباشرة: الكمية صارت نتاج سجلّ الحركة،
                 // فتُنشأ البطاقة فارغة وتُفتح بحركة وارد تحمل مستودعها ومنشئها.
                 Quantity = 0,
@@ -312,6 +316,36 @@ namespace ISPSystem.Services
             product.Barcode = dto.Barcode;
             if (dto.CostPrice.HasValue) product.CostPrice = dto.CostPrice.Value;
             if (dto.SellPrice.HasValue) product.SellPrice = dto.SellPrice.Value;
+
+            // تغييرُ العملة تحويلٌ لا إعادةُ قراءة. الحركاتُ والفواتير القديمة لا تُمسّ:
+            // كلٌّ يحمل عملتَه التي قُوّم بها.
+            if (!string.IsNullOrWhiteSpace(dto.PriceCurrency))
+            {
+                var asked = GoodsPricing.EnsurePricable(dto.PriceCurrency);
+                var current = GoodsPricing.Effective(product.PriceCurrency);
+                if (asked != current)
+                {
+                    // مُدخِلُ الشاشة يُعيد أسعارَ بطاقته كما يقرأها، فـ«أُرسلت أسعارٌ
+                    // جديدة» لا تعني «كُتبت بالعملة الجديدة». بلا تصريحٍ صريحِ إعادةِ
+                    // التسعير يبقى السعرُ القديمُ نفسه مُعاداً تفسيره: 130٬000 ليرةٍ
+                    // تُقرأ 130٬000 دولار — تضخّمٌ بصمتٍ في كل تقريرٍ وميزان.
+                    var rewritten = dto.PricesRewritten == true &&
+                        (dto.CostPrice.HasValue || dto.SellPrice.HasValue);
+                    var untouched = product.CostPrice == 0m && product.SellPrice == 0m;
+                    if (!rewritten && !untouched)
+                    {
+                        var rate = dto.PriceConversionRate ?? 0m;
+                        if (rate <= 0m)
+                            throw new Exception(
+                                $"تحويلُ أسعار البطاقة من {GoodsPricing.Label(current)} إلى {GoodsPricing.Label(asked)} " +
+                                "يحتاج سعرَ صرفٍ صريحاً (كم ليرةٌ للدولار) — أو اكتب السعرين الجديدين بالعملة الجديدة وصرّح بهما");
+                        product.CostPrice = GoodsPricing.ConvertPrice(product.CostPrice, current, asked, rate);
+                        product.SellPrice = GoodsPricing.ConvertPrice(product.SellPrice, current, asked, rate);
+                    }
+                }
+                product.PriceCurrency = asked;
+            }
+
             if (dto.MinStockAlert.HasValue) product.MinStockAlert = dto.MinStockAlert;
             product.Description = dto.Description;
             if (dto.IsActive.HasValue) product.IsActive = dto.IsActive.Value;
@@ -454,6 +488,7 @@ namespace ISPSystem.Services
             Barcode = p.Barcode,
             CostPrice = p.CostPrice,
             SellPrice = p.SellPrice,
+            PriceCurrency = GoodsPricing.Effective(p.PriceCurrency),
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
@@ -484,6 +519,9 @@ namespace ISPSystem.Services
             Barcode = p.Barcode,
             CostPrice = p.CostPrice,
             SellPrice = p.SellPrice,
+            // لا عملةً محفوظة = سعرٌ قديم بالليرة. العبارةُ هنا تُرجم في SQL لأن
+            // استدعاء دالةٍ في هذا الـ Select كان يحمّل المادة كاملةً بصورها.
+            PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),

@@ -95,6 +95,7 @@ namespace ISPSystem.Services
                 Id = c.Id,
                 Code = c.Code,
                 Name = c.Name,
+                Currency = c.Currency,
                 AccountId = c.AccountId,
                 AccountName = c.Account?.Name,
                 BranchId = c.BranchId,
@@ -124,10 +125,14 @@ namespace ISPSystem.Services
             // يبقى خارج قوائم محاسب ذلك الفرع، فلا يصفّيه ولا يراجعه.
             branchId ??= custodianBranch;
 
+            var currency = InvoiceCurrency.Normalize(dto.Currency);
+            await EnsureAccountCurrencyAsync(dto.AccountId, currency);
+
             var box = new CashBox
             {
                 Code = dto.Code.Trim().ToUpper(),
                 Name = dto.Name.Trim(),
+                Currency = currency,
                 AccountId = dto.AccountId,
                 BranchId = branchId,
                 CustodianUserId = custodian,
@@ -161,6 +166,9 @@ namespace ISPSystem.Services
 
             var (custodian, custodianBranch) = await ResolveCustodianAsync(dto.CustodianUserId, scope);
             if (dto.IsMain || box.IsMain) await GuardMainAsync(dto.IsMain, id);
+
+            var currency = InvoiceCurrency.Normalize(box.Currency);
+            await EnsureAccountCurrencyAsync(dto.AccountId, currency);
 
             box.Name = dto.Name.Trim();
             box.AccountId = dto.AccountId;
@@ -226,8 +234,27 @@ namespace ISPSystem.Services
             if (dir == "Out" && box.Balance < dto.Amount)
                 throw new Exception("رصيد الصندوق غير كافٍ");
 
-            return await AddTransactionInternal(box, dir, dto.Amount, dto.AccountId,
-                "Manual", null, dto.Notes, userId);
+            return await SettleReferenceAsync(
+                box.Id, dir, dto.Amount, box.Currency, box.Currency,
+                dto.AccountId, "Manual", null, dto.Notes, userId);
+        }
+
+        private async Task EnsureAccountCurrencyAsync(int? accountId, string currency)
+        {
+            if (!accountId.HasValue) return;
+            var code = await _context.Accounts
+                .Where(a => a.Id == accountId.Value)
+                .Select(a => a.Code)
+                .FirstOrDefaultAsync();
+            if (code == null) throw new Exception("حساب الصندوق غير موجود");
+
+            var cur = InvoiceCurrency.Normalize(currency);
+            var foreignAccount = code is "1103" or "1105";
+            var baseAccount = code is "1101" or "1102" or "1104";
+            if (foreignAccount && cur == InvoiceCurrency.Base)
+                throw new Exception("حساب صندوق العملات لا يمكن ربطه بصندوق ليرة");
+            if (baseAccount && cur != InvoiceCurrency.Base)
+                throw new Exception("حساب النقدية أو البنك لا يمكن ربطه بصندوق عملة أجنبية");
         }
 
         /// <summary>
@@ -290,6 +317,8 @@ namespace ISPSystem.Services
             _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
             if (!from.IsActive || !to.IsActive)
                 throw new Exception("أحد الصندوقين غير نشط");
+            if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
+                throw new Exception("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
             // الحاجرُ اختياري لأن التراجع عن تصفية يجب أن يمرّ ولو كان الصندوق
             // المستلِم قد فرّغ بعدها، وإلا بقي الانحراف في الدفتر دائماً.
             if (requireFunds && from.Balance < amount)
@@ -317,9 +346,10 @@ namespace ISPSystem.Services
                 if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference)) return;
 
                 var (fromCode, toCode) = await ResolveAccountCodesAsync(from.AccountId, "1101", to.AccountId, "1101");
+                var baseAmount = inTrx.BaseAmount != 0m ? inTrx.BaseAmount : inTrx.Amount;
                 await _accounting.PostJournalEntryAsync(description,
-                    new Dictionary<string, decimal> { { toCode, inTrx.Amount } },
-                    new Dictionary<string, decimal> { { fromCode, inTrx.Amount } },
+                    new Dictionary<string, decimal> { { toCode, baseAmount } },
+                    new Dictionary<string, decimal> { { fromCode, baseAmount } },
                     inTrx.Date, "auto:cashbox", reference);
             }
             catch (Exception ex)
@@ -346,6 +376,13 @@ namespace ISPSystem.Services
                     CashBoxName = t.CashBox.Name,
                     Direction = t.Direction,
                     Amount = t.Amount,
+                    Currency = t.Currency,
+                    SourceCurrency = t.SourceCurrency,
+                    SourceAmount = t.SourceAmount,
+                    ExchangeRate = t.ExchangeRate,
+                    SettlementRate = t.SettlementRate,
+                    BaseAmount = t.BaseAmount,
+                    ReversesTransactionId = t.ReversesTransactionId,
                     BalanceAfter = t.BalanceAfter,
                     AccountId = t.AccountId,
                     AccountName = t.Account != null ? t.Account.Name : null,
@@ -357,22 +394,300 @@ namespace ISPSystem.Services
                 .ToListAsync();
         }
 
-        /// <summary>
-        /// يُستدعى من خدمات المشتريات/المبيعات/المصروفات لاحقاً
-        /// </summary>
+        /// <summary>قبض أو دفع بعملة الصندوق نفسه عبر مسار التسوية الموحّد.</summary>
         public async Task<CashBoxTransaction> PostReference(
             int cashBoxId, string direction, decimal amount,
             int? accountId, string referenceType, int? referenceId,
             string notes, int? userId)
         {
-            var box = await _context.CashBoxes.FindAsync(cashBoxId);
-            if (box == null || !box.IsActive)
-                throw new Exception("الصندوق غير موجود أو غير نشط");
-            if (direction == "Out" && box.Balance < amount)
-                throw new Exception($"رصيد {box.Name} غير كافٍ");
+            var box = await _context.CashBoxes.AsNoTracking()
+                .Where(b => b.Id == cashBoxId)
+                .Select(b => new { b.Currency })
+                .FirstOrDefaultAsync();
+            if (box == null) throw new Exception("الصندوق غير موجود");
 
-            return await AddTransactionInternal(box, direction, amount, accountId,
-                referenceType, referenceId, notes, userId);
+            return await SettleReferenceAsync(
+                cashBoxId, direction, amount, box.Currency, box.Currency,
+                accountId, referenceType, referenceId, notes, userId);
+        }
+
+        /// <summary>صندوقٌ مُرشَّحٌ لتسوية مستند: الرصيدُ لا يتحرّك هنا، الصندوقُ يُختار فقط.</summary>
+        public sealed class SettlementBox
+        {
+            public int Id;
+            public string Code;
+            public string Currency;
+            public int? BranchId;
+        }
+
+        /// <summary>
+        /// جيبُ قبضٍ لمستندٍ ليرّي — باقةٌ أو فاتورةُ اشتراك: صندوقٌ صريحٌ يُكرَّم، وإن
+        /// طُولبت عملةٌ خالفَته رُفض قبل أن يُكتب. وبلا صندوقٍ تُلتمس عملةُ الدفع المطلوبة
+        /// باسمها المفضّل، وبلا تلك يبقى صندوقُ التفعيلات هو الجيبَ الافتراضي كما كان.
+        /// الاختيارُ لا يحرّك رصيداً — المالُ يدخل في SettleReferenceAsync وحده.
+        /// </summary>
+        public async Task<CashBox> PickReceiptBoxAsync(
+            int? cashBoxId, int? branchId, string settlementCurrency,
+            string preferredCode, string fallbackCode = "ACT")
+        {
+            var cur = string.IsNullOrWhiteSpace(settlementCurrency)
+                ? null
+                : InvoiceCurrency.Normalize(settlementCurrency);
+
+            if (cashBoxId.HasValue && cashBoxId.Value > 0)
+            {
+                var chosen = await _context.CashBoxes
+                    .FirstOrDefaultAsync(c => c.Id == cashBoxId.Value && c.IsActive);
+                if (chosen == null)
+                    throw new Exception("الصندوق غير موجود أو غير نشط");
+                var chosenCurrency = InvoiceCurrency.Normalize(chosen.Currency);
+                if (cur != null && cur != chosenCurrency)
+                    throw new Exception(
+                        $"الصندوق المُختار بـ{InvoiceCurrency.Label(chosenCurrency)} والدفعُ مطلوبٌ بـ{InvoiceCurrency.Label(cur)} — " +
+                        "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
+                InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
+                return chosen;
+            }
+
+            // عملةٌ مطلوبةٌ صراحةً: الليرةُ تُطلب من صندوق التفعيلات أولاً لأن الاشتراكات
+            // تجتمع فيه، والدولارُ من صندوقه باسمه. ومن لا جيبَ له بالعملة يُرفض — قبضُ
+            // الدولار في رفٍّ ليريٍ يقرأه صاحبه في الجردِ كذباً.
+            if (cur != null)
+            {
+                var wanted = string.IsNullOrWhiteSpace(preferredCode)
+                    ? (cur == InvoiceCurrency.Base ? fallbackCode : cur)
+                    : preferredCode.Trim().ToUpperInvariant();
+                var picked = await PickSettlementBoxAsync(null, branchId, cur, null, wanted);
+                if (picked == null)
+                    throw new Exception(
+                        $"لا صندوقُ قبضٍ نشطٌ بـ{InvoiceCurrency.Label(cur)} في متناولك — " +
+                        "أنشئ صندوقاً بتلك العملة أو اختر صندوقاً بعينِه");
+                return await _context.CashBoxes.FirstAsync(c => c.Id == picked.Id);
+            }
+
+            var box = await _context.CashBoxes
+                .FirstOrDefaultAsync(c => c.Code == fallbackCode && c.IsActive);
+            if (box == null)
+                throw new Exception($"صندوق التفعيلات ({fallbackCode}) غير موجود — أعد تهيئة المحاسبة");
+            return box;
+        }
+
+        /// <summary>
+        /// قبضٌ ليرِيٌّ في صندوقٍ قد يكون بدولار: المستندُ ليرةٌ والجيبُ يقول كم دخل اليد.
+        /// دولارُ الاشتراك لا يُضاف ليراتٍ في صندوق الليرة، ولا ليرتُه تُضاف دولاراتٍ في
+        /// صندوق الدولار — التحويلُ بسعرِ يومِ القبض، والسعرُ محفوظٌ في الحركة نفسها.
+        /// </summary>
+        public async Task<CashBoxTransaction> PostLiraReceiptAsync(
+            int cashBoxId, decimal liraAmount, int? accountId,
+            string referenceType, int? referenceId, string notes, int? userId,
+            DateTime? date = null, decimal? settlementRate = null)
+        {
+            var boxCurrency = await _context.CashBoxes.AsNoTracking()
+                .Where(b => b.Id == cashBoxId)
+                .Select(b => b.Currency)
+                .FirstOrDefaultAsync();
+            if (boxCurrency == null) throw new Exception("الصندوق غير موجود");
+
+            return await SettleReferenceAsync(
+                cashBoxId, "In", liraAmount,
+                InvoiceCurrency.Base, InvoiceCurrency.Normalize(boxCurrency),
+                accountId, referenceType, referenceId, notes, userId,
+                date, settlementRate: settlementRate);
+        }
+
+        /// <summary>
+        /// صندوقُ التسوية يُختار بعملةِ المال لا بأولِ صندوقٍ نشط: قبضُ دولارٍ في خزنةِ
+        /// الليرة يُضيف ليراتٍ لم يَرَهَا أحدٌ، ودفعُ ليرةٍ من صندوقِ الدولار يُنقص رصيداً
+        /// لا يملكه. صندوقٌ صريحٌ من المُدخِل يُكرَّم ويُطابَق، وبلاهُ يُلتمس صندوقُ المركز
+        /// ثم المشترك بنفس العملة، ولا يُنتقى صندوقُ مركزٍ آخر بالبقية.
+        /// </summary>
+        public async Task<SettlementBox> PickSettlementBoxAsync(
+            int? cashBoxId, int? branchId, string currency, string channel, string preferredCode)
+        {
+            var cur = string.IsNullOrWhiteSpace(currency) ? null : InvoiceCurrency.Normalize(currency);
+
+            if (cashBoxId.HasValue)
+            {
+                var chosen = await _context.CashBoxes.AsNoTracking()
+                    .Where(c => c.Id == cashBoxId.Value)
+                    .Select(c => new { c.Id, c.Code, c.Currency, c.BranchId })
+                    .FirstOrDefaultAsync();
+                if (chosen == null) throw new Exception("الصندوق غير موجود");
+                var chosenCurrency = InvoiceCurrency.Normalize(chosen.Currency);
+                if (cur != null && cur != chosenCurrency)
+                    throw new Exception(
+                        $"الصندوق المُختار بـ{InvoiceCurrency.Label(chosenCurrency)} والتسوية مطلوبة بـ{InvoiceCurrency.Label(cur)} — " +
+                        "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
+                InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
+                return new SettlementBox
+                { Id = chosen.Id, Code = chosen.Code, Currency = chosenCurrency, BranchId = chosen.BranchId };
+            }
+
+            // صندوقٌ غيرُ مسمًّى بلا عملةٍ مطلوبة: الليرةُ هي الجيب الافتراضي لأنها
+            // عملةُ الدفاتر، لا أولُ صندوقٍ يخطر في الجدول.
+            cur ??= InvoiceCurrency.Base;
+
+            var wallet = InvoiceCurrency.NormalizeChannel(channel) == InvoiceCurrency.ShamCash;
+            var code = wallet ? InvoiceCurrency.BoxCodeForAccount(InvoiceCurrency.ShamCashAccountFor(cur))
+                              : (preferredCode ?? "").Trim().ToUpperInvariant();
+
+            var rows = await _context.CashBoxes.AsNoTracking()
+                .Where(c => c.IsActive && c.Currency == cur)
+                .Select(c => new { c.Id, c.Code, c.Currency, c.BranchId })
+                .ToListAsync();
+
+            var mine = rows.Where(r => r.BranchId == branchId).ToList();
+            var shared = rows.Where(r => r.BranchId == null).ToList();
+            var pick = mine.FirstOrDefault(r => r.Code == code)
+                       ?? shared.FirstOrDefault(r => r.Code == code)
+                       ?? mine.FirstOrDefault()
+                       ?? shared.FirstOrDefault();
+            // لا صندوقَ مركزٍ آخر يُنتقى بالبقية: مالٌ في يدٍ لا يراها صاحبُ المستند،
+            // ورفضُ التسوية أصدقُ من قيدٍ لا يُقرأ في ميزان أحد.
+            if (pick == null) return null;
+            return new SettlementBox
+            { Id = pick.Id, Code = pick.Code, Currency = cur, BranchId = pick.BranchId };
+        }
+
+        /// <summary>
+        /// تسويةُ مبلغٍ من عملة مستند إلى صندوقٍ بعملةٍ محددة. الصندوق يُقفل داخل المعاملة،
+        /// ويُحفظ سعر كلٍّ من المستند والصندوق كي لا يعيد عكسُ المستند تقييم الماضي.
+        /// </summary>
+        public async Task<CashBoxTransaction> SettleReferenceAsync(
+            int cashBoxId, string direction, decimal amount,
+            string documentCurrency, string settlementCurrency,
+            int? accountId, string referenceType, int? referenceId,
+            string notes, int? userId, DateTime? date = null,
+            decimal? documentRate = null, decimal? settlementRate = null)
+        {
+            if (amount <= 0m)
+                throw new Exception("مبلغ التسوية يجب أن يكون أكبر من صفر");
+            if (direction != "In" && direction != "Out")
+                throw new Exception("الاتجاه يجب أن يكون In أو Out");
+
+            var sourceCurrency = InvoiceCurrency.Normalize(documentCurrency);
+            var boxCurrency = InvoiceCurrency.Normalize(settlementCurrency);
+            var moment = date ?? DateTime.Now;
+            var sourceRate = await ResolveRateAsync(sourceCurrency, moment, documentRate);
+            var boxRate = sourceCurrency == boxCurrency
+                ? sourceRate
+                : await ResolveRateAsync(boxCurrency, moment, settlementRate);
+            var sourceMoney = CurrencyConverter.ToBase(amount, sourceCurrency, sourceRate);
+            var boxAmount = CurrencyConverter.Convert(
+                sourceMoney.Amount, sourceCurrency, sourceRate, boxCurrency, boxRate);
+
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction
+                ? await _context.Database.BeginTransactionAsync()
+                : null;
+            try
+            {
+                var box = await LockBoxAsync(cashBoxId);
+                if (box == null || !box.IsActive)
+                    throw new Exception("الصندوق غير موجود أو غير نشط");
+                _branches.EnsureAssetVisible(await _branches.CurrentAsync(),
+                    box.BranchId, "الصندوق", box.CustodianUserId);
+                if (direction == "Out" && box.Balance < boxAmount)
+                    throw new Exception($"رصيد {box.Name} غير كافٍ");
+
+                box.Balance = Math.Round(box.Balance + (direction == "In" ? boxAmount : -boxAmount), 2);
+                var trx = new CashBoxTransaction
+                {
+                    CashBoxId = box.Id,
+                    Direction = direction,
+                    Amount = boxAmount,
+                    Currency = boxCurrency,
+                    SourceCurrency = sourceCurrency,
+                    SourceAmount = sourceMoney.Amount,
+                    ExchangeRate = sourceRate,
+                    SettlementRate = boxRate,
+                    BaseAmount = sourceMoney.BaseAmount,
+                    BalanceAfter = box.Balance,
+                    AccountId = accountId,
+                    ReferenceType = referenceType,
+                    ReferenceId = referenceId,
+                    Date = moment,
+                    Notes = notes,
+                    CreatedBy = userId,
+                    CreatedAt = DateTime.Now
+                };
+                _context.CashBoxTransactions.Add(trx);
+                await _context.SaveChangesAsync();
+
+                var counterFallback = CounterFallback(direction, referenceType);
+                var (boxCode, counterCode) = await ResolveAccountCodesAsync(
+                    box.AccountId,
+                    InvoiceCurrency.LedgerAccountFor(boxCurrency, InvoiceCurrency.Cash),
+                    accountId, counterFallback);
+
+                if (InvoiceCurrency.IsForeign(boxCurrency))
+                {
+                    _context.CashBoxEntries.Add(new CashBoxEntry
+                    {
+                        AccountCode = boxCode,
+                        Currency = boxCurrency,
+                        ForeignAmount = boxAmount,
+                        ExchangeRate = boxRate,
+                        SypAmount = sourceMoney.BaseAmount,
+                        Direction = direction,
+                        Source = referenceType,
+                        Reference = $"AUTO-CBT-{trx.Id}",
+                        Notes = notes,
+                        CreatedAt = moment
+                    });
+                }
+
+                await _accounting.PostJournalEntryAsync(
+                    $"[{box.Code}] {direction} {sourceMoney.Amount:N2} {sourceCurrency} ← {boxAmount:N2} {boxCurrency} — {notes}",
+                    direction == "In"
+                        ? new Dictionary<string, decimal> { { boxCode, sourceMoney.BaseAmount } }
+                        : new Dictionary<string, decimal> { { counterCode, sourceMoney.BaseAmount } },
+                    direction == "In"
+                        ? new Dictionary<string, decimal> { { counterCode, sourceMoney.BaseAmount } }
+                        : new Dictionary<string, decimal> { { boxCode, sourceMoney.BaseAmount } },
+                    moment, "auto:cashbox", $"AUTO-CBT-{trx.Id}");
+
+                if (ownsTransaction) await tx.CommitAsync();
+                return trx;
+            }
+            catch
+            {
+                if (ownsTransaction) await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        private async Task<CashBox> LockBoxAsync(int cashBoxId)
+        {
+            var box = await _context.CashBoxes
+                .FromSqlInterpolated($"SELECT * FROM `CashBoxes` WHERE `Id` = {cashBoxId} LIMIT 1 FOR UPDATE")
+                .FirstOrDefaultAsync();
+            if (box != null) await _context.Entry(box).ReloadAsync();
+            return box;
+        }
+
+        private async Task<decimal> ResolveRateAsync(string currency, DateTime moment, decimal? explicitRate)
+        {
+            var cur = InvoiceCurrency.Normalize(currency);
+            if (cur == InvoiceCurrency.Base) return 1m;
+            if (explicitRate.HasValue && explicitRate.Value > 0m) return explicitRate.Value;
+
+            var rate = await _accounting.LatestRateAsync(cur, moment);
+            if (rate <= 0m)
+                throw new Exception($"لا سعر صرف مسجَّل لـ {cur} بتاريخ {moment:yyyy-MM-dd}");
+            return rate;
+        }
+
+        private static string CounterFallback(string direction, string referenceType)
+        {
+            if (direction == "In")
+                return InCounterFallback.GetValueOrDefault(referenceType, "4201");
+            return referenceType switch
+            {
+                "PurchaseInvoice" => "1201",
+                "Payroll" => "5301",
+                _ => "5501"
+            };
         }
 
         public async Task<CashBoxTransaction> PostReferenceInTransactionAsync(
@@ -491,6 +806,111 @@ namespace ISPSystem.Services
             $"AUTO-FX-{referenceType}-{referenceId}";
 
         /// <summary>
+        /// عكسُ تسوياتٍ موحّدةٍ لوثيقةٍ واحدةً بسعرها المحفوظ. كل حركة تُعكس بسطرٍ
+        /// مرتبطٍ بها، فلا يختلط صافيُ عملتين أو سعرين قديمين في حركةٍ واحدة.
+        /// </summary>
+        public async Task<bool> ReverseSettlementAsync(
+            string referenceType, int referenceId, int? userId, string reason)
+        {
+            var candidates = await _context.CashBoxTransactions.AsNoTracking()
+                .Where(t => t.ReferenceType == referenceType && t.ReferenceId == referenceId
+                            && t.SourceCurrency != null && t.ReversesTransactionId == null
+                            && t.ReferenceType != "Transfer" && t.ReferenceType != "Settlement")
+                .OrderBy(t => t.Id)
+                .ToListAsync();
+            if (candidates.Count == 0) return false;
+
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction
+                ? await _context.Database.BeginTransactionAsync()
+                : null;
+            try
+            {
+                var boxes = new Dictionary<int, CashBox>();
+                foreach (var id in candidates.Select(t => t.CashBoxId).Distinct().OrderBy(id => id))
+                {
+                    var box = await LockBoxAsync(id);
+                    if (box == null) throw new Exception("صندوق إحدى التسويات غير موجود");
+                    boxes[id] = box;
+                }
+
+                var ids = candidates.Select(t => t.Id).ToList();
+                var alreadyReversed = (await _context.CashBoxTransactions
+                    .Where(t => t.ReversesTransactionId != null && ids.Contains(t.ReversesTransactionId.Value))
+                    .Select(t => t.ReversesTransactionId.Value)
+                    .ToListAsync()).ToHashSet();
+
+                foreach (var original in candidates.Where(t => !alreadyReversed.Contains(t.Id)))
+                {
+                    var box = boxes[original.CashBoxId];
+                    box.Balance = Math.Round(box.Balance +
+                        (original.Direction == "In" ? -original.Amount : original.Amount), 2);
+
+                    var reversal = new CashBoxTransaction
+                    {
+                        CashBoxId = box.Id,
+                        Direction = original.Direction == "In" ? "Out" : "In",
+                        Amount = original.Amount,
+                        Currency = original.Currency ?? box.Currency,
+                        SourceCurrency = original.SourceCurrency,
+                        SourceAmount = original.SourceAmount,
+                        ExchangeRate = original.ExchangeRate,
+                        SettlementRate = original.SettlementRate,
+                        BaseAmount = original.BaseAmount,
+                        ReversesTransactionId = original.Id,
+                        BalanceAfter = box.Balance,
+                        AccountId = original.AccountId,
+                        ReferenceType = original.ReferenceType,
+                        ReferenceId = original.ReferenceId,
+                        Date = DateTime.Now,
+                        Notes = $"عكس — {reason}",
+                        CreatedBy = userId,
+                        CreatedAt = DateTime.Now
+                    };
+                    _context.CashBoxTransactions.Add(reversal);
+
+                    var originalReference = $"AUTO-CBT-{original.Id}";
+                    var foreignRows = await _context.CashBoxEntries
+                        .Where(e => e.Reference == originalReference)
+                        .ToListAsync();
+                    foreach (var foreign in foreignRows)
+                    {
+                        _context.CashBoxEntries.Add(new CashBoxEntry
+                        {
+                            AccountCode = foreign.AccountCode,
+                            Currency = foreign.Currency,
+                            ForeignAmount = foreign.ForeignAmount,
+                            ExchangeRate = foreign.ExchangeRate,
+                            SypAmount = foreign.SypAmount,
+                            Direction = foreign.Direction == "In" ? "Out" : "In",
+                            Source = $"{foreign.Source}-reverse",
+                            Reference = $"AUTO-REV-{originalReference}",
+                            Notes = $"عكس — {reason}",
+                            CreatedAt = DateTime.Now
+                        });
+                    }
+
+                    await _context.SaveChangesAsync();
+                    if (!await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == originalReference))
+                    {
+                        if (!await TryMirrorToLedgerAsync(original, box))
+                            throw new InvalidOperationException("لا يمكن عكس التسوية قبل إصلاح قيدها الأصلي");
+                    }
+                    await _accounting.ReverseEntryAsync(originalReference,
+                        $"عكس تسوية صندوق — {reason}", "auto:cashbox-reverse");
+                }
+
+                if (ownsTransaction) await tx.CommitAsync();
+                return true;
+            }
+            catch
+            {
+                if (ownsTransaction) await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        /// <summary>
         /// عكس الأثر النقدي لوثيقة عند إلغائها: حركة معاكسة بقدر صافي حركاتها، والدفتر
         /// يُرحَّل من مرآة الحركة نفسها. الحذف الصامت كان يترك الصندوق أعلى من الحقيقة —
         /// قياساً على قاعدة التجربة: «صندوق المبيعات» حمل 2,143,949.96 وقاعدة لا تحتوي
@@ -499,7 +919,8 @@ namespace ISPSystem.Services
         public async Task<bool> ReverseReferenceAsync(string referenceType, int referenceId, int? userId, string reason)
         {
             var rows = await _context.CashBoxTransactions
-                .Where(t => t.ReferenceType == referenceType && t.ReferenceId == referenceId)
+                .Where(t => t.ReferenceType == referenceType && t.ReferenceId == referenceId
+                            && t.SourceCurrency == null)
                 .ToListAsync();
 
             var reversed = false;
@@ -515,7 +936,7 @@ namespace ISPSystem.Services
                 // ولو كان الصندوق قد فرّغ بعد الفاتورة، وإلا بقي الانحراف.
                 await AddTransactionInternal(box, net > 0 ? "Out" : "In", Math.Abs(net),
                     await CounterAccountOfAsync(group.ToList(), net > 0 ? "In" : "Out"),
-                    referenceType, referenceId, $"عكس — {reason}", userId);
+                    referenceType, referenceId, $"عكس — {reason}", userId, unified: false);
                 reversed = true;
             }
 
@@ -554,26 +975,38 @@ namespace ISPSystem.Services
         private async Task<CashBoxTransaction> AddTransactionInternal(
             CashBox box, string direction, decimal amount,
             int? accountId, string referenceType, int? referenceId,
-            string notes, int? userId)
+            string notes, int? userId, bool unified = true)
         {
-            if (direction == "In")
-                box.Balance += amount;
-            else
-                box.Balance -= amount;
+            var currency = InvoiceCurrency.Normalize(box.Currency);
+            var rate = currency == InvoiceCurrency.Base
+                ? 1m
+                : await _accounting.LatestRateAsync(currency);
+            if (rate <= 0m)
+                throw new Exception($"لا سعر صرف مسجَّل لـ {currency}");
+
+            var moment = DateTime.Now;
+            var baseAmount = Math.Round(amount * rate, 2);
+            box.Balance = Math.Round(box.Balance + (direction == "In" ? amount : -amount), 2);
 
             var trx = new CashBoxTransaction
             {
                 CashBoxId = box.Id,
                 Direction = direction,
                 Amount = amount,
+                Currency = currency,
+                SourceCurrency = unified ? currency : null,
+                SourceAmount = unified ? amount : (decimal?)null,
+                ExchangeRate = rate,
+                SettlementRate = rate,
+                BaseAmount = baseAmount,
                 BalanceAfter = box.Balance,
                 AccountId = accountId,
                 ReferenceType = referenceType,
                 ReferenceId = referenceId,
-                Date = DateTime.Now,
+                Date = moment,
                 Notes = notes,
                 CreatedBy = userId,
-                CreatedAt = DateTime.Now
+                CreatedAt = moment
             };
 
             _context.CashBoxTransactions.Add(trx);
@@ -611,27 +1044,29 @@ namespace ISPSystem.Services
                 if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference))
                     return true;
 
-                var counterFallback = trx.Direction == "In"
-                    ? InCounterFallback.GetValueOrDefault(trx.ReferenceType, "4201")
-                    : (trx.ReferenceType == "PurchaseInvoice" ? "1201" : "5501");
+                var counterFallback = CounterFallback(trx.Direction, trx.ReferenceType);
+                var currency = InvoiceCurrency.Normalize(trx.Currency ?? box.Currency);
                 var (boxCode, counterCode) = await ResolveAccountCodesAsync(
-                    box.AccountId, "1101", trx.AccountId, counterFallback);
+                    box.AccountId,
+                    InvoiceCurrency.LedgerAccountFor(currency, InvoiceCurrency.Cash),
+                    trx.AccountId, counterFallback);
+                var ledgerAmount = trx.BaseAmount != 0m ? trx.BaseAmount : trx.Amount;
 
                 var debits = new Dictionary<string, decimal>();
                 var credits = new Dictionary<string, decimal>();
                 if (trx.Direction == "In")
                 {
-                    debits[boxCode] = trx.Amount;
-                    credits[counterCode] = trx.Amount;
+                    debits[boxCode] = ledgerAmount;
+                    credits[counterCode] = ledgerAmount;
                 }
                 else
                 {
-                    debits[counterCode] = trx.Amount;
-                    credits[boxCode] = trx.Amount;
+                    debits[counterCode] = ledgerAmount;
+                    credits[boxCode] = ledgerAmount;
                 }
 
                 await _accounting.PostJournalEntryAsync(
-                    $"[{box.Code}] {trx.Direction} {trx.Amount:N2} — {trx.Notes}",
+                    $"[{box.Code}] {trx.Direction} {trx.Amount:N2} {currency} — {trx.Notes}",
                     debits, credits, trx.Date, "auto:cashbox", reference);
                 return true;
             }

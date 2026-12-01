@@ -255,9 +255,12 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// سداد فاتورة اشتراك → إنشاء دفعة + قيد وارد في صندوق التفعيلات (ACT)
+        /// سداد فاتورة اشتراك → إنشاء دفعة + قيد وارد. الصندوقُ ما لم يُحدَّد هو صندوقُ
+        /// التفعيلات (ACT)، وإن طُولبت عملةُ دفعٍ نزل المالُ في جيبِها بسعرِ يومِها.
         /// </summary>
-        public async Task<object> MarkAsPaid(int id, int? userId = null, int? cashBoxId = null)
+        public async Task<object> MarkAsPaid(
+            int id, int? userId = null, int? cashBoxId = null,
+            string settlementCurrency = null, decimal? settlementRate = null)
         {
             var scope = await _branches.CurrentAsync();
 
@@ -277,25 +280,17 @@ namespace ISPSystem.Services
             if (invoice.IsPaid)
                 throw new Exception("الفاتورة مدفوعة مسبقاً");
 
-            // صندوق التفعيلات افتراضياً لفواتير الاشتراك
-            CashBox actBox = null;
-            if (cashBoxId.HasValue && cashBoxId.Value > 0)
-            {
-                actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Id == cashBoxId.Value && c.IsActive);
-            }
-            if (actBox == null)
-            {
-                actBox = await _context.CashBoxes.FirstOrDefaultAsync(c => c.Code == "ACT" && c.IsActive);
-            }
-            if (actBox == null)
-                throw new Exception("صندوق التفعيلات (ACT) غير موجود — أعد تهيئة المحاسبة");
+            // صندوقُ القبض: التفعيلاتُ افتراضياً لفواتير الاشتراك، وصندوقُ العملة
+            // المطلوبة إن كانت، والصندوقُ الصريحُ يُكرَّم وإن خالف تلك العملة.
+            var box = await _cashBoxes.PickReceiptBoxAsync(
+                cashBoxId, invoice.Client?.BranchId, settlementCurrency, null, "ACT");
 
             // صندوقٌ بمركزٍ خارج نطاقه مرفوض: المال الذي يدخل رفّاً لا يُجبر صاحبه على
             // جرده. أما الصندوق المركزي (بلا فرع) فيبقى متاحاً للمُقيَّد — صناديق
             // المراكز تأتي في «صناديق المراكز/العُهد»، وحجب المركزي اليوم يُعطّل
             // التحصيل ولا يُضيف حماية.
-            if (actBox.BranchId.HasValue)
-                _branches.EnsureVisible(scope, actBox.BranchId, "الصندوق");
+            if (box.BranchId.HasValue)
+                _branches.EnsureVisible(scope, box.BranchId, "الصندوق");
 
             // حساب إيرادات الاشتراكات إن وُجد
             var revenueAccount = await _context.Accounts
@@ -320,7 +315,7 @@ namespace ISPSystem.Services
                 PaymentMethod = "Cash",
                 Status = "Completed",
                 Notes = $"سداد فاتورة اشتراك {invoice.InvoiceNumber}",
-                CashBoxId = actBox.Id
+                CashBoxId = box.Id
             };
             _context.Payments.Add(payment);
 
@@ -333,15 +328,22 @@ namespace ISPSystem.Services
 
             if (invoice.Total > 0)
             {
-                await _cashBoxes.PostReference(
-                    actBox.Id,
-                    "In",
+                // الفاتورةُ ليرةٌ والجيبُ قد يكون بدولار: ما يدخل صندوقَ الدولار عددُ
+                // ما دُفع منه لا عددُ ما كُتب على الفاتورة.
+                var settled = await _cashBoxes.PostLiraReceiptAsync(
+                    box.Id,
                     invoice.Total,
-                    revenueAccount?.Id ?? actBox.AccountId,
+                    revenueAccount?.Id ?? box.AccountId,
                     "Invoice",
                     invoice.Id,
                     $"فاتورة اشتراك {invoice.InvoiceNumber} — {client?.FullName ?? client?.Username}",
-                    userId);
+                    userId,
+                    payment.Date,
+                    settlementRate);
+                payment.SettlementCurrency = settled.Currency;
+                payment.SettlementRate = settled.SettlementRate;
+                payment.SettlementAmount = settled.Amount;
+                await _context.SaveChangesAsync();
             }
 
             tx.Commit();
@@ -355,10 +357,13 @@ namespace ISPSystem.Services
                 invoice.PaidAt,
                 invoice.Status,
                 PaymentId = payment.Id,
-                CashBoxId = actBox.Id,
-                CashBoxName = actBox.Name,
-                CashBoxCode = actBox.Code,
-                message = "تم سداد الفاتورة وإضافتها لصندوق التفعيلات"
+                CashBoxId = box.Id,
+                CashBoxName = box.Name,
+                CashBoxCode = box.Code,
+                SettlementCurrency = payment.SettlementCurrency,
+                SettlementRate = payment.SettlementRate,
+                SettlementAmount = payment.SettlementAmount,
+                message = $"تم سداد الفاتورة وقُبِض المبلغ في {box.Name}"
             };
         }
     }

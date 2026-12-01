@@ -31,6 +31,10 @@ namespace ISPSystem.Models
         public decimal Discount { get; set; }
         public decimal Total { get; set; }
 
+        /// <summary>null = عرض تاريخي بالليرة؛ العرض الجديد ينسخ أسعار المواد بالدولار.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(8)]
+        public string Currency { get; set; }
+
         /// <summary>Draft | Sent | Accepted | Rejected | Converted</summary>
         public string Status { get; set; } = "Draft";
 

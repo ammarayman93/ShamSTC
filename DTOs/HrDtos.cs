@@ -39,6 +39,11 @@ namespace ISPSystem.DTOs
         [Range(0, 999999999)]
         public decimal BaseSalary { get; set; }
 
+        /// <summary>عملةُ الراتب: فراغُه دولارٌ للملف الجديد. الليرةُ تُقبل راتباً قديماً
+        /// أو صراحةً، ولا تُقبل عملةٌ سادسة تُجمَع مع الدفاتر في خانةٍ واحدة.</summary>
+        [MaxLength(8)]
+        public string SalaryCurrency { get; set; }
+
         public int? ShiftId { get; set; }
 
         /// <summary>معرّف المستخدم المرتبط بحساب الدخول (اختياري).</summary>
@@ -84,6 +89,19 @@ namespace ISPSystem.DTOs
 
         [Range(0, 999999999)]
         public decimal BaseSalary { get; set; }
+
+        /// <summary>تغييرُ عملة الراتب. رقمٌ ليرِيٌّ يُقرأ دولارياً بلا سعرٍ يُحوّله
+        /// يرفع الراتبَ عشراتِ المرّات بصمت، فلا يُقبل التغييرُ إلا مع
+        /// SalaryConversionRate أو مع SalariesRewritten تصريحاً بأن الراتبَ المرسَل
+        /// مكتوبٌ بالعملة الجديدة.</summary>
+        [MaxLength(8)]
+        public string SalaryCurrency { get; set; }
+
+        /// <summary>كم تبلغ الليرةُ الدولارَ الواحد، لتحويل الراتب عند تغيير العملة.</summary>
+        public decimal? SalaryConversionRate { get; set; }
+
+        /// <summary>تصريحُ المُدخِل بأن الراتبَ المرسَل كُتب أصلاً بالعملة الجديدة.</summary>
+        public bool? SalariesRewritten { get; set; }
 
         public int? ShiftId { get; set; }
         public int? UserId { get; set; }
@@ -272,8 +290,20 @@ namespace ISPSystem.DTOs
 
     public class PayPayrollDto
     {
-        [Required(ErrorMessage = "اختر صندوق الصرف")]
-        public int CashBoxId { get; set; }
+        /// <summary>صندوقُ الصرف. فراغُه = صندوقٌ نشطٌ بعملةِ المسير (أو بـSettlementCurrency).
+        /// اختيارُ صندوقِ الليرة لمسيرةٍ دولاريٍّ ليس خطأً بل هو «الدفع بالسوري» نفسه.</summary>
+        public int? CashBoxId { get; set; }
+
+        /// <summary>عملةُ الدفع المطلوبة حين لا يُختار صندوقٌ بعينِه.</summary>
+        [MaxLength(8)]
+        public string SettlementCurrency { get; set; }
+
+        /// <summary>كم ليرةً للدولار لحظةَ الصرف. فراغُه = آخرُ سعرٍ مسجَّل، وبلا سجلٍ
+        /// يُرفض الصرفُ بدل أن يُقيَّم الراتبُ بليرةٍ واحدة.</summary>
+        public decimal? ExchangeRate { get; set; }
+
+        /// <summary>سعرُ عملةِ صندوقِ الدفع نفسِه، إن كان صندوقَ عملةٍ أجنبية.</summary>
+        public decimal? SettlementRate { get; set; }
     }
 
     /// <summary>بصمة خام واحدة كما تصل من الجهاز أو من ملف مُصدَّر منه.</summary>

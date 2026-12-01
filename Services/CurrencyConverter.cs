@@ -52,5 +52,24 @@ namespace ISPSystem.Services
 
             return new MoneyInBase(Math.Round(amount, 2), rate, Math.Round(amount * rate, 2), cur);
         }
+
+        /// <summary>تحويل بين عملتين عبر قيمتهما بالليرة، مع تقريب الوحدات إلى منزلتين.</summary>
+        public static decimal Convert(
+            decimal amount, string fromCurrency, decimal fromRate,
+            string toCurrency, decimal toRate)
+        {
+            var from = ToBase(amount, fromCurrency, fromRate);
+            var to = InvoiceCurrency.Normalize(toCurrency);
+            if (to == InvoiceCurrency.Base) return from.BaseAmount;
+            if (toRate <= 0m)
+                throw new ArgumentException(
+                    $"لا سعر صرف لـ {to} — سجّل السعر من شاشة الصناديق أو أرسله مع الحركة");
+            if (from.Currency == to) return from.Amount;
+
+            var converted = Math.Round(from.BaseAmount / toRate, 2);
+            if (converted <= 0m)
+                throw new ArgumentException("المبلغ بعد التحويل أصغر من أصغر وحدة نقدية معتمدة");
+            return converted;
+        }
     }
 }

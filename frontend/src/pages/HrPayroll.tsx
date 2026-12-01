@@ -16,11 +16,13 @@ import {
     ADJUSTMENT_CATEGORIES, MONTHS_AR, RUN_STATUS, adjustmentLabel, apiError, fmtDateTime, fmtDay,
     fmtMoney, fmtNum, runStatusLabel, todayIso,
 } from '../services/hrMeta';
+import { SETTLEMENT_CHOICES, currencyLabel, currencySymbol, boxCurrency, isForeign, useLatestRate } from '../services/money';
 import { ConfirmDialog } from './HrEmployees';
 
 interface RunRow {
     id: number; year: number; month: number; status: string; employeeCount: number;
     baseTotal: number; additionsTotal: number; deductionsTotal: number; netTotal: number;
+    currency?: string | null; settlementCurrency?: string | null;
     cashBoxId?: number | null; cashBoxName?: string | null;
     createdAt?: string; approvedAt?: string | null; paidAt?: string | null; notes?: string | null;
 }
@@ -42,8 +44,8 @@ interface AdjustmentRow {
     amount: number; reason?: string; date: string; payrollRunId?: number | null; createdAt?: string;
 }
 
-interface EmployeeLite { id: number; fullName: string }
-interface BoxLite { id: number; name: string; balance: number }
+interface EmployeeLite { id: number; fullName: string; salaryCurrency?: string | null }
+interface BoxLite { id: number; name: string; balance: number; currency?: string | null }
 
 const emptyAdjustment = {
     employeeId: '', type: 'Addition', category: 'Bonus', amount: '', reason: '', date: todayIso(),
@@ -78,6 +80,16 @@ export default function HrPayroll() {
     const [payFor, setPayFor] = useState<RunRow | null>(null);
     const [payBox, setPayBox] = useState('');
     const [boxes, setBoxes] = useState<BoxLite[]>([]);
+    const [paySettlementCurrency, setPaySettlementCurrency] = useState('SYP');
+    const [paySettlementRate, setPaySettlementRate] = useState('');
+    const [payExchangeRate, setPayExchangeRate] = useState('');
+    // الجيبُ المختار هو عملةُ التسوية عند الخادم، ومن يُرسل عملةً غيرَ عملةِ الصندوق
+    // يُرفض بعد الضغط: فالشاشةُ تسألُ الصندوقَ لا الموظفَ حين يكون قد اختاره.
+    const selectedPayBox = boxes.find((b) => String(b.id) === payBox);
+    const payCurrency = (payFor?.currency || 'SYP').toUpperCase();
+    const paySettleCur = selectedPayBox ? boxCurrency(selectedPayBox) : paySettlementCurrency;
+    const { rate: settleRate } = useLatestRate(paySettleCur);
+    const { rate: payDocRate } = useLatestRate(payCurrency);
     const [confirm, setConfirm] = useState<{ title: string; message: string; runId: number; action: 'approve' | 'cancel' } | null>(null);
 
     // ===== الإضافات والخصومات =====
@@ -99,6 +111,19 @@ export default function HrPayroll() {
         const t = setTimeout(() => setSuccess(''), 5000);
         return () => clearTimeout(t);
     }, [success]);
+
+    // الحركةُ الرواتبيةُ بلا عملةٍ في صفِّها: الخادمُ يقرأُها بعملةِ راتبِ الموظف،
+    // فالشاشةُ تُسمّي تلك العملةَ بدل أن تكتب «ل.س» تحت رقمٍ هو دولارٌ في البطاقة.
+    const salaryCurrencyOf = (employeeId?: number | string | null) =>
+        (employees.find((e) => String(e.id) === String(employeeId))?.salaryCurrency || 'SYP').toUpperCase();
+
+    // المجموعُ عند الخادم جمعُ أرقامٍ كما كُتبت، فلا عملةَ في صفِّ الحركة: إن مزجت
+    // التصفيةُ عاملَ ليرةٍ بعاملِ دولارٍ فلا اسمَ للناتج، وتسميتُه ليرةً كذبٌ في الميزان.
+    const adjCurrencies = Array.from(new Set(adjustments.map((a) => salaryCurrencyOf(a.employeeId))));
+    const adjMixed = adjCurrencies.length > 1;
+    const adjCurrency = adjFilter.employeeId
+        ? salaryCurrencyOf(adjFilter.employeeId)
+        : (adjCurrencies[0] || 'SYP');
 
     const loadEmployees = useCallback(async () => {
         try {
@@ -208,12 +233,22 @@ export default function HrPayroll() {
     const openPay = async (run: RunRow) => {
         setPayFor(run);
         setPayBox('');
+        setPaySettlementCurrency('SYP');
+        setPaySettlementRate('');
+        setPayExchangeRate('');
         try {
             const res = await api.get('/hr/payroll/cashboxes');
             const list = res?.data?.data ?? [];
             setBoxes(list);
-            const fit = list.find((b: BoxLite) => Number(b.balance) >= Number(run.netTotal));
-            if (fit) setPayBox(String(fit.id));
+            // الرصيدُ يُقارَن برصيدِ عمله، لا برصيدٍ آخر: صندوقٌ ليرِيٌّ وافٍ لا يفي
+            // بمسيرٍ دولاري، والواجهةُ التي تُوهم خلاف ذلك تُدخل الموظفَ رفضَ الخادم.
+            const runCurrency = (run.currency || 'SYP').toUpperCase();
+            const fits = (b: BoxLite) => Number(b.balance) >= Number(run.netTotal);
+            const sameCur = (b: BoxLite) => boxCurrency(b) === runCurrency;
+            const chosen = list.find((b: BoxLite) => sameCur(b) && fits(b))
+                ?? list.find((b: BoxLite) => sameCur(b))
+                ?? list.find(fits);
+            if (chosen) setPayBox(String(chosen.id));
         } catch (e: any) {
             setError(apiError(e, 'فشل تحميل الصناديق'));
             setBoxes([]);
@@ -224,7 +259,12 @@ export default function HrPayroll() {
         if (!payFor || !payBox) { setError('اختر صندوق الصرف'); return; }
         setSaving(true);
         try {
-            const res = await api.post(`/hr/payroll/${payFor.id}/pay`, { cashBoxId: Number(payBox) });
+            const res = await api.post(`/hr/payroll/${payFor.id}/pay`, {
+                cashBoxId: Number(payBox),
+                settlementCurrency: paySettleCur || null,
+                exchangeRate: Number(payExchangeRate) || null,
+                settlementRate: Number(paySettlementRate) || null,
+            });
             notify(res?.data?.message || 'تم صرف الرواتب');
             setPayFor(null);
             await loadRuns();
@@ -295,8 +335,10 @@ export default function HrPayroll() {
         }
     };
 
-    const selectedPayBox = boxes.find((b) => String(b.id) === payBox);
-    const payShortfall = payFor && selectedPayBox
+    // عملةُ المسير تُقرأ من الخادم لا تُخمَّن: مسيرُ دولارٍ لا يُقارَن صافيه برصيدٍ ليرِيّ،
+    // فالفرقُ بين العملتين سعرُ صرفٍ يحسبه الدفتر لحظةَ الصرف لا هذه الشاشة.
+    const paySameCurrency = !selectedPayBox || boxCurrency(selectedPayBox) === payCurrency;
+    const payShortfall = payFor && selectedPayBox && paySameCurrency
         ? Number(payFor.netTotal) - Number(selectedPayBox.balance)
         : 0;
 
@@ -385,7 +427,7 @@ export default function HrPayroll() {
                                                 </Typography>
                                             </TableCell>
                                             <TableCell align="center">{r.employeeCount}</TableCell>
-                                            <TableCell align="right">{fmtMoney(r.baseTotal)}</TableCell>
+                                            <TableCell align="right">{fmtMoney(r.baseTotal, r.currency)}</TableCell>
                                             <TableCell align="right">
                                                 <Typography variant="body2" color="success.main">{fmtNum(r.additionsTotal)}</Typography>
                                             </TableCell>
@@ -393,7 +435,7 @@ export default function HrPayroll() {
                                                 <Typography variant="body2" color="error.main">{fmtNum(r.deductionsTotal)}</Typography>
                                             </TableCell>
                                             <TableCell align="right">
-                                                <Typography variant="body2" fontWeight={800}>{fmtMoney(r.netTotal)}</Typography>
+                                                <Typography variant="body2" fontWeight={800}>{fmtMoney(r.netTotal, r.currency)}</Typography>
                                             </TableCell>
                                             <TableCell align="center">
                                                 <Chip size="small" color={RUN_STATUS[r.status]?.tone as any || 'default'}
@@ -454,7 +496,11 @@ export default function HrPayroll() {
                                 <TextField fullWidth select size="small" label="الموظف" value={adjFilter.employeeId}
                                     onChange={(e) => { setAdjFilter({ ...adjFilter, employeeId: e.target.value }); setAdjPage(0); }}>
                                     <MenuItem value="">كل الموظفين</MenuItem>
-                                    {employees.map((emp) => <MenuItem key={emp.id} value={String(emp.id)}>{emp.fullName}</MenuItem>)}
+                                    {employees.map((emp) => (
+                                    <MenuItem key={emp.id} value={String(emp.id)}>
+                                        {emp.fullName}{isForeign(salaryCurrencyOf(emp.id)) ? ` — ${currencySymbol(salaryCurrencyOf(emp.id))}` : ''}
+                                    </MenuItem>
+                                ))}
                                 </TextField>
                             </Grid>
                             <Grid item xs={6} sm={2}>
@@ -484,8 +530,12 @@ export default function HrPayroll() {
                             </Grid>
                             <Grid item xs={12}>
                                 <Stack direction="row" spacing={1}>
-                                    <Chip size="small" color="success" label={`إضافات: ${fmtMoney(adjSums.additions)}`} />
-                                    <Chip size="small" color="error" label={`خصومات: ${fmtMoney(adjSums.deductions)}`} />
+                                    <Chip size="small" color="success"
+                                        label={adjMixed ? `إضافات: ${fmtNum(adjSums.additions)} — عملاتٌ مختلفة`
+                                            : `إضافات: ${fmtMoney(adjSums.additions, adjCurrency)}`} />
+                                    <Chip size="small" color="error"
+                                        label={adjMixed ? `خصومات: ${fmtNum(adjSums.deductions)} — عملاتٌ مختلفة`
+                                            : `خصومات: ${fmtMoney(adjSums.deductions, adjCurrency)}`} />
                                     <Chip size="small" variant="outlined" label={`${adjTotal} حركة`} />
                                 </Stack>
                             </Grid>
@@ -529,7 +579,7 @@ export default function HrPayroll() {
                                                         label={a.type === 'Addition' ? 'إضافة' : 'خصم'} />
                                                 </TableCell>
                                                 <TableCell>{adjustmentLabel(a.category)}</TableCell>
-                                                <TableCell align="right">{fmtMoney(a.amount)}</TableCell>
+                                                <TableCell align="right">{fmtMoney(a.amount, salaryCurrencyOf(a.employeeId))}</TableCell>
                                                 <TableCell>{a.reason || '—'}</TableCell>
                                                 <TableCell align="center">
                                                     <Typography variant="caption">
@@ -645,22 +695,28 @@ export default function HrPayroll() {
                                     <Summary label="الموظفون" value={String(runDetail.employeeCount)} />
                                 </Grid>
                                 <Grid item xs={6} sm={3}>
-                                    <Summary label="الأساسي" value={fmtMoney(runDetail.baseTotal)} />
+                                    <Summary label="الأساسي" value={fmtMoney(runDetail.baseTotal, runDetail.currency)} />
                                 </Grid>
                                 <Grid item xs={6} sm={3}>
-                                    <Summary label="الإضافات" value={fmtMoney(runDetail.additionsTotal)} />
+                                    <Summary label="الإضافات" value={fmtMoney(runDetail.additionsTotal, runDetail.currency)} />
                                 </Grid>
                                 <Grid item xs={6} sm={3}>
-                                    <Summary label="الخصومات" value={fmtMoney(runDetail.deductionsTotal)} />
+                                    <Summary label="الخصومات" value={fmtMoney(runDetail.deductionsTotal, runDetail.currency)} />
                                 </Grid>
                                 <Grid item xs={12} sm={4}>
-                                    <Summary label="الصافي" value={fmtMoney(runDetail.netTotal)} strong />
+                                    <Summary label="الصافي" value={fmtMoney(runDetail.netTotal, runDetail.currency)} strong />
                                 </Grid>
                                 <Grid item xs={12} sm={8}>
                                     <Summary label="التاريخ"
                                         value={`أنشئ ${fmtDay(runDetail.createdAt)}${runDetail.approvedAt ? ` · اعتمد ${fmtDay(runDetail.approvedAt)}` : ''}${runDetail.paidAt ? ` · صرف ${fmtDay(runDetail.paidAt)}` : ''}`} />
                                 </Grid>
                             </Grid>
+
+                            {/* المسيرُ كلُّه بعملةٍ واحدة (الخادمُ يرفضُ مزجَ الليرةِ بالدولار
+                                في صافٍ واحد)، فتُسمّى مرةً واحدةً فوق الجدولين. */}
+                            <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+                                {`الأرقامُ في هذا المسير بـ${currencyLabel(runDetail.currency)} — الأساسي والإضافات والخصومات والصافي.`}
+                            </Typography>
 
                             <Table size="small">
                                 <TableHead>
@@ -781,7 +837,7 @@ export default function HrPayroll() {
             </Dialog>
 
             {/* ===== صرف ===== */}
-            <Dialog open={!!payFor} onClose={() => setPayFor(null)} maxWidth="xs" fullWidth>
+            <Dialog open={!!payFor} onClose={() => setPayFor(null)} maxWidth="sm" fullWidth>
                 <DialogTitle>صرف رواتب {payFor ? `${MONTHS_AR[payFor.month - 1]} ${payFor.year}` : ''}</DialogTitle>
                 <DialogContent dividers>
                     <Stack spacing={2}>
@@ -794,20 +850,64 @@ export default function HrPayroll() {
                             {boxes.length === 0 && <MenuItem value="" disabled>لا صناديق مفعّلة</MenuItem>}
                             {boxes.map((b) => (
                                 <MenuItem key={b.id} value={String(b.id)}>
-                                    {b.name} — {fmtMoney(b.balance)}
+                                    {b.name} — {currencyLabel(boxCurrency(b))} · {fmtMoney(b.balance, b.currency)}
                                 </MenuItem>
                             ))}
                         </TextField>
-                        <Summary label="الصافي المطلوب" value={fmtMoney(payFor?.netTotal)} strong />
+                        {isForeign(payCurrency) && (
+                            <Grid container spacing={2}>
+                                <Grid item xs={6}>
+                                    <TextField fullWidth size="small" type="number"
+                                        label={`سعر ${currencySymbol(payCurrency)} في الدفتر`} value={payExchangeRate}
+                                        onChange={(e) => setPayExchangeRate(e.target.value)}
+                                        placeholder={payDocRate ? String(payDocRate) : ''}
+                                        helperText={payDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظة الصرف' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض الصرف'} />
+                                </Grid>
+                            </Grid>
+                        )}
+                        {(() => {
+                            // التسويةُ تُطلب حين لا يطابق الجيبُ عملةَ المسير، لا حين لا يطابق الدولار:
+                            // مسيرٌ ليرِيٌّ من صندوقِ دولارٍ تسويةٌ أيضاً، وعكسُها يقيّم الليرةَ بدولار.
+                            // ومع صندوقٍ مختارٍ تكون التسويةُ بعملةِ الصندوق نفسه — لا سؤالَ هنا.
+                            const needsSettle = paySettleCur !== payCurrency;
+                            return needsSettle ? (
+                                <Grid container spacing={2} alignItems="center">
+                                    {!selectedPayBox && (
+                                        <Grid item xs={6}>
+                                            <TextField fullWidth size="small" select label="تسوية بـ" value={paySettlementCurrency}
+                                                onChange={(e) => { setPaySettlementCurrency(e.target.value); setPaySettlementRate(''); }}>
+                                                {SETTLEMENT_CHOICES.map((c) => <MenuItem key={c.value} value={c.value}>{c.label}</MenuItem>)}
+                                            </TextField>
+                                        </Grid>
+                                    )}
+                                    {isForeign(paySettleCur) && (
+                                        <Grid item xs={6}>
+                                            <TextField fullWidth size="small" type="number" label="سعر التسوية" value={paySettlementRate}
+                                                onChange={(e) => setPaySettlementRate(e.target.value)}
+                                                placeholder={settleRate ? String(settleRate) : ''}
+                                                helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                                        </Grid>
+                                    )}
+                                </Grid>
+                            ) : null;
+                        })()}
+                        <Summary label={`الصافي المطلوب (${currencySymbol(payCurrency)})`}
+                            value={fmtMoney(payFor?.netTotal, payCurrency)} strong />
                         {payShortfall > 0 && (
                             <Alert severity="warning">
-                                رصيد الصندوق أقل من الصافي بمقدار {fmtMoney(payShortfall)} — اشحن الصندوق أولاً
+                                رصيد الصندوق أقل من الصافي بمقدار {fmtMoney(payShortfall, payCurrency)} — اشحن الصندوق أولاً
                                 من صفحة الصناديق، وإلا رُفضت الحركة.
                             </Alert>
                         )}
-                        {payShortfall <= 0 && selectedPayBox && (
+                        {!paySameCurrency && selectedPayBox && (
                             <Alert severity="info">
-                                يبقى في الصندوق بعد الصرف {fmtMoney(Number(selectedPayBox.balance) - Number(payFor?.netTotal || 0))}.
+                                {`الصندوقُ بـ${currencyLabel(boxCurrency(selectedPayBox))} والمسيرُ بـ${currencyLabel(payCurrency)}: `
+                                    + 'يُقيَّم الصرفُ بسعرِ يومِه في الدفتر، فلا تُقارَن الرصيدُ بالصافي هنا.'}
+                            </Alert>
+                        )}
+                        {paySameCurrency && payShortfall <= 0 && selectedPayBox && (
+                            <Alert severity="info">
+                                يبقى في الصندوق بعد الصرف {fmtMoney(Number(selectedPayBox.balance) - Number(payFor?.netTotal || 0), selectedPayBox.currency)}.
                             </Alert>
                         )}
                     </Stack>
@@ -829,7 +929,11 @@ export default function HrPayroll() {
                             <TextField fullWidth required select size="small" label="الموظف" value={adjForm.employeeId}
                                 onChange={(e) => setAdjForm({ ...adjForm, employeeId: e.target.value })}>
                                 <MenuItem value="" disabled>اختر الموظف</MenuItem>
-                                {employees.map((emp) => <MenuItem key={emp.id} value={String(emp.id)}>{emp.fullName}</MenuItem>)}
+                                {employees.map((emp) => (
+                                    <MenuItem key={emp.id} value={String(emp.id)}>
+                                        {emp.fullName}{isForeign(salaryCurrencyOf(emp.id)) ? ` — ${currencySymbol(salaryCurrencyOf(emp.id))}` : ''}
+                                    </MenuItem>
+                                ))}
                             </TextField>
                         </Grid>
                         <Grid item xs={6}>
@@ -848,8 +952,10 @@ export default function HrPayroll() {
                             </TextField>
                         </Grid>
                         <Grid item xs={6}>
-                            <TextField fullWidth required size="small" type="number" label="المبلغ (ل.س)"
-                                inputProps={{ min: 0.01, step: 100 }}
+                            <TextField fullWidth required size="small" type="number"
+                                label={`المبلغ (${currencySymbol(salaryCurrencyOf(adjForm.employeeId))})`}
+                                inputProps={{ min: 0.01, step: isForeign(salaryCurrencyOf(adjForm.employeeId)) ? 1 : 100 }}
+                                helperText="يُقرأ بعملةِ راتبِ الموظف — لا عملةَ تُرسلُ مع الحركة"
                                 value={adjForm.amount} onChange={(e) => setAdjForm({ ...adjForm, amount: e.target.value })} />
                         </Grid>
                         <Grid item xs={6}>
@@ -859,6 +965,7 @@ export default function HrPayroll() {
                         <Grid item xs={12}>
                             <TextField fullWidth required size="small" label="السبب" value={adjForm.reason}
                                 onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })}
+                                inputProps={{ maxLength: 250 }}
                                 helperText="السبب إلزامي — يبقى ظاهراً في المسير وسجل التدقيق" />
                         </Grid>
                         <Grid item xs={12}>
@@ -885,7 +992,7 @@ export default function HrPayroll() {
             <ConfirmDialog
                 open={!!confirmAdj}
                 title="حذف الحركة"
-                message={`ستُحذف ${confirmAdj ? (confirmAdj.type === 'Addition' ? 'إضافة' : 'خصم') : ''} ${fmtMoney(confirmAdj?.amount)} عن ${confirmAdj?.employeeName || ''}. إن كانت ضمن مسودة فسيُعاد حساب المسير.`}
+                message={`ستُحذف ${confirmAdj ? (confirmAdj.type === 'Addition' ? 'إضافة' : 'خصم') : ''} ${fmtMoney(confirmAdj?.amount, salaryCurrencyOf(confirmAdj?.employeeId))} عن ${confirmAdj?.employeeName || ''}. إن كانت ضمن مسودة فسيُعاد حساب المسير.`}
                 onCancel={() => setConfirmAdj(null)}
                 onConfirm={deleteAdjustment}
             />

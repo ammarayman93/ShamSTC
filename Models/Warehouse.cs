@@ -85,6 +85,10 @@ namespace ISPSystem.Models
         /// <summary>تكلفة الوحدة وقت الحركة، لتُقرأ قيمة المخزون لاحقاً بلا تخمين.</summary>
         public decimal? UnitCost { get; set; }
 
+        /// <summary>null = تكلفة تاريخية بالليرة؛ لا يُعاد تقييم سجل الحركة عند التحويل.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(8)]
+        public string CostCurrency { get; set; }
+
         public DateTime Date { get; set; } = DateTime.Now;
 
         public string Notes { get; set; }

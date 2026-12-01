@@ -30,7 +30,7 @@ namespace ISPSystem.backend.Controllers
             }
         }
 
-        /// <summary>تسجيل دفعة / تحصيل اشتراك → صندوق التفعيلات (+ فاتورة مرتبطة)</summary>
+        /// <summary>تسجيل دفعة / تحصيل اشتراك → الصندوق المختار (+ فاتورة مرتبطة)</summary>
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant,Employee,Support")]
         public async Task<IActionResult> Pay([FromBody] CreatePaymentDto dto)
@@ -52,9 +52,11 @@ namespace ISPSystem.backend.Controllers
                     dto.InvoiceId,
                     extendSubscription: true,
                     paymentMethod: dto.PaymentMethod,
-                    referenceNumber: dto.ReferenceNumber);
+                    referenceNumber: dto.ReferenceNumber,
+                    settlementCurrency: dto.SettlementCurrency,
+                    settlementRate: dto.SettlementRate);
 
-                return Ok(ApiResponse<object>.Ok(payment, "تم تسجيل الدفعة في صندوق التفعيلات"));
+                return Ok(ApiResponse<object>.Ok(payment, ReceiptMessage(payment)));
             }
             // رفض النطاق 403 لا خطأ إدخال 400: «العميل ليس في مراكزك» قرار صلاحية،
             // واللوحة تعرضه كحجبٍ لا كحقلٍ أحمر.
@@ -63,6 +65,19 @@ namespace ISPSystem.backend.Controllers
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
             }
+        }
+
+        /// <summary>
+        /// الإيصالُ يقول أين نزل المال: «صندوقُ التفعيلات» كذبٌ على قبضٍ دخل صندوق
+        /// الدولار، والدولارُ بلا عددِه لا يطمئنّ إليه المحاسب.
+        /// </summary>
+        private static string ReceiptMessage(PaymentReceipt payment)
+        {
+            var box = string.IsNullOrWhiteSpace(payment.CashBoxName) ? "الصندوق" : payment.CashBoxName;
+            var cur = InvoiceCurrency.Normalize(payment.SettlementCurrency);
+            if (!InvoiceCurrency.IsForeign(cur))
+                return $"تم تسجيل الدفعة في {box}";
+            return $"تم تسجيل الدفعة في {box} — {payment.SettlementAmount:N2} {InvoiceCurrency.Label(cur)}";
         }
 
         /// <summary>سجل التحصيل — لمراكز الطالب فقط؛ الفرع خارج نطاقه 403 لا قائمة فارغة.</summary>

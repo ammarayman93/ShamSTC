@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -64,6 +65,8 @@ namespace ISPSystem.Services
                     Date = x.Date,
                     ValidUntil = x.ValidUntil,
                     Total = x.Total,
+                    // عبارةٌ تُترجم في SQL: لا عملةً محفوظة = عرضٌ قديم بالليرة.
+                    Currency = x.Currency == null || x.Currency == "" ? InvoiceCurrency.Base : x.Currency,
                     Status = x.Status,
                     ItemsCount = x.Items.Count,
                     InvoiceNumber = x.SalesInvoice != null ? x.SalesInvoice.InvoiceNumber : null,
@@ -145,10 +148,15 @@ namespace ISPSystem.Services
 
             var items = new List<QuotationItem>();
             decimal subTotal = 0;
+            var priceCurrencies = new List<string>();
             foreach (var line in lines)
             {
                 if (!products.TryGetValue(line.ProductId, out var p))
                     throw new Exception($"المادة رقم {line.ProductId} غير موجودة");
+
+                // العرضُ وعدٌ بسعر البطاقة: عملتُه تُقرأ من موادها لا من جهاز الكاتب،
+                // وإلا تحوّل إلى فاتورةٍ تجمع ليراتٍ ودولاراتٍ في رقمٍ واحد.
+                priceCurrencies.Add(p.PriceCurrency);
 
                 var lineTotal = Math.Round(line.Quantity * line.UnitPrice, 2);
                 subTotal += lineTotal;
@@ -176,6 +184,7 @@ namespace ISPSystem.Services
                 SubTotal = Math.Round(subTotal, 2),
                 Tax = Math.Round(dto.Tax, 2),
                 Discount = Math.Round(dto.Discount, 2),
+                Currency = GoodsPricing.ResolveDocumentCurrency(priceCurrencies),
                 Notes = Trim(dto.Notes, 1000),
                 SourceOrderId = dto.SourceOrderId,
                 CreatedBy = userId,
@@ -193,7 +202,8 @@ namespace ISPSystem.Services
             await _context.SaveChangesAsync();
 
             await _audit.Log("CreateQuotation", "Quotation", quotation.Id,
-                $"{quotation.Number}: {items.Count} مادة بإجمالي {quotation.Total:0.##}");
+                $"{quotation.Number}: {items.Count} مادة بإجمالي {quotation.Total:0.##} " +
+                $"{GoodsPricing.Label(quotation.Currency)}");
 
             return await Get(quotation.Id);
         }
@@ -264,6 +274,11 @@ namespace ISPSystem.Services
                 PaymentStatus = string.IsNullOrWhiteSpace(dto?.PaymentStatus) ? "Paid" : dto.PaymentStatus,
                 PaidAmount = dto?.PaidAmount,
                 CashBoxId = dto?.CashBoxId,
+                // عرضُ اليوم عملتُه من بطاقاته، وما يختاره الموظّف جيبُ المال:
+                // الفاتورة تُختم بعملة المواد، وعملةُ dto تُمرَّر عملةَ تسويةٍ لا سِعر.
+                ExchangeRate = dto?.ExchangeRate ?? 0m,
+                SettlementCurrency = dto?.Currency,
+                PaymentChannel = dto?.PaymentChannel,
                 Notes = $"عرض سعر {q.Number}" +
                         (string.IsNullOrWhiteSpace(dto?.Notes) ? "" : $" — {dto.Notes.Trim()}"),
                 Items = lines.Select(l => new SalesInvoiceItemDto
@@ -291,7 +306,8 @@ namespace ISPSystem.Services
             }
 
             await _audit.Log("ConvertQuotation", "Quotation", q.Id,
-                $"{q.Number} → فاتورة {invoice.InvoiceNumber} بمبلغ {invoice.Total:0.##}");
+                $"{q.Number} → فاتورة {invoice.InvoiceNumber} بمبلغ {invoice.Total:0.##} " +
+                $"{GoodsPricing.Label(invoice.Currency)}");
             return invoice;
         }
 
@@ -326,6 +342,7 @@ namespace ISPSystem.Services
                 Tax = q.Tax,
                 Discount = q.Discount,
                 Total = q.Total,
+                Currency = GoodsPricing.Effective(q.Currency),
                 Status = q.Status,
                 Notes = q.Notes,
                 SourceOrderId = q.SourceOrderId,

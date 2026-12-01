@@ -52,7 +52,7 @@ namespace ISPSystem.Services
                 var psi = new ProcessStartInfo
                 {
                     FileName = mysqldump,
-                    Arguments = $"--host={server} --port={port} --user={user} --single-transaction --routines --triggers --events --set-gtid-purged=OFF {database}",
+                    Arguments = $"--host={server} --port={port} --user={user} --single-transaction --routines --triggers --events{GtidPurgedFlag(mysqldump)} {database}",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -224,6 +224,56 @@ namespace ISPSystem.Services
                     File.Delete(file);
             }
             return Task.CompletedTask;
+        }
+
+        private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> GtidFlagCache =
+            new System.Collections.Concurrent.ConcurrentDictionary<string, string>();
+
+        // عميل MariaDB لا يعرف --set-gtid-purged، وتمريره يُفشل النسخة كلها (exit 7).
+        // عميل Oracle يحتاجه على خوادم mGR. لذا يُقرَّر مرةً واحدةً لكلّ تنفيذ.
+        private static string GtidPurgedFlag(string mysqldumpPath)
+        {
+            return GtidFlagCache.GetOrAdd(mysqldumpPath, DetectGtidFlag);
+        }
+
+        private static string DetectGtidFlag(string mysqldumpPath)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = mysqldumpPath,
+                    Arguments = "--version",
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+
+                using var process = Process.Start(psi);
+                if (process == null) return "";
+
+                // قراءتان متزامنتان وإلا ماتت العمليةُ عند امتلاء مخزن stderr.
+                var stdout = process.StandardOutput.ReadToEndAsync();
+                var stderr = process.StandardError.ReadToEndAsync();
+                if (!Task.WhenAll(stdout, stderr).Wait(TimeSpan.FromSeconds(5)) || !process.WaitForExit(1000))
+                {
+                    try { process.Kill(); } catch { /* أفضل من تعليق النسخة */ }
+                    return "";
+                }
+
+                var output = stdout.Result + stderr.Result;
+                if (string.IsNullOrWhiteSpace(output)) return "";
+
+                return output.Contains("MariaDB", StringComparison.OrdinalIgnoreCase)
+                    ? ""
+                    : " --set-gtid-purged=OFF";
+            }
+            catch
+            {
+                // تعذّر التعرّف: الخيار الآمن هو عدم تمريره، فالنسخُ بدونه يتمّ وقاعدةُ الإنتاج لا تستخدم GTID.
+                return "";
+            }
         }
 
         private static string FindTool(string name)

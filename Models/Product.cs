@@ -26,6 +26,10 @@ namespace ISPSystem.Models
 
         public decimal CostPrice { get; set; }
         public decimal SellPrice { get; set; }
+
+        /// <summary>null = سعر قديم بالليرة؛ البضاعة الجديدة تُسعَّر بالدولار فقط.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(8)]
+        public string PriceCurrency { get; set; }
         public int Quantity { get; set; }
         public int? MinStockAlert { get; set; } = 5;
 
