@@ -23,7 +23,30 @@ if [ -z "${RADIUS_SQL_PASSWORD:-}" ]; then
 fi
 
 CONFDIR=/etc/freeradius
-echo "[radius] $(radiusd -v 2>/dev/null || echo 'version unknown') — generating config"
+echo "[radius] $(freeradius -v 2>/dev/null | head -n1 || echo 'version unknown') — generating config"
+
+# ---------------------------------------------------------------------------
+# 0) توقيعُ الحزم (Message-Authenticator) — البابُ كان مسمّراً في الصورة
+# ---------------------------------------------------------------------------
+# الافتراضي "no" هو سلوكُ اليوم حرفيّاً: الميكروتيكُ القديمُ لا يرسلُ التوقيعَ في
+# Access-Request، فرفعتُها إلى yes بلا تأكيدٍ من راوترٍ حيّ = لا يدخل أحد.
+# معها تُرفضُ كلُّ حزمةٍ غيرِ موقّعة (ما يُزيل تحذير BlastRADIUS من السجل).
+RADIUS_REQUIRE_MA="${RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR:-no}"
+case "$RADIUS_REQUIRE_MA" in
+    yes|no) : ;;
+    *)
+        echo "FATAL: RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR='$RADIUS_REQUIRE_MA' — القيمتان المقبولتان yes و no وحدهما." >&2
+        exit 1
+        ;;
+esac
+if [ "$RADIUS_REQUIRE_MA" = "yes" ] && [ -f "$CONFDIR/radiusd.conf" ]; then
+    # الصورةُ تُثبّتُ no في radiusd.conf وفي clients.conf المولّدِ أدناه؛ هنا
+    # يُقلَبُ-globalُ الملفِ الأساسي إلى القيمةِ نفسِها، فلا يختلف المصدران.
+    sed -i "s/^[[:space:]]*require_message_authenticator[[:space:]]*=[[:space:]]*no[[:space:]]*$/\trequire_message_authenticator = yes/" "$CONFDIR/radiusd.conf"
+    echo "[radius] require_message_authenticator=yes: حزمةٌ بلا توقيعٍ تُرفض — راوترٌ لا يرسل Message-Authenticator لن يدخل"
+else
+    echo "[radius] require_message_authenticator=no: الحزمُ غيرُ الموقّعة مقبولة (تحذير BlastRADIUS يبقى في السجل)"
+fi
 
 # ---------------------------------------------------------------------------
 # 1) mods-available/sql — اتصال MySQL بلا كلمة مرور مكتوبة في الملف
@@ -93,7 +116,7 @@ client peer_${i} {
     ${addr_key} = ${cidr}
     secret = ${RADIUS_SHARED_SECRET}
     shortname = peer_${i}
-    require_message_authenticator = no
+    require_message_authenticator = ${RADIUS_REQUIRE_MA}
     nas_type = other
 }
 

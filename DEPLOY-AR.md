@@ -166,6 +166,20 @@ curl -fsS http://127.0.0.1:5000/health
   `/ip firewall filter add chain=input protocol=udp dst-port=3799 src-address=<مضيف التطبيق> action=accept place-before=0`،
   وأن يقبل الراوتر Dynamic Authorization من ذلك العنوان (تُثبتها محاولة فصل واحدة تظهر في
   التقرير كـ ACK لا كصمت).
+- **`radpostauth` لا يحفظ كلمة المرور**: كان استعلامُ الحزمةِ نفسِها يكتب في عمود `pass`
+  النصَّ الصريحَ من `%{User-Password}` — قياسٌ 2026-12-01: طولُ العمودِ كطولِ السرِّ وأولُ
+  حروفه مطابقةٌ له. `radius/Dockerfile` يستبدلُ ذلك التعبيرَ بعلامةِ `SQL-Removed` ثابتة،
+  ويُفشِلُ البناءَ إن لم يجدِ النصَّ ليُبدِله (فلا يعودَ التسريبُ صامتاً في نسخةِ حزمةٍ
+  قادمة). السجلُّ يبقى كما هو: اسمٌ ونوعُ الردِّ (Access-Accept / Access-Reject) ووقتٌ —
+  وهذا ما يكفي لكشفِ محاولةِ دخولٍ متكرّرة. قاعدةٌ عملتْ قبلَ الإصلاحِ تُنظَّف مرةً واحدة:
+  `UPDATE radpostauth SET pass='SQL-Removed';` (لا شيءَ في التطبيقِ يقرأ العمودَ أصلاً).
+- **توقيعُ الحزمَ بابٌ، لا قرارٌ مُسبق**: `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` (في `.env`،
+  وافتراضِيُّه `no` = سلوكُ الصورةِ اليوم حرفيّاً) يقلبُ `require_message_authenticator` في
+  `clients.conf` المولَّدِ وفي `radiusd.conf` معاً. مقيسٌ على الحزمةِ المحليّة 2026-12-01
+  بحزمةٍ يدويّةٍ بلا Message-Authenticator: مع `no` وصلت Access-Accept، ومع `yes` سقَطَت
+  بصفتِها «Insecure packet … Packet does not contain required Message-Authenticator».
+  الرفعُ إلى `yes` يُزيلُ تحذير BlastRADIUS من السجل، ويقطعُ كلَّ راوترٍ لا يوقّع
+  Access-Request — فلا تُرفَعْ قبلَ أن تُجرّبَ راوتراً حيّاً من أسطولِك.
 
 ## 6.1) أجهزة الراديو (#148): ما يفتح وما يُغلَق
 
@@ -207,6 +221,8 @@ curl -fsS http://127.0.0.1:5000/health
 | `MIKROTIK_TIMEOUT_MS` / `MIKROTIK_CONNECT_TIMEOUT_MS` / `MIKROTIK_ATTEMPTS` / `MIKROTIK_MAX_PARALLEL` | صبرُ المنصة على الراوتر | 10000 / 5000 / 2 / 6 |
 | `MIKROTIK_FAIL_THRESHOLD` / `MIKROTIK_BREAK_SECONDS` | قاطعُ الدائرة: كم زلّةٍ قبل «ميت» وكم صمتٍ بعده | 3 / 60 |
 | `RADIUS_HOST` / `RADIUS_ACCT_PORT` / `RADIUS_TIMEOUT_SECONDS` / `RADIUS_RETRIES` | أين خادم RADIUS وكم ينتظر | `host.docker.internal` / 1813 / 5 / 3 |
+| `RADIUS_DEBUG` (compose، لا التطبيق) | وضع `-X` في حاوية FreeRADIUS: يطبع كل حزمةٍ وكل كلمة مرورٍ فيها | `no` |
+| `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` (compose) | إلزامُ NAS بتوقيعِ Access-Request بـ Message-Authenticator | `no` |
 | `RADACCT_INDEXES_ENABLED` / `RADACCT_PARTITIONING_ENABLED` / `ANALYTICS_ROLLUPS_ENABLED` | DDL وتلخيصات على جداول حيّة | `true` / `false` / `false` |
 | `BACKUP_HEALTH_MAX_AGE_HOURS` | بعد كم ساعة صمتٍ يشتكي `/health` | 36 |
 | `BACKUP_ENCRYPTION_PASSPHRASE_FILE` | كلمة التشفير من ملفٍ بدل البيئة | فارغ (المضبوط في `BACKUP_ENCRYPTION_PASSPHRASE` مقدَّم) |
@@ -219,7 +235,8 @@ curl -fsS http://127.0.0.1:5000/health
 المضيف — هذا فرقٌ مقصودٌ لا سهو. والكتابةُ على الراوتر (فصل/وصل/تردد) لا تفتحها هذه الأبواب؛
 تفتحها `MIKROTIK_ENABLED` و`RADIO_CONTROL_ENABLED` وحدهما، وكلتاهما `false` افتراضياً.
 `Scripts/preflight.sh` يقرأ أخطرها ويصرخ: حساباتٌ تجريبية على سيرفرٍ حيّ، بوابة راديو مفتوحة،
-بطاقاتٌ على حلقة الإرجاع، ومهلةُ نسخٍ أطول من ثلاثة أيام.
+بطاقاتٌ على حلقة الإرجاع، ومهلةُ نسخٍ أطول من ثلاثة أيام، ومخطَّطُ RADIUSَ ناقصاً في القاعدة
+(§9) — لأن ناقصاً يعني رفضاً لكل حزمةٍ بلا سطرِ خطأٍ واحد.
 
 ## 7) HTTPS (caddy — اختياري، بلا إعادة بناء صورة)
 

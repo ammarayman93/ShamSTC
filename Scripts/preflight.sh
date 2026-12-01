@@ -151,6 +151,13 @@ rad="$(env_get "$ENV_FILE" RADIO_CONTROL_ENABLED)"
 [ "$rad" = "true" ] && warn "RADIO_CONTROL_ENABLED=true: تردد وقدرة وفصل ووصل تُكتب على الهواء من شاشة أجهزة الراديو — وقت الصيانة فقط ثم أطفئه" || ok "RADIO_CONTROL_ENABLED=$rad (الشاشة تقرأ ولا تمسّ الهواء)"
 lb="$(env_get "$ENV_FILE" RADIO_ALLOW_LOOPBACK_TARGETS)"
 [ "$lb" = "true" ] && warn "RADIO_ALLOW_LOOPBACK_TARGETS=true: بطاقةٌ بعنوان 127.x تُقرع عندها المنصة نفسها — للتجربة على علبةٍ وهمية، لا للتشغيل" || ok "RADIO_ALLOW_LOOPBACK_TARGETS=$lb (لا بطاقاتٍ على حلقة الإرجاع)"
+# التوقيعُ على الحزم: yes أمانٌ أعلى و no توافقٌ أوسع — والخطرُ في كليهما صامت.
+rma="$(env_get "$ENV_FILE" RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR)"
+case "$rma" in
+  yes) warn "RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR=yes: حزمةٌ بلا Message-Authenticator تُرفض — راوترٌ لا يرسل التوقيع لن يُدخل أحداً؛ جرّب راوتراً حيّاً قبل الاعتماد عليه" ;;
+  no|"") ok "RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR=${rma:-no} (توافقٌ مع الراوترات القديمة؛ تحذير BlastRADIUS يبقى في سجل RADIUS)" ;;
+  *) fail "RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR='$rma' ليست yes ولا no — حاويةُ RADIUS ترفض الإقلاع على هذه القيمة" ;;
+esac
 # الأتمتةُ التي تعمل ما لم تُطفأ: أخطرها على نسخةٍ جرّبية فوق نسخةٍ من القاعدة الحيّة.
 sch="$(env_get "$ENV_FILE" SCHEDULING_ENABLED)"
 [ "$sch" = "false" ] && ok "SCHEDULING_ENABLED=false (لا فصلَ للمنتهين من هذه النسخة)" || warn "SCHEDULING_ENABLED=$sch: كل دورة تفصل المنتهين (radcheck + CoA) — أطفئه إن كانت هذه قاعدةً منسوخة عن الحيّة"
@@ -326,6 +333,54 @@ if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2
   fi
 else
   ok "حاويةُ القاعدةِ لم تُقلعْ بعدَ — على حجمٍ جديدٍ أضِف --lower-case-table-names=1 إلى command في mysql قبلَ أولِ up إن كنتَ ستستعيدُ نسخةً من نظامٍ آخر (على حجمٍ قائمٍ لن يقلعَ MySQL مع قيمةٍ غيرِ قيمتِهِ المُعنَّتة)"
+fi
+
+# ============================================================================
+head2 "9) مخططُ RADIUS في القاعدةِ (الرفضُ الذي بلا سطرِ خطأ)"
+# ============================================================================
+# الصمتُ هو الخطرُ هنا: قاعدةٌ أُنشئتْ من التطبيقِ وحدَها (حجمٌ قديمٌ قبلَ أن تُركَّب
+# سكربتاتُ initdb) تُقِلع لها RADIUS وتسمعُ على 1812 وترفضُ كلَّ حزمةٍ دون أن تُطبعَ
+# كلمةُ خطأٍ واحدة. القياسُ 2026-12-01: Access-Reject لا سببَ له في السجل، والسببُ
+# أن radcheck نفسه غيرُ موجود. كذلك مستخدمُ RADIUS: إن لم يكنْ مُنشَءاً يفشلُ اتصالُ
+# الوحدةِ بصمتٍ مثلَه تماماً.
+if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2>/dev/null | grep -q isp_mysql; then
+  rdb="$(env_get "$ENV_FILE" DB_NAME)"; rdb="${rdb:-isp_system}"
+  case "$rdb" in
+    *[!A-Za-z0-9_$]*) warn "اسمُ القاعدة '$rdb' فيه رموزٌ غيرُ أسماءِ الجداول — لم يُفحص مخططُ RADIUS" ;;
+    *)
+      have="$(printf "SELECT table_name FROM information_schema.tables WHERE table_schema='%s' AND table_name IN ('radcheck','radreply','radgroupcheck','radgroupreply','radusergroup','radacct','radpostauth','nas');" "$rdb" \
+              | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r' | sort | tr '\n' ' ')"
+      missing=""
+      for t in nas radacct radcheck radgroupcheck radgroupreply radpostauth radreply radusergroup; do
+        case " $have " in *" $t "*) : ;; *) missing="$missing $t" ;; esac
+      done
+      if [ -z "$have" ]; then
+        fail "لا جدولَ RADIUSَ واحدَ في '$rdb' — كلُّ حزمةٍ ستُرَدُّ بـ Access-Reject بلا سطرِ خطأ: docker compose exec -T mysql sh /docker-entrypoint-initdb.d/03-radius-schema.sh"
+      elif [ -n "$missing" ]; then
+        fail "مخططُ RADIUS ناقصٌ في '$rdb':$missing — نفسُ الرفضِ الصامت؛ أعدِ التطبيقَ بالأمرِ نفسِه أعلاه"
+      else
+        ok "الجداولُ الثمانيةُ لمخططِ RADIUS موجودةٌ في '$rdb'"
+      fi
+
+      ruser="$(env_get "$ENV_FILE" RADIUS_DB_USER)"; ruser="${ruser:-radius_user}"
+      case "$ruser" in
+        *[!A-Za-z0-9_$]*) warn "اسمُ مستخدمِ RADIUS '$ruser' غيرُ صالحٍ للسؤالِ عنه" ;;
+        *)
+          ucnt="$(printf "SELECT COUNT(*) FROM mysql.user WHERE user='%s';" "$ruser" \
+                  | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -dc '0-9')"
+          if [ -z "$ucnt" ]; then
+            warn "لم يُقرأَ وجودُ '$ruser' من mysql.user — تحققُ يدوياً: docker compose exec mysql mysql -N -e \"SELECT user FROM mysql.user\""
+          elif [ "$ucnt" = "0" ]; then
+            fail "مستخدمُ RADIUS '$ruser' غيرُ موجود: وحدةُ sql تفشلُ في الاتصالِ فلا يُقرأُ radcheck ولا تُكتبُ radacct — docker compose exec -T mysql sh /docker-entrypoint-initdb.d/01-radius-user.sh ثم docker compose restart radius"
+          else
+            ok "مستخدمُ RADIUS '$ruser' موجود"
+          fi
+          ;;
+      esac
+      ;;
+  esac
+else
+  ok "حاويةُ القاعدةِ غيرُ عاملةٍ — فُحصَ المخططُ عند أولِ إقلاعٍ بعدَ أن تُنشأَ الأحجام"
 fi
 
 # ============================================================================

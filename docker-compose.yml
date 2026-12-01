@@ -110,6 +110,10 @@ services:
       # لأن -X يطبع الحزم وكلمات المرور في السجل — يُشغَّل لحظياً فقط:
       #   RADIUS_DEBUG=yes docker compose up -d --force-recreate radius
       RADIUS_DEBUG: ${RADIUS_DEBUG:-no}
+      # yes = لا تُقرأ حزمةٌ بلا Message-Authenticator (يزيل تحذير BlastRADIUS)،
+      # ومقابلُه أن راوتراً لا يرسل التوقيع لن يدخل أحداً. الافتراضي "no" هو سلوك
+      # الصورةِ اليوم حرفياً؛ يُرفَع بعد تأكيدٍ من راوترٍ حيّ، لا قبله.
+      RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR: ${RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR:-no}
       RADIUS_LISTEN_IP: ${RADIUS_LISTEN_IP:-*}
     volumes:
       - radius_logs:/var/log/freeradius
