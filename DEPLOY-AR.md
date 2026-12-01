@@ -171,8 +171,11 @@ curl -fsS http://127.0.0.1:5000/health
   حروفه مطابقةٌ له. `radius/Dockerfile` يستبدلُ ذلك التعبيرَ بعلامةِ `SQL-Removed` ثابتة،
   ويُفشِلُ البناءَ إن لم يجدِ النصَّ ليُبدِله (فلا يعودَ التسريبُ صامتاً في نسخةِ حزمةٍ
   قادمة). السجلُّ يبقى كما هو: اسمٌ ونوعُ الردِّ (Access-Accept / Access-Reject) ووقتٌ —
-  وهذا ما يكفي لكشفِ محاولةِ دخولٍ متكرّرة. قاعدةٌ عملتْ قبلَ الإصلاحِ تُنظَّف مرةً واحدة:
-  `UPDATE radpostauth SET pass='SQL-Removed';` (لا شيءَ في التطبيقِ يقرأ العمودَ أصلاً).
+  وهذا ما يكفي لكشفِ محاولةِ دخولٍ متكرّرة. قاعدةٌ عملتْ قبلَ الإصلاحِ تُنظَّف مرةً واحدة،
+  و`preflight.sh` (§9) يخبرُكَ إن بقي فيها سطرٌ كذلك — السؤالُ `LIMIT 5` لا عدٌّ كاملٌ
+  لأنَّ الجدولَ يكبرُ مع كلِّ محاولةِ دخول:
+  `docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B isp_system' <<< "UPDATE radpostauth SET pass='SQL-Removed' WHERE pass <> '' AND pass <> 'SQL-Removed';"`
+  (لا شيءَ في التطبيقِ يقرأ العمودَ أصلاً، والبناءُ لا يعيدُ كتابةَ القديمِ من نفسِه).
 - **توقيعُ الحزمَ بابٌ، لا قرارٌ مُسبق**: `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` (في `.env`،
   وافتراضِيُّه `no` = سلوكُ الصورةِ اليوم حرفيّاً) يقلبُ `require_message_authenticator` في
   `clients.conf` المولَّدِ وفي `radiusd.conf` معاً. مقيسٌ على الحزمةِ المحليّة 2026-12-01

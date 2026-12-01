@@ -362,6 +362,24 @@ if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2
         ok "الجداولُ الثمانيةُ لمخططِ RADIUS موجودةٌ في '$rdb'"
       fi
 
+      # الصورةُ الحديثةُ تكتب 'SQL-Removed' في عمود pass، لكنَّ الصفوفَ القديمةَ لم
+      # تُمسَّ: قاعدةٌ عملتْ قبلَ الإصلاح ما زالت تحتفظُ بكلماتِ مرورِ المشتركين
+      # نصّاً. السؤالُ موجودٌ لا عدٌّ، فـ LIMIT ينهيُ الفحصَ عند أولِ خمسةِ أسطرَ
+      # بدلاً من كنسِ جدولٍ قد يبلغُ ملايينَ المحاولات.
+      case " $have " in
+        *" radpostauth "*)
+          leaked="$(printf "SELECT COUNT(*) FROM (SELECT 1 FROM \`%s\`.radpostauth WHERE pass IS NOT NULL AND pass NOT IN ('','SQL-Removed') LIMIT 5) x;" "$rdb" \
+                    | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -dc '0-9')"
+          if [ -z "$leaked" ]; then
+            warn "لم يُقرأَ عمودُ pass من radpostauth — تحققُ يدوياً: SELECT COUNT(*) FROM ${rdb}.radpostauth WHERE pass NOT IN ('','SQL-Removed');"
+          elif [ "$leaked" = "0" ]; then
+            ok "radpostauth لا يحفظُ كلمةَ مرورٍ نصّاً في '$rdb'"
+          else
+            warn "بقيت في radpostauth أسطرٌ العمودُ pass فيها غيرُ 'SQL-Removed' في '$rdb' — كلماتُ مرورٍ نصّاً من قبلِ الإصلاح. التنظيفُ كتابةٌ على قاعدةٍ حيّةٍ فلا يُجرى هنا، وبهذا الأمرِ وحده: docker compose exec -T mysql sh -c 'MYSQL_PWD=\"\$MYSQL_ROOT_PASSWORD\" mysql -N -B ${rdb}' <<< \"UPDATE radpostauth SET pass='SQL-Removed' WHERE pass <> '' AND pass <> 'SQL-Removed';\" — ولا شيءَ في التطبيقِ يقرأُ العمود"
+          fi
+          ;;
+      esac
+
       ruser="$(env_get "$ENV_FILE" RADIUS_DB_USER)"; ruser="${ruser:-radius_user}"
       case "$ruser" in
         *[!A-Za-z0-9_$]*) warn "اسمُ مستخدمِ RADIUS '$ruser' غيرُ صالحٍ للسؤالِ عنه" ;;
