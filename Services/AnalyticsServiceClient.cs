@@ -123,6 +123,31 @@ namespace ISPSystem.Services
                 new KeyValuePair<string, string>("hours", hours.ToString())
             }, scope, branchId, clientId, ct);
 
+        /// <summary>
+        /// درجاتُ انقطاعِ البطاقاتِ في النطاق. البطاقةُ هنا «مرشّحُ عرضٍ» لا مرشّحُ
+        /// تدريبٍ: الـ sidecar تُدرّبُ على السكّانِ كلِّهِ ثم تُبرزُ صفَّ صاحبِها،
+        /// فلو حُصِرَت القراءةُ ببطاقةٍ واحدةٍ لتدرّبَ نموذجٌ على عيّنةٍ واحدةٍ
+        /// وأُعلنتْ مقاييسُ لا تعني شيئاً.
+        /// </summary>
+        public Task<AnalyticsServiceReply> ChurnScoresAsync(int days, BranchScope scope,
+            int? branchId, int? clientId, CancellationToken ct) =>
+            UsageAsync("v1/churn/scores", new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("days", days.ToString())
+            }, scope, branchId, clientId, ct);
+
+        /// <summary>
+        /// النموذجُ ومقاييسُهُ: أوزانٌ مسمّاةٌ وانقسامٌ زمنيٌّ وAUC مقابلَ مرجعَينِ
+        /// ساذجَينِ. بلا معرّفِ بطاقةٍ قصداً — من يقرأُ هذه اللوحةَ يسألُ «هل يصلحُ
+        /// هذا النموذجُ للثقةِ بهِ»، والسؤالُ عن سكّانٍ لا عن مشتركٍ واحد.
+        /// </summary>
+        public Task<AnalyticsServiceReply> ChurnModelAsync(int days, BranchScope scope,
+            int? branchId, CancellationToken ct) =>
+            UsageAsync("v1/churn/model", new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("days", days.ToString())
+            }, scope, branchId, null, ct);
+
         private Task<AnalyticsServiceReply> UsageAsync(string path,
             List<KeyValuePair<string, string>> query, BranchScope scope,
             int? branchId, int? clientId, CancellationToken ct)

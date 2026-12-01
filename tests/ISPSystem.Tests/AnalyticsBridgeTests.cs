@@ -207,6 +207,53 @@ public class AnalyticsBridgeTests : IDisposable
             .GetCustomAttribute<AuthorizeAttribute>()!.Policy);
     }
 
+    // ------------------------------------------------------------------ انقطاعٌ
+
+    [Fact]
+    public async Task ChurnScores_SendsNumbersAndNarrowsDisplayOnly()
+    {
+        // البطاقةُ تصلُ الـ sidecar معَ الدرجاتِ لا معَ التدريب: لو حُصِرَت القراءةُ
+        // بمشتركٍ واحدٍ لتدرّبَ نموذجٌ على عيّنةٍ واحدةٍ وصارت مقاييسُهُ زينةً.
+        var rec = new Recorder();
+        var reply = await Bridge(rec).ChurnScoresAsync(150, Restricted(3, 4), null, 412, default);
+
+        Assert.True(reply.Ok);
+        Assert.Equal("/v1/churn/scores", rec.Path);
+        Assert.Equal("150", rec.Query["days"]);
+        Assert.Equal("3,4", rec.Query["branch_ids"]);
+        Assert.Equal("412", rec.Query["client_id"]);
+    }
+
+    [Fact]
+    public async Task ChurnModel_NeverAsksForOneCard()
+    {
+        var rec = new Recorder();
+        await Bridge(rec).ChurnModelAsync(150, new BranchScope { Unrestricted = true }, null, default);
+
+        Assert.Equal("/v1/churn/model", rec.Path);
+        Assert.Equal("true", rec.Query["unrestricted"]);
+        Assert.False(rec.Query.ContainsKey("client_id"));
+    }
+
+    [Theory]
+    [InlineData("ServiceChurnScores", "service/churn/scores")]
+    [InlineData("ServiceChurnModel", "service/churn/model")]
+    public void ChurnRoutes_AreReadsBehindTheStaffGateAndItsPermission(string action, string route)
+    {
+        var method = typeof(AnalyticsController).GetMethod(action, BindingFlags.Public | BindingFlags.Instance);
+        Assert.NotNull(method);
+
+        Assert.Equal(route, Assert.IsType<HttpGetAttribute>(method.GetCustomAttribute<HttpGetAttribute>()).Template);
+        var gate = Assert.IsType<HasPermissionAttribute>(method.GetCustomAttribute<HasPermissionAttribute>());
+        var codes = (string[])typeof(HasPermissionAttribute)
+            .GetField("_codes", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(gate)!;
+        Assert.Contains("analytics.view", codes);
+        Assert.Null(method.GetCustomAttribute<HttpPostAttribute>());
+        Assert.Equal("Staff", typeof(AnalyticsController)
+            .GetCustomAttribute<AuthorizeAttribute>()!.Policy);
+    }
+
     // --------------------------------------------------------------------- أدوات
 
     private static AnalyticsServiceClient Bridge(Recorder handler, bool enabled = true) =>

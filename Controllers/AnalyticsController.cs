@@ -309,6 +309,41 @@ namespace ISPSystem.Controllers
         }
 
         /// <summary>
+        /// من يحتملُ أن ينقطعَ: درجاتٌ على آخرِ مقطعٍ زمنيٍّ كاملٍ لا على ما بعدَ
+        /// الواقعة. الافتراضيُّ مئةٌ وخمسونَ يوماً لأنَّ النموذجَ يحتاجُ مقاطعَ
+        /// متتابعةً يتدرّبُ عليها ومقاطعَ متأخّرةً يُقاسُ عليها؛ وشهرٌ واحدٌ لا يكفي
+        /// للشيئَينِ معاً فيُرجَعُ «لا دليلَ» بدلَ أرقامٍ أجملَ من الحقيقة.
+        /// </summary>
+        [HttpGet("service/churn/scores")]
+        [HasPermission("analytics.view")]
+        public async Task<IActionResult> ServiceChurnScores(int days = 150, int? branchId = null,
+            int? clientId = null, CancellationToken ct = default)
+        {
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureFilter(scope, branchId, "المركز");
+            if (days < 30 || days > 730) days = 150;
+
+            return Bridge(await _service.ChurnScoresAsync(days, scope, branchId, clientId, ct), scope);
+        }
+
+        /// <summary>
+        /// النموذجُ ومقاييسُهُ معلنةً: لا رقمٌ بلا أساسٍ يُعرضُ للمشغّل. البطاقةُ لا
+        /// تُمرَّرُ هنا — اللوحةُ عن السكّانِ، ولو ضُيّقَت ببطاقةٍ لصارت المقاييسُ
+        /// صفرَ معنى.
+        /// </summary>
+        [HttpGet("service/churn/model")]
+        [HasPermission("analytics.view")]
+        public async Task<IActionResult> ServiceChurnModel(int days = 150, int? branchId = null,
+            CancellationToken ct = default)
+        {
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureFilter(scope, branchId, "المركز");
+            if (days < 30 || days > 730) days = 150;
+
+            return Bridge(await _service.ChurnModelAsync(days, scope, branchId, ct), scope);
+        }
+
+        /// <summary>
         /// توحيدُ ردِّ الجسر: لا يُترك المتصفّحُ أمام صفرٍ لا سببَ له. تعطّلُ الخدمة
         /// أو غيابُ توكن البيئة يُرجعان برسالةٍ عربيةٍ ورمزٍ دلاليّ، والبياناتُ تمرّ
         /// كما هي لأن شكلَها ملكُ طبقةِ الإحصاء لا ملكُ هنا.

@@ -20,7 +20,7 @@ import pymysql
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from . import anomaly
+from . import anomaly, churn
 from .config import VERSION, ConfigError, Settings
 from .db import Database, ReadOnlyViolation
 from .scope import Scope
@@ -486,3 +486,147 @@ async def anomalies_sessions(
         data["warning"] = _TRUNCATED_WARNING
     return JSONResponse({"ok": True, "data": data,
                          "meta": {"readOnly": True, "grain": "session", "truncated": truncated}})
+
+
+# ------------------------------------------------------------------ انقطاعٌ (#125)
+
+
+def _churn_guard(days: int, observation_days: int, label_days: int) -> None:
+    # نوافذُ لا تتّسعُ لها المدّةُ تُنتجُ «no_data» تبدو عطباً في القاعدة، والسببُ
+    # سطرٌ في الطلبِ لا سطرٌ في السجلّ.
+    if days < observation_days + label_days:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"أيّامُ الطلبِ {days} لا تتّسعُ لنافذةِ نظرٍ {observation_days} "
+                    f"ونافذةِ حكمٍ {label_days} — وسّعِ المدّةَ أو قلّلِ النافذتينِ"))
+
+
+def _churn_scan(state: State, scope: Scope, days: int,
+                now: dt.datetime) -> tuple[list[dict], bool, dt.datetime]:
+    """سطورُ `UsageDaily` كما هي: لا إطارَ ولا تحويلَ، لأنَّ النموذجَ يقرأُ يوماً ببطاقةٍ.
+
+    لا مرشّحَ لبطاقةٍ هنا قصداً: النموذجُ يتدرّبُ على السكّانِ لا على بطاقةٍ واحدة،
+    وحصرُ القراءةِ بمشتركٍ واحدٍ يتركُ تدريباً بعيّنةٍ واحدةٍ ومقاييسَ لا معنى لها.
+    التضييقُ ببطاقةٍ يجري في الدرجاتِ فقط، عبر `score_only`.
+    """
+    where, params = scope.where("d.ClientId")
+    start = now.replace(hour=0, minute=0, second=0, microsecond=0) - dt.timedelta(days=days)
+    sql = (
+        "SELECT d.ClientId AS client_id, d.Day AS day, "
+        "SUM(d.OnlineSeconds) AS online_seconds, "
+        "SUM(d.BytesIn) + SUM(d.BytesOut) AS bytes, "
+        "SUM(d.Sessions) AS sessions "
+        f"FROM UsageDaily d WHERE d.Day >= %s AND {where} "
+        "GROUP BY d.ClientId, d.Day"
+    )
+    raw, truncated = _read(state, sql, [start] + params)
+    rows = [{"client_id": r.get("client_id"), "day": r.get("day"),
+             "online_seconds": int(r.get("online_seconds") or 0),
+             "bytes": int(r.get("bytes") or 0),
+             "sessions": int(r.get("sessions") or 0)} for r in raw]
+    return rows, truncated, start
+
+
+def _churn_shape(result: dict[str, Any], scope: Scope, *, days: int, start: dt.datetime,
+                 truncated: bool, with_scores: bool, limit: int,
+                 client_id: int | None) -> dict[str, Any]:
+    """شكلٌ واحدٌ يبنيهِ المسارانِ: لوحةُ النموذجِ ولوحةُ الدرجاتِ لا تُنتجانِ رقماً مختلفاً."""
+    model = dict(result["model"])
+    model["features"] = result["features"]
+    model["descriptive"] = result["descriptive"]
+    data: dict[str, Any] = {
+        "status": result["status"], "reason": result["reason"], "asOf": result["asOf"],
+        "windows": result["windows"], "split": result["split"], "counts": result["counts"],
+        "baseRate": result["baseRate"], "model": model, "reference": result["reference"],
+        "bands": result["bands"], "warnings": list(result["warnings"]),
+        "metrics": result["metrics"], "grain": "day",
+        "from": _iso(start), "days": days, "scope": scope.describe(),
+        "truncated": truncated, "scoresIncluded": with_scores,
+    }
+    if with_scores:
+        data["scores"] = result["scores"][:limit]
+        if client_id is not None:
+            data["scoredClient"] = client_id
+            data["trainedOn"] = "السكّانُ في النطاقِ لا البطاقةُ وحدَها"
+            if not data["scores"]:
+                data["warning"] = (f"البطاقةُ {client_id} لا سطورَ تلخيصٍ لها في هذا النطاقِ "
+                                   "والمدّةِ — هذا «لا تاريخَ» لا «احتمالٌ صفر»")
+        if truncated:
+            data["warning"] = _TRUNCATED_WARNING
+    return data
+
+
+@app.get("/v1/churn/model")
+async def churn_model(
+    request: Request,
+    days: int = Query(150, ge=30, le=730),
+    observation_days: int = Query(45, ge=7, le=366),
+    label_days: int = Query(21, ge=3, le=120),
+    stride_days: int = Query(7, ge=1, le=60),
+    train_share: float = Query(0.7, gt=0.0, lt=1.0),
+    threshold: float = Query(0.5, gt=0.0, lt=1.0),
+    min_history_days: int = Query(3, ge=1, le=90),
+    unrestricted: bool = Query(False),
+    branch_ids: str | None = Query(None),
+    state: State = Depends(require_token),
+) -> JSONResponse:
+    """النموذجُ ومقاييسُهُ معلَنةً: أيُّ وزنٍ ولأيِّ سمةٍ، وعلى أيِّ فاصلٍ زمنيٍّ قِسنا.
+
+    لا درجةَ بطاقةٍ هنا: هذه اللوحةُ تجيبُ «هل يصلحُ هذا النموذجُ للثقةِ بهِ أصلاً»،
+    فتُرجِعُ AUC والخلطيةَ والمعايرةَ معَ معدّلِ الانقطاعِ الأساسيّ ومرجعَينِ ساذجَينِ
+    (صمتُ البطاقةِ وحدهُ، والتنبّؤُ الثابتُ). رقمٌ واحدٌ بلا أساسٍ يُقرأ نجاحاً وهو
+    صدفةٌ — لذلكَ يُرجَعُ المرجعانِ لا الرأيُ فيهما.
+    """
+    _churn_guard(days, observation_days, label_days)
+    scope = _scope_of(request, unrestricted, branch_ids)
+    # ساعةٌ واحدةٌ للرحلةِ كلِّها: نافذةُ القراءةِ وأفقُ التدريجِ من «الآنَ» نفسِها،
+    # وإلا تجاوزَ الطلبُ منتصفَ الليلِ بينَ استدعاءَينِ فافترقتِ اللوحتانِ بسببِ تقويمٍ
+    # لا بسبِ بيانات.
+    now = dt.datetime.now()
+    rows, truncated, start = _churn_scan(state, scope, days, now)
+    result = churn.analyze(rows, now=now, observation_days=observation_days,
+                           label_days=label_days, stride_days=stride_days,
+                           train_share=train_share, threshold=threshold,
+                           min_history_days=min_history_days, limit=0)
+    data = _churn_shape(result, scope, days=days, start=start, truncated=truncated,
+                        with_scores=False, limit=0, client_id=None)
+    return JSONResponse({"ok": True, "data": data,
+                         "meta": {"readOnly": True, "grain": "day", "truncated": truncated}})
+
+
+@app.get("/v1/churn/scores")
+async def churn_scores(
+    request: Request,
+    days: int = Query(150, ge=30, le=730),
+    observation_days: int = Query(45, ge=7, le=366),
+    label_days: int = Query(21, ge=3, le=120),
+    stride_days: int = Query(7, ge=1, le=60),
+    train_share: float = Query(0.7, gt=0.0, lt=1.0),
+    threshold: float = Query(0.5, gt=0.0, lt=1.0),
+    min_history_days: int = Query(3, ge=1, le=90),
+    limit: int = Query(100, ge=1, le=1000),
+    unrestricted: bool = Query(False),
+    branch_ids: str | None = Query(None),
+    client_id: int | None = Query(None),
+    state: State = Depends(require_token),
+) -> JSONResponse:
+    """مَن يحتملُ أن ينقطعَ في النافذةِ القادمةِ — بدرجاتٍ على المقطعِ الأحدثِ لا بحكمٍ بعدَ الواقعة.
+
+    الدرجاتُ تُحسَبُ بنموذجِ `/v1/churn/model` نفسِهِ: دالةٌ خالصةٌ واحدةٌ تقرأُ
+    السطورَ، فلا تُعرَضُ بطاقةٌ «مرتفعةَ الخطرِ» في لوحةٍ ومقبولةً في أخرى. وكلُّ
+    درجةٍ تصلُ معَ أسبابِها العربيةِ لا معَ رقمٍ مجرّد، لأنَّ «احتمالٌ ٨٢٪» وحدهُ لا
+    يدفعُ أحداً لاتّخاذِ إجراء.
+    """
+    _churn_guard(days, observation_days, label_days)
+    scope = _scope_of(request, unrestricted, branch_ids)
+    now = dt.datetime.now()
+    rows, truncated, start = _churn_scan(state, scope, days, now)
+    result = churn.analyze(rows, now=now, observation_days=observation_days,
+                           label_days=label_days, stride_days=stride_days,
+                           train_share=train_share, threshold=threshold,
+                           min_history_days=min_history_days, score_only=client_id,
+                           limit=limit)
+    data = _churn_shape(result, scope, days=days, start=start, truncated=truncated,
+                        with_scores=True, limit=limit, client_id=client_id)
+    return JSONResponse({"ok": True, "data": data,
+                         "meta": {"readOnly": True, "grain": "day", "truncated": truncated}})

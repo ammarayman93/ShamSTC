@@ -194,7 +194,9 @@ def test_live_needs_no_token(client):
     assert r.status_code == 200 and r.json()["ok"] is True
 
 
-@pytest.mark.parametrize("path", ["/health", "/v1/usage/hourly", "/v1/usage/daily"])
+@pytest.mark.parametrize("path", ["/health", "/v1/usage/hourly", "/v1/usage/daily",
+                                  "/v1/anomalies/usage", "/v1/anomalies/sessions",
+                                  "/v1/churn/model", "/v1/churn/scores"])
 def test_every_data_route_needs_token(client, path):
     http, _ = client()
     assert http.get(path).status_code == 401
