@@ -99,6 +99,30 @@ namespace ISPSystem.Services
                 new KeyValuePair<string, string>("days", days.ToString())
             }, scope, branchId, clientId, ct);
 
+        /// <summary>
+        /// شذوذُ الاستهلاك: الأساسُ وسيطُ أيّامِ البطاقةِ نفسِها، لا متوسّطُ السوق.
+        /// العتباتُ تُرسَلُ كما هي لأنَّ «شاذّ» كلمةٌ نسبيةٌ — ومن يقرأُ يملكُ أن يريدَ
+        /// ثلاثَ انحرافاتٍ لا أربعاً، والـ sidecar هي التي تحسبُ لا هذه الطبقة.
+        /// </summary>
+        public Task<AnalyticsServiceReply> AnomaliesUsageAsync(int days, BranchScope scope,
+            int? branchId, int? clientId, CancellationToken ct) =>
+            UsageAsync("v1/anomalies/usage", new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("days", days.ToString())
+            }, scope, branchId, clientId, ct);
+
+        /// <summary>
+        /// أنماطُ الجلسات (flap/stale/spike/ghost) من radacct مباشرةً. الساعاتُ نافذةُ
+        /// المبتدِئاتِ لا المفتوحاتِ، لأنَّ ما يبحثُ عنه المشغّلُ جلسةٌ نسِيَها المحاسبُ
+        /// منذَ أسبوعٍ — ولو حُصِرَت بالنافذةِ لما رآها أحداً يوماً.
+        /// </summary>
+        public Task<AnalyticsServiceReply> AnomaliesSessionsAsync(int hours, BranchScope scope,
+            int? branchId, int? clientId, CancellationToken ct) =>
+            UsageAsync("v1/anomalies/sessions", new List<KeyValuePair<string, string>>
+            {
+                new KeyValuePair<string, string>("hours", hours.ToString())
+            }, scope, branchId, clientId, ct);
+
         private Task<AnalyticsServiceReply> UsageAsync(string path,
             List<KeyValuePair<string, string>> query, BranchScope scope,
             int? branchId, int? clientId, CancellationToken ct)

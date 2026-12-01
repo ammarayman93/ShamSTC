@@ -274,6 +274,41 @@ namespace ISPSystem.Controllers
         }
 
         /// <summary>
+        /// شذوذُ الاستهلاك من طبقةِ التحليل. الأساسُ هنا عادةُ البطاقةِ لا متوسّطُ
+        /// الجيران، والنطاقُ كما في كلِّ مسار: من لا يملكُ البطاقةَ لا يرى عادتَها.
+        /// الحدُّ الأدنى يومانِ لأنَّ وسيطاً من يومٍ واحدٍ ليس أساساً بل صورةَ اليوم.
+        /// </summary>
+        [HttpGet("service/anomalies/usage")]
+        [HasPermission("analytics.view")]
+        public async Task<IActionResult> ServiceAnomaliesUsage(int days = 30, int? branchId = null,
+            int? clientId = null, CancellationToken ct = default)
+        {
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureFilter(scope, branchId, "المركز");
+            if (days < 2 || days > 366) days = 30;
+
+            return Bridge(await _service.AnomaliesUsageAsync(days, scope, branchId, clientId, ct), scope);
+        }
+
+        /// <summary>
+        /// أنماطُ الجلسات الشاذّة من radacct: فصلٌ متكرّرٌ، وجلسةٌ نسيَها المحاسبُ
+        /// مفتوحةً، وتنزيلٌ واحدٌ بمئةِ ما جرتْ عليه العادة، واسمٌ بلا بطاقة.
+        /// الافتراضيُّ أسبوعانِ لأنَّ الأنماطَ تحتاجُ تاريخاً تقارنُ به؛ والأسبقُ من
+        /// ذلك أسبوعٌ في طلبٍ واحدٍ يقرأُ ألوفاً لا يفرحُ بها أحد.
+        /// </summary>
+        [HttpGet("service/anomalies/sessions")]
+        [HasPermission("analytics.view")]
+        public async Task<IActionResult> ServiceAnomaliesSessions(int hours = 336,
+            int? branchId = null, int? clientId = null, CancellationToken ct = default)
+        {
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureFilter(scope, branchId, "المركز");
+            if (hours < 1 || hours > 24 * 92) hours = 336;
+
+            return Bridge(await _service.AnomaliesSessionsAsync(hours, scope, branchId, clientId, ct), scope);
+        }
+
+        /// <summary>
         /// توحيدُ ردِّ الجسر: لا يُترك المتصفّحُ أمام صفرٍ لا سببَ له. تعطّلُ الخدمة
         /// أو غيابُ توكن البيئة يُرجعان برسالةٍ عربيةٍ ورمزٍ دلاليّ، والبياناتُ تمرّ
         /// كما هي لأن شكلَها ملكُ طبقةِ الإحصاء لا ملكُ هنا.

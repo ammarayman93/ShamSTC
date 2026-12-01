@@ -20,6 +20,7 @@ import pymysql
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
+from . import anomaly
 from .config import VERSION, ConfigError, Settings
 from .db import Database, ReadOnlyViolation
 from .scope import Scope
@@ -171,6 +172,10 @@ def _db_reason(exc: Exception) -> str:
         return "مرفوضٌ بالمستخدم أو كلمة السر"
     if "Unknown database" in text:
         return "قاعدةُ البيانات غيرُ موجودة"
+    if "1146" in text or "does not exist" in text:
+        # radacct يعيشُ حيث يعيشُ التطبيقُ في النشرِ المُرفَق؛ منفصلٌ في مكانٍ آخر
+        # يعني أنَّ ANALYTICS_DB_NAME لا يشيرُ إلى القاعدةِ الصحيحة، لا أنَّ الخدمةَ معطوبة.
+        return "جدولٌ غيرُ موجودٍ على هذه القاعدة — اضبط ANALYTICS_DB_NAME حيث تعيش الجداول"
     if any(k in text for k in ("Connection refused", "Can't connect", "timed out")):
         return "المنفذُ مرفوضٌ أو متأخر"
     return "خطأُ اتصال"
@@ -187,14 +192,24 @@ def _empty_stats() -> dict[str, Any]:
 _MEASURES = ("client_id", "online_seconds", "bytes_in", "bytes_out", "sessions")
 
 
-def _series(sql: str, params: list[object], state: State, key: str) -> tuple[pd.DataFrame, bool]:
+def _read(state: State, sql: str, params: list[object]) -> tuple[list[dict], bool]:
+    """قراءةٌ خالصةٌ، وعندَ الفشلِ سببٌ عربيٌّ واحد: صفرٌ بلا سببٍ يُقرأ قراراً وهو عطبٌ.
+
+    تُرجع الصفوفَ كما هي لا إطارَ pandas: كشفُ الشذوذِ حسابٌ على سطورٍ قليلةٍ لكلِّ
+    بطاقةٍ في اليومِ، وإطارٌ فارغٌ يفرّقُ بين «لا بيانات» و«لم تصلْ القاعدة» بشكلٍ
+    لا يراه القارئ.
+    """
     try:
-        rows, truncated = state.db.rows_capped(sql, params)
+        return state.db.rows_capped(sql, params)
     except pymysql.MySQLError as exc:
-        # رسالةٌ عربيةٌ واحدة تصل إلى المتصفّح: اللوحةُ الفارغةُ بصمتٍ تُقرأ «لا
-        # استهلاك»، والاتصالُ المعطّلُ يُقرأ «لا استهلاك» — والفرقُ قرارٌ لا صدفة.
         raise HTTPException(status_code=503,
                             detail="تعذّرت القراءةُ من قاعدة البيانات: " + _db_reason(exc)) from exc
+
+
+def _series(sql: str, params: list[object], state: State, key: str) -> tuple[pd.DataFrame, bool]:
+    # رسالةٌ عربيةٌ واحدة تصل إلى المتصفّح: اللوحةُ الفارغةُ بصمتٍ تُقرأ «لا
+    # استهلاك»، والاتصالُ المعطّلُ يُقرأ «لا استهلاك» — والفرقُ قرارٌ لا صدفة.
+    rows, truncated = _read(state, sql, params)
     frame = pd.DataFrame(rows)
     if frame.empty:
         return frame, truncated
@@ -312,3 +327,162 @@ async def usage_daily(
                  "scope": scope.describe(), "truncated": truncated})
     return JSONResponse({"ok": True, "data": data,
                          "meta": {"readOnly": True, "grain": "day", "truncated": truncated}})
+
+
+# ------------------------------------------------------------------ شذوذٌ (#124)
+
+
+_TRUNCATED_WARNING = ("القراءةُ مقطوعةٌ عند سقفِ الصفوفِ (ANALYTICS_MAX_ROWS): ما يُرى "
+                      "أدنى من الحقيقة — ضيّقِ النافذة أو ارفعِ السقف")
+
+
+def _severity_counts(flags: list[dict]) -> dict[str, Any]:
+    """عدٌّ لكلِّ خطورةٍ معَ الإجمالي: الشاشةُ تعلنُ «٣ حرجة» قبلَ أن تُسمّي أحداً."""
+    out: dict[str, Any] = {k: 0 for k in anomaly.SEVERITY_RANK}
+    for flag in flags:
+        key = flag.get("severity", "info")
+        out[key] = out.get(key, 0) + 1
+    out["total"] = len(flags)
+    return out
+
+
+@app.get("/v1/anomalies/usage")
+async def anomalies_usage(
+    request: Request,
+    days: int = Query(30, ge=2, le=366),
+    unrestricted: bool = Query(False),
+    branch_ids: str | None = Query(None),
+    client_id: int | None = Query(None),
+    zscore: float = Query(3.0, ge=1.0, le=10.0),
+    iqr_mult: float = Query(1.5, ge=0.5, le=10.0, alias="iqr"),
+    robust_z: float = Query(3.5, ge=1.0, le=10.0, alias="robust"),
+    min_samples: int = Query(8, ge=3, le=366),
+    spike_factor: float = Query(5.0, ge=2.0, le=100.0, alias="spike"),
+    limit: int = Query(200, ge=1, le=1000),
+    state: State = Depends(require_token),
+) -> JSONResponse:
+    """أيُّ بطاقةٍ خرجتْ على عادةِ أيّامِها هي، لا على متوسّطِ السوق.
+
+    القراءةُ من `UsageDaily` لا من `radacct`: أساسٌ وسطيٌّ لثلاثينَ يوماً يحتاجُ
+    سطراً في اليومِ لا ألفَ جلسة. والسقوفُ تصلُ من اللوحةِ لأنَّ «شاذّ» كلمةٌ
+    نسبيةٌ، ولمن يقرأُ أن يريدَ ثلاثَ انحرافاتٍ لا أربعاً. والنطاقُ مُطبَّقٌ هنا كما
+    في كلِّ مسارٍ آخر: من لا يملكُ البطاقةَ لا يرى عادتَها.
+    """
+    scope = _scope_of(request, unrestricted, branch_ids)
+    where, params = scope.where("d.ClientId")
+    if client_id is not None:
+        where += " AND d.ClientId = %s"
+        params = params + [client_id]
+    start = (dt.datetime.now() - dt.timedelta(days=days)).replace(
+        hour=0, minute=0, second=0, microsecond=0)
+    sql = (
+        "SELECT d.ClientId AS client_id, d.Day AS day, "
+        "SUM(d.OnlineSeconds) AS online_seconds, "
+        "SUM(d.BytesIn) + SUM(d.BytesOut) AS bytes, "
+        "SUM(d.Sessions) AS sessions "
+        f"FROM UsageDaily d WHERE d.Day >= %s AND {where} "
+        "GROUP BY d.ClientId, d.Day"
+    )
+    raw, truncated = _read(state, sql, [start] + params)
+    rows = [{"client_id": r.get("client_id"), "at": _iso(r.get("day")),
+             "bytes": float(r.get("bytes") or 0),
+             "online_seconds": int(r.get("online_seconds") or 0),
+             "sessions": int(r.get("sessions") or 0)} for r in raw]
+    flags = anomaly.usage_anomalies(rows, zscore=zscore, iqr_mult=iqr_mult,
+                                    robust_z=robust_z, min_samples=min_samples,
+                                    spike_factor=spike_factor)
+    data: dict[str, Any] = {
+        "flags": flags[:limit],
+        "counts": _severity_counts(flags),
+        "scanned": {"rows": len(rows), "clients": len({r["client_id"] for r in rows})},
+        "thresholds": {"zscore": zscore, "iqr": iqr_mult, "robustZ": robust_z,
+                       "minSamples": min_samples, "spikeFactor": spike_factor},
+        "from": _iso(start), "days": days, "grain": "day",
+        "scope": scope.describe(), "truncated": truncated,
+    }
+    if truncated:
+        data["warning"] = _TRUNCATED_WARNING
+    return JSONResponse({"ok": True, "data": data,
+                         "meta": {"readOnly": True, "grain": "day", "truncated": truncated}})
+
+
+@app.get("/v1/anomalies/sessions")
+async def anomalies_sessions(
+    request: Request,
+    hours: int = Query(168, ge=1, le=24 * 92),
+    unrestricted: bool = Query(False),
+    branch_ids: str | None = Query(None),
+    client_id: int | None = Query(None),
+    flap_count: int = Query(12, ge=3, le=2000),
+    flap_seconds: int = Query(60, ge=1, le=3600),
+    flap_minutes: int = Query(120, ge=5, le=1440),
+    stale_days: int = Query(3, ge=1, le=90),
+    spike_factor: float = Query(5.0, ge=2.0, le=100.0, alias="spike"),
+    limit: int = Query(200, ge=1, le=1000),
+    state: State = Depends(require_token),
+) -> JSONResponse:
+    """أربعةُ أنماطٍ لا تُرى في جداولِ التلخيص: flap وstale وspike وghost.
+
+    القراءةُ من `radacct` مباشرةً لأنَّ الأنماطَ زمنيةٌ لا مجاميع: مئةُ جلسةٍ قصيرةٍ
+    في ساعتينِ تُساوي في `UsageDaily` جلسةً واحدةً طويلة، والفرقُ بينَهما هو السؤالُ
+    المطروح. والجلساتُ المفتوحةُ تدخلُ كلُّها مهما بَلَغَ عمرُها، لأنَّ ما يبحثُ عنه
+    المشغّلُ في `stale` هو بالضبطِ تلكَ التي نسِيَها المحاسبُ مفتوحةً منذَ أسبوعٍ —
+    فنافذةُ الساعاتِ حدٌّ للمبتدِئاتِ لا للمفتوحات.
+
+    الاسمُ يُطابَقُ بوجهَيهِ: كاملاً وبلا مملكةٍ، كما يفعلُ `RadiusSessionService`؛
+    فبطاقةٌ مخزَّنةٌ بـ `user@realm` لا يجوزُ أن يستقرَّ استهلاكُ صاحبِها في الصفر.
+    """
+    scope = _scope_of(request, unrestricted, branch_ids)
+    end = dt.datetime.now()
+    start = end - dt.timedelta(hours=hours)
+    cards = "COALESCE(card.Id, other.Id)"
+    where, params = scope.where(cards, alias="sc")
+    if client_id is not None:
+        where += f" AND {cards} = %s"
+        params = params + [client_id]
+    sql = (
+        "SELECT a.username AS username, a.acctstarttime AS started, "
+        "a.acctstoptime AS stopped, a.acctupdatetime AS updated, "
+        "a.acctsessiontime AS seconds, "
+        "COALESCE(a.acctinputoctets, 0) + COALESCE(a.acctoutputoctets, 0) AS bytes, "
+        "a.acctsessionid AS session_id, a.nasipaddress AS nas_ip, "
+        f"{cards} AS client_id "
+        "FROM radacct a "
+        "LEFT JOIN Clients card ON card.Username = SUBSTRING_INDEX(a.username, '@', 1) "
+        "LEFT JOIN Clients other ON other.Username = a.username AND card.Id IS NULL "
+        "WHERE ((a.acctstarttime >= %s AND a.acctstarttime < %s) "
+        f"OR a.acctstoptime IS NULL) AND {where}"
+    )
+    raw, truncated = _read(state, sql, [start, end] + params)
+    rows = []
+    for r in raw:
+        closed = r.get("stopped") is not None
+        rows.append({
+            "username": r.get("username"),
+            "started": r.get("started"), "stopped": r.get("stopped"),
+            "updated": r.get("updated"), "is_open": not closed,
+            "seconds": int(r["seconds"]) if closed and r.get("seconds") else None,
+            "bytes": int(r.get("bytes") or 0),
+            "session_id": r.get("session_id"), "nas_ip": r.get("nas_ip"),
+            "client_id": r.get("client_id"), "unlisted": r.get("client_id") is None,
+        })
+    found = anomaly.session_anomalies(
+        rows, now=end, flap_count=flap_count, flap_max_seconds=flap_seconds,
+        flap_window=dt.timedelta(minutes=flap_minutes),
+        stale_after=dt.timedelta(days=stale_days), spike_factor=spike_factor)
+    data: dict[str, Any] = {
+        "flags": anomaly.flatten([], found)[:limit],
+        "patterns": {k: v[:limit] for k, v in found.items()},
+        "counts": anomaly.counts(found),
+        "thresholds": {"flapCount": flap_count, "flapSeconds": flap_seconds,
+                       "flapWindowMinutes": flap_minutes, "staleDays": stale_days,
+                       "spikeFactor": spike_factor},
+        "scanned": {"sessions": len(rows),
+                    "names": len({anomaly.bare(r["username"]) for r in rows})},
+        "from": _iso(start), "to": _iso(end), "hours": hours,
+        "scope": scope.describe(), "truncated": truncated,
+    }
+    if truncated:
+        data["warning"] = _TRUNCATED_WARNING
+    return JSONResponse({"ok": True, "data": data,
+                         "meta": {"readOnly": True, "grain": "session", "truncated": truncated}})
