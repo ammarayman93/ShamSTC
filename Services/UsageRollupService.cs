@@ -229,13 +229,16 @@ namespace ISPSystem.Services
 
             // الترقيمُ بمفتاح radacctid لا OFFSET: الجلساتُ القديمةُ الطويلة لا تُعاد
             // قراءتها في كل دفعة، وسرعةُ القراءة لا تنهار مع عمر الجدول.
+            // «مِنَ» لا «بعدَ»: جلسةٌ انقطعتْ على لحظةِ الحدِّ بالضبطِ لا ثوانِيَ لها في
+            // المقطعِ الذي يبدأُ هناك، لكن بايتاتِها — إن كانت بلا ثانيةٍ كما في جلسةِ
+            // flap — تسكنُ تلك الساعةَ وحدَها. فشرطٌ يُقصيها يُضيعُ استهلاكَها كلَّه.
             const string sql = @"SELECT radacctid, username, nasipaddress, acctstarttime, acctstoptime,
                                         acctupdatetime, COALESCE(acctinputoctets,0), COALESCE(acctoutputoctets,0)
                                  FROM radacct
                                  WHERE acctstarttime IS NOT NULL
                                    AND radacctid > @after
                                    AND acctstarttime < @to
-                                   AND (acctstoptime IS NULL OR acctstoptime > @from)
+                                   AND (acctstoptime IS NULL OR acctstoptime >= @from)
                                  ORDER BY radacctid
                                  LIMIT @cap";
 

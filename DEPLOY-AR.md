@@ -624,6 +624,38 @@ docker compose build analytics && docker compose --profile analytics up -d
 إلى `unrestricted`/`branch_ids` في الرحلة — التصفيةُ تُطبَّق مرّةً في `.NET` ومرّةً
 ثانيةً في SQL بايثون، لا مرّةً واحدةَ ويُفترض بها الصدق.
 
+### 12.5) مولّدُ بيانات المحاكاة (#123) — على قاعدةٍ رَميٍّ فقط
+
+للتلخيصِ (#121) والخدمةِ المصاحبةِ (#122) أن يُجرَّبا بأرقامٍ تشبه الحقيقةَ قبلَ أن
+يُجرَّبا على حقيقتها. المولّدُ يكتبُ في `radacct` وحده، ولا يُشغَّلُ إلّا على قاعدةٍ
+لا يخسرُها أحدٌ:
+
+```bash
+# قاعدةٌ رَميٌّ على منفذِ التطويرِ المحليّ (3307)، بلا سرٍّ في سطرِ الأوامر
+export SYNTH_DB_PASSWORD='...'          # أو DB_PASSWORD أو MYSQL_PWD — لا غيرُها
+python analytics-service/synthetic.py --database isp_synth --host 127.0.0.1 --port 3307 \
+       --days 30 --users 40 --anomalies --seed 7
+python analytics-service/synthetic.py --database isp_synth --host 127.0.0.1 --port 3307 --report
+python analytics-service/synthetic.py --database isp_synth --purge 2612011530
+```
+
+الأربعُ الطبقاتِ التي ترفضُ قبلَ أن تكتب (`analytics-service/README.md` § مولّدُ
+المحاكاة): قالبُ اسمِ الرميِ، ثم `SELECT DATABASE()` من السيرفرِ لا من طلبِنا، ثم
+الأسماءُ المحميّةُ (قائمةُ الكودِ + كلُّ `DB_NAME` في `.env`)، ثم ختمُ `SYNTH-<stamp>`
+في كلِّ سطرٍ ليكونَ المحوُ `DELETE … LIKE` مطابقاً لا حصراً بتاريخٍ يُخمَّن. والتجاوزُ
+المقصودُ عن قالبِ الاسمِ يحتاجُ مفتاحَينِ معاً:
+`--allow-any-database --confirm <الاسمَ نفسَه>`.
+
+- **على قاعدةِ إنتاجٍ: لا يعمل، ولا يُحاوَل.** `isp_system` واسمُ `.env` مرفوضانِ
+  رفضاً صريحاً مهما بدتِ الصلاحيّاتُ محدودةً — الكتابةُ في `radacct` الحيّةِ تعني
+  فاتورةً وألواحاً وشكوى مشترك.
+- `--report` و`--purge` قراءةٌ وحذفٌ لما خُتمَ به؛ لا يمسّانِ سطوراً كتبها المحاسبُ حقاً.
+- بلا جدولِ `radacct` في الهدفِ ترفضُ بجملةٍ عربيةٍ تسمّي الملفَ الذي يطبّقُ المخطّطَ
+  (`radius/database/radius_schema.sql`)، لا بانهيارِ اتصالٍ إنجليزيّ.
+- البرهانُ على الجهازِ لا في الورقة: `analytics-service/tests/test_synthetic_guard.py`
+  (٣٨ تحقّقاً) و`tests/ISPSystem.Tests/UsageRollupTests.cs` — الثاني يُلخّصُ أسطراً
+  بهذا الشكلِ عبرَ محرّكِ التلخيصِ الحقيقيّ ويقارنُ الثواني والبايتاتِ سلّةً سلّة.
+
 ## 13) لم يُحسم بعد (قراراته، لا نواقص)
 
 - #15/#16 تأكيد ترقية المرحلة 4 على القاعدة الحية وتحويل أعمدة longtext إلى VARCHAR.
