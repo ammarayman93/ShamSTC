@@ -180,6 +180,15 @@ describe('readState', () => {
         expect(layout).toContain('لم تصلْ قوائم مساندة');
     });
 
+    it('حاجزٌ: فشلُ «تعليمِ الإشعاراتِ مقروءةً» له مكانٌ يُرى فيهِ', () => {
+        // القائمةُ تُعلَّمُ في الجهازِ فورَ النقرِ، فالسقوطُ في السجلِّ لا يُرى إلا إنْ
+        // كُتِبَ: وإلا كانَ الصمتُ إخباراً كاذباً بأنَّ الخبرَ طُويَ من كلِّ مكانٍ.
+        const layout = readFileSync(resolve(process.cwd(), 'src/components/Layout.tsx'), 'utf8');
+        expect(layout).toMatch(/setAlertMarkFail\(markReadFailure\(e\)\)/);
+        expect(layout).toContain('<Snackbar');
+        expect(layout).toContain('alertMarkFail');
+    });
+
     it('حاجزٌ: فشلُ الحفظِ داخلَ الحوارِ يُعرَضُ داخلَ الحوارِ لا خلفَ ستارتِهِ', () => {
         // الـ Dialog بوابةٌ فوقَ الصفحةِ (z-index 1300): تبقى تنبيهاتُ أعلى الصفحةِ
         // خلفَ الستارةِ، فينقرُ الموظفُ «حفظ» على الجهازِ الحراريِّ فلا يرى أنَّ البيعَ
@@ -213,5 +222,34 @@ describe('readState', () => {
             if (writesFailure) offenders.push(file.replace(/\\/g, '/'));
         }
         expect(offenders, `حواراتٌ تُخفي فشلَ الحفظِ خلفَ ستارتِها: ${offenders.join('، ')}`).toEqual([]);
+    });
+
+    it('حاجزٌ: لا كتابةَ تُرمى في الفراغِ', () => {
+        // القراءةُ الساقطةُ تُرى «لا وجودَ» (#234)، والكتابةُ الساقطةُ أسوأُ: الموظفُ
+        // يرى فعلَهُ نافذاً وهو لم ينفذْ — تعليمُ إشعارٍ مقروءٍ يبقى في الجهازِ وحدَهُ،
+        // فيعودُ الإشعارُ من الحاسوبِ الآخرِ بلا سببٍ يسمّيهِ أحدٌ.
+        const offenders: string[] = [];
+        for (const file of sourcesIn('pages', 'components', 'services')) {
+            const raw = readFileSync(file, 'utf8');
+            const code = codeOnly(raw);
+            const rel = file.replace(/\\/g, '/');
+            for (const m of code.matchAll(/\.catch\s*\(/g)) {
+                const before = code.slice(Math.max(0, m.index - 300), m.index);
+                if (!/\bapi\.(post|put|delete|patch)\s*\(/.test(before)) continue;
+                if (!/^(?:\(\)|\([^)]*\)|[\w$]+)?\s*(?:=>)?\s*(?:undefined|\(\s*\)|\{\s*[@\s]*\})/.test(code.slice(m.index + 6, m.index + 60))) continue;
+                offenders.push(`${rel}:${code.slice(0, m.index).split('\n').length} سلسلةٌ ترمي فشلَ الكتابةِ`);
+            }
+            for (const m of code.matchAll(/\btry\s*\{/g)) {
+                const open = code.indexOf('{', m.index);
+                const body = braceBody(code, open);
+                if (!/\bapi\.(post|put|delete|patch)\s*\(/.test(body)) continue;
+                const after = code.slice(open + body.length);
+                const cm = after.match(/^\s*catch\s*(?:\([^)]*\))?\s*\{/);
+                if (!cm) continue;
+                const catchBody = braceBody(after, after.indexOf('{', cm.index));
+                if (/^[\s@]*$/.test(catchBody)) offenders.push(`${rel}:${code.slice(0, m.index).split('\n').length} حفظٌ في try بلا كلمةٍ في catch`);
+            }
+        }
+        expect(offenders, `كتاباتٌ تُخطئُ صامتةً: ${offenders.join('، ')}`).toEqual([]);
     });
 });

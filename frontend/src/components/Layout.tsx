@@ -25,6 +25,7 @@ import {
     alpha,
     Stack,
     Collapse,
+    Snackbar,
 } from '@mui/material';
 import {
     Menu as MenuIcon,
@@ -330,6 +331,9 @@ export default function Layout() {
     const [notifAnchor, setNotifAnchor] = useState<null | HTMLElement>(null);
     const [alerts, setAlerts] = useState<ServerAlert[]>([]);
     const [readIds, setReadIds] = useState<string[]>(loadReadIds);
+    // تعليمُ «مقروءٍ» كتابةٌ في السجلِّ لا في المتصفِّحِ وحدَهُ: إذا سقطتْ وجبَ أن تُرى،
+    // وإلا مضى الموظفُ يعتقدُ أنَّ الخبرَ طُويَ من كلِّ جهازٍ وهو يعودُ من الآخرِ.
+    const [alertMarkFail, setAlertMarkFail] = useState('');
     const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
         internet: true,
         accounting: false,
@@ -392,18 +396,30 @@ export default function Layout() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.type]);
 
+    const markReadFailure = (e: any): string => {
+        const status = e?.response?.status;
+        if (status === 403) return 'لا صلاحيةَ لتعليم الإشعارات مقروءةً في السجل: ستعود إليك من أي جهازٍ آخر.';
+        const why = status ? `رمز ${status}` : (e?.message ? 'تعذّر الاتصال' : 'خطأ غير مسمّى');
+        return `لم يُسجَّل تعليم الإشعارات في السجل (${why}). الجهاز علّمها محلياً فقط، فتعود من جهازٍ آخر أو بعد تحديث القائمة.`;
+    };
+
     const markAllAlertsRead = () => {
         setReadIds(rememberRead([...readIds, ...alerts.map((a) => a.id)]));
-        // سطرٌ محفوظٌ في السجلّ لا يُمحى بlocalStorage جهازٍ واحد: بلا هذه الدعوة يعود
+        setAlertMarkFail('');
+        // سطرٌ محفوظٌ في السجلّ لا يُمحى بـlocalStorage جهازٍ واحد: بلا هذه الدعوة يعود
         // الجرسُ من الحاسوب الآخر بعد كل «اقرأ الكل».
-        if (alerts.some(isPersisted)) api.post('/alerts/read-all').catch(() => undefined);
+        if (alerts.some(isPersisted)) {
+            api.post('/alerts/read-all').catch((e) => setAlertMarkFail(markReadFailure(e)));
+        }
     };
 
     const openAlert = (alert: ServerAlert) => {
         setReadIds(rememberRead([...readIds, alert.id]));
         setNotifAnchor(null);
         if (isPersisted(alert)) {
-            api.post(`/alerts/${alert.id.slice(PERSISTED.length)}/read`).catch(() => undefined);
+            setAlertMarkFail('');
+            api.post(`/alerts/${alert.id.slice(PERSISTED.length)}/read`)
+                .catch((e) => setAlertMarkFail(markReadFailure(e)));
             navigate(alert.link || '/towers');
             return;
         }
@@ -822,6 +838,18 @@ export default function Layout() {
                         فراغُها عدمُ وصولٍ لا عدمُ وجودٍ — لا تُضِفْ بديلاً ولا تُغيِّرْ قيمةً اعتماداً عليها، وأعدْ فتح الشاشة.
                     </Alert>
                 )}
+                <Snackbar
+                    open={!!alertMarkFail}
+                    anchorOrigin={{ vertical: 'bottom', horizontal: 'center' }}
+                    onClose={() => setAlertMarkFail('')}
+                    message={alertMarkFail}
+                    autoHideDuration={9000}
+                >
+                    <Alert severity="warning" variant="filled" onClose={() => setAlertMarkFail('')}
+                        sx={{ direction: 'rtl', maxWidth: 560 }}>
+                        {alertMarkFail}
+                    </Alert>
+                </Snackbar>
                 <ConfirmProvider>
                     <PageErrorBoundary key={location.pathname}>
                         <Outlet />
