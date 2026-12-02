@@ -403,11 +403,16 @@ export default function Clients() {
             const body = response.data?.data ?? response.data?.Data ?? response.data;
             // «فُصلت» قولٌ قابل للتكذيب: إن بقيت حلقةٌ في radacct مفتوحةً فالبطاقةُ
             // معلّقةٌ والخطُّ ما زال حيّاً، فلا تُخبَرُ الشاشةُ بالنجاحِ المجرّد.
-            setSuccess(!body?.isActive
+            setSuccess((!body?.isActive
                 ? (body?.sessionKicked
                     ? 'تم تحديث التواريخ وتعليق الاشتراك وفصل الجلسة'
                     : 'تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')
-                : 'تم تحديث تواريخ الاشتراك');
+                : 'تم تحديث تواريخ الاشتراك')
+                // تاريخُ اللوحةِ لا يعني شيئاً للشارعِ: إن لم يُكتَبْ سطرُ Expirationِ
+                // فالبطاقةُ باقِيَةٌ على حِزامِها القديمِ رغمَ السطرِ الأخضرِ هنا.
+                + (body?.radiusDateApplied === false
+                    ? ' — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ'
+                    : ''));
             setTimeout(() => setSuccess(''), 3000);
             // أعد تحميل الإحصاءات
             const ls = await api.get(`/clients/${id}/live-stats`);
@@ -538,11 +543,19 @@ export default function Clients() {
         setSubmitting(true);
         setError('');
         try {
-            await api.post(`/clients/${selectedClient.id}/activate`);
-            setSuccess('تم تفعيل العميل في النظام وRADIUS بنجاح');
-            setTimeout(() => setSuccess(''), 3000);
+            const res = await api.post(`/clients/${selectedClient.id}/activate`);
+            const d = res.data?.data ?? {};
             setActivateDialogOpen(false);
             fetchClients();
+            // أخضرُ يقولُ «مفعّلٌ» وبطاقةٌ ترفضُ الدخولَ هو الصمتُ نفسُهُ الذي
+            // كانَ يتركُ المشتركُ في الشارعِ، فالنقصُ يُعلَنُ حمراً. والكتابةُ بعدَ
+            // fetchClients لأنَّ أوَّلَ سطرٍ فيهِ يمسحُ الخطأَ.
+            if (d.radiusEnabled === false) {
+                setError(d.message || 'لم تُمحَ بطاقةُ RADIUS — أعِدِ التفعيلَ من هنا.');
+            } else {
+                setSuccess(d.message || 'تم تفعيل العميل في النظام وRADIUS بنجاح');
+                setTimeout(() => setSuccess(''), 5000);
+            }
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل تفعيل العميل');
         } finally {
@@ -583,15 +596,19 @@ export default function Clients() {
             });
             const d = res.data?.data ?? {};
             const paid = Number(d.amount || 0) > 0;
+            const cardFixed = d.radiusDateApplied !== false && d.radiusEnabled !== false;
             setSuccess(
-                paid
+                (paid
                     ? `تم تجديد الاشتراك وقُبِض ${settleNote({
                         amount: d.amount,
                         settlementCurrency: d.settlementCurrency,
                         settlementRate: d.settlementRate,
                         settlementAmount: d.settlementAmount,
                     })} في ${d.cashBox || 'صندوق القبض'}`
-                    : 'تم تجديد الاشتراك (باقةٌ بلا ثمن)',
+                    : 'تم تجديد الاشتراك (باقةٌ بلا ثمن)')
+                    + (cardFixed
+                        ? ''
+                        : ' — لكن بطاقةَ RADIUS لم تُحدَّثْ بالكامل، فأعِدِ التفعيلَ من هنا قبلَ أن يعودَ المشتركُ إلى البيتِ'),
             );
             setTimeout(() => setSuccess(''), 5000);
             setRenewDialogOpen(false);
@@ -2022,6 +2039,11 @@ const handleResetPasswordConfirm = async () => {
             >
                 <DialogTitle>تأكيد الحذف</DialogTitle>
                 <DialogContent>
+                    {error && (
+                        <Alert severity="error" sx={{ mb: 2 }}>
+                            {error}
+                        </Alert>
+                    )}
                     هل تريد حذف العميل{' '}
                     <strong>{selectedClient?.fullName}</strong>؟
                 </DialogContent>

@@ -95,8 +95,14 @@ namespace ISPSystem.backend.Controllers
                 }
 
                 // RADIUS
-                await _radius.UpdateExpiration(client.Username, sub.EndDate);
-                await _radius.EnableUser(client.Username);
+                // الحدُّ يُعلَنُ فشلُهُ منذَ #226، وبقيَ التاريخُ والتفعيلُ صمتاً: «تمَّ
+                // التفعيلُ» والبطاقةُ ما تزالُ مرفوضةً أو حزامُها أقدمُ من اليومِ.
+                if (!await _radius.UpdateExpiration(client.Username, sub.EndDate))
+                    _logger.LogWarning("تفعيل {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فالتجديدُ في اللوحةِ لا في الشبكةِ.",
+                        client.Username);
+                if (!await _radius.EnableUser(client.Username))
+                    _logger.LogWarning("تفعيل {User}: لم يُمحَ Auth-Type Reject — البطاقةُ ترفضُ الدخولَ رغمَ الاشتراكِ الحيِّ.",
+                        client.Username);
                 if (string.IsNullOrWhiteSpace(plan.Speed))
                 {
                     // تخطٍّ بلا سطرٍ كانَ يعني مالاً دخلَ ومشترِكاً على غيرِ باقتِهِ.

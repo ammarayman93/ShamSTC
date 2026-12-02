@@ -8,6 +8,7 @@ const api = vi.hoisted(() => ({
     get: vi.fn(),
     post: vi.fn(),
     put: vi.fn(),
+    delete: vi.fn(),
 }));
 
 vi.mock('../services/api', () => ({ default: api }));
@@ -119,5 +120,97 @@ describe('Clients edit', () => {
         await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
 
         expect(await screen.findByText('تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')).toBeInTheDocument();
+    });
+
+    it('says the card did not follow when the new date never reached RADIUS', async () => {
+        // سطرٌ أخضرُ في اللوحةِ وحزامٌ ميّتٌ في radcheck: تاريخُ الشبكةِ يُقرَأُ من
+        // الردِّ لا من تاريخِ الاشتراكِ، وإلا بقيَ المشتركُ مرفوضاً وهو مدفوعٌ.
+        api.put.mockImplementation(async (url: string) => (url === '/clients/7/subscription-dates'
+            ? { data: { success: true, data: { isActive: true, radiusDateApplied: false } } }
+            : { data: { success: true, data: {} } }));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        await setSubscriptionDates();
+        await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
+
+        expect(await screen.findByText(
+            'تم تحديث تواريخ الاشتراك — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ',
+        )).toBeInTheDocument();
+    });
+
+    it('shows red instead of green when activation leaves the card rejected', async () => {
+        api.get.mockImplementation(async (url: string) => {
+            if (url === '/clients') {
+                return { data: { success: true, data: { data: [{ ...client, status: 'Suspended' }], total: 1 } } };
+            }
+            if (url === '/clients/7') return { data: { success: true, data: { ...client, status: 'Suspended' } } };
+            if (url === '/clients/7/live-stats') return { data: { data: null } };
+            if (url === '/branches/scope') {
+                return { data: { data: { options: [], unrestricted: true } } };
+            }
+            return { data: { data: [] } };
+        });
+        api.post.mockResolvedValue({
+            data: {
+                success: true,
+                data: {
+                    radiusEnabled: false,
+                    message: 'تم تفعيل العميل بنجاح — لكن بطاقةَ RADIUS بقِيَت مرفوضةً، فأعِدِ التفعيلَ قبلَ أن يتصلَ المشتركُ',
+                },
+            },
+        });
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        const username = await screen.findByText('client7');
+        const row = username.closest('tr');
+        expect(row).not.toBeNull();
+        await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+        await user.click(screen.getByRole('menuitem', { name: /تفعيل العميل/ }));
+        await user.click(screen.getByRole('button', { name: 'تفعيل' }));
+
+        expect(await screen.findByText(
+            'تم تفعيل العميل بنجاح — لكن بطاقةَ RADIUS بقِيَت مرفوضةً، فأعِدِ التفعيلَ قبلَ أن يتصلَ المشتركُ',
+        )).toBeInTheDocument();
+    });
+
+    it('keeps the refusal visible inside the delete dialog when the card will not close', async () => {
+        // الحذفُ الآن يرفضُ أن يتركَ بطاقةً حيّةً بلا صاحبٍ؛ والرسالةُ خلفَ النافذةِ
+        // لا تُرى، فتُكتَبُ داخلَها حيثَ يقفُ الموظفُ.
+        api.delete.mockRejectedValue({
+            response: {
+                data: {
+                    success: false,
+                    message: 'لم تُغلَقْ بطاقةُ RADIUS لهذا العميلِ، فالحذفُ يتركوها حيّةً لا سبيلَ إلى إقفالِها من اللوحةِ. أصلحْ وصولَ التطبيقِ إلى قاعدةِ RADIUS ثمَّ أعدِ الحذفَ.',
+                },
+            },
+        });
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        const username = await screen.findByText('client7');
+        const row = username.closest('tr');
+        expect(row).not.toBeNull();
+        await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+        await user.click(screen.getByRole('menuitem', { name: /^حذف$/ }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'حذف' }));
+
+        expect(await within(dialog).findByText(/لم تُغلَقْ بطاقةُ RADIUS/)).toBeInTheDocument();
+        expect(within(dialog).getByText(/هل تريد حذف العميل/)).toBeInTheDocument();
     });
 });

@@ -814,6 +814,8 @@ namespace ISPSystem.Controllers
             await _context.SaveChangesAsync();
 
             var radiusOk = await _radius.EnableUser(client.Username);
+            if (!radiusOk)
+                _logger.LogWarning("تفعيل {User}: لم يُمحَ Auth-Type Reject — اللوحةُ تقولُ مفعّلٌ والبطاقةُ ترفضُ الدخولَ.", client.Username);
             await _audit.Log("Activate", "Client", id);
             await _messaging.EnqueueActivationAsync(activeSubId.Value, ActorId);
 
@@ -823,6 +825,9 @@ namespace ISPSystem.Controllers
                 status = "Active",
                 radiusEnabled = radiusOk,
                 message = "تم تفعيل العميل بنجاح"
+                    + (radiusOk
+                        ? ""
+                        : " — لكن بطاقةَ RADIUS بقِيَت مرفوضةً، فأعِدِ التفعيلَ قبلَ أن يتصلَ المشتركُ")
             }));
         }
 
@@ -840,8 +845,16 @@ namespace ISPSystem.Controllers
                 var sub = await _subscriptionService.Renew(id, planId);
 
                 // تحديث تاريخ الانتهاء في RADIUS + تفعيل المستخدم
-                await _radius.UpdateExpiration(client.Username, sub.EndDate);
-                await _radius.EnableUser(client.Username);
+                // الصمتُ هنا مالٌ يذهبُ: الحدُّ يُعلَنُ فشلُهُ أسفَلَ، والتاريخُ والتفعيلُ
+                // كانا يُتركانِ — «تمَّ التجديدُ» والبطاقةُ مرفوضةٌ أو حزامُها ميّتٌ.
+                var radiusDateApplied = await _radius.UpdateExpiration(client.Username, sub.EndDate);
+                if (!radiusDateApplied)
+                    _logger.LogWarning("تجديد {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فالتجديدُ في اللوحةِ لا في الشبكةِ.",
+                        client.Username);
+                var radiusEnabled = await _radius.EnableUser(client.Username);
+                if (!radiusEnabled)
+                    _logger.LogWarning("تجديد {User}: لم يُمحَ Auth-Type Reject — البطاقةُ ترفضُ الدخولَ رغمَ الاشتراكِ الحيِّ.",
+                        client.Username);
 
                 // سرعة الباقة المختارة
                 if (sub.Plan != null && !string.IsNullOrWhiteSpace(sub.Plan.Speed))
@@ -936,10 +949,15 @@ namespace ISPSystem.Controllers
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
-                    message = amount > 0
+                    message = (amount > 0
                         ? $"تم تجديد الاشتراك وقُبِض المبلغ في {receiptBox.Name}"
-                        : "تم تجديد الاشتراك (باقة بلا ثمن)",
+                        : "تم تجديد الاشتراك (باقة بلا ثمن)")
+                        + (radiusDateApplied && radiusEnabled
+                            ? ""
+                            : " — لكن بطاقةَ RADIUS لم تُحدَّثْ بالكامل، فأعِدِ التفعيلَ من شاشةِ المشتركِ قبلَ أن يعودَ إلى البيتِ"),
                     newEndDate = sub.EndDate,
+                    radiusDateApplied = radiusDateApplied,
+                    radiusEnabled = radiusEnabled,
                     daysAdded = sub.Plan?.DurationDays,
                     planId = sub.PlanId,
                     planName = sub.Plan?.Name,
@@ -1231,11 +1249,19 @@ namespace ISPSystem.Controllers
                 await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
 
             // مزامنة RADIUS
-            await _radius.UpdateExpiration(client.Username, sub.EndDate);
+            // هذا المسارُ هو العلاجُ المسمّى في فحوصِ preflight لحزامٍ ميّتٍ، فإن هوَ
+            // صمتَ على الفشلِ بقيَ المريضُ على حالِهِ والشاشةُ تقولُ «تمَّ التحديثُ».
             bool sessionKicked = false;
+            var radiusDateApplied = await _radius.UpdateExpiration(client.Username, sub.EndDate);
+            if (!radiusDateApplied)
+                _logger.LogWarning("تواريخُ {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فاللوحةُ حيّةٌ والشبكةُ لا تعرفُ.",
+                    client.Username);
             if (sub.IsActive)
             {
-                await _radius.EnableUser(client.Username);
+                var radiusEnabled = await _radius.EnableUser(client.Username);
+                if (!radiusEnabled)
+                    _logger.LogWarning("تواريخُ {User}: لم يُمحَ Auth-Type Reject — البطاقةُ ترفضُ الدخولَ رغمَ الاشتراكِ الحيِّ.",
+                        client.Username);
                 if (client.Status != "Active")
                 {
                     client.Status = "Active";
@@ -1244,7 +1270,10 @@ namespace ISPSystem.Controllers
             }
             else
             {
-                await _radius.DisableUser(client.Username);
+                var radiusDisabled = await _radius.DisableUser(client.Username);
+                if (!radiusDisabled)
+                    _logger.LogWarning("تواريخُ {User}: لم يُكتَبْ Auth-Type Reject — الاشتراكُ انتهى في اللوحةِ والبطاقةُ تقبلُ الدخولَ.",
+                        client.Username);
                 // الحلقةُ المؤتمتةُ تُغلق radacct عندَ كلِّ فصلٍ، وهذا المسارُ اليدويُ لا
                 // يفعل: بقيَ السطرُ مفتوحاً رغمَ أن الحزمةَ الأصليةَ تُحصيهِ جلسةً حيّة،
                 // فلما رُمِّمَ الاشتراكُ رُدَّ الدخولُ بـ Access-Reject والبطاقةُ تقولُ
@@ -1263,10 +1292,12 @@ namespace ISPSystem.Controllers
 
             return Ok(ApiResponse<object>.Ok(new
             {
-                message = "تم تحديث تواريخ الاشتراك",
+                message = "تم تحديث تواريخ الاشتراك"
+                    + (radiusDateApplied ? "" : " — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ"),
                 startDate = sub.StartDate,
                 endDate = sub.EndDate,
                 isActive = sub.IsActive,
+                radiusDateApplied,
                 sessionKicked
             }));
         }
@@ -1479,7 +1510,18 @@ namespace ISPSystem.Controllers
                     $"لا يمكن الحذف العادي: له {subInvoices} فاتورة اشتراك و{subPayments} دفعة، وحذفها يُمحو أثراً مالياً." +
                     " عطّل العميل من بطاقته لإبقاء تاريخه، أو استخدم «حذف نهائي» إن كنت تريد محو اشتراكاته وفواتيره."));
 
-            await _radius.DisableUser(client.Username);
+            // حذفُ العميلِ وبطاقَتُهُ حيّةٌ يتركُ بطاقةً لا صاحبَ لها: لا شاشةَ تُمسكُها ولا
+            // فاتورةَ تُحصيها، وهيَ تقبلُ الدخولَ حتى يُمحَ سطرُها يدوياً. فالحاجزُ حيثُ تُعلَمُ
+            // البطاقةُ، وتنبيهٌ حيثُ لا تُعلَمُ، ولا كتابةَ حيثُ لا سطرَ — فسطرُ Rejectٍ لاسمٍ
+            // بلا بطاقةٍ يتيمٌ هو نفسُهُ في radcheck.
+            var (cardKnown, cardExists) = await _radius.HasAccountAsync(client.Username);
+            if (!cardKnown)
+                _logger.LogWarning("حذف {User}: لا تُقرَأُ بطاقةُ RADIUS، فإن كانَ لها سطرٌ بقِيَ مفتوحاً بلا صاحبٍ بعدَ الحذفِ.",
+                    client.Username);
+            else if (cardExists && !await _radius.DisableUser(client.Username))
+                return BadRequest(ApiResponse<string>.Fail(
+                    "لم تُغلَقْ بطاقةُ RADIUS لهذا العميلِ، فالحذفُ يتركوها حيّةً لا سبيلَ إلى إقفالِها من اللوحةِ. " +
+                    "أصلحْ وصولَ التطبيقِ إلى قاعدةِ RADIUS ثمَّ أعدِ الحذفَ."));
 
             _context.Clients.Remove(client);
             await _context.SaveChangesAsync();

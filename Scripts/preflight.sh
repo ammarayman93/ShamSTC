@@ -594,6 +594,35 @@ PLAN_ROWS
           ;;
       esac
 
+      # بطاقةٌ لها سطرٌ في radcheck ولا صفَّ لها في Clients: حذفٌ جرى والقاعدةُ
+      # موصودةٌ، أو تراجعُ استيرادٍ كنسَ الصفَّ وتركَ السطرَ — واللوحةُ لا تراه ولا
+      # فاتورةَ تُحصيهِ، وهوَ يدخلُ الشبكةَ. القياسُ 2026-12-02 على isp_system: صفرٌ.
+      case " $have " in
+        *" radcheck "*)
+          orphan_rows="$(printf "SELECT 'orphan_open', COUNT(*) FROM (SELECT rc.Username FROM \`%s\`.radcheck rc LEFT JOIN \`%s\`.Clients c ON c.Username=rc.Username WHERE c.Id IS NULL AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck r2 WHERE r2.Username=rc.Username AND r2.attribute='Auth-Type' AND r2.value='Reject') GROUP BY rc.Username) g_open UNION ALL SELECT 'orphan_any', COUNT(*) FROM (SELECT rc.Username FROM \`%s\`.radcheck rc LEFT JOIN \`%s\`.Clients c ON c.Username=rc.Username WHERE c.Id IS NULL GROUP BY rc.Username) g_all;" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" \
+                           | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+          gon="$(printf '%s\n' "$orphan_rows" | awk -F'\t' '$1=="orphan_open"{print $2}')"
+          gall="$(printf '%s\n' "$orphan_rows" | awk -F'\t' '$1=="orphan_any"{print $2}')"
+          case "$gon" in
+            ""|*[!0-9]*)
+              warn "لم تُقرَأِ البطاقاتُ اليتيمةُ من '$rdb' — تحقّقُ يدوياً: SELECT DISTINCT rc.Username FROM ${rdb}.radcheck rc LEFT JOIN ${rdb}.Clients c ON c.Username=rc.Username WHERE c.Id IS NULL"
+              ;;
+            0)
+              ok "لا بطاقةَ RADIUS مفتوحةً بلا صاحبٍ في '$rdb'"
+              ;;
+            *)
+              # يتيمةٌ مفتوحةٌ = إنترنتُ بلا حسابٍ: حاجزٌ لأنَّ لا شاشةَ تُمسكُها بعدَ اليومِ.
+              fail "$gon بطاقةٌ في radcheck لا عميلَ لها في '$rdb' وبابُها مفتوحٌ — تدخلُ ولا تُحصيها فاتورةٌ ولا تُمسكُها اللوحةُ: اقفُلْها بسطرِ Auth-Type:=Reject أو امحُ سطورَها من radcheck بعدَ التأكّدِ"
+              ;;
+          esac
+          case "$gall" in
+            ""|*[!0-9]*) : ;;
+            0) : ;;
+            *) warn "$gall بطاقةٌ يتيمةٌ في '$rdb' بحالاتِها كلِّها (مرفوضُها معَ مفتوحِها) — امحُ سطورَها من radcheck/radreply إذا تأكّدتَ أنَّ لا عميلَ بهذا الاسمِ" ;;
+          esac
+          ;;
+      esac
+
       # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
       # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ
       # له في RADIUS_ALLOWED_CLIENTS = لوحةٌ خضراءُ وراوترٌ تُردُّ كلُّ حزمةٍ منه
