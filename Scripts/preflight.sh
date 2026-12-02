@@ -623,6 +623,48 @@ PLAN_ROWS
           ;;
       esac
 
+      # لوحةٌ تقولُ موقوفاً وبطاقةٌ تَقبلُ الدخولَ: الإيقافُ اليدويُّ أو حلقةُ المنتهينَ
+      # رمى نتيجةَ الكتابةِ أرضاً — «DisconnectUserُ» كانَ يُغلِقُ الجلسةَ ويَعِدُ بالتعطيلِ
+      # ثمَّ يردُّ صواباً دائماً. القياسُ 2026-12-02 على isp_system: صفرٌ.
+      case " $have " in
+        *" radcheck "*)
+          cut_open="$(printf "SELECT COUNT(DISTINCT c.Id) FROM \`%s\`.Clients c WHERE c.Status IN ('Suspended','Expired') AND EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username) AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Auth-Type' AND rc.value='Reject') AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Expiration' AND STR_TO_DATE(rc.value,'%%d %%M %%Y %%H:%%i:%%s')<NOW());" "$rdb" "$rdb" "$rdb" "$rdb" \
+                       | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+          case "$cut_open" in
+            ""|*[!0-9]*)
+              warn "لم تُقرَأِ البطاقاتُ الموقوفةُ من '$rdb' — تحقّقُ يدوياً: SELECT c.Username FROM ${rdb}.Clients c WHERE c.Status IN ('Suspended','Expired') AND NOT EXISTS(SELECT 1 FROM ${rdb}.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Auth-Type' AND rc.value='Reject')"
+              ;;
+            0)
+              ok "لا موقوفَ في اللوحةِ تَقبلُ بطاقتُهُ الدخولَ في '$rdb'"
+              ;;
+            *)
+              fail "$cut_open مشتركٌ موقوفٌ أو منتهٍ في '$rdb' وبطاقَتُهُ لم تُقفَلْ — يدخلُ الشبكةَ واللوحةُ تقولُ غيرَ ذلكَ: أوقِفْهُ من بطاقةِ المشتركِ، أو اكتبْ سطرَ Auth-Type:=Reject في radcheck بعدَ أن يصلَ التطبيقُ إلى القاعدةِ"
+              ;;
+          esac
+          ;;
+      esac
+
+      # سطرٌ في radacct بلا acctstoptime لعميلٍ موقوفٍ: الفصلُ جرى والإغلاقُ لم يَبلُغْ،
+      # فاللوحةُ والجلساتُ الحيّةُ وتعدادُ «حسابٌ واحدٌ» كلُّها تقرأُ رقماً واحداً كاذباً.
+      # ستُّ ساعاتٍ سِعةٌ للفصلِ البطيءِ لا للنسيانِ. القياسُ 2026-12-02 على isp_system: صفرٌ.
+      case " $have " in
+        *" radacct "*)
+          stale_acct="$(printf "SELECT COUNT(*) FROM \`%s\`.radacct ra JOIN \`%s\`.Clients c ON c.Username=ra.Username WHERE ra.acctstoptime IS NULL AND c.Status IN ('Suspended','Expired') AND ra.acctstarttime<NOW()-INTERVAL 6 HOUR;" "$rdb" "$rdb" \
+                        | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+          case "$stale_acct" in
+            ""|*[!0-9]*)
+              warn "لم يُقرَأِ الجلساتُ المفتوحةُ من '$rdb' — تحقّقُ يدوياً: SELECT ra.Username FROM ${rdb}.radacct ra JOIN ${rdb}.Clients c ON c.Username=ra.Username WHERE ra.acctstoptime IS NULL AND c.Status IN ('Suspended','Expired')"
+              ;;
+            0)
+              ok "لا جلسةٌ محاسبيةٌ معلّقةٌ على موقوفٍ في '$rdb'"
+              ;;
+            *)
+              warn "$stale_acct جلسةٌ في radacct بقيتْ مفتوحةً لأكثرَ من ستِّ ساعاتٍ على عميلٍ موقوفٍ في '$rdb' — تُحصى حيّةً وتُبطِلُ مقعدَ الحسابِ الفريدِ: افصلْها من شاشةِ الجلساتِ أو أغلِقِ السطرَ بـ acctstoptime=NOW()"
+              ;;
+          esac
+          ;;
+      esac
+
       # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
       # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ
       # له في RADIUS_ALLOWED_CLIENTS = لوحةٌ خضراءُ وراوترٌ تُردُّ كلُّ حزمةٍ منه

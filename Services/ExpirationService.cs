@@ -105,7 +105,13 @@ namespace ISPSystem.Services
 
                             var username = sub.Client.Username;
                             var disabled = await radius.DisableUser(username);
-                            await radius.DisconnectUser(username);
+                            // الرفضُ كُتِبَ وفُحصَ في السطرِ السابقِ: كانَ الطلبُ بتمامِ disableUser
+                            // يعيدُ كتابتَهُ ويُلقي بالردِّ أرضاً — ثلاثمئةُ منتهٍ بستّمئةِ كتابةٍ
+                            // ولا أحدَ يسمَعُ إن كانَ الإغلاقُ نفسُهُ قد فشلَ.
+                            if (!await radius.DisconnectUser(username, disableUser: false))
+                                _logger.LogWarning(
+                                    "⚠️ انتهاء {Username}: أُغلقَ البابُ في radcheck وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً واللوحةُ تقولُ منتهياً.",
+                                    username);
 
                             await KillLiveSessionsAsync(
                                 sub.Client, username, mikroTik, coaKill, _logger);

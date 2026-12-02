@@ -767,9 +767,13 @@ namespace ISPSystem.Controllers
             // 1) تعطيل في RADIUS
             var radiusOk = await _radius.DisableUser(client.Username);
 
-            // 2) إغلاق جلسة المحاسبة
-            try { await _radius.DisconnectUser(client.Username); }
+            // 2) إغلاق جلسة المحاسبة — تعطيلُ radcheck جرى في السطرِ السابقِ وفُحصَ،
+            // فلا تُعادُ كتابتُهُ هنا بصمتٍ ولا يُترَكُ سطرُ radacct مفتوحاً بلا سامعٍ.
+            bool radacctClosed = false;
+            try { radacctClosed = await _radius.DisconnectUser(client.Username, disableUser: false); }
             catch (Exception ex) { Console.WriteLine($"DisconnectUser: {ex.Message}"); }
+            if (!radacctClosed)
+                _logger.LogWarning("إيقافُ {User}: البابُ أُغلقَ في radcheck وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً واللوحةُ تقولُ موقوفاً.", client.Username);
 
             // 3) فصل الجلسة الفعلية من المايكروتيك فوراً
             bool kicked = false;
@@ -783,10 +787,13 @@ namespace ISPSystem.Controllers
                 clientId = id,
                 status = "Suspended",
                 radiusDisabled = radiusOk,
+                radacctClosed,
                 sessionKicked = kicked,
-                message = kicked
+                message = (kicked
                     ? "تم إيقاف العميل وفصل جلسته من الشبكة"
-                    : "تم إيقاف العميل (لم تكن هناك جلسة نشطة على المايكروتيك)"
+                    : "تم إيقاف العميل (لم تكن هناك جلسة نشطة على المايكروتيك)")
+                    + (radiusOk ? "" : " — ولم تُغلَقْ بطاقةُ RADIUS، فأعِدِ الإيقافَ قبلَ أن يعيدَ المشتركُ الاتصالَ")
+                    + (radacctClosed ? "" : " — وبقِيَ سطرُ الجلسةِ في radacct مفتوحاً، تُحصى حيّةً واللوحةُ تقولُ موقوفاً")
             }));
         }
 
@@ -1278,8 +1285,11 @@ namespace ISPSystem.Controllers
                 // يفعل: بقيَ السطرُ مفتوحاً رغمَ أن الحزمةَ الأصليةَ تُحصيهِ جلسةً حيّة،
                 // فلما رُمِّمَ الاشتراكُ رُدَّ الدخولُ بـ Access-Reject والبطاقةُ تقولُ
                 // «Active». الإغلاقُ هُنا يجعلُ التوقيعَ اليدويَ مساوياً للحلقةِ لا أخفَّ.
-                try { await _radius.DisconnectUser(client.Username, disableUser: false); }
+                bool radacctClosed = false;
+                try { radacctClosed = await _radius.DisconnectUser(client.Username, disableUser: false); }
                 catch (Exception ex) { Console.WriteLine($"Close sessions on dates: {ex.Message}"); }
+                if (!radacctClosed)
+                    _logger.LogWarning("تواريخُ {User}: كُتِبَ الرفضُ وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً بعدَ التوقفِ.", client.Username);
                 bool kicked = false;
                 try { kicked = await KickClientSession(client); }
                 catch (Exception ex) { Console.WriteLine($"Kick after dates: {ex.Message}"); }

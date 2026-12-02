@@ -184,6 +184,38 @@ describe('Clients edit', () => {
         )).toBeInTheDocument();
     });
 
+    it('shows red when suspending left the accounting session open', async () => {
+        // «أُوقفَ» وسطرُ radacct على حالِهِ: الجلسةُ تُحصى حيّةً واللوحةُ تقولُ موقوفاً،
+        // فالعبرةُ بردِّ البطاقةِ لا بضوءٍ أخضرَ.
+        api.post.mockResolvedValue({
+            data: {
+                success: true,
+                data: {
+                    radiusDisabled: true,
+                    radacctClosed: false,
+                    sessionKicked: true,
+                    message: 'تم إيقاف العميل وفصل جلسته من الشبكة — وبقِيَ سطرُ الجلسةِ في radacct مفتوحاً، تُحصى حيّةً واللوحةُ تقولُ موقوفاً',
+                },
+            },
+        });
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        const username = await screen.findByText('client7');
+        const row = username.closest('tr');
+        expect(row).not.toBeNull();
+        await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+        await user.click(screen.getByRole('menuitem', { name: /إيقاف العميل/ }));
+        const dialog = await screen.findByRole('dialog');
+        await user.click(within(dialog).getByRole('button', { name: 'إيقاف' }));
+
+        expect(await screen.findByText(/بقِيَ سطرُ الجلسةِ في radacct مفتوحاً/)).toBeInTheDocument();
+    });
+
     it('keeps the refusal visible inside the delete dialog when the card will not close', async () => {
         // الحذفُ الآن يرفضُ أن يتركَ بطاقةً حيّةً بلا صاحبٍ؛ والرسالةُ خلفَ النافذةِ
         // لا تُرى، فتُكتَبُ داخلَها حيثَ يقفُ الموظفُ.

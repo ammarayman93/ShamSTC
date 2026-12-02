@@ -520,11 +520,18 @@ export default function Clients() {
         setSubmitting(true);
         setError('');
         try {
-            await api.post(`/clients/${selectedClient.id}/suspend`);
-            setSuccess('تم إيقاف العميل وتعطيله في RADIUS بنجاح');
-            setTimeout(() => setSuccess(''), 3000);
+            const res = await api.post(`/clients/${selectedClient.id}/suspend`);
+            const d = res.data?.data ?? {};
             setSuspendDialogOpen(false);
             fetchClients();
+            // الكتابةُ بعدَ fetchClients لأنَّ أوَّلَ سطرٍ فيهِ يمسحُ الخطأَ:
+            // «أُوقفَ» أخضرُ وبطاقةٌ تَقبلُ الدخولَ أو جلسةٌ لم تُغلَقْ هو الصمتُ نفسُهُ.
+            if (d.radiusDisabled === false || d.radacctClosed === false) {
+                setError(d.message || 'لم تُغلَقْ بطاقةُ RADIUS بالكامل — أعِدِ الإيقافَ من هنا.');
+            } else {
+                setSuccess(d.message || 'تم إيقاف العميل وتعطيله في RADIUS بنجاح');
+                setTimeout(() => setSuccess(''), 5000);
+            }
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل إيقاف العميل');
         } finally {

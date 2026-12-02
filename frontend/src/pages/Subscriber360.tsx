@@ -148,12 +148,21 @@ export default function Subscriber360() {
         return () => clearTimeout(t);
     }, [notice]);
 
+    // الشاشةُ كانتْ تقرأُ النجاحَ لا البطاقةَ: إن قالَ الردُّ «لم يُمحَ الرفضُ» أو
+    // «بقِيَ سطرُ الجلسةِ مفتوحاً» فليسَ أخضرَ، واليتيمُ في الشبكةِ لا تُمسكُهُ هذهِ الشاشةُ.
+    const cardIncomplete = (d: any) =>
+        d?.radiusEnabled === false || d?.radiusDisabled === false ||
+        d?.radiusDateApplied === false || d?.radacctClosed === false;
+
     const act = async (label: string, fn: () => Promise<any>) => {
         setBusy(label);
         try {
             setError('');
             const res = await fn();
-            setNotice(res?.data?.message || label);
+            const payload = res?.data?.data ?? {};
+            const text = payload.message || res?.data?.message || label;
+            if (cardIncomplete(payload)) setError(text);
+            else setNotice(text);
             await load();
             await loadLive();
         } catch (e: any) {

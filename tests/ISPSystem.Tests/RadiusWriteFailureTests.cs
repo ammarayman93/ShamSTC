@@ -14,7 +14,9 @@ namespace ISPSystem.Tests;
 /// المسارُ الذي يقررُ «هل بلغَ الكتابةَ؟» لا يقرِّرُهُ المتصلُ بهِ وحدَهُ: نقطةُ Delete في
 /// اللوحةِ كانتْ ترمي القيمةَ المنطقيةَ أرضاً فتُحصي عميلاً محذوفاً وبطاقَتُهُ في radcheck
 /// حيّةٌ تَقبلُ الدخولَ بلا فاتورةٍ ولا شاشةٍ تُمسكُها، والتجديدُ كانَ يقولُ «تمَّ» وسطرُ
-/// Expirationِ لم يَصلْ. الكسرُ هنا لا يظهرُ إلا حينَ تُرفَضُ الكتابةُ، فقيسَ على MySQL رَميٍّ:
+/// Expirationِ لم يَصلْ. وبلغَ ذلكَ طبقةَ الفصلِ نفسِها: «DisconnectUserَ» كانَ يُغلقُ
+/// radacctَ ويُلقي بردِّ DisableUserِ أرضاً فيردُّ صواباً دائماً ولو بقيَ البابُ مفتوحاً.
+/// الكسرُ هنا لا يظهرُ إلا حينَ تُرفَضُ الكتابةُ، فقيسَ على MySQL رَميٍّ:
 /// مع الجدولِ يردّ true ويُكتبُ السطرُ، وبلاهُ يردّ false ويُبقي السطرَ القديمَ — لا استثناءً
 /// يصلُ إلى المتصلِ ولا «صوابٌ» مُفترَضٌ. بهذا تكونُ الحواجزُ المضافةُ في Controllers مبنيةً
 /// على إشارةٍ لا على زينةٍ، ويكونُ «غيرُ قابلٍ للقراءةِ» حالةً ثالثةً لا «لا بطاقةَ».
@@ -80,6 +82,35 @@ public sealed class RadiusWriteFailureTests : IAsyncLifetime
         // الصمتُ هنا حذفٌ لعميلٍ وبطاقةٌ تظلُ تَقبلُ الدخولَ بعدَهُ: الإشارةُ تصلُ false،
         // ولا استثناءَ يتصاعدُ إلى المتصلِ فيبقى الموظفُ لا يدري أن الحذفَ لم يكتملْ.
         Assert.False(await radius.DisableUser(user));
+    }
+
+    [MySqlFact]
+    public async Task DisconnectUser_ReportsFailureWhenTheRejectRowCannotBeWritten()
+    {
+        const string user = "write-cut@sham.net";
+        var radius = Service();
+
+        // كانَ الردُّ صوابًاً دائماً: الحلقةُ تسمعُ «فُصلَ وعُطِّلَ» وسطرُ الرفضِ لم
+        // يَصلْ، فيبقى البابُ مفتوحاً واللوحةُ تقولُ موقوفاً.
+        Assert.True(await radius.DisconnectUser(user));
+        Assert.Equal("Reject", await ValueOfAsync(user, "Auth-Type"));
+        await DropRadcheck();
+
+        Assert.False(await radius.DisconnectUser(user));
+    }
+
+    [MySqlFact]
+    public async Task DisconnectUser_CloseOnly_DoesNotAskTheCardForAnything()
+    {
+        const string user = "write-close@sham.net";
+        var radius = Service();
+
+        Assert.True(await radius.DisableUser(user));
+        await DropRadcheck();
+
+        // «أغلِقِ الجلسةَ فقط» لا تلمسُ radcheck، ففقدانُ الطاولةِ لا يجعلُ الردَّ
+        // كاذباً — وإلا صارَ تغييرُ السرعةِ يُعلِنُ فشلاً لا سببَ له.
+        Assert.True(await radius.DisconnectUser(user, disableUser: false));
     }
 
     [MySqlFact]

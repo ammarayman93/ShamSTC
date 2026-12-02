@@ -1070,8 +1070,14 @@ namespace ISPSystem.Services
             {
                 await CloseOpenSessions(username);
 
-                if (disableUser)
-                    await DisableUser(username);
+                // الردُّ كانَ صواباً دائماً ولو رُمِيَ سطرُ الرفضِ: الحلقةُ والمسارُ اليدويُّ
+                // يسمعانِ «فُصلَ وعُطِّلَ» والبطاقةُ تَقبلُ الدخولَ في اليومِ التالي.
+                if (disableUser && !await DisableUser(username))
+                {
+                    _logger.LogWarning("فصلُ {User}: أُغلقتِ الجلسةُ لكنَّ سطرَ Auth-Type Rejectِ لم يصلْ — البطاقةُ ما تزالُ تَقبلُ الدخولَ.", username);
+                    return false;
+                }
+
                 return true;
             }
             catch (Exception ex)

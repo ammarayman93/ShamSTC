@@ -95,13 +95,18 @@ namespace ISPSystem.Services
                         targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
             }
 
-            await _radius.DisconnectUser(username, disableUser: false);
+            // الغلقُ بلا سامعٍ كانَ يعني سرعةً جديدةً في اللوحةِ وجلسةً قديمةً في radacct:
+            // تُحصى حيّةً وتُقفِلُ الحسابَ الفريدَ وتُبطِئُ صاحبَها على السقفِ القديمِ.
+            bool radacctClosed = await _radius.DisconnectUser(username, disableUser: false);
+            if (!radacctClosed)
+                _logger.LogWarning("تغييرُ سرعةِ {User}: أُعلِنَ البروفايلُ وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ على حدِّها القديمِ.", username);
 
             return new
             {
                 username,
                 profile,
                 profileUpdated,
+                radacctClosed,
                 disconnectedNow = results.Count > 0,
                 acknowledgedCount = results.Count(r => r.Acknowledged),
                 details = results.Select(r => new { host = r.Host, acknowledged = r.Acknowledged, errorCause = r.ErrorCause })
