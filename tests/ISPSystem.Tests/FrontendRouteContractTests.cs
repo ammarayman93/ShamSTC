@@ -197,8 +197,9 @@ public sealed class FrontendRouteContractTests
             var n = i + 1 < source.Length ? source[i + 1] : '\0';
             if (c == '/' && n == '/')
             {
+                // السطرُ كلُّهُ تعليقٌ؛ يُترَكُ فاصلُ الأسطرِ للفرعِ الافتراضيِّ وإلا
+                // تُعدَّ السطورُ مرَّتينِ ويتزيَّحُ رقمُ السطرِ في رسالةِ الفشلِ.
                 while (i < source.Length && source[i] != '\n') i++;
-                kept.Append('\n');
             }
             else if (c == '/' && n == '*')
             {
