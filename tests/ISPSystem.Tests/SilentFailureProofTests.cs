@@ -46,6 +46,18 @@ public sealed class SilentFailureProofTests
     private static readonly Regex CatchBodies =
         new(@"catch\s*(\([^)]*\))?\s*\{([^{}]*)\}", RegexOptions.Compiled);
 
+    private static readonly Regex AsyncVoid =
+        new(@"\basync\s+void\b", RegexOptions.Compiled);
+
+    // سطرٌ يبدأُ بـ Task ولا awaitَ أمامَهُ: الندائةُ تُسلَّمُ ولا أحدَ ينتظرُها.
+    private static readonly Regex OrphanTask =
+        new(@"^[ \t]*Task\s*\.\s*(?:Run|Start|Factory)\b", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    // `_ = Foo(...)`: كلُّ نتيجةٍ تُرمى، فإن كانتْ مهمةً لم يبقَ لخطئِها سامعٌ.
+    // awaitedُ مستثنًى: الخطأُ وصلَ إلى caller وإنْ طُرحتِ القيمةُ.
+    private static readonly Regex DiscardedCall =
+        new(@"^[ \t]*_[ \t]*=[ \t]*(?!await\b)[\w.]+\s*\(", RegexOptions.Compiled | RegexOptions.Multiline);
+
     [Fact]
     public void RequestPath_NeverPrintsToStdout_OnlyTheLoggerIsSeen()
     {
@@ -99,6 +111,40 @@ public sealed class SilentFailureProofTests
 
         Assert.True(offenders.Count == 0,
             "catchٌ بلا سجلٍّ ولا إعادةِ طرحٍ يُمحى أثرُهُ." +
+            Environment.NewLine + string.Join(Environment.NewLine, offenders));
+    }
+
+    [Fact]
+    public void OrphanTasks_NeverRunOnTheRequestPath()
+    {
+        // مهمةٌ لا ينتظرُها أحدٌ ولا يسمعُ سقوطَها: الاستثناءُ فيها يذهبُ إلى حارسِ
+        // المهامِ غيرِ المرقَّبةِ أو يُنهي العمليةَ، والطلبُ يكونُ قد قال «تمَّ» وهو
+        // لم ينفّذْ. ثلاثةُ أشكالٍ تُمنعُ لأنَّ كلَّها يُنتجُ عملاً بلا شاهدٍ:
+        // `async void` (لا يُنتظَرُ ولا يُلتقَطُ خطأهُ)، و`Task.Run`/`Start` واقفةً
+        // وحدَها في سطرٍ (لا await أمامَها)، وإسقاطُ نتيجةِ ندائةٍ في `_ =`.
+        var offenders = new List<string>();
+        foreach (var file in SourcesIn("Controllers", "Services"))
+        {
+            var code = CodeOnly(File.ReadAllText(file));
+            foreach (Match match in AsyncVoid.Matches(code))
+            {
+                var line = code[..match.Index].Count(c => c == '\n') + 1;
+                offenders.Add($"{RelativeToRoot(file)}:{line} async void");
+            }
+            foreach (Match match in OrphanTask.Matches(code))
+            {
+                var line = code[..match.Index].Count(c => c == '\n') + 1;
+                offenders.Add($"{RelativeToRoot(file)}:{line} مهمةٌ بلا انتظارٍ: {match.Value.Trim()}");
+            }
+            foreach (Match match in DiscardedCall.Matches(code))
+            {
+                var line = code[..match.Index].Count(c => c == '\n') + 1;
+                offenders.Add($"{RelativeToRoot(file)}:{line} نتيجةٌ تُرمى في _ : {match.Value.Trim()}");
+            }
+        }
+
+        Assert.True(offenders.Count == 0,
+            "عملٌ يُدارُ ولا أحدَ يسمعُ فشلَهُ — انتظرْهُ أو سجّلْهُ." +
             Environment.NewLine + string.Join(Environment.NewLine, offenders));
     }
 

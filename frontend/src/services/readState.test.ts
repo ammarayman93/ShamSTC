@@ -252,4 +252,30 @@ describe('readState', () => {
         }
         expect(offenders, `كتاباتٌ تُخطئُ صامتةً: ${offenders.join('، ')}`).toEqual([]);
     });
+
+    it('حاجزٌ: لا بشارةَ نجاحٍ قبلَ أن يردَّ الطلبُ', () => {
+        // عكسُ الكتابةِ الصامتةِ: شاشةٌ تكتبُ «تمَّ البيعُ» ثمَّ تُرسلُ الطلبَ — أو
+        // تُرسلُهُ ولا تنتظرُهُ — تكونُ قد بشّرتْ بنجاحٍ لم يقعْ، فيطبعُ الموظفُ
+        // الفاتورةَ ويطوي الصندوقَ والمبلغُ لم يُسجَّلْ. النجاحُ يُقالُ بعدَ await
+        // أو في ردٍّ مُنتظَرٍ لا في سطرٍ سابقٍ عليهِ.
+        const emits = /\b(?:flash|setToast|setMessage|setSuccess|setDone|notify)\s*\(/g;
+        const writes = /\bapi\.(post|put|delete|patch)\s*\(/g;
+        const offenders: string[] = [];
+        for (const file of sourcesIn('pages', 'components', 'services')) {
+            const code = codeOnly(readFileSync(file, 'utf8'));
+            const rel = file.replace(/\\/g, '/');
+            for (const m of code.matchAll(emits)) {
+                const window = code.slice(Math.max(0, m.index - 500), m.index);
+                const found = [...window.matchAll(writes)];
+                if (!found.length) continue;
+                const at = Math.max(0, m.index - 500) + found[found.length - 1].index;
+                const head = code.slice(Math.max(0, at - 60), at);
+                // awaitedٌ — ولو داخل Promise.all/allSettled: الردُّ وصلَ قبلَ الكلمةِ.
+                if (/await[^;{}]{0,30}$/.test(head)) continue;
+                if (/\.then\s*\(/.test(code.slice(at, m.index))) continue;
+                offenders.push(`${rel}:${code.slice(0, m.index).split('\n').length}`);
+            }
+        }
+        expect(offenders, `نجاحٌ يُبشَّرُ بهِ قبلَ الردِّ: ${offenders.join('، ')}`).toEqual([]);
+    });
 });
