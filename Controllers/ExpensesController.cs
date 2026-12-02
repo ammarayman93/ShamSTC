@@ -63,6 +63,11 @@ namespace ISPSystem.Controllers
                 {
                     e.Id,
                     e.Amount,
+                    // بلا عملةٍ وصندوقٍ يظهر «50» في قائمةٍ واحدة منها ما هو خمسون
+                    // دولاراً وما هو خمسون ليرة، فيُقرأ الجدول كأنّه عملةٌ واحدة.
+                    e.Currency,
+                    e.ExchangeRate,
+                    e.BaseAmount,
                     e.Reason,
                     e.Category,
                     e.Date,

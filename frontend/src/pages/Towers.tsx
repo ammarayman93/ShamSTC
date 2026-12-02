@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import {
   Box, Typography, Paper, Button, TextField, Grid, Alert, CircularProgress, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, IconButton, Dialog, DialogTitle,
@@ -9,7 +9,7 @@ import {
 import {
   Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, Refresh as RefreshIcon,
   CellTower as TowerIcon, Hub as LinkIcon, Visibility as ReportIcon,
-  NotificationsActive as BellIcon,
+  NotificationsActive as BellIcon, Radar as RadioIcon, LinkOff as DisconnectIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
@@ -63,9 +63,43 @@ function StatChips({ label, value, color }: { label: string; value: React.ReactN
 }
 
 function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
+  const ask = useConfirm();
+  const navigate = useNavigate();
+  const { isAdmin } = useAuth();
   const [report, setReport] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [dropping, setDropping] = useState(0);
+
+  // الفصلُ على راوتر هذا المشترك وحده: بلا MikroTikServerId تذهب الحزمة إلى كل NAS
+  // مسجَّل، فيُفصل ما لا يخصّ البرج ويُظنّ أن العطل من هنا.
+  const dropSession = async (c: any) => {
+    const ok = await ask(
+      `فصل جلسة «${c.clientName || c.clientUsername}» الآن؟\n`
+      + 'يُرسل Disconnect-Request إلى راوتره فيُغلق PPPoE ويعيد الربط بالحساب نفسه؛ '
+      + 'لا يُعطَّل الحساب ولا يُمسّ الاشتراك.',
+      { danger: true },
+    );
+    if (!ok) return;
+    setDropping(c.id);
+    setActionError('');
+    try {
+      const res = await api.post('/device-control/disconnect', {
+        username: c.clientUsername,
+        mikroTikDeviceId: c.serverId ?? null,
+      });
+      const d = res.data?.data;
+      setNotice(d?.acknowledgedCount != null
+        ? `أكد الفصلَ ${d.acknowledgedCount} من ${d.nasCount} راوترات موجَّهة`
+        : (res.data?.message || 'تم إرسال طلب الفصل'));
+    } catch (e: any) {
+      setActionError(e.response?.data?.message || 'فصل الجلسة لم يصل إلى الراوتر');
+    } finally {
+      setDropping(0);
+    }
+  };
 
   const load = async () => {
     setLoading(true);
@@ -101,6 +135,10 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
         </Box>
         <Box display="flex" gap={1} alignItems="center">
           <Typography variant="caption" color="text.secondary">آخر تحديث {shortDate(report.generatedAt)}</Typography>
+          <Button size="small" startIcon={<RadioIcon />}
+            onClick={() => navigate(`/radios?towerId=${report.tower.id}`)}>
+            التحكم بالراديو
+          </Button>
           <IconButton size="small" onClick={load}><RefreshIcon fontSize="small" /></IconButton>
         </Box>
       </Box>
@@ -114,11 +152,21 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
         </Typography>
       )}
 
+      {(notice || actionError) && (
+        <Box sx={{ mt: 1.5 }}>
+          {actionError
+            ? <Alert severity="error" onClose={() => setActionError('')}>{actionError}</Alert>
+            : <Alert severity="success" onClose={() => setNotice('')}>{notice}</Alert>}
+        </Box>
+      )}
+
       <Divider sx={{ mt: 2 }} />
 
       <Box display="flex" gap={1} flexWrap="wrap" sx={{ mt: 2 }}>
         <StatChips label="راوترات (حية)" value={`${s.routersOnline}/${s.routerCount}`} color={s.routerCount && !s.routersOnline ? 'error.main' : undefined} />
         <StatChips label="نقاط وصول (حية)" value={`${s.apsOnline}/${s.apCount}`} />
+        <StatChips label="بطاقات راديو (حية)" value={`${s.radiosOnline}/${s.radioCount}`}
+          color={s.radioCount && !s.radiosOnline ? 'warning.main' : undefined} />
         <StatChips label="جلسات نشطة" value={s.activeSessions} />
         <StatChips label="مشتركون" value={s.subscriberCount} />
         <StatChips label="اشتراكات عاملة" value={s.activeSubscriptions} />
@@ -204,6 +252,59 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                   <TableCell align="right">{a.cpeCount}</TableCell>
                   <TableCell align="right">{a.cpeOnline}</TableCell>
                   <TableCell align="right">{a.avgSignal == null ? '—' : `${Math.round(a.avgSignal)} dBm`}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Section>
+
+      <Section title={`أجهزة الراديو عند هذا البرج (${report.radios?.length ?? 0})`}>
+        {(report.radios?.length ?? 0) === 0 ? (
+          <Typography color="text.secondary">
+            لا بطاقة وصول مسجّلة: الجرد يصف العلَب، والتحكمُ الحيّ يبدأ من شاشة أجهزة الراديو
+          </Typography>
+        ) : (
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>الاسم</TableCell><TableCell>الماركة</TableCell><TableCell>الدور</TableCell>
+                <TableCell>العنوان</TableCell><TableCell>التردد/العرض</TableCell>
+                <TableCell align="right">القدرة</TableCell><TableCell align="right">الإشارة</TableCell>
+                <TableCell align="right">موصولون</TableCell><TableCell>الحالة</TableCell>
+                <TableCell>آخر قراءة</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {report.radios.map((r: any) => (
+                <TableRow key={r.id} hover>
+                  <TableCell>
+                    {r.name}
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {r.owner === 'Tower' ? 'من جرد البرج' : `عند مشترك: ${r.clientName || r.clientId}`}
+                    </Typography>
+                  </TableCell>
+                  <TableCell>{r.vendor}{r.model ? ` · ${r.model}` : ''}</TableCell>
+                  <TableCell>{r.role === 'Receiver' ? 'مستقبِل' : 'مرسِل'} · {r.kind}</TableCell>
+                  <TableCell>{r.managementIp}:{r.port}</TableCell>
+                  <TableCell>
+                    {r.frequencyMHz == null ? '—' : `${r.frequencyMHz} MHz`}
+                    {r.channelWidthMHz != null ? ` / ${r.channelWidthMHz}` : ''}
+                    {r.radioEnabled === false && <Chip size="small" color="warning" label="مفصول" sx={{ mr: 0.5 }} />}
+                  </TableCell>
+                  <TableCell align="right">{r.txPowerDbm == null ? '—' : `${r.txPowerDbm} dBm`}</TableCell>
+                  <TableCell align="right">{r.signalDbm == null ? '—' : `${r.signalDbm} dBm`}</TableCell>
+                  <TableCell align="right">{r.connectedClients ?? '—'}</TableCell>
+                  <TableCell>
+                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status} />
+                    {r.isStale && <Typography variant="caption" color="text.secondary" display="block">بقايا قراءة</Typography>}
+                    {r.lastError && (
+                      <Tooltip title={r.lastError}>
+                        <Typography variant="caption" color="error.main" display="block">سبب الفشل</Typography>
+                      </Tooltip>
+                    )}
+                  </TableCell>
+                  <TableCell>{shortDate(r.configReadAt)}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -380,6 +481,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                 <TableCell>المشترك</TableCell><TableCell>الحساب</TableCell><TableCell>نقطة الوصول</TableCell>
                 <TableCell>الموديل</TableCell><TableCell>الرقم التسلسلي</TableCell>
                 <TableCell>IP</TableCell><TableCell align="right">الإشارة</TableCell><TableCell>الحالة</TableCell>
+                {isAdmin && <TableCell align="right">الجلسة</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -393,6 +495,21 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                   <TableCell>{c.managementIp || '—'}</TableCell>
                   <TableCell align="right">{c.signalLevel == null ? '—' : `${c.signalLevel} dBm`}</TableCell>
                   <TableCell><Chip size="small" color={STATUS_COLOR[c.status] || 'default'} label={c.status} /></TableCell>
+                  {isAdmin && (
+                    <TableCell align="right">
+                      {c.clientUsername ? (
+                        <Tooltip title={c.serverId
+                          ? 'فصلُ جلسة PPPoE الحيّة على راوتره وحده'
+                          : 'لا راوتر مسجَّل لهذا الحساب — يُوجَّه الطلب إلى كل NAS'}>
+                          <span>
+                            <IconButton size="small" color="error" disabled={dropping === c.id} onClick={() => dropSession(c)}>
+                              {dropping === c.id ? <CircularProgress size={16} /> : <DisconnectIcon fontSize="small" />}
+                            </IconButton>
+                          </span>
+                        </Tooltip>
+                      ) : '—'}
+                    </TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody>
@@ -596,6 +713,7 @@ export default function Towers() {
     towers: a.towers + 1,
     routers: a.routers + r.routerCount,
     aps: a.aps + r.apCount,
+    radios: a.radios + (r.radioCount || 0),
     cpe: a.cpe + r.cpeCount,
     online: a.online + r.cpeOnline,
     links: a.links + r.linkCount,
@@ -603,7 +721,7 @@ export default function Towers() {
     weak: a.weak + r.weakSignals,
     tickets: a.tickets + r.openTickets,
     sessions: a.sessions + r.activeSessions,
-  }), { towers: 0, routers: 0, aps: 0, cpe: 0, online: 0, links: 0, down: 0, weak: 0, tickets: 0, sessions: 0 });
+  }), { towers: 0, routers: 0, aps: 0, radios: 0, cpe: 0, online: 0, links: 0, down: 0, weak: 0, tickets: 0, sessions: 0 });
 
   const openCreate = () => { setForm(emptyTower); setEditing({ id: 0 }); };
   const openEdit = (t: any) => {
@@ -677,6 +795,7 @@ export default function Towers() {
           <StatChips label="أبراج" value={totals.towers} />
           <StatChips label="راوترات" value={totals.routers} />
           <StatChips label="نقاط وصول" value={totals.aps} />
+          <StatChips label="بطاقات راديو" value={totals.radios} color={totals.radios ? undefined : 'warning.main'} />
           <StatChips label="أجهزة حية" value={`${totals.online}/${totals.cpe}`} />
           <StatChips label="جلسات نشطة" value={totals.sessions} />
           <StatChips label="وصلات ساقطة" value={`${totals.down}/${totals.links}`} color={totals.down ? 'error.main' : undefined} />
@@ -712,6 +831,9 @@ export default function Towers() {
                   <Box display="flex" gap={0.5} flexWrap="wrap" sx={{ my: 1.5 }}>
                     <Chip size="small" variant="outlined" label={`راوتر ${r.routersOnline}/${r.routerCount}`} />
                     <Chip size="small" variant="outlined" label={`AP ${r.apsOnline}/${r.apCount}`} />
+                    {r.radioCount > 0 && (
+                      <Chip size="small" variant="outlined" label={`راديو ${r.radiosOnline}/${r.radioCount}`} />
+                    )}
                     <Chip size="small" variant="outlined" label={`أجهزة ${r.cpeOnline}/${r.cpeCount}`} />
                     {!!r.activeSessions && <Chip size="small" variant="outlined" label={`جلسات ${r.activeSessions}`} />}
                     {!!r.linkCount && (

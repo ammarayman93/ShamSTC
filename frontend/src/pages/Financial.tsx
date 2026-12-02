@@ -51,6 +51,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import api from '../services/api';
+import { boxCurrency, currencyLabel, useCashBoxes } from '../services/money';
 import { printNode, type PaperWidth } from '../services/printing';
 import { CHART_SERIES, MONEY_SERIES } from '../theme/charts';
 import { DashboardSkeleton } from '../components/SkeletonLoader';
@@ -95,6 +96,12 @@ export default function Financial() {
     category: '',
     notes: '',
   });
+
+  // المبلغُ يُقرأ بعملةِ الصندوق الذي سيُخصم منه، لا بليرة الدفاتر: صندوقُ «EXP»
+  // دولاريٌّ عند بعض المراكز، فارقةُ ليرةٍ فيه تُصرف منها خمسمئة دولار.
+  const { boxes } = useCashBoxes();
+  const expenseBox = boxes.find((b) => (b.code || '').toUpperCase() === 'EXP');
+  const expenseCurrency = boxCurrency(expenseBox);
 
   useEffect(() => {
     fetchData();
@@ -435,11 +442,12 @@ export default function Financial() {
         <DialogContent>
           <TextField
             fullWidth
-            label="المبلغ"
+            label={`المبلغ بـ${currencyLabel(expenseCurrency)}`}
             type="number"
             value={expenseForm.amount}
             onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })}
             margin="normal"
+            helperText="يُخصم من صندوق المصروفات، ويُحفظ ما يعادله بالليرة بسعر الصرف المسجَّل."
             required
           />
           <TextField

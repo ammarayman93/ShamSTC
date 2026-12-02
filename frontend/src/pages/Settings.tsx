@@ -44,6 +44,8 @@ interface BackupRow {
 interface BackupStatus {
   encryptionEnabled: boolean;
   offsiteEnabled: boolean;
+  offsiteRequested?: boolean;
+  offsiteState?: string;
   backupDirectory: string;
   retentionDays: number;
   last: {
@@ -59,6 +61,16 @@ interface BackupStatus {
     note?: string | null;
   } | null;
 }
+
+// الحالةُ كما هي لا كما في الملف: «مضبوطٌ» شيءٌ و«دُفع ورُوجع» شيءٌ آخر،
+// والفارقُ بينهما نسخةٌ ضائعةٌ يظنُّ صاحبُها أنها في Drive.
+const OFFSITE_STATE: Record<string, { color: 'success' | 'warning' | 'error' | 'default'; label: string }> = {
+  off: { color: 'default', label: 'بلا دفع خارجي' },
+  waiting: { color: 'warning', label: 'دفعٌ خارجي مضبوط — لم يعمل بعد' },
+  'blocked-no-encryption': { color: 'error', label: 'دفعٌ خارجي مضبوط والتشفير مطفأ: لا تخرج نسخة' },
+  pushing: { color: 'success', label: 'دفعٌ خارجي مؤكَّدٌ في آخر تشغيل' },
+  failing: { color: 'error', label: 'الدفعُ الخارجي يفشل' },
+};
 
 interface RuntimeRow { key: string; label: string; value?: string | null; hint?: string | null }
 interface RuntimeSection { title: string; note?: string | null; rows: RuntimeRow[] }
@@ -116,6 +128,14 @@ function stamp(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('ar-EG');
+}
+
+function offsiteView(s: BackupStatus | null): { color: 'success' | 'warning' | 'error' | 'default'; label: string } {
+  const known = s?.offsiteState ? OFFSITE_STATE[s.offsiteState] : undefined;
+  if (known) return known;
+  return s?.offsiteEnabled
+    ? { color: 'success', label: 'دفع خارجي مفعّل' }
+    : { color: 'default', label: 'بلا دفع خارجي' };
 }
 
 export default function Settings() {
@@ -517,8 +537,8 @@ export default function Settings() {
                 />
                 <Chip
                   size="small"
-                  color={status?.offsiteEnabled ? 'success' : 'default'}
-                  label={status?.offsiteEnabled ? 'دفع خارجي مفعّل' : 'بلا دفع خارجي'}
+                  color={offsiteView(status).color}
+                  label={offsiteView(status).label}
                 />
               </Box>
             </Box>

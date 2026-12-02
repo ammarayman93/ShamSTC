@@ -1835,6 +1835,20 @@ namespace ISPSystem.Data
                         Exec($"ALTER TABLE `{settleTable}` ADD COLUMN SettlementAmount DECIMAL(18,2) NULL");
                 }
 
+                // سندُ الصرفِ كان يُخزّن المبلغَ وحدَه، فيُصرف من صندوقٍ دولاريٍّ ثم
+                // يُجمَع في تقريرٍ مع مصروفاتٍ ليريّة: «50» من هنا و«50» من هناك تصير
+                // مئةً لا تساوي شيئاً. Currency وExchangeRate وBaseAmount تُلتقط كلها
+                // من حركة الصندوق نفسها وقتَ الصرف، فالتجميعُ على الليرة لا على الرقم.
+                if (TableExists("Expenses"))
+                {
+                    if (!ColumnExists("Expenses", "Currency"))
+                        Exec("ALTER TABLE `Expenses` ADD COLUMN Currency VARCHAR(8) NULL");
+                    if (!ColumnExists("Expenses", "ExchangeRate"))
+                        Exec("ALTER TABLE `Expenses` ADD COLUMN ExchangeRate DECIMAL(18,4) NULL");
+                    if (!ColumnExists("Expenses", "BaseAmount"))
+                        Exec("ALTER TABLE `Expenses` ADD COLUMN BaseAmount DECIMAL(18,2) NULL");
+                }
+
                 // تحويلُ الدفتر القديم إلى الدولار بابٌ مُطفأ: الأسعار لا تُعاد قيمتُها إلا
                 // بسعرٍ صريحٍ يكتبه المالك، وشرطُ `IS NULL` يمنع مزدوجَ التحويل لو أعيد
                 // تشغيل الترقية. الحركاتُ والفواتيرُ السابقة لا يلمسها أحدٌ أبداً — تاريخٌ

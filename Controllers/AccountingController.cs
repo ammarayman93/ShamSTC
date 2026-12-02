@@ -331,7 +331,7 @@ namespace ISPSystem.Controllers
                         $"لا سعر صرف مسجَّل لـ {cur} — أرسل ExchangeRate أو سجّل سعراً من /api/accounting/exchange-rates"));
             }
 
-            var syp = Math.Round(request.ForeignAmount * rate, 2);
+            var syp = InvoiceCurrency.Round(request.ForeignAmount * rate);
             var direction = request.Direction == "Out" ? "Out" : "In";
 
             var entry = new CashBoxEntry

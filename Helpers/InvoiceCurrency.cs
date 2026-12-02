@@ -21,6 +21,14 @@ namespace ISPSystem.Helpers
         public const string Bank = "Bank";
         public const string Card = "Card";
 
+        /// <summary>
+        /// تقريبُ المال إلى أخفّ وحدةٍ نقدية (فِئتانِ عشريتان). النصفُ يصعدُ ولا يهبط:
+        /// Math.Round الافتراضي يقرّب «إلى الزوجي» فيصير 1200.5 ليرةً 1200 — والدرجُ
+        /// الذي يُبنى على سعرِ صرفٍ مضروبٍ يصادفُ النصفَ كل بضعة آلافٍ من الليرات،
+        /// فتُجمع الفواتيرُ على مجموعٍ لا يطابق ما يدفعه الكاشيرُ في الصندوق.
+        /// </summary>
+        public static decimal Round(decimal value) => Math.Round(value, 2, MidpointRounding.AwayFromZero);
+
         /// <summary>هل تُقبَل هذه العملة؟ الليرة مقبولة دائماً وإن غابت من القائمة.</summary>
         public static bool IsKnown(string currency)
         {

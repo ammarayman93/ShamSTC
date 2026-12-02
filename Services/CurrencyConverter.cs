@@ -44,13 +44,14 @@ namespace ISPSystem.Services
         {
             var cur = InvoiceCurrency.Normalize(currency);
             if (!InvoiceCurrency.IsForeign(cur))
-                return new MoneyInBase(Math.Round(amount, 2), 1m, Math.Round(amount, 2), cur);
+                return new MoneyInBase(InvoiceCurrency.Round(amount), 1m, InvoiceCurrency.Round(amount), cur);
 
             if (rate <= 0m)
                 throw new ArgumentException(
                     $"لا سعر صرف لـ {cur} — سجّل السعر من شاشة الصناديق أو أرسله مع المستند");
 
-            return new MoneyInBase(Math.Round(amount, 2), rate, Math.Round(amount * rate, 2), cur);
+            return new MoneyInBase(
+                InvoiceCurrency.Round(amount), rate, InvoiceCurrency.Round(amount * rate), cur);
         }
 
         /// <summary>تحويل بين عملتين عبر قيمتهما بالليرة، مع تقريب الوحدات إلى منزلتين.</summary>
@@ -66,7 +67,7 @@ namespace ISPSystem.Services
                     $"لا سعر صرف لـ {to} — سجّل السعر من شاشة الصناديق أو أرسله مع الحركة");
             if (from.Currency == to) return from.Amount;
 
-            var converted = Math.Round(from.BaseAmount / toRate, 2);
+            var converted = InvoiceCurrency.Round(from.BaseAmount / toRate);
             if (converted <= 0m)
                 throw new ArgumentException("المبلغ بعد التحويل أصغر من أصغر وحدة نقدية معتمدة");
             return converted;

@@ -538,6 +538,79 @@ public class MultiCurrencyAccountingTests
         Assert.Contains("مسير", openRun.Message);
     }
 
+    [MySqlFact]
+    public async Task UsdExpense_FromUsdBox_StampsLiraValueAndBooksLiraLedger()
+    {
+        await using var db = await MoneyDb.CreateAsync();
+        await db.SeedUsdRateAsync();
+        // صندوقُ المصروفات دولاريٌّ: الخمسون فيه خمسون دولاراً لا خمسون ألف ليرة.
+        var expBox = await db.AddBoxAsync("EXP", "USD", 100m);
+
+        int expenseId;
+        await using (var context = db.CreateContext())
+        {
+            var created = await db.CreateExpenses(context).Create(new CreateExpenseDto
+            {
+                Amount = 50m,
+                Reason = "صيانة برج",
+                Category = "Equipment",
+                CashBoxId = expBox
+            }, userId: null);
+
+            expenseId = created.Id;
+            Assert.Equal("USD", created.Currency);
+            Assert.Equal(UsdToLira, created.ExchangeRate);
+            Assert.Equal(Lira(50m), created.BaseAmount);
+        }
+
+        await using (var verify = db.CreateContext())
+        {
+            var box = await verify.CashBoxes.SingleAsync(b => b.Id == expBox);
+            Assert.Equal(50m, box.Balance);
+
+            var movement = await verify.CashBoxTransactions.SingleAsync(t => t.ReferenceType == "Expense");
+            Assert.Equal("USD", movement.Currency);
+            Assert.Equal(50m, movement.Amount);
+            Assert.Equal(Lira(50m), movement.BaseAmount);
+            Assert.Equal(expenseId, movement.ReferenceId);
+
+            // الدفترُ لا يرى إلا الليرة: خمسون دولاراً = سبعمةٍ وخمسين ألف ليرة في 5501
+            // مقابلَ صندوق العملات الأجنبية، لا خمسون يجاورها في العمود نفسه.
+            var entry = await LinePair(verify, $"AUTO-CBT-{movement.Id}");
+            Assert.Equal(Lira(50m), entry.Debit["5501"]);
+            Assert.Equal(Lira(50m), entry.Credit["1103"]);
+
+            await AssertLedgerBalancedAsync(verify);
+        }
+    }
+
+    [MySqlFact]
+    public async Task LiraExpense_KeepsOneCurrency_WithNoRateInflation()
+    {
+        await using var db = await MoneyDb.CreateAsync();
+        var expBox = await db.AddBoxAsync("EXP", "SYP", 1_000_000m);
+
+        await using var context = db.CreateContext();
+        var created = await db.CreateExpenses(context).Create(new CreateExpenseDto
+        {
+            Amount = 250_000m,
+            Reason = "أجرة مولّد",
+            Category = "Utilities",
+            CashBoxId = expBox
+        }, userId: null);
+
+        // الليرةُ لا تُضرب بسعر: وسمُها ليرِيٌّ وسعرُها واحدٌ بحكم التعريف، فلو
+        // تَقوَّمت بسعر الدولار لانصرف ربعُ المبلغ مرّتين.
+        Assert.Equal("SYP", created.Currency);
+        Assert.Equal(1m, created.ExchangeRate);
+        Assert.Equal(250_000m, created.BaseAmount);
+
+        await using var verify = db.CreateContext();
+        var box = await verify.CashBoxes.SingleAsync(b => b.Id == expBox);
+        Assert.Equal(750_000m, box.Balance);
+        await AssertLedgerBalancedAsync(verify);
+    }
+
     // ==================== أدوات القياس ====================
 
     private readonly record struct EntryPair(Dictionary<string, decimal> Debit, Dictionary<string, decimal> Credit);
@@ -646,6 +719,10 @@ public class MultiCurrencyAccountingTests
         public HrService CreateHr(AppDbContext context) =>
             new(context, new AuditService(context, new HttpContextAccessor(),
                 NullLogger<AuditService>.Instance), CreateCashBoxes(context));
+
+        public ExpenseService CreateExpenses(AppDbContext context) =>
+            new(context, CreateCashBoxes(context), new AuditService(context,
+                new HttpContextAccessor(), NullLogger<AuditService>.Instance), CreateBranches(context));
 
         public async Task SeedUsdRateAsync(decimal rate = UsdToLira, DateTime? effectiveDate = null)
         {

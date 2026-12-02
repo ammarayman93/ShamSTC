@@ -123,7 +123,9 @@ namespace ISPSystem.Controllers
 
                 var monthExpenses = await _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
                     .Where(e => e.Date.Month == now.Month && e.Date.Year == now.Year)
-                    .SumAsync(e => (decimal?)e.Amount) ?? 0;
+                    .GroupBy(e => 1)
+                    .Select(g => g.Sum(e => e.BaseAmount ?? e.Amount))
+                    .FirstOrDefaultAsync();
 
                 // 5. الفواتير
                 var invoices = _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId);
@@ -229,9 +231,13 @@ namespace ISPSystem.Controllers
                     scope, p => p.ClientId)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
+            // الليرةُ وحدها ما يُجمع: سندٌ من صندوقٍ دولاريٍّ رقمُه «50» يعني خمسَين
+            // وعشرين ألف ليرة، وجمعُه كما هو يُنقص المصروفاتَ ويكذبُ على الربح.
             var totalExpenses = await _branches
                 .Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
-                .SumAsync(e => (decimal?)e.Amount) ?? 0m;
+                .GroupBy(e => 1)
+                .Select(g => g.Sum(e => e.BaseAmount ?? e.Amount))
+                .FirstOrDefaultAsync();
 
             var subs = _branches.FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId);
             var totalSubscriptions = await subs.CountAsync();

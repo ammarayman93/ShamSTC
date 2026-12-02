@@ -20,6 +20,8 @@ WARNS=0
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
 warn() { printf '  \033[33m!\033[0m %s\n' "$1"; WARNS=$((WARNS + 1)); }
 fail() { printf '  \033[31m✗\033[0m %s\n' "$1"; FAILS=$((FAILS + 1)); }
+# سطرٌ لا يصرخُ ولا يطمئن: حقيقةٌ يجب أن تُقرأَ ولا تُحسبَ نقصاً (لا عدادَ لها).
+info() { printf '  \033[36m·\033[0m %s\n' "$1"; }
 head2() { printf '\n\033[1m%s\033[0m\n' "$1"; }
 
 # قيمةُ مفتاحٍ كما يقرؤها compose: فراغٌ محذوفٌ من الطرفين، واقتباسٌ مفكوك،
@@ -335,10 +337,36 @@ else
   ok "حاويةُ القاعدةِ لم تُقلعْ بعدَ — على حجمٍ جديدٍ أضِف --lower-case-table-names=1 إلى command في mysql قبلَ أولِ up إن كنتَ ستستعيدُ نسخةً من نظامٍ آخر (على حجمٍ قائمٍ لن يقلعَ MySQL مع قيمةٍ غيرِ قيمتِهِ المُعنَّتة)"
 fi
 
+# هل يسمعُ راوترٌ بعنوانٍ ما في قائمةِ clients.conf؟ مقارنةٌ بالمضيفِ أو بادئةِ
+# الشبكةِ (/8 /16 /24 /32) لا بحسابِ البتّات: ما في القائمةِ يدويٌّ، والأسئلةُ هنا
+# عن العناوينِ لا عن الأسرارِ — فلا يُقرأُ عمودُ secret ولا يُطبعُ أبداً.
+nas_in_allowed() {
+  local ip="$1" a base
+  [ -z "$ip" ] && return 1
+  for a in $ALLOWED_CLIENTS; do
+    [ "$a" = "$ip" ] && return 0
+    case "$a" in
+      *:*/*)
+        # بادئةُ IPv6: لا حسابَ للبتّات هنا، وما قبلِ «::» يكفي عنواناً محليّاً
+        # من نوعِ fd00::/64 — والأدقُّ من الصمتِ أن يُقالَ إنه تقريبٌ لا مطابقة.
+        base="${a%%/*}"; base="${base%%:*}"
+        [ -n "$base" ] && case "$ip" in "$base":*) return 0 ;; esac ;;
+      */*)
+        base="${a%%/*}"
+        case "$a" in
+          */32) [ "$base" = "$ip" ] && return 0 ;;
+          */24) [ "${ip%.*}" != "$ip" ] && [ "${ip%.*}" = "${base%.*}" ] && return 0 ;;
+          */16) [ "$(printf '%s' "$ip" | cut -d. -f1,2)" = "$(printf '%s' "$base" | cut -d. -f1,2)" ] && return 0 ;;
+          */8)  [ "${ip%%.*}" != "$ip" ] && [ "${ip%%.*}" = "${base%%.*}" ] && return 0 ;;
+        esac ;;
+    esac
+  done
+  return 1
+}
+
 # ============================================================================
 head2 "9) مخططُ RADIUS في القاعدةِ (الرفضُ الذي بلا سطرِ خطأ)"
-# ============================================================================
-# الصمتُ هو الخطرُ هنا: قاعدةٌ أُنشئتْ من التطبيقِ وحدَها (حجمٌ قديمٌ قبلَ أن تُركَّب
+# ============================================================================# الصمتُ هو الخطرُ هنا: قاعدةٌ أُنشئتْ من التطبيقِ وحدَها (حجمٌ قديمٌ قبلَ أن تُركَّب
 # سكربتاتُ initdb) تُقِلع لها RADIUS وتسمعُ على 1812 وترفضُ كلَّ حزمةٍ دون أن تُطبعَ
 # كلمةُ خطأٍ واحدة. القياسُ 2026-12-01: Access-Reject لا سببَ له في السجل، والسببُ
 # أن radcheck نفسه غيرُ موجود. كذلك مستخدمُ RADIUS: إن لم يكنْ مُنشَءاً يفشلُ اتصالُ
@@ -361,6 +389,43 @@ if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2
       else
         ok "الجداولُ الثمانيةُ لمخططِ RADIUS موجودةٌ في '$rdb'"
       fi
+
+      # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
+      # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ
+      # له في RADIUS_ALLOWED_CLIENTS = لوحةٌ خضراءُ وراوترٌ تُردُّ كلُّ حزمةٍ منه
+      # بلا سطرِ خطأٍ يُذكر. العناوينُ تُقرأُ من الحاويةِ الحيّةِ إن كانت قائمةً —
+      # لأنَّ ما في .env قد لا هو ما رُئيَ عندَ الإقلاع.
+      case " $have " in
+        *" nas "*)
+          ALLOWED_RAW="$(docker compose exec -T radius printenv RADIUS_ALLOWED_CLIENTS 2>/dev/null | tr -d '\r')"
+          [ -z "$ALLOWED_RAW" ] && ALLOWED_RAW="$(env_get "$ENV_FILE" RADIUS_ALLOWED_CLIENTS)"
+          if [ -z "$ALLOWED_RAW" ]; then
+            ALLOWED_CLIENTS="127.0.0.1"          # مثلَ بابِ entrypoint: لا أحدَ يدخلُ من الخارج
+          elif [ -z "$(printf '%s' "$ALLOWED_RAW" | tr -dc '[:alnum:]')" ]; then
+            ALLOWED_CLIENTS=""
+            warn "RADIUS_ALLOWED_CLIENTS رموزٌ لا عناوينَ فيه — كتلتُها في clients.conf تُولَّدُ فارغةً وراوتّرُك لن يسمعَ به أحد"
+          else
+            ALLOWED_CLIENTS="$ALLOWED_RAW"
+          fi
+          if [ -n "$ALLOWED_CLIENTS" ]; then
+            nasnames="$(printf "SELECT nasname FROM %s.nas ORDER BY nasname LIMIT 200;" "$rdb" \
+                        | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+            unseen=""
+            cnt=0
+            for n in $nasnames; do
+              cnt=$((cnt + 1))
+              nas_in_allowed "$n" || unseen="$unseen $n"
+            done
+            if [ "$cnt" = 0 ]; then
+              info "جدولُ nas فارغٌ: لا راوترٌ مسجَّلٌ في RADIUS، فلا اتصالٌ من جهازٍ حتى تُضيفَ واحداً من تبويبة المايكروتيك"
+            elif [ -n "$unseen" ]; then
+              warn "أسطرٌ في nas لا يسمعُ بها clients.conf:$unseen — راوتراتٌ تسجّلُها اللوحةُ وترفضُها RADIUS (read_clients=no). العلاجُ: أضِفْها إلى RADIUS_ALLOWED_CLIENTS في .env ثم docker compose up -d --force-recreate radius، أو فعّلْ قراءةَ العملاءِ من الجدولِ إن أردتَ أسراً لكلِّ جهاز"
+            else
+              ok "أسطرُ nas الـ$cnt كلُّها مسموحٌ لها في clients.conf"
+            fi
+          fi
+          ;;
+      esac
 
       # الصورةُ الحديثةُ تكتب 'SQL-Removed' في عمود pass، لكنَّ الصفوفَ القديمةَ لم
       # تُمسَّ: قاعدةٌ عملتْ قبلَ الإصلاح ما زالت تحتفظُ بكلماتِ مرورِ المشتركين

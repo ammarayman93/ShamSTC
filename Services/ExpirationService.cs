@@ -16,14 +16,19 @@ namespace ISPSystem.Services
     /// يفصل العملاء عند انتهاء الاشتراك.
     /// EndDate مضبوط على الساعة 12:00 ظهراً.
     /// يستخدم MikroTikServerId الخاص بالعميل لفصل الجلسة من الراوتر الصحيح.
-    /// الحلقة تكتب Auth-Type:=Reject في radcheck وترسل CoA، لذلك تُعطّل بالكامل
-    /// بـ Scheduling:Enabled=false عند التشغيل من نسخة تطوير على نسخة من القاعدة.
+    /// الحلقة تكتب Auth-Type:=Reject في radcheck وتغلق radacct دائماً، أما الحزمة
+    /// الحيّة إلى الراوتر فبابان مستقلان: API المايكروتيك خلف MikroTik:Enabled،
+    /// وDisconnect-Request (40) خلف Scheduling:DisconnectOnExpiry — وكلاهما مطفأ
+    /// افتراضياً، فكتابة الرفض وحدها تكفي لإسقاط الجلسة عند أول إعادة اتصال.
+    /// الحلقة كلها تُعطّل بـ Scheduling:Enabled=false عند التشغيل من نسخة تطوير
+    /// على نسخة من القاعدة الحية.
     /// </summary>
     public class ExpirationService : BackgroundService
     {
         private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<ExpirationService> _logger;
         private readonly bool _enabled;
+        private readonly bool _disconnectOnExpiry;
 
         public ExpirationService(
             IServiceScopeFactory scopeFactory,
@@ -33,6 +38,7 @@ namespace ISPSystem.Services
             _scopeFactory = scopeFactory;
             _logger = logger;
             _enabled = configuration.GetValue("Scheduling:Enabled", true);
+            _disconnectOnExpiry = configuration.GetValue("Scheduling:DisconnectOnExpiry", false);
         }
 
         protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -54,8 +60,19 @@ namespace ISPSystem.Services
                     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
                     var radius = scope.ServiceProvider.GetRequiredService<RadiusService>();
                     var mikroTik = scope.ServiceProvider.GetService<MikroTikService>();
+                    var control = scope.ServiceProvider.GetService<DeviceControlService>();
 
                     var now = DateTime.Now;
+
+                    // الرفضُ في radcheck يسري على المصادقة القادمة لا على الجلسة القائمة؛
+                    // فمن أريد قطعَها الآن يحتاج حزمةً إلى الراوتر نفسه. البابُ مطفأ
+                    // افتراضياً لأن أثره ميداني: مشتركٌ حيٌّ ينقطع في منتصف تحميله.
+                    var coaKill = CoaDispatcher(
+                        _disconnectOnExpiry,
+                        control == null
+                            ? null
+                            : new Func<string, int?, Task>(async (user, deviceId) =>
+                                await control.DisconnectUserAsync(user, deviceId)));
 
                     var expiredSubs = await db.Subscriptions
                         .Include(s => s.Client)
@@ -90,21 +107,8 @@ namespace ISPSystem.Services
                             var disabled = await radius.DisableUser(username);
                             await radius.DisconnectUser(username);
 
-                            if (mikroTik != null)
-                            {
-                                try
-                                {
-                                    await KickOnClientRouter(mikroTik, db, sub.Client);
-                                }
-                                catch (Exception kex)
-                                {
-                                    _logger.LogWarning(
-                                        kex,
-                                        "فشل فصل جلسة MikroTik لـ {User} (ServerId={Sid})",
-                                        username,
-                                        sub.Client.MikroTikServerId);
-                                }
-                            }
+                            await KillLiveSessionsAsync(
+                                sub.Client, username, mikroTik, coaKill, _logger);
 
                             if (!stillActiveClientIds.Contains(sub.ClientId))
                                 sub.Client.Status = "Expired";
@@ -170,23 +174,53 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// فصل الجلسة من الراوتر المرتبط بالعميل، أو الافتراضي إن لم يُحدد.
+        /// البابُ مُطفأ، أو لا تحكّمَ في الأجهزة في هذا النشر = لا مُمرِّرَ إطلاقاً.
+        /// الحلبةُ بعدُ تكتب الرفضَ في radcheck وتغلق الجلسةَ في السجل، لكنها لا ترسل
+        /// حزمةً تقطع مشتركاً حيّاً في منتصف تحميله.
         /// </summary>
-        private static async Task KickOnClientRouter(
+        internal static Func<string, int?, Task> CoaDispatcher(bool enabled, Func<string, int?, Task> disconnect) =>
+            enabled && disconnect != null ? disconnect : null;
+
+        /// <summary>
+        /// قطع الجلسة الحيّة لعميلٍ واحد بطريقتين مستقلتين: API المايكروتيك على جهازه،
+        /// ثم Disconnect-Request القياسي (RFC 5176) إن أُذن به. إحداهما تفشل والأخرى
+        /// تنجح، فكلٌّ منهما في غلافه: صمتُ واحدةٍ لا يُلغي الأخرى ولا يُلغي الفصل
+        /// المؤكد بـ Auth-Type:=Reject عند أول إعادة اتصال.
+        /// </summary>
+        internal static async Task KillLiveSessionsAsync(
+            Client client,
+            string username,
             MikroTikService mikroTik,
-            AppDbContext db,
-            Client client)
+            Func<string, int?, Task> coaDisconnect,
+            ILogger logger)
         {
-            if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
+            if (mikroTik != null)
             {
-                await mikroTik.KickActiveUserByDeviceId(
-                    client.Username,
-                    client.MikroTikServerId.Value);
-                return;
+                try
+                {
+                    if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
+                        await mikroTik.KickActiveUserByDeviceId(username, client.MikroTikServerId.Value);
+                    else
+                        await mikroTik.KickActiveUser(username);
+                }
+                catch (Exception kex)
+                {
+                    logger.LogWarning(kex, "فشل فصل جلسة MikroTik لـ {User} (ServerId={Sid})",
+                        username, client.MikroTikServerId);
+                }
             }
 
-            // بدون ServerId: جرب الجهاز الافتراضي
-            await mikroTik.KickActiveUser(client.Username);
+            if (coaDisconnect == null) return;
+
+            try
+            {
+                await coaDisconnect(username, client.MikroTikServerId);
+            }
+            catch (Exception cex)
+            {
+                logger.LogWarning(cex, "فشل Disconnect-Request لـ {User} (ServerId={Sid})",
+                    username, client.MikroTikServerId);
+            }
         }
     }
 }

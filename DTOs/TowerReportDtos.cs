@@ -54,6 +54,9 @@ namespace ISPSystem.DTOs
         public int CpeCount { get; set; }
         public int CpeOnline { get; set; }
         public double? AvgSignal { get; set; }
+
+        /// <summary>بطاقة الوصول المقابلة في سجل الراديو — لا شيء يُمسّ، مجرد ربطٍ للقراءة.</summary>
+        public int? RadioDeviceId { get; set; }
     }
 
     public class TowerCpeDto
@@ -74,6 +77,12 @@ namespace ISPSystem.DTOs
         public string Notes { get; set; }
         public int? AccessPointId { get; set; }
         public string AccessPointName { get; set; }
+
+        /// <summary>بطاقة الراديو عند هذا المشترك، إن سُجّلت له بطاقة وصول.</summary>
+        public int? RadioDeviceId { get; set; }
+
+        /// <summary>جهاز MikroTik الذي يستضيف هذا الحساب: فصلُ الجلسة يُوجَّه إليه وحده.</summary>
+        public int? ServerId { get; set; }
     }
 
     public class TowerCpeSummaryDto
@@ -159,6 +168,49 @@ namespace ISPSystem.DTOs
         public int Count { get; set; }
     }
 
+    /// <summary>
+    /// بطاقة راديو موصولة بهذا البرج — الوصولُ لا الوصف: الجردُ يقول «أي علبة»،
+    /// وهذه تقول «من أي عنوانٍ أُكلّمها وماذا قالت آخرَ مرة». الأسرار لا تمرّ من هنا:
+    /// عمودُ كلمةِ المرورِ المشفَّرةِ لا يُقرأ في هذا المسار إطلاقاً.
+    /// </summary>
+    public class TowerRadioDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Vendor { get; set; }
+        public string Role { get; set; }
+        public string Kind { get; set; }
+        public string Model { get; set; }
+        public string ManagementIp { get; set; }
+        public int Port { get; set; }
+        public string Status { get; set; }
+        public DateTime? LastSeenAt { get; set; }
+        public string LastError { get; set; }
+        public bool? RadioEnabled { get; set; }
+        public int? FrequencyMHz { get; set; }
+        public int? ChannelWidthMHz { get; set; }
+        public int? TxPowerDbm { get; set; }
+        public string Ssid { get; set; }
+        public string Mode { get; set; }
+        public string Firmware { get; set; }
+        public double? SignalDbm { get; set; }
+        public double? TxMbps { get; set; }
+        public double? RxMbps { get; set; }
+        public int? ConnectedClients { get; set; }
+        public DateTime? ConfigReadAt { get; set; }
+        public string Notes { get; set; }
+
+        public int? TowerSiteId { get; set; }
+        public int? ClientId { get; set; }
+        public string ClientName { get; set; }
+
+        /// <summary>كيف تعلّقت بهذا البرج: من جرد البرج أم من مشتركٍ يقف خلفه.</summary>
+        public string Owner { get; set; }
+
+        /// <summary>القراءة أقدم من مهلة التلمترية — الأرقام المعروضة بقايا لا حالةٌ حيّة.</summary>
+        public bool IsStale { get; set; }
+    }
+
     public class TowerIssueDto
     {
         public string Severity { get; set; }
@@ -180,6 +232,8 @@ namespace ISPSystem.DTOs
         public int RoutersOnline { get; set; }
         public int ApCount { get; set; }
         public int ApsOnline { get; set; }
+        public int RadioCount { get; set; }
+        public int RadiosOnline { get; set; }
         public int SubscriberCount { get; set; }
         public int ActiveSubscriptions { get; set; }
         public int ExpiringSoon { get; set; }
@@ -204,6 +258,7 @@ namespace ISPSystem.DTOs
         public TowerCpeSummaryDto CpeSummary { get; set; }
         public List<TowerCpeDto> Cpes { get; set; } = new List<TowerCpeDto>();
         public List<TowerLinkDto> Links { get; set; } = new List<TowerLinkDto>();
+        public List<TowerRadioDto> Radios { get; set; } = new List<TowerRadioDto>();
         public List<TowerPoolDto> Pools { get; set; } = new List<TowerPoolDto>();
         public List<TowerPlanDto> PlanMix { get; set; } = new List<TowerPlanDto>();
         public List<TowerTicketDto> Tickets { get; set; } = new List<TowerTicketDto>();
@@ -217,6 +272,8 @@ namespace ISPSystem.DTOs
         public int RoutersOnline { get; set; }
         public int ApCount { get; set; }
         public int ApsOnline { get; set; }
+        public int RadioCount { get; set; }
+        public int RadiosOnline { get; set; }
         public int CpeCount { get; set; }
         public int CpeOnline { get; set; }
         public int WeakSignals { get; set; }

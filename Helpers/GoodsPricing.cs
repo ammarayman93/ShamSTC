@@ -73,7 +73,7 @@ namespace ISPSystem.Helpers
         /// لأن سعرها واحدٌ بحكم التعريف، فلا ضربةَ تقريبٍ زائدة على ما هو ليرة أصلاً.
         /// </summary>
         public static decimal ToBase(decimal amount, string currency, decimal rate) =>
-            InvoiceCurrency.IsForeign(currency) ? Math.Round(amount * rate, 2) : Math.Round(amount, 2);
+            InvoiceCurrency.IsForeign(currency) ? InvoiceCurrency.Round(amount * rate) : InvoiceCurrency.Round(amount);
 
         /// <summary>
         /// نقلُ سعرٍ من عملةٍ إلى أخرى بسعرٍ صريح (ليرةٌ لكل دولار). تغييرُ العملة بلا
@@ -83,12 +83,12 @@ namespace ISPSystem.Helpers
         {
             var source = Effective(from);
             var target = Effective(to);
-            if (string.Equals(source, target, StringComparison.Ordinal)) return Math.Round(price, 2);
+            if (string.Equals(source, target, StringComparison.Ordinal)) return InvoiceCurrency.Round(price);
             if (rate <= 0m)
                 throw new ArgumentException(
                     $"لا سعر تحويل لـ{Label(source)} إلى {Label(target)} — أرسل سعرَ الصرف المستعمل");
             var inBase = IsUsd(source) ? price * rate : price;
-            return Math.Round(IsUsd(target) ? inBase / rate : inBase, 2);
+            return InvoiceCurrency.Round(IsUsd(target) ? inBase / rate : inBase);
         }
     }
 }

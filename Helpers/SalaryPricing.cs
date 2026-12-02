@@ -72,11 +72,11 @@ namespace ISPSystem.Helpers
         {
             var source = Effective(from);
             var target = Effective(to);
-            if (string.Equals(source, target, StringComparison.Ordinal)) return Math.Round(salary, 2);
+            if (string.Equals(source, target, StringComparison.Ordinal)) return InvoiceCurrency.Round(salary);
             if (rate <= 0m)
                 throw new ArgumentException("لا سعر تحويل للراتب — أرسل سعرَ الصرف المستعمل");
             var inBase = IsUsd(source) ? salary * rate : salary;
-            return Math.Round(IsUsd(target) ? inBase / rate : inBase, 2);
+            return InvoiceCurrency.Round(IsUsd(target) ? inBase / rate : inBase);
         }
     }
 }

@@ -66,11 +66,26 @@ namespace ISPSystem.Services
                 return Task.FromResult(HealthCheckResult.Unhealthy(
                     $"أحدث نسخة عمرها {Math.Round(age.TotalHours, 1)} ساعة (السقف {maxAgeHours}).", data: data));
 
+            // النسخُ المحليُّ ضمن العمرِ والوجهةُ الخارجيةَ صمّاء: السقفُ الزمنيُّ لا يسأل
+            // هل خرجتْ نسخةٌ فعلاً، ف بلا هذه القراءة يبدو Healthy لمن لا يجد شيئاً في Drive.
+            var offsite = _pipeline.OffsiteState;
+            data["offsite"] = offsite;
+            if (offsite == "blocked-no-encryption")
+                return Task.FromResult(HealthCheckResult.Degraded(
+                    "طُلب الدفعُ الخارجي (Backup:Offsite:Enabled=true) لكن التشفيرَ مطفأ — لا يُرفع شيءٌ إلى الوجهة إطلاقاً.", data: data));
+            if (offsite == "waiting")
+                return Task.FromResult(HealthCheckResult.Degraded(
+                    "الدفعُ الخارجي مضبوطٌ ولم يعمل خطُّ النسخ منذ هذا الإقلاع — لا دليلَ بعدُ على نسخةٍ في الوجهة.", data: data));
+            if (offsite == "failing")
+                return Task.FromResult(HealthCheckResult.Unhealthy(
+                    $"الدفعُ الخارجي مطلوبٌ ولا يتمّ: {last?.Error ?? "لم تُدفع أيُّ نسخةٍ إلى الوجهة في آخر تشغيل."}", data: data));
+
             if (_pipeline.EncryptionEnabled && last != null && !last.Success)
                 return Task.FromResult(HealthCheckResult.Unhealthy(
                     $"آخر تشغيل نسخ فشل: {last.Error}", data: data));
 
-            return Task.FromResult(HealthCheckResult.Healthy("النسخ ضمن العمر المقبول.", data: data));
+            var tail = offsite == "pushing" ? " والدفعُ الخارجي مؤكَّدٌ في آخر تشغيل." : "";
+            return Task.FromResult(HealthCheckResult.Healthy("النسخ ضمن العمر المقبول." + tail, data: data));
         }
     }
 }

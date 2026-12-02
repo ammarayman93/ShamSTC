@@ -69,6 +69,28 @@ namespace ISPSystem.Services
         public bool EncryptionEnabled => _configuration.GetValue("Backup:Encryption:Enabled", false);
         public bool OffsiteEnabled => EncryptionEnabled && _configuration.GetValue("Backup:Offsite:Enabled", false);
 
+        /// <summary>هل طُلب الدفعُ الخارجي في الإعدادات — مستقلّاً عن قدرته على الحدوث الآن؟</summary>
+        public bool OffsiteRequested => _configuration.GetValue("Backup:Offsite:Enabled", false);
+
+        /// <summary>
+        /// حالةُ الدفعِ الخارجي كما هي لا كما في الملف: «off» لم يُطلب، و«blocked-no-encryption»
+        /// طُلب والتشفيرُ مطفأٌ فلا تخرج نسخةٌ قطّ، و«waiting» مضبوطٌ ولم يعمل الخطُّ بعدُ في
+        /// هذه الجلسة، و«pushing» دُفع ورُوجع، و«failing» فشل أو لم يُدفع شيء.
+        /// الغايةُ أن يسمع القارئُ صمتَ الوجهةِ لا أن يقرأ Healthy ويظنّ أن في Drive شيئاً.
+        /// </summary>
+        public string OffsiteState
+        {
+            get
+            {
+                if (!OffsiteRequested) return "off";
+                if (!EncryptionEnabled) return "blocked-no-encryption";
+                var last = LastRun;
+                if (last == null) return "waiting";
+                if (!last.Success || last.Offsite.Count == 0) return "failing";
+                return last.Offsite.All(o => o.OffsiteOk) ? "pushing" : "failing";
+            }
+        }
+
         /// <summary>يحوّل ملف .sql إلى .sql.gz.enc ويوزّعه خارجياً حسب الإعدادات.</summary>
         public async Task<BackupRunReport> ProcessAsync(string plainPath, CancellationToken ct = default)
         {

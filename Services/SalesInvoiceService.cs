@@ -518,8 +518,8 @@ namespace ISPSystem.Services
             // المقبوضُ بالليرة من لقطةِ التسوية حيث وُجدت: ضربُ الدولار بسعرِ المستند
             // يعطي قيمةً صحيحةً للمستند لكنه لا يقول كم دخل الجيب فعلاً.
             PaidBase = i.SettlementAmount.HasValue && i.SettlementRate.HasValue
-                ? Math.Round(i.SettlementAmount.Value * i.SettlementRate.Value, 2)
-                : Math.Round(i.PaidAmount * (i.ExchangeRate > 0 ? i.ExchangeRate : 1m), 2),
+                ? InvoiceCurrency.Round(i.SettlementAmount.Value * i.SettlementRate.Value)
+                : InvoiceCurrency.Round(i.PaidAmount * (i.ExchangeRate > 0 ? i.ExchangeRate : 1m)),
             SettlementCurrency = i.SettlementCurrency,
             SettlementRate = i.SettlementRate,
             SettlementAmount = i.SettlementAmount,

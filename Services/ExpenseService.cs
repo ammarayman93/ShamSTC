@@ -79,7 +79,7 @@ namespace ISPSystem.Services
                 _context.Expenses.Add(expense);
                 await _context.SaveChangesAsync();
 
-                await _cashBoxes.PostReference(
+                var movement = await _cashBoxes.PostReference(
                     cashBoxId.Value,
                     "Out",
                     dto.Amount,
@@ -88,6 +88,14 @@ namespace ISPSystem.Services
                     expense.Id,
                     $"مصروف: {dto.Reason} ({dto.Category})",
                     userId);
+
+                // الصورةُ تُلتقط من الحركة نفسها لا من الصندوق: من صرفَ خمسين دولاراً
+                // في صندوقٍ دولاريٍّ يريدُ تقريرُه أن يقول خمسين دولاراً تساوي كذا
+                // ليرة، لا أن يجمع الخمسين مع مصروفاتٍ ليريّة كأنّها عملةٌ واحدة.
+                expense.Currency = movement.Currency;
+                expense.ExchangeRate = movement.ExchangeRate;
+                expense.BaseAmount = movement.BaseAmount;
+                await _context.SaveChangesAsync();
 
                 await tx.CommitAsync();
                 await _audit.Log("Create", "Expense", expense.Id);

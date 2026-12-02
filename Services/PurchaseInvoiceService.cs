@@ -514,8 +514,8 @@ namespace ISPSystem.Services
             // الليرةُ المدفوعة فعلاً لا الدولار المكتوب: صندوقُ الليرة خرج منه عددٌ
             // من الليرات بسعر يومه، والميزانُ يقرأ ذلك لا قيمةَ السطور.
             PaidBase = i.SettlementAmount.HasValue && i.SettlementRate.HasValue
-                ? Math.Round(i.SettlementAmount.Value * i.SettlementRate.Value, 2)
-                : Math.Round(i.PaidAmount * (i.ExchangeRate > 0 ? i.ExchangeRate : 1m), 2),
+                ? InvoiceCurrency.Round(i.SettlementAmount.Value * i.SettlementRate.Value)
+                : InvoiceCurrency.Round(i.PaidAmount * (i.ExchangeRate > 0 ? i.ExchangeRate : 1m)),
             SettlementCurrency = i.SettlementCurrency,
             SettlementRate = i.SettlementRate,
             SettlementAmount = i.SettlementAmount,

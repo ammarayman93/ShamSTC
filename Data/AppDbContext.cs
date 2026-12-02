@@ -473,6 +473,8 @@ namespace ISPSystem.Data
             modelBuilder.Entity<Payment>().Property(p => p.SettlementRate).HasPrecision(18, 4);
             modelBuilder.Entity<Payment>().Property(p => p.SettlementAmount).HasPrecision(18, 2);
             modelBuilder.Entity<Expense>().Property(p => p.Amount).HasPrecision(18, 2);
+            modelBuilder.Entity<Expense>().Property(p => p.ExchangeRate).HasPrecision(18, 4);
+            modelBuilder.Entity<Expense>().Property(p => p.BaseAmount).HasPrecision(18, 2);
             modelBuilder.Entity<Plan>().Property(p => p.Price).HasPrecision(18, 2);
             modelBuilder.Entity<Subscription>().Property(p => p.PaidAmount).HasPrecision(18, 2);
             modelBuilder.Entity<BranchSettlement>().Property(p => p.Amount).HasPrecision(18, 2);

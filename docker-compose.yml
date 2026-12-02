@@ -220,6 +220,10 @@ services:
       # الصورة. القيمُ أدناه هي افتراضيات appsettings حرفياً — لا سلوك يتغيّر لمن
       # لا يضبط شيئاً، ويصير لكلٍّ منها بابٌ في .env.
       Scheduling__Enabled: ${SCHEDULING_ENABLED:-true}
+      # yes = حلقةُ المنتهين ترسل Disconnect-Request إلى الراوترات نفسها فتقطع الجلسة
+      # الحيّة فوراً، لا عند أول إعادة اتصال فقط. يفتّش عن NAS مسجّل، فبلا تسجيلٍ أو
+      # بسرٍّ خاطئ يصير كلُّ انتهاءٍ تحذيراً في اللوج. اتركه no حتى تُثبت الحزمة حيّاً.
+      Scheduling__DisconnectOnExpiry: ${SCHEDULING_DISCONNECT_ON_EXPIRY:-false}
       Billing__Enabled: ${BILLING_ENABLED:-true}
       Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
       Telemetry__SnmpCommunity: ${TELEMETRY_SNMP_COMMUNITY:-public}

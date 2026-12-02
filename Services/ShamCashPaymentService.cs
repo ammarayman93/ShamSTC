@@ -48,7 +48,7 @@ namespace ISPSystem.Services
         private static decimal ToleranceFor(ShamCashQuoteDto quote)
             => quote.Currency == InvoiceCurrency.Base
                 ? LiraTolerance
-                : Math.Round(quote.ExchangeRate * 0.005m, 2);
+                : InvoiceCurrency.Round(quote.ExchangeRate * 0.005m);
 
         // بوابةٌ تجعل من شاشة الموظّف صالةَ انتظار: الحدُّ يُبقي المعلَّق مقروءاً بلا
         // منعِ طلبٍ مشروع، والإلغاءُ متاحٌ ما دام الوعدُ معلّقاً.
@@ -129,7 +129,7 @@ namespace ISPSystem.Services
             }
 
             quote.ExchangeRate = rate;
-            quote.DueForeign = Math.Round(target.DueBase / rate, 2);
+            quote.DueForeign = InvoiceCurrency.Round(target.DueBase / rate);
             quote.RateAvailable = true;
             return quote;
         }

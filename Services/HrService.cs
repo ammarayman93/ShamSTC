@@ -939,6 +939,11 @@ namespace ISPSystem.Services
             var baseTotal = 0m;
             decimal? docRate = null, settleRate = null;
 
+            // لحظةُ صرفٍ واحدةٌ للمسير كلّه: سعرُ اليوم يُقرأ مرتين لو أُخذ Now عند
+            // كلِّ موظفٍ ثم Now ثانيةً عند القيد، فيفصل بين راتبين في المسير نفسِه
+            // فرقُ سعرٍ لا يبرّره شيء أمام المحاسب.
+            var paidAt = DateTime.Now;
+
             using var tx = await _context.Database.BeginTransactionAsync();
 
             foreach (var item in run.Items.Where(i => i.Net > 0).OrderBy(i => i.EmployeeId))
@@ -947,7 +952,7 @@ namespace ISPSystem.Services
                     box.Id, "Out", item.Net, currency, settleCurrency, accountId,
                     "Payroll", item.Id,
                     $"راتب {monthName} {run.Year} — {item.Employee?.FullName}",
-                    userId, DateTime.Now, dto?.ExchangeRate, dto?.SettlementRate);
+                    userId, paidAt, dto?.ExchangeRate, dto?.SettlementRate);
 
                 docRate ??= settled.ExchangeRate;
                 settleRate ??= settled.SettlementRate;
@@ -957,15 +962,15 @@ namespace ISPSystem.Services
             }
 
             run.Status = "Paid";
-            run.PaidAt = DateTime.Now;
+            run.PaidAt = paidAt;
             run.PaidBy = userId;
             run.CashBoxId = box.Id;
             run.Currency = currency;
             run.ExchangeRate = docRate;
             run.SettlementCurrency = paidCount > 0 ? settleCurrency : null;
             run.SettlementRate = settleRate;
-            run.SettlementAmount = paidCount > 0 ? Math.Round(settledTotal, 2) : null;
-            run.NetBase = Math.Round(baseTotal, 2);
+            run.SettlementAmount = paidCount > 0 ? InvoiceCurrency.Round(settledTotal) : null;
+            run.NetBase = InvoiceCurrency.Round(baseTotal);
             await _context.SaveChangesAsync();
             await tx.CommitAsync();
 

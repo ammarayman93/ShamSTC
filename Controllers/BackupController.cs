@@ -33,6 +33,9 @@ namespace ISPSystem.Controllers
             {
                 encryptionEnabled = _pipeline.EncryptionEnabled,
                 offsiteEnabled = _pipeline.OffsiteEnabled,
+                offsiteRequested = _pipeline.OffsiteRequested,
+                // الحالةُ باسمها: faceٌ أخضرُ لا يعني أن في Drive شيئاً.
+                offsiteState = _pipeline.OffsiteState,
                 backupDirectory = _backupService.BackupDirectory,
                 retentionDays = _backupService.RetentionDays,
                 last = last == null ? null : new

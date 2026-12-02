@@ -87,14 +87,17 @@ namespace ISPSystem.backend.Controllers
             var totalRevenue = pay?.Total ?? 0m;
 
             // 2. مجاميع المصروفات في جولة واحدة
+            // التجميعُ على القيمة الليريةِ لا على الرقم: سندٌ بصندوقٍ دولاريٍّ يحمل
+            // «50» دولاراً، وجمعُها مع مصروفاتٍ ليريّة يجعل منها مئةً لا تساوي شيئاً.
+            // الصفوفُ القديمةُ بلا BaseAmount كانت ليرةً فعلاً، فالفراغُ يقرؤها ليرة.
             var exp = await _branches
                 .Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
                 .GroupBy(e => 1)
                 .Select(g => new
                 {
-                    Total = g.Sum(e => e.Amount),
-                    Today = g.Sum(e => e.Date >= today && e.Date < tomorrow ? e.Amount : 0m),
-                    Month = g.Sum(e => e.Date >= startOfMonth ? e.Amount : 0m)
+                    Total = g.Sum(e => e.BaseAmount ?? e.Amount),
+                    Today = g.Sum(e => e.Date >= today && e.Date < tomorrow ? (e.BaseAmount ?? e.Amount) : 0m),
+                    Month = g.Sum(e => e.Date >= startOfMonth ? (e.BaseAmount ?? e.Amount) : 0m)
                 })
                 .FirstOrDefaultAsync();
 
@@ -136,7 +139,7 @@ namespace ISPSystem.backend.Controllers
                     .Where(e => e.Date >= startOfYear && e.Date < startOfNextYear),
                     scope, e => e.BranchId)
                 .GroupBy(e => e.Date.Month)
-                .Select(g => new { Month = g.Key, Amount = g.Sum(e => e.Amount) })
+                .Select(g => new { Month = g.Key, Amount = g.Sum(e => e.BaseAmount ?? e.Amount) })
                 .ToListAsync();
 
             var monthlyData = new List<MonthlyRevenueDto>();
@@ -166,8 +169,9 @@ namespace ISPSystem.backend.Controllers
                 .Select(g => new CategoryExpenseDto
                 {
                     Category = g.Key,
-                    Amount = g.Sum(e => e.Amount),
-                    Percentage = totalExpenses > 0 ? (int)((g.Sum(e => e.Amount) / totalExpenses) * 100) : 0
+                    Amount = g.Sum(e => e.BaseAmount ?? e.Amount),
+                    Percentage = totalExpenses > 0
+                        ? (int)((g.Sum(e => e.BaseAmount ?? e.Amount) / totalExpenses) * 100) : 0
                 })
                 .ToListAsync();
 
@@ -236,6 +240,9 @@ namespace ISPSystem.backend.Controllers
                     e.Id,
                     e.Reason,
                     e.Amount,
+                    e.Currency,
+                    e.BaseAmount,
+                    Lira = e.BaseAmount ?? e.Amount,
                     e.Category,
                     e.Date
                 })
@@ -260,7 +267,7 @@ namespace ISPSystem.backend.Controllers
                 .ToListAsync();
 
             var revenue = payments.Sum(p => p.Amount);
-            var expenseTotal = expenses.Sum(e => e.Amount);
+            var expenseTotal = expenses.Sum(e => e.Lira);
             var nowForOverdue = DateTime.Now;
 
             var report = new
@@ -346,16 +353,19 @@ namespace ISPSystem.backend.Controllers
 
             // مجموعُ مجموعةٍ فارغةٍ NULL لا صفر، فالتحويل إلى decimal يُسقط الشاشة 500
             // لأول موظفٍ مركزُه بلا سندات.
-            var totalExpenses = await mine.SumAsync(e => (decimal?)e.Amount) ?? 0m;
+            var totalExpenses = await mine
+                .GroupBy(e => 1)
+                .Select(g => g.Sum(e => e.BaseAmount ?? e.Amount))
+                .FirstOrDefaultAsync();
 
             var byCategory = await mine
                 .GroupBy(e => e.Category)
                 .Select(g => new
                 {
                     Category = g.Key,
-                    Amount = g.Sum(e => e.Amount),
+                    Amount = g.Sum(e => e.BaseAmount ?? e.Amount),
                     Count = g.Count(),
-                    Percentage = totalExpenses > 0 ? (int)((g.Sum(e => e.Amount) / totalExpenses) * 100) : 0
+                    Percentage = totalExpenses > 0 ? (int)((g.Sum(e => e.BaseAmount ?? e.Amount) / totalExpenses) * 100) : 0
                 })
                 .OrderByDescending(x => x.Amount)
                 .ToListAsync();
@@ -367,7 +377,7 @@ namespace ISPSystem.backend.Controllers
                 .Select(g => new
                 {
                     Date = g.Key,
-                    Amount = g.Sum(e => e.Amount)
+                    Amount = g.Sum(e => e.BaseAmount ?? e.Amount)
                 })
                 .OrderBy(x => x.Date)
                 .ToListAsync();

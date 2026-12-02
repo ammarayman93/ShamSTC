@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   Alert, Box, Button, Chip, CircularProgress, Collapse, Dialog, DialogActions, DialogContent,
   DialogTitle, Divider, FormControlLabel, Grid, IconButton, InputAdornment, LinearProgress,
@@ -36,6 +37,8 @@ const when = (v?: string) => (v ? new Date(v).toLocaleString('ar-EG', { dateStyl
 
 export default function RadioDevices() {
   const ask = useConfirm();
+  // عمقُ الرابط من شاشة البرج: /radios?towerId=7 يفتح السجل على أجهزة ذلك البرج وحده.
+  const [params] = useSearchParams();
   const [radios, setRadios] = useState<any[]>([]);
   const [towers, setTowers] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
@@ -50,7 +53,7 @@ export default function RadioDevices() {
   // تُصفّي بأول حرفٍ، والراديو قائمةٌ صغيرة تُحجم بالبحث. تسبقها ثلاثمئة
   // مللي ثانية كي لا يُدفع نداءٌ لكل keystroke.
   const [q, setQ] = useState('');
-  const [towerFilter, setTowerFilter] = useState('');
+  const [towerFilter, setTowerFilter] = useState(params.get('towerId') || '');
   const [vendorFilter, setVendorFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [refreshRows, setRefreshRows] = useState<any[] | null>(null);

@@ -87,6 +87,10 @@ namespace ISPSystem.Services
                 .Select(p => new { p.TowerSiteId, Used = p.Assignments.Count })
                 .ToListAsync();
 
+            var radioStats = await _context.RadioDevices.AsNoTracking()
+                .Select(r => new { r.TowerSiteId, r.ClientId, Online = r.Status == "Online" })
+                .ToListAsync();
+
             // تذاكر مفتوحة منسوبة لبرج عبر جهاز CPE المسجَّل لصاحب التذكرة.
             // زوج (عميل، برج) مميز في SQL ثم العدّ في الذاكرة — الاستعلام الفرعي المتداخل
             // داخل projection لا يترجم بثقة عبر مزوّد MySQL.
@@ -99,6 +103,29 @@ namespace ISPSystem.Services
             var towerOfClients = clientTowers
                 .GroupBy(x => x.ClientId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.TowerId).Distinct().ToList());
+
+            // بطاقةُ راديو عند مشتركٍ يخدمه البرج تُعَدّ من عتاده كما يُعَدّ جهازُه:
+            // الاستقبالُ عند السطح طرفٌ من سلسلة هذا البرج، وإن تُرِكت بطاقتُه بلا برج.
+            var radioCountByTower = new Dictionary<int, int>();
+            var radioOnlineByTower = new Dictionary<int, int>();
+            void CountRadio(int towerKey, bool online)
+            {
+                radioCountByTower.TryGetValue(towerKey, out var c);
+                radioCountByTower[towerKey] = c + 1;
+                if (!online) return;
+                radioOnlineByTower.TryGetValue(towerKey, out var o);
+                radioOnlineByTower[towerKey] = o + 1;
+            }
+            foreach (var r in radioStats)
+            {
+                if (r.TowerSiteId != null)
+                {
+                    CountRadio(r.TowerSiteId.Value, r.Online);
+                    continue;
+                }
+                if (r.ClientId != null && towerOfClients.TryGetValue(r.ClientId.Value, out var towersOfRadio))
+                    foreach (var t in towersOfRadio) CountRadio(t, r.Online);
+            }
 
             var openTicketClients = await _context.Tickets.AsNoTracking()
                 .Where(t => t.Status != "Closed" && t.Status != "Resolved")
@@ -133,6 +160,11 @@ namespace ISPSystem.Services
                 row.CpeCount = tas.Sum(a => a.Cpes);
                 row.CpeOnline = tas.Sum(a => a.CpesOnline);
                 row.WeakSignals = tas.Sum(a => a.Weak);
+
+                radioCountByTower.TryGetValue(id, out var radios);
+                radioOnlineByTower.TryGetValue(id, out var radiosOnline);
+                row.RadioCount = radios;
+                row.RadiosOnline = radiosOnline;
 
                 var tls = linkStats.Where(l => l.FromTowerSiteId == id || l.ToTowerSiteId == id).ToList();
                 row.LinkCount = tls.Count;
@@ -216,7 +248,7 @@ namespace ISPSystem.Services
                     Notes = c.Notes, AccessPointId = c.AccessPointId,
                     AccessPointName = c.AccessPoint.Name,
                     ClientName = c.Client.FullName, ClientUsername = c.Client.Username,
-                    ClientPhone = c.Client.Phone
+                    ClientPhone = c.Client.Phone, ServerId = c.Client.MikroTikServerId
                 })
                 .ToListAsync();
 
@@ -285,6 +317,54 @@ namespace ISPSystem.Services
 
             var clientIds = cpeClientIds.Concat(homedClientIds).Distinct().ToList();
 
+            // بطاقاتُ الوصول الموصولة بهذا البرج: ما سُجِّل للبرج مباشرة، وما لم يُبرجَد
+            // لكن صاحبه مشتركٌ هنا — الاستقبالُ عند السطح طرفٌ من سلسلة هذا البرج.
+            // عمودُ كلمةِ المرورِ لا يُذكَر في السلسلة كلها، فلا يفكّ تشفيرَه شيء.
+            // الشرطُ صيغةٌ واحدةٌ لا Where متسلسلة: التتابعُ يعني «و» فتُقصى بطاقةُ
+            // السطحِ دائمًا لأن برجَها فارغ، وتبقى اللوحةُ تعدُّها والصفحةُ لا تراها.
+            // فرعُ المشتركين وحده يحمل Contains، فلا IN فارغة حين لا أحد في البرج.
+            var cards = _context.RadioDevices.AsNoTracking();
+            var radioRows = clientIds.Count == 0
+                ? cards.Where(r => r.TowerSiteId == towerId)
+                : cards.Where(r => r.TowerSiteId == towerId
+                    || (r.TowerSiteId == null && r.ClientId != null && clientIds.Contains(r.ClientId.Value)));
+
+            var radios = await radioRows
+                .OrderBy(r => r.Name)
+                .Select(r => new TowerRadioDto
+                {
+                    Id = r.Id, Name = r.Name, Vendor = r.Vendor, Role = r.Role, Kind = r.Kind,
+                    Model = r.Model, ManagementIp = r.ManagementIp, Port = r.Port,
+                    Status = r.Status, LastSeenAt = r.LastSeenAt, LastError = r.LastError,
+                    RadioEnabled = r.RadioEnabled, FrequencyMHz = r.FrequencyMHz,
+                    ChannelWidthMHz = r.ChannelWidthMHz, TxPowerDbm = r.TxPowerDbm,
+                    Ssid = r.Ssid, Mode = r.Mode, Firmware = r.Firmware,
+                    SignalDbm = r.SignalDbm, TxMbps = r.TxMbps, RxMbps = r.RxMbps,
+                    ConnectedClients = r.ConnectedClients, ConfigReadAt = r.ConfigReadAt,
+                    Notes = r.Notes, TowerSiteId = r.TowerSiteId, ClientId = r.ClientId,
+                    ClientName = r.Client.FullName
+                })
+                .ToListAsync();
+
+            foreach (var r in radios)
+            {
+                r.Owner = r.TowerSiteId != null ? "Tower" : "Client";
+                r.IsStale = r.ConfigReadAt == null || r.ConfigReadAt < now - StaleAfter;
+            }
+
+            // مطابقةُ البطاقة بالجرد بلا مفتاحٍ ثانٍ: العلبةُ واحدةٌ إن اتفق عنوانُ الإدارة
+            // داخل البرج نفسه، فالتطابقُ هنا وصفٌ للقارئ لا مصدرُ حقيقةٍ جديدٌ ينحرف عن الجرد.
+            var towerCards = radios.Where(r => r.TowerSiteId == towerId).ToList();
+            foreach (var ap in accessPoints)
+            {
+                if (string.IsNullOrWhiteSpace(ap.ManagementIp)) continue;
+                var ip = ap.ManagementIp.Trim();
+                ap.RadioDeviceId = towerCards.FirstOrDefault(r => !string.IsNullOrWhiteSpace(r.ManagementIp)
+                    && r.ManagementIp.Trim().Equals(ip, StringComparison.OrdinalIgnoreCase))?.Id;
+            }
+            foreach (var c in cpes)
+                c.RadioDeviceId = radios.FirstOrDefault(r => r.ClientId == c.ClientId)?.Id;
+
             var subs = clientIds.Count == 0
                 ? new List<Subscription>()
                 : await _context.Subscriptions.AsNoTracking()
@@ -333,7 +413,7 @@ namespace ISPSystem.Services
                     })
                     .ToListAsync();
 
-            var issues = BuildIssues(tower, routers, accessPoints, cpeSummary, links, pools, subs, tickets, now);
+            var issues = BuildIssues(tower, routers, accessPoints, cpeSummary, links, pools, radios, subs, tickets, now);
 
             var health = new TowerHealthDto
             {
@@ -355,6 +435,8 @@ namespace ISPSystem.Services
                 RoutersOnline = routers.Count(r => r.Status == "Online"),
                 ApCount = accessPoints.Count,
                 ApsOnline = accessPoints.Count(a => a.Status == "Online"),
+                RadioCount = radios.Count,
+                RadiosOnline = radios.Count(r => r.Status == "Online"),
                 SubscriberCount = clientIds.Count,
                 ActiveSubscriptions = subs.Count(s => s.IsActive && s.EndDate >= now),
                 ExpiringSoon = subs.Count(s => s.IsActive && s.EndDate >= now && s.EndDate <= now.AddDays(3)),
@@ -379,6 +461,7 @@ namespace ISPSystem.Services
                 CpeSummary = cpeSummary,
                 Cpes = cpes,
                 Links = links,
+                Radios = radios,
                 Pools = pools,
                 PlanMix = planMix,
                 Tickets = tickets.Take(50).ToList(),
@@ -414,6 +497,7 @@ namespace ISPSystem.Services
             TowerCpeSummaryDto cpeSummary,
             List<TowerLinkDto> links,
             List<TowerPoolDto> pools,
+            List<TowerRadioDto> radios,
             List<Subscription> subs,
             List<TowerTicketDto> tickets,
             DateTime now)
@@ -458,6 +542,23 @@ namespace ISPSystem.Services
 
             if (cpeSummary.Total == 0 && accessPoints.Count > 0)
                 Add("warning", "لا أجهزة مشتركين مسجّلة على نقاط وصول هذا البرج");
+
+            foreach (var r in radios)
+            {
+                if (r.Status == "Rejected")
+                    Add("error", $"بطاقة الراديو «{r.Name}» ({r.ManagementIp}) رُفض الدخول إليها — بيانات الدخول تحتاج تحديثاً");
+                else if (r.Status == "Unreachable")
+                    Add("warning", $"راديو «{r.Name}» ({r.ManagementIp}) لم يُجب وقت آخر قراءة");
+                if (r.RadioEnabled == false)
+                    Add("warning", $"راديو «{r.Name}» مفصول على الهواء — إن لم تكن هذه الصيانة المقصودة فالهواءُ في جهتِه صامت");
+            }
+
+            if (radios.Count == 0 && (accessPoints.Count > 0 || links.Count > 0))
+                Add("info", "لا بطاقة وصول (راديو) مسجّلة لهذا البرج: الجرد يصف العلَب ولا أحد يتحكم بها من المنصة");
+
+            var staleRadios = radios.Count(r => r.IsStale);
+            if (staleRadios > 0)
+                Add("info", $"{staleRadios} بطاقة راديو بلا قراءة حيّة — الإعدادات المعروضة بقايا آخر نجاح لا حالة الآن");
 
             if (cpeSummary.Weak > 0)
                 Add("warning", $"{cpeSummary.Weak} جهاز بإشارة أضعف من {WeakSignalDbm:0} dBm");

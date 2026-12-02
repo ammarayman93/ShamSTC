@@ -788,7 +788,7 @@ namespace ISPSystem.Services
                 Currency = origin.Currency,
                 ForeignAmount = Math.Abs(net),
                 ExchangeRate = rate,
-                SypAmount = Math.Round(Math.Abs(net) * rate, 2),
+                SypAmount = InvoiceCurrency.Round(Math.Abs(net) * rate),
                 Direction = net > 0 ? "Out" : "In",
                 Source = $"{origin.Source}-reverse",
                 Reference = marker,
@@ -985,7 +985,7 @@ namespace ISPSystem.Services
                 throw new Exception($"لا سعر صرف مسجَّل لـ {currency}");
 
             var moment = DateTime.Now;
-            var baseAmount = Math.Round(amount * rate, 2);
+            var baseAmount = InvoiceCurrency.Round(amount * rate);
             box.Balance = Math.Round(box.Balance + (direction == "In" ? amount : -amount), 2);
 
             var trx = new CashBoxTransaction
