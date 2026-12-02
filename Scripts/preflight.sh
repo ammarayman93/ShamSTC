@@ -416,6 +416,39 @@ if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2
           ;;
       esac
 
+      # عقدُ الأعمدةِ هو الشطرُ الثاني من نفسِ الفئةِ: استعلاماتُ الحزمةِ تسمّي 63 زوجاً
+      # من «جدولٍ وعمودٍ»، والعمودُ الناقصُ خطأُ 1054 يقرأُهُ rlm_sql «لا نتيجةً» ويُمضي
+      # الحزمةَ بلا سطرِ خطأٍ — كما كانَ nasreload قبلَ #224. القياسُ 2026-12-02: ثلاثةٌ
+      # وعشرونَ استعلاماً من queries.conf تمرُّ على EXPLAIN فوقَ قاعدةٍ من مخططِنا.
+      # ملاحظةٌ في العلاجِ: إعادةُ تطبيقِ radius_schema.sql لا تُفيدُ وحدها، لأنَّ
+      # CREATE TABLE IF NOT EXISTS يتخطى الجدولَ الموجودَ ولا يزدُ عموداً — فاللازمُ ALTER.
+      if [ -n "$have" ] && [ -f "radius/database/radius_sql_contract.txt" ]; then
+        need_pairs="$(sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' radius/database/radius_sql_contract.txt \
+                      | grep -v '^#' | grep -v '^$')"
+        need_count="$(printf '%s\n' "$need_pairs" | grep -c .)"
+        if [ "$need_count" = "0" ]; then
+          warn "ملفُ عقدِ rlm_sql فارغٌ: لا جولةَ على الأعمدةِ — أعدْ توليدَه من queries.conf"
+        else
+          pair_list="$(printf '%s\n' "$need_pairs" | sed "s/^/'/; s/$/',/" | tr '\n' ' ')"
+          pair_list="${pair_list%, }"
+          found_pairs=" $(printf "SELECT CONCAT(TABLE_NAME,'.',COLUMN_NAME) FROM information_schema.columns WHERE TABLE_SCHEMA='%s' AND CONCAT(TABLE_NAME,'.',COLUMN_NAME) IN (%s)" "$rdb" "$pair_list" \
+                         | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r' | tr '\n' ' ') "
+          if [ "${#found_pairs}" -le 2 ]; then
+            warn "لم يُقرأَ عقدُ أعمدةِ RADIUS من '$rdb' — تحققُ يدوياً: SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA='${rdb}'"
+          else
+            gap_cols=""
+            for p in $need_pairs; do
+              case "$found_pairs" in *" $p "*) : ;; *) gap_cols="$gap_cols $p" ;; esac
+            done
+            if [ -n "$gap_cols" ]; then
+              fail "عقدُ rlm_sql ناقصٌ في '$rdb' — الأعمدةُ المفقودةُ:$gap_cols — كلُّ استعلامٍ يسمّيها يُخطئُ 1054 فيُقرأُ «لا نتيجةً»؛ والعلاجُ ALTER TABLE ... ADD COLUMN من radius/database/radius_schema.sql، لا إعادةَ تطبيقٍ للملفِّ لأنَّ CREATE TABLE IF NOT EXISTS يتخطى الموجودَ"
+            else
+              ok "عقدُ rlm_sql قائمٌ في '$rdb': $need_count زوجاً تطلبُه استعلاماتُ الحزمةِ كلُّها"
+            fi
+          fi
+        fi
+      fi
+
       # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
       # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ
       # له في RADIUS_ALLOWED_CLIENTS = لوحةٌ خضراءُ وراوترٌ تُردُّ كلُّ حزمةٍ منه

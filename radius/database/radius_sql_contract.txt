@@ -1,0 +1,75 @@
+# عقدُ rlm_sql: كلُّ سطرٍ «جدولٌ.عمودٌ» تطلبُه استعلاماتُ الحزمةِ الأصليةِ في
+# /etc/freeradius/mods-config/sql/main/mysql/queries.conf (نسخةُ freeradius/freeradius-server:latest).
+# استُخرجَ القياسُ 2026-12-02 من الملفِّ الحيِّ بعدَ حلِّ متغيِّراتِ الجداولِ وتوسيعاتِ %{}:
+# الاستعلاماتُ الثلاثةُ والعشرونَ كلُّها مرَّتْ على EXPLAIN فوقَ قاعدةٍ بُنيتْ من radius_schema.sql،
+# فلا 1146 ولا 1054 في واحدةٍ منها.
+#
+# لماذا يستحقُّ ملفّاً؟ لأنَّ السقوطَ هنا بلا صوتٍ: rlm_sql يقرأُ خطأَ الجدولِ أو العمودِ
+# «لا نتيجةً» ويمضي، فتُطبَّقَ الباقةُ والتاريخُ ويُدخلَ الخطُّ الثاني (هذا كانَ حالَ
+# nasreload قبلَ #224)، أو تُرَدَّ كلُّ حزمةٍ بلا سطرِ خطأٍ في السجلِ.
+#
+# السطورُ أسماءٌ صغيرةٌ لأنَّ أعمدةَ MySQL لا تفرّقُ الكبيرَ عنِ الصغيرِ، والاستعلاماتُ
+# نفسها تكتبُ SomeCol أحياناً وsomecol أحياناً.
+nas.id
+nas.nasname
+nas.secret
+nas.server
+nas.shortname
+nas.type
+nasreload.nasipaddress
+nasreload.reloadtime
+radacct.acctauthentic
+radacct.acctinputoctets
+radacct.acctinterval
+radacct.acctoutputoctets
+radacct.acctsessionid
+radacct.acctsessiontime
+radacct.acctstarttime
+radacct.acctstoptime
+radacct.acctterminatecause
+radacct.acctuniqueid
+radacct.acctupdatetime
+radacct.calledstationid
+radacct.callingstationid
+radacct.connectinfo_start
+radacct.connectinfo_stop
+radacct.delegatedipv6prefix
+radacct.framedinterfaceid
+radacct.framedipaddress
+radacct.framedipv6address
+radacct.framedipv6prefix
+radacct.framedprotocol
+radacct.nasipaddress
+radacct.nasportid
+radacct.nasporttype
+radacct.radacctid
+radacct.realm
+radacct.servicetype
+radacct.username
+radcheck.attribute
+radcheck.id
+radcheck.op
+radcheck.username
+radcheck.value
+radgroupcheck.attribute
+radgroupcheck.groupname
+radgroupcheck.id
+radgroupcheck.op
+radgroupcheck.value
+radgroupreply.attribute
+radgroupreply.groupname
+radgroupreply.id
+radgroupreply.op
+radgroupreply.value
+radpostauth.authdate
+radpostauth.pass
+radpostauth.reply
+radpostauth.username
+radreply.attribute
+radreply.id
+radreply.op
+radreply.username
+radreply.value
+radusergroup.groupname
+radusergroup.priority
+radusergroup.username
