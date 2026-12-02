@@ -567,7 +567,11 @@ namespace ISPSystem.Controllers
                     if (denied != null) return denied;
                 }
 
-                var client = await _userService.CreateClient(dto);
+                var (client, radiusApplied) = await _userService.CreateClient(dto);
+                if (!radiusApplied)
+                    _logger.LogWarning(
+                        "إنشاء {User}: أُضيفَ الصفُّ إلى Clients ولم تُكتَبْ بطاقةُ RADIUS — لن يدخلَ الشبكةَ حتى يُفعَّلَ أو يُجدَّدَ بعدَ إصلاحِ وصولِ التطبيقِ إلى قاعدةِ RADIUS.",
+                        client.Username);
 
                 // الترحيبُ بعد الحفظ لا قبله: رسالةٌ تذهب إلى مشتركٍ لم يُخلق تعدُّ على فراغ.
                 // الرابطُ الذي يحمل كلمة المرور يُمنح لهذا الردّ مرةً واحدة — السطرُ المحفوظ
@@ -593,7 +597,11 @@ namespace ISPSystem.Controllers
                         Password = client.Password // تُعرض مرة واحدة فقط (نص عادي)
                     },
                     welcomeWhatsappLink = welcome?.WhatsappLink,
-                    message = "تم إنشاء العميل بنجاح وإضافته إلى RADIUS"
+                    radiusApplied,
+                    message = radiusApplied
+                        ? "تم إنشاء العميل بنجاح وإضافته إلى RADIUS"
+                        : "تم إنشاء العميل في النظام، لكن بطاقةَ RADIUS لم تُكتَبْ — لن يدخلَ الشبكةَ " +
+                          "حتى تُصلَحَ البطاقةُ بالتفعيلِ أو التجديدِ بعدَ إصلاحِ وصولِ التطبيقِ إلى قاعدةِ RADIUS"
                 }));
             }
             catch (Exception ex)
@@ -771,7 +779,7 @@ namespace ISPSystem.Controllers
             // فلا تُعادُ كتابتُهُ هنا بصمتٍ ولا يُترَكُ سطرُ radacct مفتوحاً بلا سامعٍ.
             bool radacctClosed = false;
             try { radacctClosed = await _radius.DisconnectUser(client.Username, disableUser: false); }
-            catch (Exception ex) { Console.WriteLine($"DisconnectUser: {ex.Message}"); }
+            catch (Exception ex) { _logger.LogWarning(ex, "DisconnectUser for {User}", client.Username); }
             if (!radacctClosed)
                 _logger.LogWarning("إيقافُ {User}: البابُ أُغلقَ في radcheck وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً واللوحةُ تقولُ موقوفاً.", client.Username);
 
@@ -1287,7 +1295,7 @@ namespace ISPSystem.Controllers
                 // «Active». الإغلاقُ هُنا يجعلُ التوقيعَ اليدويَ مساوياً للحلقةِ لا أخفَّ.
                 bool radacctClosed = false;
                 try { radacctClosed = await _radius.DisconnectUser(client.Username, disableUser: false); }
-                catch (Exception ex) { Console.WriteLine($"Close sessions on dates: {ex.Message}"); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Close sessions after dates for {User}", client.Username); }
                 if (!radacctClosed)
                     _logger.LogWarning("تواريخُ {User}: كُتِبَ الرفضُ وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً بعدَ التوقفِ.", client.Username);
                 bool kicked = false;
@@ -1598,6 +1606,18 @@ namespace ISPSystem.Controllers
             {
                 // 1. حذف من RADIUS نهائياً
                 var radiusDeleted = await _radius.DeleteUser(username);
+                // الصفُّ من Clients والسطرُ من radcheck لا يمشيانِ في معاملةٍ واحدةٍ (اتصالانِ)،
+                // فالباقُ منهما إن نجحَ الأولُ وحدهُ بطاقةٌ مفتوحةٌ بلا صاحبٍ: تدخلُ الشبكةَ،
+                // لا شاشةَ تُمسكُها ولا فاتورةَ تُحصيها، وتُعدُّها §9 يتيماءً فشلاً.
+                if (!radiusDeleted)
+                {
+                    await transaction.RollbackAsync();
+                    await _audit.LogSecurity("DeletePermanent", "Denied",
+                        $"حذف نهائي موقوف للعميل {username}: لم تُمحَ بطاقتُهُ من RADIUS، فأُلغيَ الحذفُ كلُّهُ.", "Client", id);
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "لم تُمحَ بطاقةُ RADIUS لهذا العميل، فأُلغيَ الحذفُ كلُّه — حذفُ الصفِّ وإبقاءُ السطرِ " +
+                        "يتركانِ بطاقةً حيّةً لا سبيلَ إلى إقفالِها من اللوحةِ. أصلحْ وصولَ التطبيقِ إلى قاعدةِ RADIUS ثمَّ أعدِ الحذفَ."));
+                }
 
                 // 2. حذف كل السجلات المرتبطة (حسب ترتيب الاعتماديات)
                 var payments = _context.Payments.Where(p => p.ClientId == id);

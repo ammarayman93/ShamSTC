@@ -321,10 +321,10 @@ namespace ISPSystem.Services
             }
         }
 
-        // ========== 🔥 الطريقة الرئيسية: إنشاء عميل مع إضافته إلى MikroTik و Radius ==========
-        // ========== 🔥 إنشاء عميل مع RADIUS كمسؤول رئيسي ==========
         // ========== 🔥 إنشاء عميل مع RADIUS كمسؤول رئيسي فقط ==========
-        public async Task<Client> CreateClient(CreateClientDto dto)
+        // RadiusApplied تُخبِرُ المتصلَ أنَّ الكتابةَ بلغتْ: بدونِها يكونُ الردُّ «أُضيفَ إلى
+        // RADIUS» والبطاقةُ لا وجودَ لها، وهي أوسعُ فجواتِ الصمتِ لأنَّ الإنشاءَ أكثرُ عملٍ يدويٍّ.
+        public async Task<(Client Client, bool RadiusApplied)> CreateClient(CreateClientDto dto)
         {
             if (string.IsNullOrWhiteSpace(dto.NationalId) || dto.NationalId.Length != 11 || !dto.NationalId.All(char.IsDigit))
                 throw new Exception("الرقم الوطني يجب أن يكون 11 خانة رقمية");
@@ -568,24 +568,33 @@ namespace ISPSystem.Services
                 // ========== 🟢 RADIUS فقط (المسؤول الرئيسي عن الاتصال والسرعة) ==========
                 // CreateUser يكنش radcheck/radreply للاسم ثم يعيد بناءهما، فكل رحلة ثانية
                 // هنا كانت تكراراً حرفياً للأولى (حذف + ٨ إدراج زائدة) لا تضيف إشي.
+                bool radiusApplied;
+                string radiusFault = null;
                 try
                 {
                     // النصُّ يذهبُ كما هو: مُجمِّعُ RadiusService هو المُحلِّلُ الوحيدُ،
                     // وتكرارُ .Replace هنا كانَ يُسقطُ «Mb/s» فيصمتُ الحدُّ.
-                    bool radiusResult = await _radius.CreateUser(
+                    radiusApplied = await _radius.CreateUser(
                         client.Username,
                         plainPassword,
                         speed,
                         endDate
                     );
-
-                    Console.WriteLine(radiusResult
-                        ? $"✅ RADIUS OK: {client.Username}"
-                        : $"⚠️ RADIUS FAILED: {client.Username} — راجعْ سجلَّ الخادمِ (rate={speed})");
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"❌ RADIUS ERROR: {ex.Message}");
+                    radiusApplied = false;
+                    radiusFault = ex.Message;
+                }
+                if (!radiusApplied)
+                {
+                    // الصفُّ في Clients والتسجيلُ في radcheck لا يُكتبانِ معاً: فالصفُّ يُرى
+                    // في اللوحةِ خضراءَ والمشتركُ لا يدخلُ، ولا أثرَ للكسرِ إن لم يُذكَرْ هنا.
+                    await _audit.Log("CreateRadius", "Client", client.Id,
+                        $"لم تُكتَبْ بطاقةُ RADIUS لـ {client.Username} (rate={speed})" +
+                        (radiusFault == null ? "" : $" — {radiusFault}") +
+                        "؛ العميلُ في النظامِ ولا سبيلَ له إلى الشبكةِ حتى تُفعَّلَ بطاقةٌ أو يُجدَّدَ اشتراكٌ",
+                        "Warning");
                 }
 
                 // ========== تم حذف إضافة MikroTik PPP Secret عمداً ==========
@@ -598,7 +607,7 @@ namespace ISPSystem.Services
 
                 // إرجاع كلمة المرور العادية (مرة واحدة فقط)
                 client.Password = plainPassword;
-                return client;
+                return (client, radiusApplied);
             }
             catch (Exception ex)
             {

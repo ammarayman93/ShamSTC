@@ -20,6 +20,9 @@ namespace ISPSystem.Tests;
 /// مع الجدولِ يردّ true ويُكتبُ السطرُ، وبلاهُ يردّ false ويُبقي السطرَ القديمَ — لا استثناءً
 /// يصلُ إلى المتصلِ ولا «صوابٌ» مُفترَضٌ. بهذا تكونُ الحواجزُ المضافةُ في Controllers مبنيةً
 /// على إشارةٍ لا على زينةٍ، ويكونُ «غيرُ قابلٍ للقراءةِ» حالةً ثالثةً لا «لا بطاقةَ».
+/// وأُضيفَ طبقتا الإنشاءِ والحذفِ النهائيِّ: كانتْ نتيجةُ CreateUserِ تُطبعُ في Console
+/// والردُّ يقولُ «أُضيفَ إلى RADIUS»، وكانتْ DeleteUserُ تُرمى وحذفُ Clients يُضاءُ أخضرَ
+/// وبطاقَتُهُ حيّةٌ لا صاحبَ لها.
 /// </summary>
 public sealed class RadiusWriteFailureTests : IAsyncLifetime
 {
@@ -144,6 +147,51 @@ public sealed class RadiusWriteFailureTests : IAsyncLifetime
         Assert.False(after.Exists);
     }
 
+    [MySqlFact]
+    public async Task CreateUser_ReportsFailureWhenTheCardCannotBeWritten()
+    {
+        const string user = "write-new@sham.net";
+        var radius = Service();
+
+        Assert.True(await radius.CreateUser(user, "25846913", "8M/8M", new DateTime(2030, 1, 5, 12, 0, 0)));
+        Assert.Equal("25846913", await ValueOfAsync(user, "Cleartext-Password"));
+        Assert.NotNull(await RateOfAsync(user));
+        await DropRadcheck();
+
+        // الإنشاءُ أوسعُ عملٍ يدويٍّ في اللوحةِ: كانَ الردُّ يُكتبُ في Console واللوحةُ
+        // تقولُ «أُضيفَ إلى RADIUS» فلا يعرفُ الموظفُ أن الصفَّ بلا بطاقةٍ حتى يتصلَ المشتركُ.
+        Assert.False(await radius.CreateUser("write-late@sham.net", "14725836", "4M/4M", null));
+    }
+
+    [MySqlFact]
+    public async Task DeleteUser_ReportsFailureWhenTheCardCannotBeWritten()
+    {
+        const string user = "write-gone@sham.net";
+        var radius = Service();
+
+        Assert.True(await radius.CreateUser(user, "36925814", "10M/10M", null));
+        await DropRadcheck();
+
+        // الحذفُ النهائيُّ كنسَ Clients ثمَّ ألقى بالردِّ أرضاً: تبقى البطاقةُ حيّةً بلا
+        // صاحبٍ، وهوَ حالٌ يُعَدُّ في §9 يتيماءً مفتوحةً لا تنبهُ إليها شاشةٌ.
+        Assert.False(await radius.DeleteUser(user));
+    }
+
+    [MySqlFact]
+    public async Task DeleteUser_LeavesNoRowsAndIsTrueWhenTheCardIsThere()
+    {
+        const string user = "write-clean@sham.net";
+        var radius = Service();
+
+        Assert.True(await radius.CreateUser(user, "96325874", "2M/2M", null));
+        Assert.True(await radius.DeleteUser(user));
+
+        // الصفرُ هنا معنى الحذفِ: لا سطرَ في radcheck ولا في radreply ولا في radusergroup،
+        // فبقيَ واحدٌ منها حسابٌ حيٌّ باسمٍ لا يعرفُهُ أحدٌ.
+        Assert.Null(await ValueOfAsync(user, "Cleartext-Password"));
+        Assert.Equal(0, await CardRowsAsync(user));
+    }
+
     private RadiusService Service()
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(
@@ -167,6 +215,28 @@ public sealed class RadiusWriteFailureTests : IAsyncLifetime
         command.Parameters.AddWithValue("@u", username);
         command.Parameters.AddWithValue("@a", attribute);
         return (await command.ExecuteScalarAsync())?.ToString();
+    }
+
+    private async Task<string?> RateOfAsync(string username)
+    {
+        await using var connection = new MySqlConnection(_ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new MySqlCommand(
+            "SELECT value FROM radreply WHERE username=@u AND attribute='Mikrotik-Rate-Limit' LIMIT 1", connection);
+        command.Parameters.AddWithValue("@u", username);
+        return (await command.ExecuteScalarAsync())?.ToString();
+    }
+
+    private async Task<int> CardRowsAsync(string username)
+    {
+        await using var connection = new MySqlConnection(_ConnectionString);
+        await connection.OpenAsync();
+        await using var command = new MySqlCommand(
+            "SELECT (SELECT COUNT(*) FROM radcheck WHERE username=@u)" +
+            " + (SELECT COUNT(*) FROM radreply WHERE username=@u)" +
+            " + (SELECT COUNT(*) FROM radusergroup WHERE username=@u)", connection);
+        command.Parameters.AddWithValue("@u", username);
+        return Convert.ToInt32(await command.ExecuteScalarAsync());
     }
 
     private static async Task ExecuteAsync(MySqlConnection connection, string sql)

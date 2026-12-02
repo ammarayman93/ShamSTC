@@ -239,6 +239,7 @@ export default function ClientForm() {
   const [successOpen, setSuccessOpen] = useState(false);
   const [created, setCreated] = useState<any>(null);
   const [welcomeLink, setWelcomeLink] = useState('');
+  const [cardMissing, setCardMissing] = useState(false);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -559,6 +560,9 @@ export default function ClientForm() {
         return;
       }
       setCreated(body?.data?.client ?? body?.data);
+      // البطاقةُ تُكتَبُ في اتصالٍ آخرَ غيرَ معاملةِ القاعدةِ: نجاحُ الردِّ لا يعني أنَّ
+      // السطرَ وصلَ، فاللوحةُ الخضراءُ وحدها كانت تُخفي مشتركاً لا يدخلُ الشبكةَ.
+      setCardMissing(body?.data?.radiusApplied === false);
       // الرابطُ يُمنح لهذا الردّ مرةً واحدة: السطرُ المحفوظ في الصندوق يبقى مموّهَ الكلمة.
       setWelcomeLink(body?.data?.welcomeWhatsappLink || '');
       setSuccessOpen(true);
@@ -974,6 +978,12 @@ export default function ClientForm() {
           <Alert severity="success" sx={{ mb: 2 }}>
             احفظ بيانات الدخول — كلمة المرور تُعرض هنا مرة واحدة
           </Alert>
+          {cardMissing && (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              أُنشئ العميل في النظام، لكن بطاقةَ RADIUS لم تُكتَبْ — لن يدخلَ الشبكةَ حتى تُصلَحَ
+              البطاقةُ بالتفعيلِ أو التجديدِ بعدَ إصلاحِ وصولِ التطبيقِ إلى قاعدةِ RADIUS.
+            </Alert>
+          )}
           <Paper variant="outlined" sx={{ p: 2 }}>
             <Typography><strong>المعرّف / المستخدم:</strong> {created?.username}</Typography>
             <Typography sx={{ mt: 1 }}>
