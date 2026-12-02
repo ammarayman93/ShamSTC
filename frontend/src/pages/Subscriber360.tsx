@@ -150,9 +150,13 @@ export default function Subscriber360() {
 
     // الشاشةُ كانتْ تقرأُ النجاحَ لا البطاقةَ: إن قالَ الردُّ «لم يُمحَ الرفضُ» أو
     // «بقِيَ سطرُ الجلسةِ مفتوحاً» فليسَ أخضرَ، واليتيمُ في الشبكةِ لا تُمسكُهُ هذهِ الشاشةُ.
+    // Survived = تسرُّبٌ معروفٌ: الجلسةُ على الراوترِ لم تُقفَلْ والبطاقةُ تغيَّرتْ،
+    // فهو أحمرُ لا أخضرُ. أما Unknown فتقولُهُ الجملةُ نفسُها بلا إنذارٍ، لأنَّ راوتراً
+    // غيرَ مسجَّلٍ لا حيلةَ للموظفِ فيه الآنَ.
     const cardIncomplete = (d: any) =>
         d?.radiusEnabled === false || d?.radiusDisabled === false ||
-        d?.radiusDateApplied === false || d?.radacctClosed === false;
+        d?.radiusDateApplied === false || d?.radacctClosed === false ||
+        d?.sessionState === 'Survived';
 
     const act = async (label: string, fn: () => Promise<any>) => {
         setBusy(label);
@@ -201,7 +205,12 @@ export default function Subscriber360() {
         setBoostBusy(true);
         try {
             const res = await api.post(`/radius/speed-boosts/${b.id}/cancel`);
-            setNotice(res?.data?.message || 'تم إلغاء الرفع');
+            const payload = res?.data?.data ?? {};
+            const text = res?.data?.message || 'تم إلغاء الرفع';
+            // رُجِعَ السقفُ في radreply وجلستُهُ لم تُقطَعْ := المشترِكُ ما زالَ على
+            // السرعةِ المرفوعَةِ التي انتهتْ. أخضرٌ هنا يعني تسرّبًا لا يُرى.
+            if (payload.sessionState === 'Survived' || payload.sessionState === 'Unknown') setError(text);
+            else setNotice(text);
             await loadBoosts();
             await loadLive();
         } catch (e: any) {
@@ -792,7 +801,7 @@ export default function Subscriber360() {
                     currentRate: boostActive?.toRate || live?.configuredRate || subscription?.planSpeed,
                 }}
                 onClose={() => setBoostOpen(false)}
-                onDone={(m) => { setNotice(m); loadBoosts(); loadLive(); }}
+                onDone={(m, incomplete) => { (incomplete ? setError : setNotice)(m); loadBoosts(); loadLive(); }}
             />
         </Box>
     );

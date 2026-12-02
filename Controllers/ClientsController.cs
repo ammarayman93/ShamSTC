@@ -976,10 +976,14 @@ namespace ISPSystem.Controllers
                         : "تم تجديد الاشتراك (باقة بلا ثمن)")
                         + (radiusDateApplied && radiusEnabled
                             ? ""
-                            : " — لكن بطاقةَ RADIUS لم تُحدَّثْ بالكامل، فأعِدِ التفعيلَ من شاشةِ المشتركِ قبلَ أن يعودَ إلى البيتِ"),
+                            : " — لكن بطاقةَ RADIUS لم تُحدَّثْ بالكامل، فأعِدِ التفعيلَ من شاشةِ المشتركِ قبلَ أن يعودَ إلى البيتِ")
+                        // الجملةُ تقرأُ ما قرأهُ السجلِّ: «تجدَّدَ» وحدَها تقولُ للموظفِ إنَّ
+                        // سقفَ الجلسةِ الحيّةِ تغيَّرَ، وهو لم يتغيَّرَ حتى يُعادَ الاتصالَ.
+                        + (renewedSession is PppSessionState.None ? "" : " " + SessionClause(renewedSession)),
                     newEndDate = sub.EndDate,
                     radiusDateApplied = radiusDateApplied,
                     radiusEnabled = radiusEnabled,
+                    sessionState = renewedSession.ToString(),
                     daysAdded = sub.Plan?.DurationDays,
                     planId = sub.PlanId,
                     planName = sub.Plan?.Name,

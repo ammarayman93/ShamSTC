@@ -121,7 +121,7 @@ public class SpeedBoostServiceTests
 
             var boosts = await Task.WhenAll(tasks);
             Assert.Equal(clients.Count, boosts.Length);
-            Assert.All(boosts, boost => Assert.Equal("Active", boost.Status));
+            Assert.All(boosts, written => Assert.Equal("Active", written.Boost.Status));
         }
         finally
         {
@@ -275,6 +275,51 @@ public class SpeedBoostServiceTests
         var stored = await verification.SpeedBoosts.AsNoTracking().SingleAsync();
         Assert.Equal("Active", stored.Status);
         Assert.Null(stored.EndedAt);
+    }
+
+    [MySqlFact]
+    public async Task ExpireDueAsync_CountsTheSessionsStillOnTheBoostedRate()
+    {
+        await using var database = await IsolatedMySql.CreateAsync();
+        await database.CreateRadiusTableAsync();
+        await database.SeedRateAsync("expired-boost-user", "20M/20M");
+
+        await using var context = database.CreateContext();
+        var client = new Client
+        {
+            Username = "expired-boost-user",
+            FullName = "Expired Boost",
+            Status = "Active"
+        };
+        context.Clients.Add(client);
+        await context.SaveChangesAsync();
+        context.SpeedBoosts.Add(new SpeedBoost
+        {
+            ClientId = client.Id,
+            Username = client.Username,
+            FromRate = "5M/5M",
+            ToRate = "20M/20M",
+            StartsAt = DateTime.Now.AddDays(-8),
+            ExpiresAt = DateTime.Now.AddDays(-1),
+            Status = "Active"
+        });
+        await context.SaveChangesAsync();
+
+        var service = database.CreateService(context);
+        var (restored, stillOnBoost) = await service.ExpireDueAsync("test");
+
+        // السقفُ رجعَ في radreply، ولا قناةَ إلى راوترٍ في هذا النشرِ: فالأمانةُ أن
+        // تُسمِّيَ الجلسةَ «لم تُقرَأْ» لا أن تُحصِيَها خارجةً — وإلا صارَ الرجوعُ
+        // نجاحاً أخضرَ ومشترِكٌ بلا فاتورةٍ على سرعةٍ مدفوعةٍ انقضتْ.
+        Assert.Equal(1, restored);
+        Assert.Single(stillOnBoost);
+        Assert.Contains("expired-boost-user=Unknown", stillOnBoost);
+        Assert.Equal("5M/5M", await database.ReadRateAsync(client.Username));
+
+        await using var verification = database.CreateContext();
+        var row = await verification.SpeedBoosts.AsNoTracking().SingleAsync();
+        Assert.Equal("Expired", row.Status);
+        Assert.NotNull(row.EndedAt);
     }
 
     private sealed class IsolatedMySql : IAsyncDisposable

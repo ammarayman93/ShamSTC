@@ -256,7 +256,7 @@ namespace ISPSystem.Controllers
             var (items, total) = await _boosts.ListAsync(clientId, status, search?.Trim(), page, pageSize);
             return Ok(ApiResponse<object>.Ok(new
             {
-                data = items.Select(SpeedBoostService.ToDto),
+                data = items.Select(b => SpeedBoostService.ToDto(b)),
                 total,
                 page,
                 pageSize
@@ -302,21 +302,24 @@ namespace ISPSystem.Controllers
 
             try
             {
-                var boost = await _boosts.CreateAsync(dto.ClientId, speed, dto.Days,
-                    dto.Amount, dto.Notes, CurrentUserId, CurrentUserName);
+                bool applyNow = dto.ApplyNow ?? true;
+                var (boost, session) = await _boosts.CreateAsync(dto.ClientId, speed, dto.Days,
+                    dto.Amount, dto.Notes, CurrentUserId, CurrentUserName, applyNow);
 
                 try
                 {
                     await _audit.Log("SpeedBoost", "Client", boost.ClientId,
-                        $"رفع سرعة «{boost.Username}»: {boost.FromRate} ← {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd HH:mm} بمبلغ {boost.Amount}");
+                        $"رفع سرعة «{boost.Username}»: {boost.FromRate} ← {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd HH:mm} بمبلغ {boost.Amount} — جلسة: {session}");
                 }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Speed boost audit failed for client {ClientId}", boost.ClientId);
                 }
 
-                return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost),
-                    "تم رفع السرعة. تُطبَّق على جلسته عند إعادة الاتصال أو بعد فصلها من لوحة الجلسات"));
+                // الشاشةُ كانتْ تَعِدُ وحدها: «تُطبَّق عند إعادة الاتصالِ» جملةٌ تصحُّ على
+                // من لم يُفصَلْ، وتكذبُ على من فُصلَتْ جلستُهُ فلم يعدْ بحاجةِ وعدٍ.
+                return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost, session),
+                    SpeedBoostService.RateSentence(boost.Username, boost.ToRate, boost.FromRate, applyNow, session)));
             }
             catch (BranchScopeException) { throw; }
             catch (SpeedBoostRejectionException ex)
@@ -339,17 +342,21 @@ namespace ISPSystem.Controllers
 
             try
             {
-                var boost = await _boosts.CancelAsync(id, CurrentUserName);
+                var (boost, session) = await _boosts.CancelAsync(id, CurrentUserName);
                 try
                 {
                     await _audit.Log("SpeedBoostCancel", "Client", boost.ClientId,
-                        $"إلغاء رفع سرعة «{boost.Username}» ورجوع الحد إلى {boost.FromRate}");
+                        $"إلغاء رفع سرعة «{boost.Username}» ورجوع الحد إلى {boost.FromRate} — جلسة: {session}");
                 }
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Speed boost cancellation audit failed for {BoostId}", id);
                 }
-                return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost), "تم إلغاء الرفع ورجعت السرعة السابقة"));
+                // الرجوعُ في radreply لا يُنزلُ السقفَ عن اتصالٍ قائمٍ: بقاؤهُ على
+                // المرفوعِ بعدَ الإلغاءِ تسرّبٌ، فلا يُقالُ «رجعتِ السرعةُ» وهوَ سارٍ.
+                return Ok(ApiResponse<object>.Ok(SpeedBoostService.ToDto(boost, session),
+                    SpeedBoostService.RateSentence(boost.Username, boost.FromRate, boost.ToRate,
+                        applyNow: true, session)));
             }
             catch (BranchScopeException) { throw; }
             catch (SpeedBoostRejectionException ex)
@@ -396,5 +403,8 @@ namespace ISPSystem.Controllers
         public int Days { get; set; } = 7;
         public decimal Amount { get; set; }
         public string? Notes { get; set; }
+
+        /// <summary>true = اقطعِ الجلسةَ القائمةَ ليدفعَ المشترِكُ ثمنَ ما اشترى الآنَ.</summary>
+        public bool? ApplyNow { get; set; }
     }
 }

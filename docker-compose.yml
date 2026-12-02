@@ -224,6 +224,10 @@ services:
       # الحيّة فوراً، لا عند أول إعادة اتصال فقط. يفتّش عن NAS مسجّل، فبلا تسجيلٍ أو
       # بسرٍّ خاطئ يصير كلُّ انتهاءٍ تحذيراً في اللوج. اتركه no حتى تُثبت الحزمة حيّاً.
       Scheduling__DisconnectOnExpiry: ${SCHEDULING_DISCONNECT_ON_EXPIRY:-false}
+      # رجوعُ الحدِّ عند انتهاءِ رفعِ السرعةِ كتابةٌ في radreply لا تنزلُ عن اتصالٍ
+      # قائمٍ: yes يقطعُ تلكَ الجلساتِ في النبضةِ فلا يبقى أحدٌ على سرعةٍ انقضتْ،
+      # وهو أثرٌ ميدانيٌّ كسابقِهِ — اتركْهُ no حتى تُثبتَ أن الراوترَ يردُّ.
+      SpeedBoost__KickSessionOnExpiry: ${SPEEDBOOST_KICK_SESSION_ON_EXPIRY:-false}
       Billing__Enabled: ${BILLING_ENABLED:-true}
       Telemetry__Enabled: ${TELEMETRY_ENABLED:-true}
       Telemetry__SnmpCommunity: ${TELEMETRY_SNMP_COMMUNITY:-public}

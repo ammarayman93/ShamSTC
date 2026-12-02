@@ -8,6 +8,9 @@ using ISPSystem.Data;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MySqlConnector;
 
 namespace ISPSystem.Services
@@ -22,6 +25,9 @@ namespace ISPSystem.Services
     ///   3) الرجوع التلقائي يعمل فقط حين يكون الجدولة مفعّلة؛ وحين تكون مطفأة
     ///      (نسخة تطوير على نسخة من القاعدة) تبقى الحالة Active ويُعرض «حان وقت
     ///      رجوعه» بدل أن تُكتب قاعدة راديوس حيّة بالخطأ.
+    ///   4) الكتابةُ في radreply لا تمسُّ اتصالاً قائماً: الحدُّ يسري عند أول مصادقة.
+    ///      فالرفعُ المدفوعُ لا يشعرُ به المشترِكُ، والرجوعُ لا يوقفُه، ما لم تُقطَعْ
+    ///      الجلسةُ — لذلك يُسألُ الراوترُ وتُسمَّى الحالةُ في الجملةِ لا في «تمَّ».
     /// </summary>
     public class SpeedBoostService
     {
@@ -33,14 +39,27 @@ namespace ISPSystem.Services
         private readonly RadiusService _radius;
         private readonly CashBoxService _cashBoxes;
         private readonly BranchScopeService _branches;
+        private readonly MikroTikService _mikroTik;
+        private readonly DeviceControlService _control;
+        private readonly ILogger<SpeedBoostService> _logger;
+
+        // قطعُ جلسةٍ حيّةٍ من عاملٍ خلفيَّ أثرٌ ميدانيٌّ (مشترِكٌ ينقطعُ في منتصف
+        // تحميلِهِ)، فلا تُرجِعِ الجدولةُ الحدَّ بالقوّةِ إلا على بابٍ يفتحه المديرُ.
+        private readonly bool _kickSessionOnExpiry;
 
         public SpeedBoostService(AppDbContext db, RadiusService radius, CashBoxService cashBoxes,
-            BranchScopeService branches)
+            BranchScopeService branches, IConfiguration configuration = null,
+            MikroTikService mikroTik = null, DeviceControlService control = null,
+            ILogger<SpeedBoostService> logger = null)
         {
             _db = db;
             _radius = radius;
             _cashBoxes = cashBoxes;
             _branches = branches;
+            _mikroTik = mikroTik;
+            _control = control;
+            _logger = logger ?? NullLogger<SpeedBoostService>.Instance;
+            _kickSessionOnExpiry = configuration?.GetValue("SpeedBoost:KickSessionOnExpiry", false) ?? false;
         }
 
         public async Task<(List<SpeedBoost> Items, int Total)> ListAsync(
@@ -79,8 +98,8 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync();
         }
 
-        public async Task<SpeedBoost> CreateAsync(int clientId, string speed, int days,
-            decimal amount, string notes, int? userId, string userName)
+        public async Task<(SpeedBoost Boost, PppSessionState Session)> CreateAsync(int clientId, string speed, int days,
+            decimal amount, string notes, int? userId, string userName, bool applyNow = true)
         {
             if (days <= 0) days = 1;
             if (days > 365) throw new SpeedBoostRejectionException("مدة رفع السرعة لا تتجاوز سنة في عملية واحدة");
@@ -108,12 +127,15 @@ namespace ISPSystem.Services
             using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
             var connection = (MySqlConnection)_db.Database.GetDbConnection();
             var mysqlTransaction = (MySqlTransaction)transaction.GetDbTransaction();
+            Client client = null;
+            string fromRate = null;
+            SpeedBoost boost = null;
 
             try
             {
                 // قفلُ العميل يمنع رفعين متزامنين له، وبعد انتظاره تُنشأ لقطة القراءة فترى أثر المعاملة السابقة.
                 // لا قفلَ صفوفِ الرفع: غيابها يضع أقفال فجوات تتعارض مع إدراج رفعٍ لعميلٍ مجاور.
-                var client = await _db.Clients
+                client = await _db.Clients
                     .FromSqlInterpolated($"SELECT * FROM `Clients` WHERE `Id` = {clientId} LIMIT 1 FOR UPDATE")
                     .FirstOrDefaultAsync();
                 if (client == null) throw new SpeedBoostRejectionException("العميل غير موجود");
@@ -139,11 +161,11 @@ namespace ISPSystem.Services
                         throw new SpeedBoostRejectionException($"صندوق التفعيلات ({CashBoxCode}) غير موجود — أعد تهيئة المحاسبة");
                 }
 
-                var fromRate = await _radius.GetRateLimitInTransactionAsync(connection, mysqlTransaction, client.Username);
+                fromRate = await _radius.GetRateLimitInTransactionAsync(connection, mysqlTransaction, client.Username);
                 if (string.IsNullOrWhiteSpace(fromRate))
                     throw new SpeedBoostRejectionException($"لا حدّ سرعة مسجّل لـ «{client.Username}» في RADIUS — أضف الاشتراك أولاً");
 
-                var boost = new SpeedBoost
+                boost = new SpeedBoost
                 {
                     ClientId = client.Id,
                     Username = client.Username,
@@ -171,13 +193,19 @@ namespace ISPSystem.Services
                     throw new InvalidOperationException("كُتب حدّ رفع السرعة لكن قراءة التحقق أعادت قيمة مختلفة");
 
                 await transaction.CommitAsync();
-                return boost;
             }
             catch
             {
                 await transaction.RollbackAsync();
                 throw;
             }
+
+            // الكتابةُ في radreply ساريةٌ بعدُ، والفاعلُ هو قطعُ الاتصالِ: من اشترى
+            // سرعةً لا يجدُها حتى تُصادقَ جلستُهُ الجديدةُ، ولا تُقطَعُ جلسةٌ والمالُ
+            // لم يُقبَضْ ولا الصفوفُ مقفولةٌ بانتظارِ راوترٍ صامتٍ — فالقطعُ بعدَ الإثباتِ.
+            var session = await CutLiveSessionAsync(client, client.Username, applyNow, coaAllowed: applyNow);
+            WarnIfSessionStillOld(client.Username, session, fromRate, toRate, applyNow);
+            return (boost, session);
         }
 
         /// <summary>
@@ -238,7 +266,8 @@ namespace ISPSystem.Services
         /// عمليةٌ مالية مستقلة بشاشتها، والسطر يبقى ليشهد أن المال قُبض وأن الخدمة
         /// أُوقفت، لا ليُعاد حسابها من الأرصدة.
         /// </summary>
-        public async Task<SpeedBoost> CancelAsync(int boostId, string byName)
+        public async Task<(SpeedBoost Boost, PppSessionState Session)> CancelAsync(int boostId, string byName,
+            bool applyNow = true)
         {
             var boost = await _db.SpeedBoosts.AsNoTracking().FirstOrDefaultAsync(b => b.Id == boostId);
             if (boost == null) throw new SpeedBoostRejectionException("الرفع غير موجود");
@@ -246,14 +275,17 @@ namespace ISPSystem.Services
             await _branches.EnsureClientVisible(await _branches.CurrentAsync(), boost.ClientId, "إلغاء الرفع");
             if (boost.Status != "Active") throw new SpeedBoostRejectionException($"هذا الرفع {(boost.Status == "Cancelled" ? "ملغى سابقاً" : "منتهٍ")}");
 
-            return await RestoreAsync(boost, byName, "Cancelled");
+            return await RestoreAsync(boost, byName, "Cancelled", applyNow, coaAllowed: applyNow);
         }
 
         /// <summary>
         /// كل رفعٍ حان وقتُه: يرجع حدّه السابق. تُنادى من عامل الجدولة فقط،
         /// فكتابتها في radreply كتابةٌ على RADIUS الحيّ.
+        /// الرجوعُ وحدهُ لا يُنزلُ السقفَ عن اتصالٍ قائمٍ — فمن مضتْ مدّتُهُ يبقى
+        /// مرفوعَ السرعةِ حتى يُعادَ الاتصالَ، فذلكَ تسرّبٌ لا يُسمَعُ إلا إن قلتْ
+        /// كمَ منها بقيتْ جلساتُهُ. القطعُ التلقائي خلفَ SpeedBoost:KickSessionOnExpiry.
         /// </summary>
-        public async Task<int> ExpireDueAsync(string byName = "النظام")
+        public async Task<(int Restored, List<string> StillOnBoost)> ExpireDueAsync(string byName = "النظام")
         {
             var now = DateTime.Now;
             var due = await _db.SpeedBoosts.AsNoTracking()
@@ -261,25 +293,33 @@ namespace ISPSystem.Services
                 .ToListAsync();
 
             var restored = 0;
+            var stillOnBoost = new List<string>();
             foreach (var boost in due)
             {
                 try
                 {
-                    await RestoreAsync(boost, byName, "Expired");
+                    var (row, session) = await RestoreAsync(boost, byName, "Expired",
+                        applyNow: _kickSessionOnExpiry, coaAllowed: _kickSessionOnExpiry);
                     restored++;
+                    if (session != PppSessionState.Dropped && session != PppSessionState.None)
+                        stillOnBoost.Add($"{row.Username}={session}");
                 }
                 catch (Exception ex)
                 {
                     // الرفع التالي لا يُبطل هذا: كلٌّ يرجع وحده، والباقي يبقى Active
                     // فيظهر في الشاشة «حان وقت رجوعه» بدل أن يُعلَّق بلا أثر.
-                    Console.WriteLine($"SpeedBoost expire {boost.Id}: {ex.Message}");
+                    // Console.WriteLine لا يصلُ إلى سجلٍّ ولا إلى لوحةٍ — كانَ الفشلُ هنا
+                    // يختفي معَ standard output للحاويةِ ولا يسمَعُهُ أحدٌ عندَ التسرّبِ.
+                    _logger.LogWarning(ex,
+                        "SpeedBoost expire {BoostId} ({Username}) فشل رجوعُهُ — بقِيَ Active وعلى حدِّه المرفوعِ حتى تُرجَعَ يدوياً.",
+                        boost.Id, boost.Username);
                 }
             }
-            return restored;
+            return (restored, stillOnBoost);
         }
 
-        private async Task<SpeedBoost> RestoreAsync(
-            SpeedBoost snapshot, string byName, string newStatus)
+        private async Task<(SpeedBoost Boost, PppSessionState Session)> RestoreAsync(
+            SpeedBoost snapshot, string byName, string newStatus, bool applyNow, bool coaAllowed)
         {
             if (!_radius.SharesDatabase(_db.Database.GetConnectionString()))
                 throw new InvalidOperationException("تراجع رفع السرعة يحتاج RADIUS وبيانات التطبيق على قاعدة MySQL واحدة");
@@ -289,13 +329,16 @@ namespace ISPSystem.Services
             using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted);
             var connection = (MySqlConnection)_db.Database.GetDbConnection();
             var mysqlTransaction = (MySqlTransaction)transaction.GetDbTransaction();
+            Client client = null;
+            SpeedBoost boost = null;
+            string username = null;
 
             try
             {
-                var client = await _db.Clients
+                client = await _db.Clients
                     .FromSqlInterpolated($"SELECT * FROM `Clients` WHERE `Id` = {snapshot.ClientId} LIMIT 1 FOR UPDATE")
                     .FirstOrDefaultAsync();
-                var boost = await _db.SpeedBoosts
+                boost = await _db.SpeedBoosts
                     .FromSqlInterpolated($"SELECT * FROM `SpeedBoosts` WHERE `Id` = {snapshot.Id} LIMIT 1 FOR UPDATE")
                     .FirstOrDefaultAsync();
                 if (boost == null) throw new SpeedBoostRejectionException("الرفع غير موجود");
@@ -304,7 +347,7 @@ namespace ISPSystem.Services
                 if (newStatus == "Expired" && boost.ExpiresAt > now)
                     throw new SpeedBoostRejectionException("لم يحن وقت رجوع هذا الرفع بعد");
 
-                var username = client?.Username ?? boost.Username;
+                username = client?.Username ?? boost.Username;
                 var currentRate = await _radius.GetRateLimitInTransactionAsync(
                     connection, mysqlTransaction, username);
                 if (!string.Equals(currentRate, boost.ToRate, StringComparison.OrdinalIgnoreCase))
@@ -322,17 +365,81 @@ namespace ISPSystem.Services
                 boost.EndedBy = byName;
                 await _db.SaveChangesAsync();
                 await transaction.CommitAsync();
-                return boost;
             }
             catch
             {
                 await transaction.RollbackAsync();
                 throw;
             }
+
+            // رُجِعَ السقفُ في radreply، ومن هو داخلٌ الآنَ لا يقرأُ السقفَ الجديدَ:
+            // بلا قطعِ جلسةٍ يبقى المشترِكُ على حدِّهِ المرفوعِ بعدَ انتهاءِ ما دفعَ.
+            var restoreSession = await CutLiveSessionAsync(
+                client ?? new Client { Username = username }, username, applyNow, coaAllowed);
+            WarnIfSessionStillOld(username, restoreSession, boost.ToRate, boost.FromRate, applyNow);
+            return (boost, restoreSession);
+        }
+
+        /// <summary>
+        /// قطعُ الجلسةِ الحيّةِ بعدَ أن أُثبِتَتِ الكتابةُ: API المايكروتيك على جهازِ
+        /// العميلِ ثم Disconnect-Request إن أُذنَ به. لا قناةَ إلى الراوترِ في هذا
+        /// النشرِ = لم تُقرَأْ قائمةٌ ولا خرجَتْ حزمةٌ، فهي Unknownُ لا Noneٌ — لأنَّ
+        /// «لا جلسةَ لهُ» طمأنينةٌ كاذبةٌ لمن لم يسألْ أحداً.
+        /// </summary>
+        private async Task<PppSessionState> CutLiveSessionAsync(
+            Client client, string username, bool applyNow, bool coaAllowed)
+        {
+            // لم نَسألِ القائمةَ ولم نقطَعْ اتصالاً: الجهلُ هو الحقيقةُ هنا، لا
+            // «لا جلسةَ لهُ» — فمن لم يُقطَعْ بقِيَ على سقفِهِ القديمِ أيّاً كان.
+            if (!applyNow)
+                return PppSessionState.Unknown;
+            if (_mikroTik == null && _control == null)
+                return PppSessionState.Unknown;
+
+            var session = await ExpirationService.KillLiveSessionsAsync(
+                client, username, _mikroTik,
+                ExpirationService.CoaDispatcher(coaAllowed, _control == null
+                    ? null
+                    : new Func<string, int?, Task>(async (user, deviceId) =>
+                        await _control.DisconnectUserAsync(user, deviceId))),
+                _logger);
+
+            return session == PppSessionState.None && _mikroTik == null
+                ? PppSessionState.Unknown
+                : session;
+        }
+
+        private void WarnIfSessionStillOld(string username, PppSessionState session,
+            string liveRate, string writtenRate, bool applyNow)
+        {
+            if (!applyNow || session is PppSessionState.Dropped or PppSessionState.None)
+                return;
+            _logger.LogWarning(
+                "رفعُ سرعةِ {User}: كُتبَ {New} في RADIUS وجلستُهُ {State} — بقِيَ فعليّاً على {Old} حتى يُعادَ الاتصالَ.",
+                username, writtenRate, session, liveRate);
+        }
+
+        /// <summary>
+        /// الجملةُ التي تقرأُها الشاشةُ: الحدُّ الذي كُتِبَ، والحدُّ الذي يجري فعليّاً
+        /// على السلكِ، ولماذا. «تمَّ رفعُ السرعةِ» وحدَها قولٌ لا يُقاسُ عليه مالٌ قُبضَ.
+        /// </summary>
+        internal static string RateSentence(string username, string writtenRate, string liveRate,
+            bool applyNow, PppSessionState session)
+        {
+            var written = $"كُتِبَ حدُّ {username} ({writtenRate})";
+            if (!applyNow)
+                return written + " ولم تُقطَعْ جلسةٌ — السقفُ جديدٌ عند أولِ اتصالٍ، ومن هو داخلٌ الآنَ بقِيَ على " + liveRate;
+            return session switch
+            {
+                PppSessionState.Dropped => written + " وفُصلتِ الجلسةُ الحيّةُ — اتصالُهُ التالي على " + writtenRate,
+                PppSessionState.Survived => written + $" لكنَّ جلستَهُ الحيّةَ باقيةٌ على {liveRate}: لم تُفصلْ فأعِدِ الفصلَ من شاشةِ الجلساتِ أو من زرِّ الفصلِ",
+                PppSessionState.Unknown => written + $" ولم تُقرَأْ قائمةُ الجلساتِ من الراوترِ — لا تَعُدَّ {username} على {writtenRate} قبلَ أن ترىَ اتصالَهُ",
+                _ => written + $" ولا جلسةَ حيّةً له على الراوترِ، فهو خارجٌ الآنَ وأولُ اتصالٍ على {writtenRate}",
+            };
         }
 
         /// <summary>سطرٌ للقراءة في الواجهة، بعلامة «حان وقت رجوعه» حين تطالب الجدولة.</summary>
-        public static object ToDto(SpeedBoost b) => new
+        public static object ToDto(SpeedBoost b, PppSessionState? session = null) => new
         {
             id = b.Id,
             clientId = b.ClientId,
@@ -353,7 +460,9 @@ namespace ISPSystem.Services
             createdByName = b.CreatedByName,
             createdAt = b.CreatedAt,
             endedAt = b.EndedAt,
-            endedBy = b.EndedBy
+            endedBy = b.EndedBy,
+            // null = لم يُسألِ الراوترُ في هذه القراءةِ؛ وليستْ «لا جلسةَ».
+            sessionState = session?.ToString()
         };
     }
 

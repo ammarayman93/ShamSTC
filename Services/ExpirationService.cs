@@ -171,9 +171,16 @@ namespace ISPSystem.Services
                     var boosts = scope.ServiceProvider.GetService<SpeedBoostService>();
                     if (boosts != null)
                     {
-                        var reverted = await boosts.ExpireDueAsync("النظام");
+                        var (reverted, stillOnBoost) = await boosts.ExpireDueAsync("النظام");
                         if (reverted > 0)
                             _logger.LogInformation("⏱️ رجع حدّ {Count} رفع سرعة منتهي إلى سرعته السابقة", reverted);
+                        // الرجوعُ في radreply لا يُنزلُ السقفَ عن اتصالٍ قائمٍ: من بقيتْ
+                        // جلستُهُ يستعملُ سرعةً لم يعدْ يدفعُ ثمنَها، وهذا تسرّبٌ يتكررُ
+                        // كلَّ نبضةٍ صامتةٍ إن لم تُسمَّ الأسماءُ.
+                        if (stillOnBoost.Count > 0)
+                            _logger.LogWarning(
+                                "⚠️ رفعُ سرعةٍ منتهٍ رجعَ حدُّهُ وجلستُهُ لم تُقطَعْ لـ{Count}: {Names} — بقوا على الحدِّ المرفوعِ حتى يُعادَ الاتصالَ، فإما أنَّ SpeedBoost:KickSessionOnExpiry مطفأٌ وإما أنَّ الراوترَ صامتٌ.",
+                                stillOnBoost.Count, string.Join("، ", stillOnBoost));
                     }
                 }
                 catch (Exception ex)

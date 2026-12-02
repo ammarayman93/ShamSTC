@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
     Alert, Box, Button, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
-    Grid, TextField, Typography,
+    FormControlLabel, Grid, Switch, TextField, Typography,
 } from '@mui/material';
 import api from '../services/api';
 
@@ -13,7 +13,9 @@ interface Props {
     open: boolean;
     onClose: () => void;
     client: { id: number; fullName?: string; username?: string; currentRate?: string } | null;
-    onDone?: (message: string) => void;
+    // incomplete = الجلسةُ باقيةٌ على الحدِّ القديمِ: أخضرُ الشاشةِ لا يعني أن المشترِكَ
+    // حصلَ على ما دفعَ ثمنَهُ، فهي warningٌ لا notice.
+    onDone?: (message: string, incomplete?: boolean) => void;
 }
 
 export default function SpeedBoostDialog({ open, onClose, client, onDone }: Props) {
@@ -21,12 +23,13 @@ export default function SpeedBoostDialog({ open, onClose, client, onDone }: Prop
     const [days, setDays] = useState('7');
     const [amount, setAmount] = useState('');
     const [notes, setNotes] = useState('');
+    const [applyNow, setApplyNow] = useState(true);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
 
     useEffect(() => {
         if (!open) return;
-        setSpeed(''); setDays('7'); setAmount(''); setNotes(''); setError('');
+        setSpeed(''); setDays('7'); setAmount(''); setNotes(''); setError(''); setApplyNow(true);
     }, [open]);
 
     const submit = async () => {
@@ -40,8 +43,16 @@ export default function SpeedBoostDialog({ open, onClose, client, onDone }: Prop
                 days: Number(days) || 0,
                 amount: Number(amount) || 0,
                 notes: notes.trim() || null,
+                applyNow,
             });
-            onDone?.(res?.data?.message || 'تم رفع السرعة');
+            const payload = res?.data?.data ?? {};
+            // Survived = الجلسةُ باقيةٌ على القديمِ يقيناً؛ Unknown معَ طلبِ التطبيقِ
+            // = لم نقرأْ قائمةً بعدَ أن أردنا الفصلَ. أما Unknown بلا تطبيقٍ فقرارُ
+            // الموظفِ نفسِهِ، والجملةُ تسردُهُ بلا إنذارٍ أحمرَ.
+            const state = payload.sessionState;
+            onDone?.(
+                res?.data?.message || 'تم رفع السرعة',
+                state === 'Survived' || (applyNow && state === 'Unknown'));
             onClose();
         } catch (e: any) {
             setError(e?.response?.data?.message || 'فشل رفع السرعة');
@@ -58,7 +69,7 @@ export default function SpeedBoostDialog({ open, onClose, client, onDone }: Prop
             <DialogContent>
                 <Typography variant="body2" color="text.secondary" gutterBottom>
                     الحدّ الحالي: {client?.currentRate || 'غير معروف'} — يُكتب الحدّ الجديد في radreply،
-                    ولا يسري على جلسةٍ قائمة إلا بعد إعادة اتصال أو فصل من لوحة الجلسات.
+                    وهو يسري على المصادقة القادمة: إن كان المشترك داخلًا الآن فلا يجد سرعةً جديدةً حتى تُقطعَ جلستُه.
                 </Typography>
 
                 <Box display="flex" gap={0.75} flexWrap="wrap" sx={{ my: 1.5 }}>
@@ -92,6 +103,17 @@ export default function SpeedBoostDialog({ open, onClose, client, onDone }: Prop
                             onChange={(e) => setNotes(e.target.value)} />
                     </Grid>
                 </Grid>
+
+                <FormControlLabel
+                    sx={{ mt: 1 }}
+                    control={<Switch checked={applyNow} onChange={(e) => setApplyNow(e.target.checked)} />}
+                    label="تطبيق الآن (افصل جلسته القائمة ليدخل بالسرعة الجديدة)"
+                />
+                {!applyNow && (
+                    <Alert severity="warning" sx={{ mt: 1 }}>
+                        بلا فصلٍ: السقفُ الجديدُ في RADIUS بانتظارِ إعادةِ اتصالٍ، ومن هو داخلٌ الآنَ بقِيَ على حدِّهِ السابقِ.
+                    </Alert>
+                )}
 
                 {error && <Alert severity="error" sx={{ mt: 2 }}>{error}</Alert>}
             </DialogContent>
