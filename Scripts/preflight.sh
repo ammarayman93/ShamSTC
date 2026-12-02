@@ -383,12 +383,38 @@ if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2
         case " $have " in *" $t "*) : ;; *) missing="$missing $t" ;; esac
       done
       if [ -z "$have" ]; then
-        fail "لا جدولَ RADIUSَ واحدَ في '$rdb' — كلُّ حزمةٍ ستُرَدُّ بـ Access-Reject بلا سطرِ خطأ: docker compose exec -T mysql sh /docker-entrypoint-initdb.d/03-radius-schema.sh"
+        fail "لا جدولَ RADIUSَ واحدَ في '$rdb' — كلُّ حزمةٍ ستُرَدُّ بـ Access-Reject بلا سطرِ خطأ: docker compose exec -T mysql sh -c 'sh /docker-entrypoint-initdb.d/03-radius-schema.sh'"
       elif [ -n "$missing" ]; then
         fail "مخططُ RADIUS ناقصٌ في '$rdb':$missing — نفسُ الرفضِ الصامت؛ أعدِ التطبيقَ بالأمرِ نفسِه أعلاه"
       else
         ok "الجداولُ الثمانيةُ لمخططِ RADIUS موجودةٌ في '$rdb'"
       fi
+
+      # حدُّ الجلسةِ يُكتبُ في radcheck مع أولِ بطاقة، لكنَّ عدَّ الجلساتِ المفتوحةِ في
+      # rlm_sql يستندُ إلى جدولِ nasreload في استعلاماتِ الحزمةِ الأصلية. الجدولُ لم يكنْ
+      # في مخططِنا قبلَ 2026-12-02، فقاعدةٌ نصبتَها قبلَ ذلك تُطبّقُ التاريخَ والسّعةَ
+      # وتتركُ الخطَّ الثاني يَدخل: استعلامُ العدِّ يُخطئُ عندَ كلِّ دخولٍ والتطبيقُ يقرأُ
+      # الخطأَ «لا حدَّ» — فلا سطرَ خطأٍ في السجلِ ولوحةٌ تقولُ «جلسةٌ واحدة». القياسُ
+      # 2026-12-02: دخولٌ ثانٍ وسطرٌ مفتوحٌ في radacct = Access-Accept، ومع الجدولِ = Access-Reject.
+      case " $have " in
+        *" radcheck "*)
+          pair="$(printf "SELECT (SELECT COUNT(*) FROM \`%s\`.radcheck WHERE attribute='Simultaneous-Use'), (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='%s' AND table_name='nasreload');" "$rdb" "$rdb" \
+                  | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r' | tr '\t' ' ')"
+          lim=""; tbl=""
+          case "$pair" in *" "*) lim="${pair%% *}"; tbl="${pair##* }" ;; esac
+          case "$lim" in ""|*[!0-9]*) lim="" ;; esac
+          case "$tbl" in ""|*[!0-9]*) tbl="" ;; esac
+          if [ -z "$lim" ] || [ -z "$tbl" ]; then
+            warn "لم يُقرأَ حدُّ الجلسةِ من '$rdb' — تحققُ يدوياً: SELECT COUNT(*) FROM ${rdb}.radcheck WHERE attribute='Simultaneous-Use'; وانتبهْ لوجودِ جدولِ nasreload"
+          elif [ "$lim" = "0" ]; then
+            info "لا سطرَ Simultaneous-Use في radcheck: لا حدَّ على بطاقةٍ بعد، فلا معنى للجدولِ الآن"
+          elif [ "$tbl" = "0" ]; then
+            fail "الحدُّ مكتوبٌ في $lim بطاقةً وجدولُ nasreload غيرُ موجودٍ في '$rdb' — عدُّ الجلساتِ يفشلُ عندَ كلِّ دخولٍ بصمتٍ فيُقبلُ الخطُّ الثاني؛ العلاجُ: docker compose exec -T mysql sh -c 'sh /docker-entrypoint-initdb.d/03-radius-schema.sh' ولا حاجةَ لإعادةِ إقلاع"
+          else
+            ok "حدُّ الجلسةِ مُطبَّق: $lim بطاقةً وجدولُ nasreload موجودٌ في '$rdb'"
+          fi
+          ;;
+      esac
 
       # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
       # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ

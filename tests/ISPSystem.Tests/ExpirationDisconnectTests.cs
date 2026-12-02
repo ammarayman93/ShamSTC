@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
 using System.Threading.Tasks;
 using ISPSystem.Models;
@@ -109,5 +110,28 @@ public class ExpirationDisconnectTests
             logger: NullLogger.Instance));
 
         Assert.Null(exception);
+    }
+
+    [Fact]
+    public void RadiusSchema_CreatesNasreload_ThatTheStockSessionCountNeeds()
+    {
+        // البطاقةُ تحمل Simultaneous-Use := 1، لكنَّ استعلامَ العدِّ في queries.conf
+        // يصلُ nasreload وصلّاً خارجيّاً؛ بلا الجدولِ يُخطئُ العدُّ عندَ كلِّ دخولٍ
+        // ويقرأُ rlm_sql الخطأَ «لا حدَّ». القياسُ 2026-12-02 على الصورةِ الحيّة:
+        // دخولٌ ثانٍ وسطرٌ مفتوحٌ في radacct كان Access-Accept، فصار Access-Reject.
+        var sql = RadiusSchemaFromRepo();
+        Assert.Matches(@"CREATE TABLE IF NOT EXISTS `?nasreload`?\s*\(", sql);
+    }
+
+    private static string RadiusSchemaFromRepo()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null)
+        {
+            var candidate = Path.Combine(dir.FullName, "radius", "database", "radius_schema.sql");
+            if (File.Exists(candidate)) return File.ReadAllText(candidate);
+            dir = dir.Parent;
+        }
+        throw new FileNotFoundException("لم يُعثر على radius/database/radius_schema.sql");
     }
 }

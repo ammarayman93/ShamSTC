@@ -76,15 +76,24 @@ docker compose config --quiet    # يفشل إن نقص مفتاح إلزامي 
 - `RADIUS_DB_PASSWORD`: المستخدم الذي يسمع على شبكة الراوترات لم يعد root —
   يُنشأ تلقائياً من `infra/mysql/01-radius-user.sh` عند **أول** تهيئة لحجم mysql
   (صلاحية DML على قاعدة واحدة، بلا DDL ولا GRANT OPTION). على قاعدة موجودة:
-  `docker compose exec -T mysql sh /docker-entrypoint-initdb.d/01-radius-user.sh`
+  `docker compose exec -T mysql sh -c 'sh /docker-entrypoint-initdb.d/01-radius-user.sh'`
   ثم `docker compose restart radius`، وتحقّق بـ
   `SHOW GRANTS FOR 'radius_user'@'%';` — سطر واحد `SELECT,INSERT,UPDATE,DELETE`.
-- جداول RADIUS (`radcheck`/`radreply`/`radacct`/`radpostauth`/`nas` …) تنشأ من
+- جداول RADIUS (`radcheck`/`radreply`/`radacct`/`radpostauth`/`nas`/`nasreload` …) تنشأ من
   `radius/database/radius_schema.sql` عبر `infra/mysql/03-radius-schema.sh` عند **أول**
   تهيئةٍ لحجم mysql. على قاعدةٍ موجودةٍ لا يعمل وحده:
-  `docker compose exec -T mysql sh /docker-entrypoint-initdb.d/03-radius-schema.sh`.
+  `docker compose exec -T mysql sh -c 'sh /docker-entrypoint-initdb.d/03-radius-schema.sh'`.
   بلا جداولٍ تقلع حاوية الراديوس وتقول «Ready to process requests» ثم ترفض كل حزمةٍ
   بصمتٍ لا سطر فيه — ولهذا صار الإنشاء تلقائياً لا خطوةً في دليلٍ يُقرأ مرةً واحدة.
+  حصرُ المسارِ بين علامتَي اقتباسٍ لازمٌ: تنفيذُهُ عارياً من Git Bash يُعيدُ ترجمةَ
+  المسارِ إلى `C:/Program Files/Git/...` فلا يجدُهُ داخل الحاوية.
+- `nasreload` ليس زينةً: استعلاما عدّ الجلسات الأصليان في `rlm_sql` يعملان
+  `LEFT OUTER JOIN nasreload`، فغيابُ الجدولِ خطأٌ (1146) يجعل الوحدةَ ترجع FAIL
+  وتقرأهُ النواةُ «لا حدَّ» — أي أنّ `Simultaneous-Use` المكتوب في كل بطاقةٍ لا يُطبَّق
+  ويُقبلُ الخطُّ الثاني بصمت. قياسٌ 2026-12-02: دخولٌ ثانٍ وسطرٌ مفتوحٌ في `radacct`
+  كان Access-Accept بلا الجدولِ وAccess-Reject معه. الجدولُ يبقى فارغاً في الوضع
+  الطبيعي، وملف `Scripts/preflight.sh` (§9) يصرّخُ إن كان الحدُّ مكتوباً والجدولُ مفقوداً.
+  العلاجُ على قاعدةٍ موجودةٍ إعادةُ تنفيذِ السطرِ أعلاه — بلا إعادةِ إقلاع.
 
 إعادة تشغيل الحاويات بعد أي تعديل في `.env`: `docker compose up -d`.
 

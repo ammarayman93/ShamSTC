@@ -9,7 +9,9 @@
 # docker compose up -d ينتج قاعدةً تعمل فعلاً، بلا خطوةٍ يدويةٍ منسيّة.
 #
 # يعمل تلقائياً عند أول تهيئةٍ للحجم فقط. على قاعدةٍ موجودةٍ نفّذه يدوياً:
-#   docker compose exec -T mysql sh /docker-entrypoint-initdb.d/03-radius-schema.sh
+#   docker compose exec -T mysql sh -c 'sh /docker-entrypoint-initdb.d/03-radius-schema.sh'
+# (حصرُ المسارِ بين علامتَي اقتباسٍ لازمٌ: تنفيذُهُ عارياً من Git Bash يُعيدُ ترجمةَ
+#  المسارِ إلى C:/Program Files/Git/... فلا يجدُهُ داخل الحاوية.)
 # الجداول كلها CREATE TABLE IF NOT EXISTS — فالتكرار لا يمسح صفّاً ولا يكسر عموداً.
 # ============================================================================
 set -eu

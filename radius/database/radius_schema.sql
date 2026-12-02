@@ -112,6 +112,19 @@ CREATE TABLE IF NOT EXISTS nas (
   KEY nasname (nasname)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- عدُّ الجلساتِ في rlm_sql (simul_count_query وsimul_verify_query) يعملُ LEFT OUTER JOIN
+-- على هذا الجدولِ بـ radacct.nasipaddress، فبلاهُ يُخطئُ العدُّ (1146) وترجعُ الوحدةُ FAIL ويقرأُ النواةُ
+-- FAIL «لا حدَّ»: فيُكتبُ Simultaneous-Use في كلِّ بطاقةٍ ولا يُطبَّقُ على خطٍّ ثانٍ.
+-- القياسُ 2026-12-02: دخولٌ ثانٍ وسطرٌ مفتوحٌ كانَ Access-Accept قبلَ الجدولِ وصارَ
+-- Access-Reject بعدَهُ. بقاءُ الجدولِ فارغاً هوَ الصحيحُ: reloadtime NULL تعني «لم يُعِد
+-- هذا الراوترُ إقلاعَه»، ولا سطرَ فيه إلا حينَ يرسلُ الراوترُ Accounting-On — وهوَ نفسُهُ
+-- ما يُغلقُ الجلساتِ التي فقدَها عندَ الانهيارِ بلا Accounting-Stop.
+CREATE TABLE IF NOT EXISTS nasreload (
+  nasipaddress VARCHAR(15) NOT NULL,
+  reloadtime DATETIME NOT NULL,
+  PRIMARY KEY (nasipaddress)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- حساب الفحص كان يُزرع هنا تلقائياً، فأي تنصيب جديد يفتح مدخلاً حيّاً
 -- بكلمة مرور معروفة (test@sham.net / test123) تمرّ من RADIUS للراوتر.
 -- أُبقي التعريف للنسخ اليدوي عند الحاجة، وأُلغي التنفيذ.

@@ -1221,6 +1221,7 @@ namespace ISPSystem.Controllers
 
             // مزامنة RADIUS
             await _radius.UpdateExpiration(client.Username, sub.EndDate);
+            bool sessionKicked = false;
             if (sub.IsActive)
             {
                 await _radius.EnableUser(client.Username);
@@ -1233,9 +1234,18 @@ namespace ISPSystem.Controllers
             else
             {
                 await _radius.DisableUser(client.Username);
-                try { await KickClientSession(client); } catch { }
+                // الحلقةُ المؤتمتةُ تُغلق radacct عندَ كلِّ فصلٍ، وهذا المسارُ اليدويُ لا
+                // يفعل: بقيَ السطرُ مفتوحاً رغمَ أن الحزمةَ الأصليةَ تُحصيهِ جلسةً حيّة،
+                // فلما رُمِّمَ الاشتراكُ رُدَّ الدخولُ بـ Access-Reject والبطاقةُ تقولُ
+                // «Active». الإغلاقُ هُنا يجعلُ التوقيعَ اليدويَ مساوياً للحلقةِ لا أخفَّ.
+                try { await _radius.DisconnectUser(client.Username, disableUser: false); }
+                catch (Exception ex) { Console.WriteLine($"Close sessions on dates: {ex.Message}"); }
+                bool kicked = false;
+                try { kicked = await KickClientSession(client); }
+                catch (Exception ex) { Console.WriteLine($"Kick after dates: {ex.Message}"); }
                 client.Status = "Suspended";
                 await _context.SaveChangesAsync();
+                sessionKicked = kicked;
             }
 
             await _audit.Log("UpdateSubscriptionDates", "Client", id);
@@ -1245,7 +1255,8 @@ namespace ISPSystem.Controllers
                 message = "تم تحديث تواريخ الاشتراك",
                 startDate = sub.StartDate,
                 endDate = sub.EndDate,
-                isActive = sub.IsActive
+                isActive = sub.IsActive,
+                sessionKicked
             }));
         }
 

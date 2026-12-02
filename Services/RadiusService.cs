@@ -61,6 +61,12 @@ namespace ISPSystem.Services
         /// سطرُ الحدّ في radcheck لا إعدادٌ على الراوتر: rlm_sql يعدّ الجلسات المفتوحة
         /// في radacct بالاسم عبر كل NAS، فقيودُ «هذا البرج وحده» كانت تترك المشترك
         /// يفتح خطّاً على كل برجٍ في الشركة في الوقت نفسه.
+        ///
+        /// العدُّ يستند إلى جدول nasreload: استعلاما rlm_sql الأصليّانِ يعملان
+        /// LEFT OUTER JOIN nasreload، فغيابُ الجدولِ خطأٌ يجعل الوحدةَ ترجعُ FAIL
+        /// وتقرأهُ النواةُ «لا حدَّ» — السطرُ مكتوبٌ ولا شيءَ يُطبَّق. preflight §9
+        /// يسمع هذه الحالة، وقياس 2026-12-02: دخولٌ ثانٍ وسطرٌ مفتوحٌ كانَ Accept
+        /// بلا الجدولِ وصارَ Reject معه.
         /// </summary>
         public const string SessionLimitAttribute = "Simultaneous-Use";
         public const string SessionLimit = "1";

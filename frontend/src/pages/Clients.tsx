@@ -396,11 +396,18 @@ export default function Clients() {
         setSavingDates(true);
         setError('');
         try {
-            await api.put(`/clients/${id}/subscription-dates`, {
+            const response = await api.put(`/clients/${id}/subscription-dates`, {
                 startDate: subDates.startDate,
                 endDate: subDates.endDate,
             });
-            setSuccess('تم تحديث تواريخ الاشتراك');
+            const body = response.data?.data ?? response.data?.Data ?? response.data;
+            // «فُصلت» قولٌ قابل للتكذيب: إن بقيت حلقةٌ في radacct مفتوحةً فالبطاقةُ
+            // معلّقةٌ والخطُّ ما زال حيّاً، فلا تُخبَرُ الشاشةُ بالنجاحِ المجرّد.
+            setSuccess(!body?.isActive
+                ? (body?.sessionKicked
+                    ? 'تم تحديث التواريخ وتعليق الاشتراك وفصل الجلسة'
+                    : 'تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')
+                : 'تم تحديث تواريخ الاشتراك');
             setTimeout(() => setSuccess(''), 3000);
             // أعد تحميل الإحصاءات
             const ls = await api.get(`/clients/${id}/live-stats`);
