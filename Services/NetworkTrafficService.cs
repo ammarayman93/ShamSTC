@@ -978,13 +978,20 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// تنزيل الباقة بالميجابت من «35M/70M» أو «10M» أو «512K». صفرٌ حين تُجهل،
-        /// لأن التنبيه على سقفٍ مجهول اتهامٌ بلا بينة.
+        /// تنزيلُ الباقةِ بالميجابتِ من «35M/70M» أو «10M» أو «512K» أو «2Mb/s» كما تكتبُها
+        /// الباقاتُ. صفرٌ حين تُجهَل، لأنَّ التنبيهَ على سقفٍ مجهولٍ اتهامٌ بلا بيّنة.
         /// </summary>
         private static double DownMbps(string rate)
         {
             if (string.IsNullOrWhiteSpace(rate)) return 0;
-            var parts = rate.Trim().Split('/', StringSplitOptions.TrimEntries);
+
+            // المُجمِّعُ نفسُهُ الذي يكتبُ radreply: القسمةُ على الشرطةِ قبلَ قراءةِ
+            // الوحدةِ كانتْ تجعلُ «2Mb/s» تنزيلُهُ «s» فالسقفُ صفراً ولوحةُ المرورِ كاذبةٍ.
+            string text;
+            try { text = RadiusService.NormalizeRateOrThrow(rate); }
+            catch (ArgumentException) { text = rate.Trim(); }
+
+            var parts = text.Split('/', StringSplitOptions.TrimEntries);
             return ParseMbps(parts.Last()) ?? 0;
         }
 

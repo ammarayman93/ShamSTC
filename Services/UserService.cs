@@ -307,6 +307,20 @@ namespace ISPSystem.Services
             return null;
         }
 
+        // قراءةُ السرعةِ تُجرى قبلَ أيِّ كتابةٍ: عميلٌ نِصفُهُ في القاعدةِ وبطاقَتُهُ في
+        // الراديوس لا تُقرأُ أسوأُ من عميلٍ لم يُنشأْ.
+        private static void AssertRouterReadableSpeed(string speed, string source)
+        {
+            try
+            {
+                RadiusService.NormalizeRateOrThrow(speed);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new Exception($"سرعة {source} لا يقرؤُها الراديوس — عدِّلْها في الباقةِ. ({ex.Message})");
+            }
+        }
+
         // ========== 🔥 الطريقة الرئيسية: إنشاء عميل مع إضافته إلى MikroTik و Radius ==========
         // ========== 🔥 إنشاء عميل مع RADIUS كمسؤول رئيسي ==========
         // ========== 🔥 إنشاء عميل مع RADIUS كمسؤول رئيسي فقط ==========
@@ -339,6 +353,7 @@ namespace ISPSystem.Services
                 durationDays = 1;
                 price = 0;
                 speed = string.IsNullOrWhiteSpace(dto.FreeSpeed) ? "2M/2M" : dto.FreeSpeed;
+                AssertRouterReadableSpeed(speed, "الاشتراك المجاني");
                 if (dto.PlanId.HasValue && dto.PlanId.Value > 0)
                     plan = await _context.Plans.FindAsync(dto.PlanId.Value);
                 // باقة مجانية وهمية لتجنب FK PlanId = 0
@@ -379,7 +394,10 @@ namespace ISPSystem.Services
                 // عند الإنشاء لأول مرة: يوم تجريبي واحد فقط حتى يتم التجديد
                 durationDays = 1;
                 price = 0; // لا تحصيل عند الإنشاء — التحصيل عند التجديد
-                speed = plan.Speed ?? "1M/1M";
+                speed = plan.Speed;
+                // لا سقفَ صامتَ: باقةٌ سرعتُها فارغةٌ أو لا يقرؤُها RouterOS خطأٌ هنا،
+                // لا مشتركٌ «نشِطٌ» مقيَّدٌ على ميغا واحدةٍ.
+                AssertRouterReadableSpeed(speed, $"الباقة «{plan.Name}»");
             }
 
             // اسم المستخدم: {nationalId}-{N}@sham.net حيث N أكبر رقم موجود + 1
@@ -552,24 +570,18 @@ namespace ISPSystem.Services
                 // هنا كانت تكراراً حرفياً للأولى (حذف + ٨ إدراج زائدة) لا تضيف إشي.
                 try
                 {
-                    string radiusSpeed = (speed ?? "1M/1M")
-                        .Replace("Mb/s", "M")
-                        .Replace("Mbps", "M")
-                        .Trim();
-
-                    if (!radiusSpeed.Contains("/"))
-                        radiusSpeed = $"{radiusSpeed}/{radiusSpeed}";
-
+                    // النصُّ يذهبُ كما هو: مُجمِّعُ RadiusService هو المُحلِّلُ الوحيدُ،
+                    // وتكرارُ .Replace هنا كانَ يُسقطُ «Mb/s» فيصمتُ الحدُّ.
                     bool radiusResult = await _radius.CreateUser(
                         client.Username,
                         plainPassword,
-                        radiusSpeed,
+                        speed,
                         endDate
                     );
 
                     Console.WriteLine(radiusResult
                         ? $"✅ RADIUS OK: {client.Username}"
-                        : $"⚠️ RADIUS FAILED: {client.Username}");
+                        : $"⚠️ RADIUS FAILED: {client.Username} — راجعْ سجلَّ الخادمِ (rate={speed})");
                 }
                 catch (Exception ex)
                 {

@@ -295,7 +295,7 @@ export default function Plans() {
               margin="normal"
               required
               placeholder="مثال: 5M/20M"
-              helperText="وفق صيغة MikroTik: القيمة الأولى لرفع العميل والثانية لتنزيله. استخدم 10M للسرعة المتناظرة."
+              helperText="وفق صيغة MikroTik: القيمة الأولى لرفع العميل والثانية لتنزيله. تُقبل 10M و5M/20M و2Mb/s، وما لا يُقرأ يُرفض عند الحفظ."
             />
             <TextField
               fullWidth

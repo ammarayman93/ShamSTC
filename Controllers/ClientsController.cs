@@ -846,7 +846,18 @@ namespace ISPSystem.Controllers
                 // سرعة الباقة المختارة
                 if (sub.Plan != null && !string.IsNullOrWhiteSpace(sub.Plan.Speed))
                 {
-                    await _radius.UpdateSpeed(client.Username, sub.Plan.Speed);
+                    // الفشلُ هنا يُقالُ بصوتٍ عالٍ: الاشتراكُ تجددَ والمالُ دخلَ، فإن بقيَ
+                    // الحدُّ القديمَ في radreply قرأَ الموظفُ «ناجِحٌ» ومشترِكُهُ على غيرِ باقتِهِ.
+                    if (!await _radius.UpdateSpeed(client.Username, sub.Plan.Speed))
+                        _logger.LogWarning(
+                            "تجديد {User}: الحدُّ {Speed} لم يصلْ إلى RADIUS — بقِيَ على السقفِ القديمِ حتى يُعادَ التطبيقُ.",
+                            client.Username, sub.Plan.Speed);
+                }
+                else
+                {
+                    _logger.LogWarning(
+                        "تجديد {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
+                        client.Username, sub.Plan?.Name ?? "(بلا باقة)");
                 }
                 try { await KickClientSession(client); }
                 catch { /* لا جلسة */ }

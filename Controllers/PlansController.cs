@@ -26,6 +26,22 @@ namespace ISPSystem.backend.Controllers
             _audit = audit;
         }
 
+        // المصْدَرُ أصدقُ مكانٍ للإمساكِ بالخطأِ: باقةٌ سرعةٌ لا يقرؤُها RouterOS كانتْ
+        // تُحفَظُ ثمَّ تصمتُ على حدٍّ قديمٍ أو سقفٍ مُختلَعٍ عندَ كلِّ تجديدٍ.
+        private static string SpeedErrorIfUnreadable(string speed)
+        {
+            if (string.IsNullOrWhiteSpace(speed)) return null;
+            try
+            {
+                RadiusService.NormalizeRateOrThrow(speed);
+                return null;
+            }
+            catch (ArgumentException ex)
+            {
+                return $"صيغةُ السرعةِ لا تصلُ إلى المايكروتيك: {ex.Message}";
+            }
+        }
+
         // 📋 الحصول على جميع الباقات مرتبة حسب رغبة العرض
         [HttpGet]
         public async Task<IActionResult> Get()
@@ -66,6 +82,9 @@ namespace ISPSystem.backend.Controllers
             if (plan.DurationDays <= 0)
                 return BadRequest(ApiResponse<string>.Fail("المدة الزمنية للباقة يجب أن تكون أكبر من صفر"));
 
+            var createSpeedError = SpeedErrorIfUnreadable(plan.Speed);
+            if (createSpeedError != null) return BadRequest(ApiResponse<string>.Fail(createSpeedError));
+
             // تعيين ترتيب افتراضي تلقائي متسلسل في قاعدة البيانات
             var maxOrder = await _context.Plans.MaxAsync(p => (int?)p.SortOrder) ?? 0;
             plan.SortOrder = maxOrder + 1;
@@ -91,6 +110,9 @@ namespace ISPSystem.backend.Controllers
             var plan = await _context.Plans.FindAsync(id);
             if (plan == null)
                 return NotFound(ApiResponse<string>.Fail("الباقة المطلوبة غير موجودة"));
+
+            var updateSpeedError = SpeedErrorIfUnreadable(updatedPlan.Speed);
+            if (updateSpeedError != null) return BadRequest(ApiResponse<string>.Fail(updateSpeedError));
 
             // تحديث الحقول الأساسية
             plan.Name = updatedPlan.Name;

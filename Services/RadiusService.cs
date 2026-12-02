@@ -106,6 +106,11 @@ namespace ISPSystem.Services
         {
             try
             {
+                // الحدُّ يُقرأُ قبلَ أيِّ كتابةٍ: هذه الدالةُ تُمسحُ فيها بطاقةُ العميلِ أولاً
+                // ثمَّ تُبنى، فلو تأجَّلَ تحليلُ السرعةِ إلى الأسفلِ لخرجَ العميلُ بلا بطاقةٍ
+                // ولا حدٍّ وهو في اللوحةِ «نشِطٌ».
+                var rate = NormalizeRateOrThrow(speed);
+
                 await using var conn = new MySqlConnection(_connectionString);
                 await conn.OpenAsync();
 
@@ -126,13 +131,10 @@ namespace ISPSystem.Services
                     "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Service-Type',':=','Framed-User')",
                     ("@u", username));
 
-                // السرعة دائماً (افتراضي 1M/1M إن لم تُمرَّر)
-                {
-                    var rate = NormalizeSpeed(speed);
-                    await Exec(conn,
-                        "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
-                        ("@u", username), ("@s", rate));
-                }
+                // السرعةُ كما قرأتُها من الباقةِ، ولا سقفَ صامتَ.
+                await Exec(conn,
+                    "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
+                    ("@u", username), ("@s", rate));
 
                 if (expiration.HasValue)
                 {
@@ -143,7 +145,7 @@ namespace ISPSystem.Services
                         ("@u", username), ("@e", exp));
                 }
 
-                _logger.LogInformation("RADIUS CreateUser OK: {User} rate={Rate}", username, NormalizeSpeed(speed));
+                _logger.LogInformation("RADIUS CreateUser OK: {User} rate={Rate}", username, rate);
                 return true;
             }
             catch (Exception ex)
@@ -724,7 +726,7 @@ namespace ISPSystem.Services
             {
                 await using var conn = new MySqlConnection(_connectionString);
                 await conn.OpenAsync();
-                var rate = NormalizeSpeed(speed);
+                var rate = NormalizeRateOrThrow(speed);
                 await Exec(conn, "DELETE FROM radreply WHERE username=@u AND attribute='Mikrotik-Rate-Limit'", ("@u", username));
                 await Exec(conn,
                     "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
@@ -748,7 +750,7 @@ namespace ISPSystem.Services
             if (transaction == null) throw new ArgumentNullException(nameof(transaction));
             if (string.IsNullOrWhiteSpace(username)) throw new ArgumentException("Username is required.", nameof(username));
 
-            var rate = NormalizeSpeed(speed);
+            var rate = NormalizeRateOrThrow(speed);
             await Exec(connection, transaction,
                 "DELETE FROM radreply WHERE username=@u AND attribute='Mikrotik-Rate-Limit'", ("@u", username));
             await Exec(connection, transaction,
@@ -853,7 +855,7 @@ namespace ISPSystem.Services
 
         /// <summary>
         /// صيغة الحدّ كما ستُكتب في radreply، بلا افتراضي: «10» → «10M/10M».
-        /// رافع السرعة المدفوع يرفض الفراغ بدل أن يرث «1M/1M» من NormalizeSpeed
+        /// لا سقفَ صامتَ في السلسلةِ كلِّها: فراغٌ في السرعةِ خطأٌ مسموعٌ، لا ميغا واحدةٌ.
         /// فينزل المشترك من باقته إلى ميغا واحدة وهو يظن أنه يرفعها.
         /// </summary>
         public static string NormalizeRateOrThrow(string speed)
@@ -871,9 +873,17 @@ namespace ISPSystem.Services
         private static string NormalizeSpeed(string speed)
         {
             if (string.IsNullOrWhiteSpace(speed))
-                return "1M/1M";
+                throw new ArgumentException("السرعة مطلوبة — مثال: 10M أو 5M/20M");
 
-            var parts = speed.Trim().Split('/', StringSplitOptions.TrimEntries);
+            // الوحدةُ تُقرأُ قبلَ التقسيمِ، فـ«Mb/s» نفسُها تحملُ شرطةً: تقسيمُها أولاً كانَ
+            // يتركُ «2Mb» و«s» فلا يتعرفُ عليهما المحلِّلُ، وترجعُ الدالةُ false بلا سطرِ
+            // خطأٍ ويبقى مشتركُ الباقةِ بلا حدٍّ — وهو حرفياً طلبُ «حسب السرعةِ المحددةِ».
+            var expanded = speed.Trim();
+            foreach (var (token, unit) in RateUnitTokens)
+                expanded = expanded.Replace(token, unit, StringComparison.OrdinalIgnoreCase);
+            expanded = expanded.Replace(" ", "");
+
+            var parts = expanded.Split('/', StringSplitOptions.TrimEntries);
             if (parts.Length == 1)
             {
                 var symmetricRate = NormalizeSpeedPart(parts[0]);
@@ -886,15 +896,22 @@ namespace ISPSystem.Services
             return $"{NormalizeSpeedPart(parts[0])}/{NormalizeSpeedPart(parts[1])}";
         }
 
+        /// <summary>
+        /// وحداتٌ تحملُ شرطةً في اسمِها («2Mb/s» كما تكتبُها الباقاتُ في القاعدةِ)، فلا تُترجَمُ
+        /// إلا مرّةً واحدةً في السلسلةِ كلِّها ولا يبقى منها شيءٌ عندَ تقسيمِ «رفعٍ/تنزيلٍ».
+        /// </summary>
+        private static readonly (string Token, string Unit)[] RateUnitTokens =
+        {
+            ("Mbit/s", "M"), ("Mb/s", "M"), ("Mbps", "M"),
+            ("Kbit/s", "k"), ("Kb/s", "k"), ("Kbps", "k"),
+        };
+
         private static string NormalizeSpeedPart(string value)
         {
-            var normalized = value.Trim()
-                .Replace("Mb/s", "M", StringComparison.OrdinalIgnoreCase)
-                .Replace("Mbit/s", "M", StringComparison.OrdinalIgnoreCase)
-                .Replace("Mbps", "M", StringComparison.OrdinalIgnoreCase)
-                .Replace("Kbps", "k", StringComparison.OrdinalIgnoreCase)
-                .Replace("Kb/s", "k", StringComparison.OrdinalIgnoreCase)
-                .Replace(" ", "");
+            var normalized = value.Trim();
+            foreach (var (token, canonical) in RateUnitTokens)
+                normalized = normalized.Replace(token, canonical, StringComparison.OrdinalIgnoreCase);
+            normalized = normalized.Replace(" ", "");
 
             // يقبل RouterOS أرقاماً بوحدة k أو M أو G؛ وعند غياب الوحدة
             // نتعامل معها كميغابت للحفاظ على سلوك النظام السابق.
@@ -1195,13 +1212,6 @@ namespace ISPSystem.Services
                 _logger.LogError(ex, "GetCleartextPassword failed: {User}", username);
                 return null;
             }
-        }
-
-        public async Task<(bool Ok, string Rate)> UpdateSpeedWithRate(string username, string speed)
-        {
-            var rate = NormalizeSpeed(speed);
-            var ok = await UpdateSpeed(username, speed);
-            return (ok, rate);
         }
     }
 }

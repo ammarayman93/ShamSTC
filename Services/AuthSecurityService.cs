@@ -296,16 +296,21 @@ namespace ISPSystem.Services
             if (known && exists) return await _radius.ChangePassword(client.Username, password);
             if (!known) return false;
 
+            // الحيُّ أوّلًا، ثمَّ الأحدثِ انتهاءً: من يُعادُ تعيينُ كلمتِهِ قد يكونُ
+            // منتهياً بانتظارِ التجديدِ، فاقتراحُ 1M لهُ كانَ يُنزِلُ مشتركَ العشرينِ
+            // ميغا إلى واحدةٍ صامتةٍ — وبلا تاريخِ انتهاءٍ كانَ يفتحُ لهُ باباً أبديّاً.
             var sub = await _db.Subscriptions.AsNoTracking()
-                .Where(s => s.ClientId == client.Id && s.IsActive)
-                .OrderByDescending(s => s.EndDate)
+                .Where(s => s.ClientId == client.Id)
+                .OrderByDescending(s => s.IsActive)
+                .ThenByDescending(s => s.EndDate)
                 .Select(s => new { s.EndDate, Speed = s.Plan != null ? s.Plan.Speed : null })
                 .FirstOrDefaultAsync();
 
-            var speed = (sub?.Speed ?? "1M/1M").Replace("Mb/s", "M").Replace("Mbps", "M").Trim();
-            if (!speed.Contains("/")) speed = $"{speed}/{speed}";
+            if (string.IsNullOrWhiteSpace(sub?.Speed)) return false;
 
-            return await _radius.CreateUser(client.Username, password, speed, sub?.EndDate);
+            // النصُّ كما هو في الباقةِ: المُحلِّلُ في RadiusService واحدٌ، وشرطُ «Mb/s»
+            // المكرّرُ هنا كانَ يُسقطُ وحدتَها فيُختَرعُ السقفُ.
+            return await _radius.CreateUser(client.Username, password, sub.Speed, sub.EndDate);
         }
 
         /// <summary>

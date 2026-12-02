@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using ISPSystem.Models;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
@@ -26,6 +27,7 @@ namespace ISPSystem.backend.Controllers
         private readonly AuditService _audit;
         private readonly BranchScopeService _branches;
         private readonly MessagingService _messaging;
+        private readonly ILogger<SubscriptionsController> _logger;
 
         public SubscriptionsController(
             SubscriptionService service,
@@ -35,7 +37,8 @@ namespace ISPSystem.backend.Controllers
             CashBoxService cashBoxes,
             AuditService audit,
             BranchScopeService branches,
-            MessagingService messaging)
+            MessagingService messaging,
+            ILogger<SubscriptionsController> logger)
         {
             _service = service;
             _context = context;
@@ -45,6 +48,7 @@ namespace ISPSystem.backend.Controllers
             _audit = audit;
             _branches = branches;
             _messaging = messaging;
+            _logger = logger;
         }
 
         private int? ActorId
@@ -93,8 +97,17 @@ namespace ISPSystem.backend.Controllers
                 // RADIUS
                 await _radius.UpdateExpiration(client.Username, sub.EndDate);
                 await _radius.EnableUser(client.Username);
-                if (!string.IsNullOrWhiteSpace(plan.Speed))
-                    await _radius.UpdateSpeed(client.Username, plan.Speed);
+                if (string.IsNullOrWhiteSpace(plan.Speed))
+                {
+                    // تخطٍّ بلا سطرٍ كانَ يعني مالاً دخلَ ومشترِكاً على غيرِ باقتِهِ.
+                    _logger.LogWarning("تفعيل {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
+                        client.Username, plan.Name);
+                }
+                else if (!await _radius.UpdateSpeed(client.Username, plan.Speed))
+                {
+                    _logger.LogWarning("تفعيل {User}: الحدُّ {Speed} لم يصلْ إلى RADIUS — بقِيَ على السقفِ القديمِ.",
+                        client.Username, plan.Speed);
+                }
                 try
                 {
                     var kicked = false;

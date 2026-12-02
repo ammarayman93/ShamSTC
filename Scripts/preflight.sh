@@ -50,6 +50,26 @@ env_get() {
   ' "$1"
 }
 
+# هل يقرؤُ الراديوس هذا النصَّ؟ نفسُ ترتيبِ المُجمِّعِ في RadiusService: الوحدةُ تُزالُ
+# أولاً («2Mb/s» تحملُ شرطةً في اسمِها)، ثمَّ يُقسَمُ على «رفعٍ/تنزيلٍ»، ثمَّ رقمٌ
+# بوحدةِ k أو M أو G — أو بلا وحدةٍ فتُحسَبُ ميغاً. الصفرُ رجوعُ الدالةِ = مقروءٌ.
+rate_readable() {
+  local text left right piece
+  text="$(printf '%s' "$1" | sed -E 's/[[:space:]]//g; s#(Mbit/s|Mb/s|Mbps|Kbit/s|Kb/s|Kbps)##Ig')"
+  [ -n "$text" ] || return 1
+  case "$text" in
+    */*) left="${text%%/*}"; right="${text#*/}"
+         case "$right" in */*) return 1 ;; esac ;;
+    *)   left="$text"; right="$text" ;;
+  esac
+  for piece in "$left" "$right"; do
+    printf '%s' "$piece" | grep -Eq '^[0-9]+([.,][0-9]+)?[kKmMgG]?$' || return 1
+    # صفرٌ ليسَ سرعةً: المُجمِّعُ يرفضُه (rate <= 0)، فلا تمنحْهُ المرورَ هنا.
+    case "$piece" in *[1-9]*) : ;; *) return 1 ;; esac
+  done
+  return 0
+}
+
 # ============================================================================
 head2 "1) أدوات السيرفر"
 # ============================================================================
@@ -448,6 +468,76 @@ if command -v docker >/dev/null 2>&1 && docker compose ps --format '{{.Name}}' 2
           fi
         fi
       fi
+
+      # «ويكونُ حسبَ السرعةِ المحددةِ» يُقاسُ ولا يُفترَض: الحدُّ لا يعيشُ في الباقةِ بل
+      # في سطرِ radreply. القياسُ 2026-12-02 على القاعدةِ الحيّةِ: أربعُ باقاتٍ نشِطةٍ
+      # كلُّها بصيغةٍ لم يكنْ المُجمِّعُ القديمُ يقرؤُها («2Mb/s» و«16Mb/s») فلم يكنْ
+      # حدٌّ يُكتبُ من تفعيلٍ ولا تجديدٍ، وثلاثةُ اشتراكاتٍ لم تنتهِ بعدُ لا سطرَ
+      # radcheck لها أصلاً — أيْ بطاقاتٌ لم تُكتَبْ، لا بطاقاتٌ بلا سقفٍ.
+      case " $have " in
+        *" radreply "*)
+          plan_rows="$(printf "SELECT Name, IFNULL(Speed,'') FROM \`%s\`.Plans WHERE IsActive=1 ORDER BY Id;" "$rdb" \
+                        | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+          if [ -z "$plan_rows" ]; then
+            info "لم تُقرأَ باقاتٌ نشِطةٌ من '$rdb' — لا قياسَ على سرعةِ الباقاتِ"
+          else
+            unreadable=""
+            blank=""
+            while IFS=$'\t' read -r pname pspeed; do
+              [ -n "$pname" ] || continue
+              if [ -z "$(printf '%s' "$pspeed" | tr -d '[:space:]')" ]; then
+                blank="$blank «$pname»"
+              elif ! rate_readable "$pspeed"; then
+                unreadable="$unreadable «$pname=$pspeed»"
+              fi
+            done <<PLAN_ROWS
+$plan_rows
+PLAN_ROWS
+            if [ -n "$unreadable" ]; then
+              fail "سرعةُ باقاتٍ لا يقرؤُها الراديوس:$unreadable — الحدُّ لا يُكتبُ فيُجدَّدُ العميلُ على السقفِ القديمِ؛ الصيغةُ 10M أو 5M/20M من شاشةِ الباقاتِ"
+            elif [ -n "$blank" ]; then
+              warn "باقاتٌ نشِطةٌ بلا سرعةٍ مكتوبةٍ:$blank — الإنشاءُ والتجديدُ يرفضانِ اليومَ ولا يخترعانِ 1M؛ اكتبْ حدَّها لتُطبَّقَ البندُ الأولُ من خطةِ التشغيلِ"
+            else
+              ok "سرعاتُ الباقاتِ النشِطةِ مقروءةٌ كلها في '$rdb'"
+            fi
+          fi
+
+          rateless="$(printf "SELECT COUNT(*) FROM \`%s\`.Subscriptions s JOIN \`%s\`.Clients c ON c.Id=s.ClientId LEFT JOIN \`%s\`.radreply r ON r.username=c.Username AND r.attribute='Mikrotik-Rate-Limit' WHERE s.EndDate>NOW() AND r.username IS NULL;" "$rdb" "$rdb" "$rdb" \
+                       | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+          # «بلا حدٍّ» صفتانِ مختلفتانِ: بطاقةٌ لا radcheck لها لا تدخلُ أصلاً، فخلطُهما
+          # في سطرٍ واحدٍ «تتصلُ بلا سقفٍ» يخفي الأسوأَ عن الموظفِ.
+          nocard=""
+          case " $have " in
+            *" radcheck "*)
+              nocard="$(printf "SELECT COUNT(*) FROM \`%s\`.Subscriptions s JOIN \`%s\`.Clients c ON c.Id=s.ClientId WHERE s.EndDate>NOW() AND NOT EXISTS (SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username);" "$rdb" "$rdb" "$rdb" \
+                         | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+              ;;
+          esac
+          case "$nocard" in ""|*[!0-9]*) nocard=0 ;; esac
+          case "$rateless" in
+            ""|*[!0-9]*)
+              warn "لم يُقرأَ غطاءُ الحدِّ من '$rdb' — تحققُ يدوياً: SELECT c.Username FROM ${rdb}.Clients c JOIN ${rdb}.Subscriptions s ON s.ClientId=c.Id LEFT JOIN ${rdb}.radreply r ON r.username=c.Username AND r.attribute='Mikrotik-Rate-Limit' WHERE s.EndDate>NOW() AND r.username IS NULL"
+              ;;
+            0)
+              ok "كلُّ اشتراكٍ لم ينتهِ بعدُ له سطرُ Mikrotik-Rate-Limit في '$rdb'"
+              ;;
+            *)
+              # ليسَ حاجزاً: رفعُ السرعةِ المدفوعُ يستبدلُ حدَّ الباقةِ بحقٍّ، والفرقُ بينَ
+              # «بلا سقفٍ» و«سقفٌ غيرُ الباقةِ» لا يُقرَرُ من الجدولِ بل من آخرِ فاتورةٍ.
+              rest=$((rateless - nocard))
+              if [ "$rest" -lt 0 ]; then rest=0; fi
+              if [ "$nocard" -gt 0 ]; then
+                warn "$nocard بطاقةً حيّةً لا سطرَ radcheck لها في '$rdb' — بطاقةٌ مفقودةٌ فدخولُها مرفوضٌ لا مفتوحٌ بلا سقفٍ؛ العلاجُ تغييرُ كلمةِ المرورِ من اللوحةِ أو البوابةِ فإنَّهُ يكتبُ البطاقةَ من الباقةِ الحيّةِ"
+              fi
+              if [ "$rest" -gt 0 ]; then
+                warn "$rest بطاقةً حيّةً بلا سطرِ Mikrotik-Rate-Limit في '$rdb' — تتصلُ بلا سقفٍ؛ العلاجُ تجديدُ الاشتراكِ أو PUT /api/clients/{id}/speed بنفسِ رقمِ الباقةِ"
+              else
+                ok "بطاقاتُ الاشتراكاتِ التي لم تنتهِ بعدُ مكتوبةٌ في '$rdb' وحدُّها مكتوبٌ"
+              fi
+              ;;
+          esac
+          ;;
+      esac
 
       # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
       # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ
