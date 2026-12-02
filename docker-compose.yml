@@ -128,8 +128,10 @@ services:
     depends_on:
       mysql:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+      # العلبةُ باقيةٌ في هذا النشرِ لكنْ خارجَ مسارِ الإقلاعِ: لا سطرَ في الشيفرةِ
+      # يقرؤُ Redis__ConnectionString ولا يفتحُ اتصالاً بالعلبةِ (تبقى لمن يريدُ مخزناً مشتركاً لاحقاً)،
+      # فجعلُ صحتِها شرطاً كان يعني أنَّ منصّةً كاملةً لا تقلعُ لأنَّ مخزناً مؤقّتاً لا
+      # يستخدمُهُ أحدٌ لم يردَّ على فحصِ الصحةِ.
       radius:
         condition: service_started
     ports:
@@ -142,7 +144,14 @@ services:
       ASPNETCORE_URLS: http://+:5000
       ConnectionStrings__DefaultConnection: Server=mysql;Port=3306;Database=${DB_NAME:-isp_system};User=${DB_USER:-isp_user};Password=${DB_PASSWORD:?Set DB_PASSWORD in .env};
       ConnectionStrings__RadiusConnection: Server=mysql;Port=3306;Database=${DB_NAME:-isp_system};User=${DB_USER:-isp_user};Password=${DB_PASSWORD:?Set DB_PASSWORD in .env};
-      Redis__ConnectionString: redis:6379,password=${REDIS_PASSWORD},abortConnect=false
+      # البابُ الاحتياطيُّ لسطرِ الاتصالِ: Startup.cs:509 و AppDbContextFactory.cs:24 يقرآنِ
+      # هذينِ الاسمينِ حينَ لا يكونُ ConnectionStrings__DefaultConnection مضبوطاً — وهو مضبوطٌ
+      # هنا دائماً، فالسطرانِ لا يغيرانِ شيئاً في هذا النشرِ، لكنَّهما يتركانِ المقطعَ والعنوانَ
+      # قابِلَينِ للضبطِ لمن يُشغّلُ الحاويةَ على قاعدةٍ خارجَ الشبكةِ الداخليةِ بدلَ إعادةِ البناءِ.
+      DB_HOST: ${DB_HOST:-mysql}
+      DB_PORT: ${DB_PORT:-3306}
+      # Redis: لا بابَ في الشيفرةِ له — لا Redis__ConnectionString يُقرَأُ ولا عميلَ في
+      # الحزمةِ يفتحُ وصلاً، فالحلقةُ كانت تُغلَقُ على علبةٍ لا تسألُ عنها شيئاً.
       # خادمُ RADIUS في هذه الحزمة على شبكة المضيف (network_mode: host) فالوصول إليه
       # من المضيف نفسه. من يرفع FreeRADIUS في حاويةٍ على شبكة isp_network — كما في
       # appsettings — يضبط RADIUS_HOST=isp_radius ولا يغيّر شيئاً غيره.
