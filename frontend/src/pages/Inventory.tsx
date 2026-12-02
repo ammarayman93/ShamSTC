@@ -290,6 +290,11 @@ export default function Inventory() {
             <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
                 <DialogTitle>{editingProduct ? 'تعديل منتج' : 'منتج جديد'}</DialogTitle>
                 <DialogContent>
+                    {error && (
+                        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+                            {error}
+                        </Alert>
+                    )}
                     <TextField fullWidth label="اسم المنتج *" margin="normal" value={formData.name}
                         onChange={(e) => setFormData({ ...formData, name: e.target.value })} />
                     <TextField fullWidth label="رقم الموديل" margin="normal" value={formData.modelNumber}

@@ -169,6 +169,11 @@ export default function Accounts() {
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>إضافة حساب</DialogTitle>
         <DialogContent>
+          {error && (
+            <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+              {error}
+            </Alert>
+          )}
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={6}>
               <TextField fullWidth label="الرمز" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} required />

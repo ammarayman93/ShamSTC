@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+
 import {
   Box, Typography, Paper, Grid, Button, TextField, MenuItem, Switch, FormControlLabel,
   Dialog, DialogTitle, DialogContent, DialogActions, Alert, CircularProgress, Chip,
   Table, TableHead, TableRow, TableCell, TableBody, TablePagination, IconButton,
   InputAdornment, Tooltip, Autocomplete,
 } from '@mui/material';
+
 import {
   Search as SearchIcon, Refresh as RefreshIcon, SwapHoriz, Add, Difference, FactCheck,
 } from '@mui/icons-material';
@@ -13,6 +15,7 @@ import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import ImageThumbnail from '../components/ImageThumbnail';
+import InlineError from '../components/InlineError';
 
 interface WarehouseQty {
   warehouseId: number;
@@ -370,6 +373,7 @@ export default function StockBoard() {
       <Dialog open={moveOpen} onClose={() => setMoveOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>حركة يدوية على رفّ</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12}>
               <ProductPicker value={moveForm.productId} seed={moveSeed} onChange={(v) => setMoveForm({ ...moveForm, productId: v })} />
@@ -421,6 +425,7 @@ export default function StockBoard() {
       <Dialog open={transferOpen} onClose={() => setTransferOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>تحويل بين مستودعين</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12} sm={6}>
               <TextField fullWidth select label="من مستودع" value={transferForm.fromWarehouseId}

@@ -68,6 +68,20 @@ function catchBlocks(code: string): { line: number; body: string }[] {
     return blocks;
 }
 
+/** جسمُ الكتلةِ التي تبدأُ من '{' معطًى، بامتلاءِ الأقواسِ. */
+function braceBody(code: string, open: number): string {
+    if (open < 0) return '';
+    let depth = 0;
+    for (let i = open; i < code.length; i++) {
+        if (code[i] === '{') depth++;
+        else if (code[i] === '}') {
+            depth--;
+            if (depth === 0) return code.slice(open, i + 1);
+        }
+    }
+    return code.slice(open);
+}
+
 function sourcesIn(...dirs: string[]): string[] {
     const root = resolve(process.cwd(), 'src');
     const found: string[] = [];
@@ -164,5 +178,40 @@ describe('readState', () => {
         const layout = readFileSync(resolve(process.cwd(), 'src/components/Layout.tsx'), 'utf8');
         expect(layout).toContain('useUnreadLists(');
         expect(layout).toContain('لم تصلْ قوائم مساندة');
+    });
+
+    it('حاجزٌ: فشلُ الحفظِ داخلَ الحوارِ يُعرَضُ داخلَ الحوارِ لا خلفَ ستارتِهِ', () => {
+        // الـ Dialog بوابةٌ فوقَ الصفحةِ (z-index 1300): تبقى تنبيهاتُ أعلى الصفحةِ
+        // خلفَ الستارةِ، فينقرُ الموظفُ «حفظ» على الجهازِ الحراريِّ فلا يرى أنَّ البيعَ
+        // لم يُسجَّلْ ولا أنَّ الاسمَ مطلوبٌ. Snackbar وحدَهُ يُرى فوقَ الحوارِ (1400).
+        const offenders: string[] = [];
+        for (const file of sourcesIn('pages', 'components')) {
+            const src = readFileSync(file, 'utf8');
+            const spans: string[] = [];
+            let from = 0;
+            for (;;) {
+                const open = src.indexOf('<Dialog', from);
+                if (open < 0) break;
+                const close = src.indexOf('</Dialog', open);
+                if (close < 0) break;
+                spans.push(src.slice(open, close));
+                from = close + 5;
+            }
+            if (!spans.length) continue;
+            const dialog = spans.join('\n');
+            if (/severity="error"|<InlineError/.test(dialog) || /<Snackbar/.test(src)) continue;
+            const names = new Set<string>();
+            for (const m of dialog.matchAll(/\b((?:handle|save|submit|apply|do)[A-Z]\w*)\b/g)) names.add(m[1]);
+            const writesFailure = [...names].some((name) => {
+                const at = src.search(new RegExp(`\\b(?:const|function)\\s+${name}\\b`));
+                if (at < 0) return false;
+                const body = braceBody(src, src.indexOf('{', at));
+                if (/\bapi\.(post|put|delete)\s*\(/.test(body)) return true;
+                return [...body.matchAll(/\bset[A-Za-z0-9_]*Error\w*\s*\(\s*([^)]{0,120}?)\s*\)/g)]
+                    .some((m) => m[1].replace(/["'`\s+]/g, '') !== '');
+            });
+            if (writesFailure) offenders.push(file.replace(/\\/g, '/'));
+        }
+        expect(offenders, `حواراتٌ تُخفي فشلَ الحفظِ خلفَ ستارتِها: ${offenders.join('، ')}`).toEqual([]);
     });
 });

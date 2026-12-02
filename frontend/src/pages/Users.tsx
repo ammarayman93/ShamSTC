@@ -33,6 +33,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
 } from '@mui/material';
+
 import {
   Add as AddIcon,
   Edit as EditIcon,
@@ -47,6 +48,7 @@ import {
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
+import InlineError from '../components/InlineError';
 
 interface User {
   id: number;
@@ -706,6 +708,7 @@ export default function Users() {
           {editingUser ? `تعديل: ${editingUser.fullName || editingUser.username}` : 'إضافة مستخدم جديد'}
         </DialogTitle>
         <DialogContent dividers>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.2 }}>
             {!editingUser && (
               <Grid item xs={12} sm={6}>

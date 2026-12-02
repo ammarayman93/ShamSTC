@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+
 import {
     Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
     Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Stack, Switch, Tab, Table,
     TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip,
     Typography,
 } from '@mui/material';
+
 import {
     Add as AddIcon, CheckCircle as ApprovedIcon, Delete as DeleteIcon, Edit as EditIcon,
     EventAvailable as GenerateIcon, Paid as PaidIcon, Refresh as RefreshIcon, Undo as UndoIcon,
@@ -19,6 +21,7 @@ import {
 } from '../services/hrMeta';
 import { SETTLEMENT_CHOICES, currencyLabel, currencySymbol, boxCurrency, isForeign, useLatestRate } from '../services/money';
 import { ConfirmDialog } from './HrEmployees';
+import InlineError from '../components/InlineError';
 
 interface RunRow {
     id: number; year: number; month: number; status: string; employeeCount: number;
@@ -628,6 +631,7 @@ export default function HrPayroll() {
             <Dialog open={generateOpen} onClose={() => setGenerateOpen(false)} maxWidth="xs" fullWidth>
                 <DialogTitle>توليد مسير رواتب</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={6}>
                             <TextField fullWidth size="small" select label="الشهر" value={genForm.month}
@@ -691,6 +695,7 @@ export default function HrPayroll() {
                     )}
                 </DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     {detailLoading ? (
                         <Box sx={{ p: 6, display: 'flex', justifyContent: 'center' }}><CircularProgress /></Box>
                     ) : runDetail && (
@@ -845,6 +850,7 @@ export default function HrPayroll() {
             <Dialog open={!!payFor} onClose={() => setPayFor(null)} maxWidth="sm" fullWidth>
                 <DialogTitle>صرف رواتب {payFor ? `${MONTHS_AR[payFor.month - 1]} ${payFor.year}` : ''}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Stack spacing={2}>
                         <Typography variant="body2">
                             تخرج حركة واحدة لكل موظف من الصندوق المختار، وتُرحَّل تلقائياً إلى دفتر القيد المزدوج
@@ -929,6 +935,7 @@ export default function HrPayroll() {
             <Dialog open={adjOpen} onClose={() => setAdjOpen(false)} maxWidth="xs" fullWidth>
                 <DialogTitle>{adjEditing ? 'تعديل حركة' : 'إضافة أو خصم'}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={12}>
                             <TextField fullWidth required select size="small" label="الموظف" value={adjForm.employeeId}

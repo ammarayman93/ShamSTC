@@ -1,16 +1,19 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
+
 import {
     Alert, Box, Button, Checkbox, Chip, CircularProgress, Collapse, Dialog, DialogActions,
     DialogContent, DialogTitle, FormControlLabel, Grid, IconButton, Paper,
     Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField,
     Tooltip, Typography, alpha, useTheme,
 } from '@mui/material';
+
 import {
     CloudUpload as UploadIcon, Download as DownloadIcon, History as HistoryIcon,
     Close as CloseIcon, PlayArrow as ApplyIcon, Undo as UndoIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import InlineError from '../components/InlineError';
 
 interface Issue {
     row: number;
@@ -447,6 +450,7 @@ export default function LedgerImport() {
                 maxWidth="sm" fullWidth>
                 <DialogTitle fontWeight={800}>تأكيد الاستيراد على الدفاتر الحيّة</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Stack spacing={1}>
                         <Typography variant="body2">
                             سيُضاف <b>{plan?.willCreate ?? 0}</b> قيداً ({plan?.lineCount ?? 0} سطراً) بمدين

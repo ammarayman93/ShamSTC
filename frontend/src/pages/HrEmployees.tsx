@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
+
 import {
     Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
     Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Stack, Switch, Tab, Table,
     TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip,
     Typography,
 } from '@mui/material';
+
 import {
     Add as AddIcon, Badge as BadgeIcon, Delete as DeleteIcon, Edit as EditIcon,
     Refresh as RefreshIcon, Schedule as ScheduleIcon, Search as SearchIcon, Visibility as ViewIcon,
@@ -16,6 +18,7 @@ import {
     DAY_LABELS, LEAVE_STATUS, LEAVE_TYPE, apiError, fmtDay, fmtMoney, fmtNum, shiftLabel, todayIso, workDaysLabel,
 } from '../services/hrMeta';
 import { SALARY_CURRENCIES, currencySymbol, currencyLabel, priced, useLatestRate } from '../services/money';
+import InlineError from '../components/InlineError';
 
 interface EmployeeRow {
     id: number;
@@ -624,6 +627,7 @@ export default function HrEmployees() {
             <Dialog open={formOpen} onClose={() => setFormOpen(false)} maxWidth="md" fullWidth>
                 <DialogTitle>{editing ? `تعديل: ${editing.fullName}` : 'موظف جديد'}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={12} sm={6}>
                             <TextField fullWidth required size="small" label="الاسم الكامل"
@@ -766,6 +770,7 @@ export default function HrEmployees() {
             <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
                 <DialogTitle>{detail?.fullName}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     {detail && (
                         <>
                             <Grid container spacing={1.5}>
@@ -883,6 +888,7 @@ export default function HrEmployees() {
             <Dialog open={shiftOpen} onClose={() => setShiftOpen(false)} maxWidth="sm" fullWidth>
                 <DialogTitle>{shiftEditing ? `تعديل: ${shiftEditing.name}` : 'وردية جديدة'}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={12}>
                             <TextField fullWidth required size="small" label="اسم الوردية"

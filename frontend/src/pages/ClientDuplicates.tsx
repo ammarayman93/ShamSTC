@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
+
 import {
     Box, Typography, Paper, Button, TextField, Alert, CircularProgress, Divider,
     Table, TableHead, TableRow, TableCell, TableBody, Chip, IconButton, Checkbox,
     Dialog, DialogTitle, DialogContent, DialogActions, Radio, Tooltip,
 } from '@mui/material';
+
 import {
     Refresh as RefreshIcon, MergeType as MergeIcon, FactCheck as FactIcon,
     Undo as UndoIcon, Launch as LaunchIcon,
@@ -11,6 +13,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import InlineError from '../components/InlineError';
 
 interface Brief {
     id: number;
@@ -390,6 +393,7 @@ export default function ClientDuplicates() {
                     {plan ? `دمج «${plan.loser.username}» في «${plan.winner?.username || '#' + plan.plan.winnerId}»` : ''}
                 </DialogTitle>
                 <DialogContent>
+                    <InlineError message={error} onClear={() => setError('')} />
                     {plan && (
                         <Box>
                             <Alert severity={plan.plan.blockers.length ? 'error' : 'success'} sx={{ mb: 2 }}>
@@ -447,6 +451,7 @@ export default function ClientDuplicates() {
             <Dialog open={!!undoFor} onClose={() => setUndoFor(null)} maxWidth="xs" fullWidth>
                 <DialogTitle>التراجع عن الدمج #{undoFor?.id}</DialogTitle>
                 <DialogContent>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Typography variant="body2" gutterBottom>
                         سيُعاد {undoFor?.rowsMoved} صفاً إلى «{undoFor?.loserName}» ويُحيي حسابه في القائمة
                         وبوابة العميل. قد يكون صاحبُه دفع اشتراكه باسم الباقي خلال هذه المدّة.

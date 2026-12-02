@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+
 import {
   Box, Typography, Paper, Grid, Card, CardContent, Button, TextField,
   Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, Alert,
   CircularProgress, Table, TableHead, TableRow, TableCell, TableBody,
   Chip, IconButton, Menu,
 } from '@mui/material';
+
 import {
   AccountBalanceWallet, Refresh as RefreshIcon, SwapHoriz, Add,
   CurrencyExchange, Delete as DeleteIcon, Print as PrintIcon,
@@ -13,6 +15,7 @@ import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { printHtml, printNode, receiptHtml, money, type PaperWidth } from '../services/printing';
 import { boxCurrency, currencyLabel, currencySymbol } from '../services/money';
+import InlineError from '../components/InlineError';
 
 interface CashBox {
   id: number;
@@ -634,6 +637,7 @@ export default function CashBoxes() {
       <Dialog open={rateOpen} onClose={() => setRateOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>سعر صرف جديد</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={6}>
               <TextField fullWidth select label="العملة" value={rateForm.currency}
@@ -665,6 +669,7 @@ export default function CashBoxes() {
       <Dialog open={fxOpen} onClose={() => setFxOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>حركة عملة أجنبية</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={4}>
               <TextField fullWidth select label="العملة" value={fxForm.currency}
@@ -720,6 +725,7 @@ export default function CashBoxes() {
       <Dialog open={moveOpen} onClose={() => setMoveOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>حركة يدوية</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12}>
               <TextField fullWidth select label="الصندوق" value={moveForm.cashBoxId}
@@ -760,6 +766,7 @@ export default function CashBoxes() {
       <Dialog open={transferOpen} onClose={() => setTransferOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>تحويل بين الصناديق</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12}>
               <TextField fullWidth select label="من صندوق" value={transferForm.fromCashBoxId}

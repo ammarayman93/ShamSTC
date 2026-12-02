@@ -29,6 +29,7 @@ import {
   Divider,
   Tooltip,
 } from '@mui/material';
+
 import { alpha } from '@mui/material/styles';
 import {
   Receipt as ReceiptIcon,
@@ -43,6 +44,7 @@ import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 import { currencySymbol, boxCurrency, isForeign, settleChoices, useLatestRate } from '../services/money';
+import InlineError from '../components/InlineError';
 
 interface Client {
   id: number;
@@ -523,6 +525,7 @@ export default function Invoices() {
       <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>فاتورة جديدة</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           <Grid container spacing={2} sx={{ mt: 1 }}>
             <Grid item xs={12}>
               <FormControl fullWidth>
@@ -554,6 +557,7 @@ export default function Invoices() {
       <Dialog open={viewDialogOpen} onClose={() => setViewDialogOpen(false)} maxWidth="md" fullWidth>
         <DialogTitle>تفاصيل الفاتورة</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           {selectedInvoice && (
             <Box>
               <Grid container spacing={2}>
@@ -604,6 +608,7 @@ export default function Invoices() {
       <Dialog open={payOpen} onClose={() => setPayOpen(false)} maxWidth="sm" fullWidth>
         <DialogTitle>تحصيل فاتورة {payInvoice?.invoiceNumber}</DialogTitle>
         <DialogContent>
+          <InlineError message={error} onClear={() => setError('')} />
           {payInvoice && (
             <Grid container spacing={2} sx={{ mt: 1 }}>
               <Grid item xs={12}>

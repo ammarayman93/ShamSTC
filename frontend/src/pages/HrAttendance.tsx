@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+
 import {
     Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
     DialogContentText, DialogTitle, Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper,
     Stack, Switch, Tab, Table, TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs,
     TextField, Tooltip, Typography,
 } from '@mui/material';
+
 import {
     Add as AddIcon, Autorenew as RebuildIcon, CloudUpload as ImportIcon, Delete as DeleteIcon,
     Edit as EditIcon, Link as LinkIcon, Refresh as RefreshIcon,
@@ -18,6 +20,7 @@ import {
     toServerMoment, todayIso,
 } from '../services/hrMeta';
 import { ConfirmDialog } from './HrEmployees';
+import InlineError from '../components/InlineError';
 
 interface EmployeeLite { id: number; fullName: string; shiftName?: string | null; fingerprintPin?: string | null }
 interface DeviceLite { id: number; name: string }
@@ -751,6 +754,7 @@ export default function HrAttendance() {
             <Dialog open={dayOpen} onClose={() => setDayOpen(false)} maxWidth="sm" fullWidth>
                 <DialogTitle>{dayEditing ? 'تعديل يوم دوام' : 'تسجيل يوم دوام'}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={12} sm={7}>
                             <TextField fullWidth required select size="small" label="الموظف" value={dayForm.employeeId}
@@ -810,6 +814,7 @@ export default function HrAttendance() {
             <Dialog open={rebuildOpen} onClose={() => setRebuildOpen(false)} maxWidth="xs" fullWidth>
                 <DialogTitle>احتساب الأيام من البصمات</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={6}>
                             <TextField fullWidth size="small" type="date" label="من" InputLabelProps={{ shrink: true }}
@@ -857,6 +862,7 @@ export default function HrAttendance() {
             <Dialog open={importOpen} onClose={() => setImportOpen(false)} maxWidth="sm" fullWidth>
                 <DialogTitle>لصق بصمات من برنامج الجهاز</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Grid container spacing={2} sx={{ mt: 0 }}>
                         <Grid item xs={12}>
                             <TextField fullWidth select size="small" label="الجهاز المصدر" value={importForm.deviceId}
@@ -905,6 +911,7 @@ export default function HrAttendance() {
             <Dialog open={!!assignFor} onClose={() => setAssignFor(null)} maxWidth="xs" fullWidth>
                 <DialogTitle>إسناد البصمة لموظف</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <Typography variant="body2" sx={{ mb: 2 }}>
                         البصمة PIN <b>{assignFor?.pin}</b> بتاريخ {fmtDateTime(assignFor?.punchTime)} غير مرتبطة بأحد.
                     </Typography>

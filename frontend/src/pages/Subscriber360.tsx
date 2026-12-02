@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+
 import {
     Alert, Avatar, Box, Button, Card, CardContent, Chip, CircularProgress, Dialog,
     DialogActions, DialogContent, DialogTitle, Divider, FormControlLabel, Grid, LinearProgress,
     Paper, Stack, Switch, Tab, Tabs, Table, TableBody, TableCell, TableHead, TableRow,
     TextField, Tooltip, Typography,
 } from '@mui/material';
+
 import {
     CellTower as TowerIcon, Edit as EditIcon, FlashOff as FlashOffIcon, Speed as SpeedIcon,
     Bolt as BoltIcon, Wifi as WifiIcon, AccountBalanceWallet as WalletIcon,
@@ -17,6 +19,7 @@ import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
 import { onlineColors, onlineLabels, onlineNote, onlineTone, usageText } from '../services/liveState';
+import InlineError from '../components/InlineError';
 
 interface Overview {
     client: {
@@ -785,6 +788,7 @@ export default function Subscriber360() {
             <Dialog open={speedOpen} onClose={() => setSpeedOpen(false)} maxWidth="xs" fullWidth>
                 <DialogTitle>تغيير السرعة — {client.username}</DialogTitle>
                 <DialogContent dividers>
+                    <InlineError message={error} onClear={() => setError('')} />
                     <TextField
                         autoFocus fullWidth size="small" label="اسم الباقة / البروفيل"
                         placeholder="مثال: 20M" sx={{ mb: 2 }}

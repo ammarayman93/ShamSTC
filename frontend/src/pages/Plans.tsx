@@ -277,6 +277,11 @@ export default function Plans() {
           {editingPlan ? 'تعديل باقة' : 'إضافة باقة جديدة'}
         </DialogTitle>
         <DialogContent>
+          {error && (
+            <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+              {error}
+            </Alert>
+          )}
           <Box sx={{ mt: 2 }}>
             <TextField
               fullWidth

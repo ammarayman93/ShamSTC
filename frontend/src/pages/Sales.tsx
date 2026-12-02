@@ -257,6 +257,13 @@ export default function Sales() {
             <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="sm" fullWidth>
                 <DialogTitle>عملية بيع جديدة</DialogTitle>
                 <DialogContent>
+                    {/* تنبيهاتُ الصفحةِ تسقطُ خلفَ portal الحوارِ: بلا هذا السطرِ يفشلُ
+                        البيعُ ولا يرى أحدٌ أنَّ المخزونَ لم ينقُصْ والفاتورةَ لم تصدرْ. */}
+                    {error && (
+                        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>
+                            {error}
+                        </Alert>
+                    )}
                     <FormControl fullWidth margin="normal">
                         <InputLabel>المنتج *</InputLabel>
                         <Select value={formData.productId} label="المنتج *" onChange={(e) => handleProductChange(e.target.value as string)}>
