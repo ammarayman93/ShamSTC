@@ -213,6 +213,48 @@
 
 ### صُحِّح
 
+- **الكتابةُ في PPP كانتْ تقولُ «تمَّ» والجلسةُ الحيّةُ على حالِها**: `DisablePppUser`
+  و`UpdateUserSpeed` يرفعانِ يديهما بنجاحٍ لأنَّ RouterOS يردُّ `!done` على
+  `/ppp/secret/disable` و`set profile=` — والراوترُ لا يمسُّ اتصالاً قائماً بكتابةِ السِرِّ
+  ولا تغييرِ البروفايلِ، فسطرُ `/ppp/active` باقٍ والحدُّ القديمُ سارٍ حتى يُعادَ الاتصالُ.
+  الفصلُ نفسُهُ كانَ كذبَتينِ في واحدةٍ: `KickActiveUserAcrossDevices` `bool` يردُّ بـ«نجحَ»
+  متى استجابَ `/ppp/active/print` ولو رُفِضَ `/ppp/active/remove` (`ExecuteCommandAsync`
+  يرمي عند `!trap`، فالرفضُ كانَ يُبتلَعُ في `catch`)، و`ClientsController` كانَ يجمعُ ثلاثَ
+  حقائقَ مختلفةٍ في boolٍّ واحدٍ — «لا جلسةَ له»، و«الجلسةُ بقيتْ»، و«لم تُقرَأِ القائمةُ» —
+  ثمَّ يترجمُها `Clients.tsx` إلى «لا توجد جلسة PPP نشطة لفصلها». النتيجةُ شاشةٌ خضراءُ
+  لمشتركٍ أوقفْتَهُ وهو داخلٌ.
+  صارَ `PppSessionState { None, Dropped, Survived, Unknown }` يمشي من أسفلِ طبقةٍ تلمسُ
+  الراوترَ إلى كلِّ جملةٍ تقرأُها الشاشةُ أو السجلُّ: `KickAndClassify` يفرزُ الأربعةَ
+  (`GetActiveUsersSnapshotAsync` + `WasRouterChecked(null)` تفصلُ «لا جلسةَ» عن «راوترٌ
+  صامتٌ»)، و`DisablePppUser*`/`UpdateUserSpeed*` تردُّ `(Applied, Session)`، وزرّا
+  `MikroTikController` يسمّيانِ الحالةَ في `DisableMessage`/`SpeedMessage`، وحلقةُ المنتهينَ
+  (`ExpirationService.KillLiveSessionsAsync`) والتجديدُ (`SubscriptionsController`) وتحكمُ
+  الجهازِ (`DeviceControlService`) تقرأُ الحالةَ نفسها بدلَ أن تُخمِنَها. و`ClientsController`
+  — وهو ما تلمسُهُ شاشةُ المشتركينَ فعلاً: `PUT /speed` و`PUT /subscription-dates` والإيقافُ
+  والتجديدُ — صارَ `KickClientSession` يردُّ الحالةَ، و`SessionClause` يقولُها للموظفِ
+  («فُصلت الجلسةُ الحيّةُ» / «جلستَهُ الحيّةُ باقيةٌ لم تُفصلْ … وإلا بقِيَ على حدِّهِ
+  القديمِ» / «لم تُقرَأْ قائمةُ الجلساتِ من الراوترِ — لا تَعُدَّه خارجاً» / «لا جلسةَ حيّةً
+  له»)، والردُّ يحملُ `sessionState` معَ `sessionKicked` القديمةِ لأجلِ من يقرؤُها آليّاً،
+  والسقطةُ التي كانتْ `catch { /* لا جلسة */ }` صارتْ `LogWarning` يسمّي المستخدمَ.
+  والواجهةُ صارتْ تُقدِّمُ جملةَ الخادمِ على مختَرَعاتِها في المسارينِ (السرعةُ والتواريخُ).
+  ومساراِ `device-control` اللذانِ تقرأُهما شاشتا البرجِ والمشتركِ ٣٦٠ كانا يردّانِ
+  «تم إرسال فصل الجلسة»/«تم تغيير السرعة» من فوقِ الردِّ كلِّهِ: صارَ `CoaSentence` يسمّي
+  السامعَ من غيرِهِ («أكدَ الفصلَ كلُّ راوترٍ موجَّهٍ (٢)» / «أكدَ ١ من ٢ — والباقي صامتٌ
+  فاتصالُهُ قائمٌ» / «خرجَ الطلبُ ولا سامعَ — لا تَعُدَّهُ خارجاً» وزائدَةَ سطرِ `radacct`
+  المفتوحِ)، و`SpeedSentence` يقدِّمُ الكتابةَ على القطعِ («لم يُكتَبْ حدُّ…» لا «كُتِبَ…»).
+  البرهانُ على راوترٍ وهميٍّ في `MikroTikSessionProofTests` (عشرَةٌ): `remove` مرفوضٌ ⇒
+  Survived لا نجاحٌ، و`print` صامتٌ ⇒ Unknown لا None، و«بقيتْ» لا تحوي «تمَّ»، وجملةُ
+  الشاشةِ في بطاقةِ المشتركِ تسمّي الجلسةَ في الحالاتِ الأربعِ، وحزمةٌ بلا سامعٍ لا تُكتبُ
+  «فُصلَ». زائدَ حاصلةٍ في الاختبارِ
+  نفسِهِ: `Assert.Contains` مع العربيةِ مقارنةٌ ثقافيّةٌ تُسقِطُ الحركاتِ، فتنفي «قائمة» عن
+  «قائمةً» كذباً في الأداةِ لا في الكودِ — المقارناتُ هنا ترتيبيّةٌ (`StringComparison.Ordinal`)
+  وتطبعُ نقاطَ الترميزِ عندَ الفشلِ. البوابةُ الكاملةُ 256 نجاحاً وصفرَ إخفاقٍ وصفرَ تخطٍّ
+  (`dotnet test -c Release` بقاعدةِ رَميٍّ في `3307`)، والواجهةُ 21 نجاحاً في أربعةِ ملفاتِ
+  اختبارٍ معَ صفرِ خطأِ أنواعٍ.
+  (`Services/MikroTikService.cs`، `Controllers/MikroTikController.cs`، `Controllers/ClientsController.cs`،
+  `Controllers/SubscriptionsController.cs`، `Services/ExpirationService.cs`، `Services/DeviceControlService.cs`،
+  `frontend/src/pages/Clients.tsx`، `frontend/src/pages/Towers.tsx`،
+  `tests/ISPSystem.Tests/MikroTikSessionProofTests.cs`) (#1 #231)
 - **الإنشاءُ والحذفُ النهائيُّ كانا يُصدِّقانِ نفسَهما: «أُضيفَ إلى RADIUS» وبلا بطاقةٍ**:
   `UserService.CreateClient` كانَ ينادي `CreateUser` ويُلقي ردَّها في `Console.WriteLine`
   والردُّ يقولُ «تم إنشاء العميل بنجاح وإضافته إلى RADIUS» دائماً — فالصفُّ في `Clients`

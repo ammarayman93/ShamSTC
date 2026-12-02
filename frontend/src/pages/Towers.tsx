@@ -91,9 +91,12 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
         mikroTikDeviceId: c.serverId ?? null,
       });
       const d = res.data?.data;
-      setNotice(d?.acknowledgedCount != null
-        ? `أكد الفصلَ ${d.acknowledgedCount} من ${d.nasCount} راوترات موجَّهة`
-        : (res.data?.message || 'تم إرسال طلب الفصل'));
+      // العددُ وحدَهُ يُخفي الصامتَ: «٠ من ٢» يقولُ «أُرسلَ»، والراوترُ الصامتُ لم
+      // يُنزلْ اتصالاً — جملةُ الخادمِ تسمِّي السامعَ وغيرَ السامعِ وسطرَ radacct.
+      setNotice(d?.message
+        ?? (d?.acknowledgedCount != null
+          ? `أكد الفصلَ ${d.acknowledgedCount} من ${d.nasCount} راوترات موجَّهة`
+          : (res.data?.message || 'تم إرسال طلب الفصل')));
     } catch (e: any) {
       setActionError(e.response?.data?.message || 'فصل الجلسة لم يصل إلى الراوتر');
     } finally {

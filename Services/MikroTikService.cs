@@ -17,6 +17,18 @@ using System.Threading.Tasks;
 namespace ISPSystem.Services
 {
     /// <summary>
+    /// حالُ الجلسةِ الحيّةِ على الراوترِ بعدَ كتابةٍ في سِرِّ PPP: تعطيلُ السِرِّ أو تغييرُ
+    /// البروفايلِ لا يمسُّ جلسةً قائمةً، فالفاعلُ هو فصلُها. لا تُساوي «لا جلسةَ» بـ«لم تُفصَلْ».
+    /// </summary>
+    public enum PppSessionState
+    {
+        None,
+        Dropped,
+        Survived,
+        Unknown
+    }
+
+    /// <summary>
     /// خدمة الاتصال بـ MikroTik API.
     /// تدعم جهاز افتراضي من الإعدادات + أجهزة متعددة من جدول MikroTikDevices
     /// (عبر VpnIp القادم من L2TP أو WireGuard).
@@ -716,19 +728,26 @@ namespace ISPSystem.Services
         /// MikroTikServerId محفوظاً للعميل القديم.
         /// </summary>
         public async Task<bool> KickActiveUserAcrossDevices(string username)
+            => await KickActiveUserAcrossDevicesAndCheck(username) == PppSessionState.Dropped;
+
+        /// <summary>
+        /// الفصلُ عبر الأجهزة مع حالتِهِ: «لا جلسةَ» قولٌ يحتاج راوتراً سُئِلَ فأجابَ.
+        /// قائمةُ اللقطةِ الفارغةِ قد تعني أنَّ كلَّ راوترٍ رفضَ أو أنَّ أحداً لم يُسألْ،
+        /// والثانيةُ ليستْ «خارجٌ» — هي «لا ندري».
+        /// </summary>
+        public async Task<PppSessionState> KickActiveUserAcrossDevicesAndCheck(string username)
         {
             if (string.IsNullOrWhiteSpace(username))
-                return false;
+                return PppSessionState.None;
 
             var snapshot = await GetActiveUsersSnapshotAsync();
             var activeUser = FindActiveUser(snapshot.Users, username);
             if (activeUser == null)
-                return false;
+                return snapshot.WasRouterChecked(null) ? PppSessionState.None : PppSessionState.Unknown;
 
-            if (activeUser.MikroTikDeviceId.HasValue)
-                return await KickActiveUserByDeviceId(username, activeUser.MikroTikDeviceId.Value);
-
-            return await KickActiveUser(username);
+            return activeUser.MikroTikDeviceId.HasValue
+                ? await KickActiveUserByDeviceIdAndCheck(username, activeUser.MikroTikDeviceId.Value)
+                : await KickActiveUserAndCheck(username);
         }
 
         // =========================================================
@@ -794,27 +813,61 @@ namespace ISPSystem.Services
         // =========================================================
 
         public async Task<bool> KickActiveUser(string username, MikroTikDevice device = null)
+            => await KickActiveUserAndCheck(username, device) == PppSessionState.Dropped;
+
+        public async Task<bool> KickActiveUserByDeviceId(string username, int deviceId)
+            => await KickActiveUserByDeviceIdAndCheck(username, deviceId) == PppSessionState.Dropped;
+
+        /// <summary>
+        /// «لا جلسةَ» و«جلسةٌ بقيت» حالتانِ مختلفتانِ عند العاملِ: الأولى تعني أنَّ التعطيلَ
+        /// سيظهرُ عند أولِ اتصالٍ جديدٍ، والثانيةَ أنَّ المشتركِ ما زالَ على الشبكةِ رغمَ أنَّ
+        /// سِرَّهُ معطَّلٌ. الدمجُ في صوابٍ واحدٍ هو ما جعلَ رسالةَ «تمَّ» كاذبةً، فالفصلُ
+        /// يُصنَّفُ هنا ويُقرأُ في أعلى السلسلةِ.
+        /// </summary>
+        public Task<PppSessionState> KickActiveUserAndCheck(string username, MikroTikDevice device = null)
+            => KickAndClassify(username, device);
+
+        public async Task<PppSessionState> KickActiveUserByDeviceIdAndCheck(string username, int deviceId)
+            => await KickAndClassify(username, await GetDeviceAsync(deviceId));
+
+        private async Task<PppSessionState> KickAndClassify(string username, MikroTikDevice device)
         {
             if (string.IsNullOrWhiteSpace(username))
-                return false;
+                return PppSessionState.None;
 
             var conn = device == null ? DefaultConn() : FromDevice(device);
 
+            List<Dictionary<string, string>> rows;
             try
             {
                 var response = await ExecuteCommandAsync(
                     conn,
                     "/ppp/active/print",
                     $"?name={username}");
+                rows = GetDataRows(response);
+            }
+            catch (Exception ex)
+            {
+                // قائمةُ الجلساتِ لم تُقرَأْ أصلاً: لا يجوزُ أن تُقرأَ الصمتةُ «لا جلسةً».
+                _logger.LogError(
+                    ex,
+                    "Error reading active MikroTik sessions for {Username} on {Label}",
+                    username, conn.Label);
+                return PppSessionState.Unknown;
+            }
 
-                var rows = GetDataRows(response);
-                bool anyKicked = false;
+            bool found = false;
+            bool allRemoved = true;
 
-                foreach (var row in rows)
+            foreach (var row in rows)
+            {
+                if (!row.TryGetValue(".id", out var id) || string.IsNullOrEmpty(id))
+                    continue;
+
+                found = true;
+
+                try
                 {
-                    if (!row.TryGetValue(".id", out var id) || string.IsNullOrEmpty(id))
-                        continue;
-
                     var removeResp = await ExecuteCommandAsync(
                         conn,
                         "/ppp/active/remove",
@@ -822,29 +875,31 @@ namespace ISPSystem.Services
 
                     if (IsDone(removeResp))
                     {
-                        anyKicked = true;
                         _logger.LogInformation(
                             "Kicked active MikroTik session for {Username} on {Label} (id={Id})",
                             username, conn.Label, id);
                     }
+                    else
+                    {
+                        allRemoved = false;
+                        _logger.LogWarning(
+                            "جلسة {Username} بقيت على {Label} بعدَ remove (id={Id})",
+                            username, conn.Label, id);
+                    }
                 }
-
-                return anyKicked;
+                catch (Exception ex)
+                {
+                    // الجهازُ يردُّ !trap على remove: الجلسةُ قائمةٌ ولا شيءَ غيرُها.
+                    allRemoved = false;
+                    _logger.LogWarning(
+                        ex,
+                        "لم يُفصل نشاط {Username} على {Label} (id={Id})",
+                        username, conn.Label, id);
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogError(
-                    ex,
-                    "Error kicking active MikroTik user {Username} on {Label}",
-                    username, conn.Label);
-                return false;
-            }
-        }
 
-        public async Task<bool> KickActiveUserByDeviceId(string username, int deviceId)
-        {
-            var device = await GetDeviceAsync(deviceId);
-            return await KickActiveUser(username, device);
+            if (!found) return PppSessionState.None;
+            return allRemoved ? PppSessionState.Dropped : PppSessionState.Survived;
         }
 
         /// <summary>
@@ -1030,7 +1085,7 @@ namespace ISPSystem.Services
         // 5. تعطيل مستخدم
         // =========================================================
 
-        public async Task<bool>
+        public async Task<(bool Applied, PppSessionState Session)>
             DisablePppUser(
                 string username,
                 MikroTikDevice device = null)
@@ -1043,7 +1098,7 @@ namespace ISPSystem.Services
                         username, conn);
 
                 if (string.IsNullOrEmpty(id))
-                    return false;
+                    return (false, PppSessionState.None);
 
                 var response =
                     await ExecuteCommandAsync(
@@ -1051,10 +1106,11 @@ namespace ISPSystem.Services
                         "/ppp/secret/disable",
                         $"=.id={id}");
 
-                // فصل الجلسة النشطة إن وُجدت
-                await KickActiveUser(username, device);
+                // تعطيلُ السِرِّ لا يقطعُ جلسةً قائمةً عند مايكروتيك: الفصلُ خطوةٌ أخرى،
+                // ونتيجتُها هي التي تُخبِرُ العاملَ هل خرجَ العميلُ من الشبكةِ أم ما زالَ فيها.
+                var session = await KickAndClassify(username, device);
 
-                return IsDone(response);
+                return (IsDone(response), session);
             }
             catch (Exception ex)
             {
@@ -1063,11 +1119,11 @@ namespace ISPSystem.Services
                     "Error disabling PPP user {Username} on {Label}",
                     username, conn.Label);
 
-                return false;
+                return (false, PppSessionState.Unknown);
             }
         }
 
-        public async Task<bool> DisablePppUserByDeviceId(string username, int deviceId)
+        public async Task<(bool Applied, PppSessionState Session)> DisablePppUserByDeviceId(string username, int deviceId)
         {
             var device = await GetDeviceAsync(deviceId);
             return await DisablePppUser(username, device);
@@ -1121,7 +1177,7 @@ namespace ISPSystem.Services
         // 7. تغيير السرعة
         // =========================================================
 
-        public async Task<bool>
+        public async Task<(bool Applied, PppSessionState Session)>
             UpdateUserSpeed(
                 string username,
                 string newProfile,
@@ -1135,7 +1191,7 @@ namespace ISPSystem.Services
                         username, conn);
 
                 if (string.IsNullOrEmpty(id))
-                    return false;
+                    return (false, PppSessionState.None);
 
                 var response =
                     await ExecuteCommandAsync(
@@ -1144,11 +1200,13 @@ namespace ISPSystem.Services
                         $"=.id={id}",
                         $"=profile={newProfile}");
 
-                // فصل الجلسة لتطبيق البروفايل الجديد
-                if (IsDone(response))
-                    await KickActiveUser(username, device);
+                if (!IsDone(response))
+                    return (false, PppSessionState.None);
 
-                return IsDone(response);
+                // السطرُ كُتِبَ، لكنَّ الحدَّ لا يتبدلُ في جلسةِ PPP قائمةٍ: الفصلُ هو
+                // الذي يُطبِّقُ السرعةَ الجديدةَ، ونتيجتُهُ هي التي تقولُ هل صارَ العميلُ
+                // على الحدِّ الآنَ أم بقيَ على القديمِ حتى يُعادَ الاتصالُ.
+                return (true, await KickAndClassify(username, device));
             }
             catch (Exception ex)
             {
@@ -1157,11 +1215,11 @@ namespace ISPSystem.Services
                     "Error updating speed for PPP user {Username} on {Label}",
                     username, conn.Label);
 
-                return false;
+                return (false, PppSessionState.Unknown);
             }
         }
 
-        public async Task<bool> UpdateUserSpeedByDeviceId(string username, string newProfile, int deviceId)
+        public async Task<(bool Applied, PppSessionState Session)> UpdateUserSpeedByDeviceId(string username, string newProfile, int deviceId)
         {
             var device = await GetDeviceAsync(deviceId);
             return await UpdateUserSpeed(username, newProfile, device);

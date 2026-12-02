@@ -116,18 +116,32 @@ namespace ISPSystem.backend.Controllers
                 }
                 try
                 {
-                    var kicked = false;
+                    var session = PppSessionState.None;
                     if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
                     {
-                        kicked = await _mikroTik.KickActiveUserByDeviceId(
+                        session = await _mikroTik.KickActiveUserByDeviceIdAndCheck(
                             client.Username,
                             client.MikroTikServerId.Value);
                     }
 
-                    if (!kicked)
-                        await _mikroTik.KickActiveUserAcrossDevices(client.Username);
+                    // لا جلسةَ على جهازِهِ المحفوظِ: ابحثْ عنها على أيِّ راوترٍ يردُّ،
+                    // فالسقفُ الجديدُ لا يسري في اتصالٍ قائمٍ.
+                    if (session != PppSessionState.Dropped &&
+                        await _mikroTik.KickActiveUserAcrossDevices(client.Username))
+                    {
+                        session = PppSessionState.Dropped;
+                    }
+
+                    if (session == PppSessionState.Survived)
+                        _logger.LogWarning(
+                            "تفعيل {User}: السطرُ كُتبَ في RADIUS والجلسةُ على الراوترِ قائمةٌ — بقِيَ على الحدِّ القديمِ حتى تُفصلَ من شاشةِ الجلساتِ.",
+                            client.Username);
                 }
-                catch { }
+                catch (Exception kex)
+                {
+                    // كانَ هنا catch خالٍ: لا أحدَ يدرِي أنَّ الجلسةَ لم تُقرَأْ أصلاً.
+                    _logger.LogWarning(kex, "تفعيل {User}: لم تُقرَأْ جلساتُ الراوترِ", client.Username);
+                }
 
                 // صندوقُ القبض — التفعيلات افتراضياً، وعملةُ الدفع إن طُولبت
                 decimal amount = plan.Price;

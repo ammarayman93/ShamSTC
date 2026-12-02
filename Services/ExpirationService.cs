@@ -113,18 +113,24 @@ namespace ISPSystem.Services
                                     "⚠️ انتهاء {Username}: أُغلقَ البابُ في radcheck وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً واللوحةُ تقولُ منتهياً.",
                                     username);
 
-                            await KillLiveSessionsAsync(
+                            var mtSession = await KillLiveSessionsAsync(
                                 sub.Client, username, mikroTik, coaKill, _logger);
 
                             if (!stillActiveClientIds.Contains(sub.ClientId))
                                 sub.Client.Status = "Expired";
 
+                            if (mtSession == PppSessionState.Survived)
+                                _logger.LogWarning(
+                                    "⚠️ انتهاء {Username}: البابُ أُغلقَ في RADIUS والجلسةُ على الراوترِ قائمةٌ — العميلُ ما زالَ في الشبكةِ حتى تُفصلَ يدوياً أو يُعادَ الاتصالُ.",
+                                    username);
+
                             _logger.LogInformation(
-                                "⛔ تعطيل {Username} عند انتهاء الاشتراك ({End:yyyy-MM-dd HH:mm}) RADIUS={Result} MT={Sid}",
+                                "⛔ تعطيل {Username} عند انتهاء الاشتراك ({End:yyyy-MM-dd HH:mm}) RADIUS={Result} MT={Sid}/{Session}",
                                 username,
                                 sub.EndDate,
                                 disabled,
-                                sub.Client.MikroTikServerId);
+                                sub.Client.MikroTikServerId,
+                                mtSession);
                         }
 
                         await db.SaveChangesAsync(stoppingToken);
@@ -193,30 +199,32 @@ namespace ISPSystem.Services
         /// تنجح، فكلٌّ منهما في غلافه: صمتُ واحدةٍ لا يُلغي الأخرى ولا يُلغي الفصل
         /// المؤكد بـ Auth-Type:=Reject عند أول إعادة اتصال.
         /// </summary>
-        internal static async Task KillLiveSessionsAsync(
+        internal static async Task<PppSessionState> KillLiveSessionsAsync(
             Client client,
             string username,
             MikroTikService mikroTik,
             Func<string, int?, Task> coaDisconnect,
             ILogger logger)
         {
+            var session = PppSessionState.None;
+
             if (mikroTik != null)
             {
                 try
                 {
-                    if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
-                        await mikroTik.KickActiveUserByDeviceId(username, client.MikroTikServerId.Value);
-                    else
-                        await mikroTik.KickActiveUser(username);
+                    session = client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0
+                        ? await mikroTik.KickActiveUserByDeviceIdAndCheck(username, client.MikroTikServerId.Value)
+                        : await mikroTik.KickActiveUserAndCheck(username);
                 }
                 catch (Exception kex)
                 {
+                    session = PppSessionState.Unknown;
                     logger.LogWarning(kex, "فشل فصل جلسة MikroTik لـ {User} (ServerId={Sid})",
                         username, client.MikroTikServerId);
                 }
             }
 
-            if (coaDisconnect == null) return;
+            if (coaDisconnect == null) return session;
 
             try
             {
@@ -227,6 +235,8 @@ namespace ISPSystem.Services
                 logger.LogWarning(cex, "فشل Disconnect-Request لـ {User} (ServerId={Sid})",
                     username, client.MikroTikServerId);
             }
+
+            return session;
         }
     }
 }

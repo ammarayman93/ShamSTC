@@ -64,6 +64,7 @@ namespace ISPSystem.Services
 
             return new
             {
+                message = CoaSentence(username, results, radacctClosed),
                 username,
                 nasCount = results.Count,
                 acknowledgedCount = results.Count(r => r.Acknowledged),
@@ -84,7 +85,7 @@ namespace ISPSystem.Services
             if (string.IsNullOrWhiteSpace(profile))
                 throw new Exception("اسم البروفايل مطلوب");
 
-            bool profileUpdated = await _mikroTik.UpdateUserSpeedByDeviceId(username, profile, mikrotikDeviceId);
+            var (profileUpdated, pppSession) = await _mikroTik.UpdateUserSpeedByDeviceId(username, profile, mikrotikDeviceId);
 
             var results = new List<CoaResult>();
             if (applyNow)
@@ -101,16 +102,66 @@ namespace ISPSystem.Services
             if (!radacctClosed)
                 _logger.LogWarning("تغييرُ سرعةِ {User}: أُعلِنَ البروفايلُ وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ على حدِّها القديمِ.", username);
 
+            // كُتِبَ السقفُ في السِرِّ، والفاعلُ هو قطعُ الاتصالِ: CoA أو فصلٌ من الشاشةِ.
+            // بقاؤهُ حياً بلا سامعٍ يعني أنَّ المشتركَ على القديمِ وأنَّ اللوحةَ تقولُ جديدةً.
+            if (pppSession == PppSessionState.Survived && !results.Any(r => r.Acknowledged))
+                _logger.LogWarning(
+                    "تغييرُ سرعةِ {User}: البروفايلُ كُتبَ والجلسةُ لم تُقطَعْ — بقِيَ على السقفِ القديمِ حتى يُعادَ الاتصالُ.",
+                    username);
+
             return new
             {
+                message = SpeedSentence(username, profile, profileUpdated, pppSession,
+                    results, applyNow, radacctClosed),
                 username,
                 profile,
                 profileUpdated,
+                pppSessionState = pppSession.ToString(),
                 radacctClosed,
                 disconnectedNow = results.Count > 0,
                 acknowledgedCount = results.Count(r => r.Acknowledged),
                 details = results.Select(r => new { host = r.Host, acknowledged = r.Acknowledged, errorCause = r.ErrorCause })
             };
+        }
+
+        /// <summary>
+        /// «تمَّ الفصلُ» قولٌ يُقاسُ بالسامعِ لا بالمُرسِلِ: حزمةٌ خرجتْ ولا ردَّ لا تُنزلُ
+        /// اتصالاً، وسطرُ radacct المفتوحُ يُحصى الجلسةَ حيّةً بعدَ أخضرِ الشاشةِ.
+        /// </summary>
+        internal static string CoaSentence(string username, IReadOnlyCollection<CoaResult> results, bool radacctClosed)
+        {
+            var acked = results.Count(r => r.Acknowledged);
+            var heard = results.Count == 0
+                ? $"لم تُرسَلْ حزمةُ فصلٍ لـ{username}: لا NAS مُوجَّهاً"
+                : acked == results.Count
+                    ? $"أكدَ الفصلَ كلُّ راوترٍ موجَّهٍ ({acked})"
+                    : acked > 0
+                        ? $"أكدَ الفصلَ {acked} من {results.Count} راوتراتٍ موجَّهةٍ — والباقي صامتٌ فاتصالُهُ قائمٌ"
+                        : $"خرجَ طلبُ الفصلِ إلى {results.Count} ولا سامعَ — لا تَعُدَّ {username} خارجاً قبلَ أن ترىَ اتصالَهُ";
+            return heard + (radacctClosed ? "" : " — وبقِيَ سطرُ radacct مفتوحاً، تُحصى الجلسةُ حيّةً");
+        }
+
+        /// <summary>
+        /// الحدُّ يُكتَبُ في السِرِّ والفاعلُ هو قطعُ الاتصالِ؛ الجملةُ تسمّي الكتابةَ
+        /// والحالةَ التي تُقرَأُ من الراوترِ وعددَ السامعينَ، لا «تمَّ» وحدها.
+        /// </summary>
+        internal static string SpeedSentence(string username, string profile, bool profileUpdated,
+            PppSessionState session, IReadOnlyCollection<CoaResult> results, bool applyNow, bool radacctClosed)
+        {
+            if (!profileUpdated)
+                return $"لم يُكتَبْ حدُّ {username} ({profile}) في الراوترِ — بقِيَ على بروفايلِهِ، والفصلُ قبلَ الكتابةِ لا يُغيّرُ شيئاً";
+
+            var clause = session switch
+            {
+                PppSessionState.Survived => "والجلسةُ الحيّةُ باقيةٌ على السقفِ القديمِ",
+                PppSessionState.Unknown => "ولم تُقرَأْ قائمةُ الجلساتِ من الراوترِ",
+                PppSessionState.Dropped => "وفُصلتِ الجلسةُ الحيّةُ",
+                _ => "ولا جلسةَ حيّةً له على الراوترِ",
+            };
+            var heard = applyNow
+                ? CoaSentence(username, results, radacctClosed)
+                : "ولا طلبَ فصلٍ الآنَ، فيُطبَّقُ الحدُّ عند أولِ اتصالٍ";
+            return $"كُتِبَ حدُّ {username} ({profile}) {clause} — {heard}";
         }
 
         /// <summary>

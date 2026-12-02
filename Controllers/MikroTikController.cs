@@ -134,14 +134,23 @@ namespace ISPSystem.Controllers
             try
             {
                 var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), deviceId, "تعطيل حساب");
-                bool result;
+                bool applied;
+                PppSessionState session;
                 if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
-                    result = await _mikroTik.DisablePppUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                {
+                    (applied, session) = await _mikroTik.DisablePppUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                }
                 else
-                    result = await _mikroTik.DisablePppUser(username.Trim());
+                {
+                    (applied, session) = await _mikroTik.DisablePppUser(username.Trim());
+                }
 
-                if (result)
-                    return Ok(ApiResponse<string>.Ok($"تم تعطيل حساب المستخدم {username} بنجاح"));
+                if (applied)
+                {
+                    if (session == PppSessionState.Survived)
+                        _logger.LogWarning("تعطيل {User}: السِرُّ معطَّلٌ والجلسةُ قائمةٌ على الراوتر", username);
+                    return Ok(ApiResponse<string>.Ok(DisableMessage(username, session)));
+                }
 
                 return BadRequest(ApiResponse<string>.Fail($"فشل تعطيل حساب المستخدم {username}"));
             }
@@ -267,14 +276,23 @@ namespace ISPSystem.Controllers
             {
                 var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), id, "رفع سرعة");
 
-                bool result;
+                bool applied;
+                PppSessionState session;
                 if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
-                    result = await _mikroTik.UpdateUserSpeedByDeviceId(username.Trim(), profile, targetDeviceId.Value);
+                {
+                    (applied, session) = await _mikroTik.UpdateUserSpeedByDeviceId(username.Trim(), profile, targetDeviceId.Value);
+                }
                 else
-                    result = await _mikroTik.UpdateUserSpeed(username.Trim(), profile);
+                {
+                    (applied, session) = await _mikroTik.UpdateUserSpeed(username.Trim(), profile);
+                }
 
-                if (result)
-                    return Ok(ApiResponse<string>.Ok($"تم تحديث سرعة الحساب {username} إلى {profile}"));
+                if (applied)
+                {
+                    if (session == PppSessionState.Survived)
+                        _logger.LogWarning("سرعة {User}: البروفايل كُتب والجلسةُ قائمةٌ بالحدِّ القديم", username);
+                    return Ok(ApiResponse<string>.Ok(SpeedMessage(username, profile, session)));
+                }
 
                 return BadRequest(ApiResponse<string>.Fail($"فشل تحديث سرعة الحساب {username}"));
             }
@@ -391,21 +409,57 @@ namespace ISPSystem.Controllers
             try
             {
                 var targetDeviceId = await ResolveSubscriberDeviceAsync(username.Trim(), deviceId, "فصل جلسة");
-                bool result;
+                PppSessionState session;
                 if (targetDeviceId.HasValue && targetDeviceId.Value > 0)
-                    result = await _mikroTik.KickActiveUserByDeviceId(username.Trim(), targetDeviceId.Value);
+                    session = await _mikroTik.KickActiveUserByDeviceIdAndCheck(username.Trim(), targetDeviceId.Value);
                 else
-                    result = await _mikroTik.KickActiveUser(username.Trim());
+                    session = await _mikroTik.KickActiveUserAndCheck(username.Trim());
 
-                if (result)
+                if (session == PppSessionState.Dropped)
                     return Ok(ApiResponse<string>.Ok($"تم فصل الجلسة {username}"));
-                return BadRequest(ApiResponse<string>.Fail($"فشل فصل الجلسة {username}"));
+                if (session == PppSessionState.None)
+                    return Ok(ApiResponse<string>.Ok($"{username} لا جلسةَ حيّةً له على الراوتر — هو خارجٌ أصلاً"));
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"لم تُفصل جلسةُ {username} — السطرُ في ppp/active باقٍ أو لم يُقرَأْ؛ " +
+                    "تحقق من اتصال الجهاز ثم أعد الفصلَ من شاشة الجلسات"));
             }
             catch (Exception ex) when (ex is not BranchScopeException)
             {
                 return RouterFailure(ex, "فصل جلسة MikroTik");
             }
         }
+
+        /// <summary>
+        /// ما تقرأُهُ الشاشةُ بعدَ كتابةٍ في سِرِّ PPP. مايكروتيك لا يمسُّ جلسةً قائمةً
+        /// بتعطيلِ السِرِّ ولا تغييرِ البروفايلِ، فـ«تمَّ» وحدها تُخبِرُ العاملَ أنَّ العميلَ
+        /// خرجَ وهو داخلٌ، أو أنَّ الحدَّ تبدَّلَ وهو على القديمِ حتى يُعادَ الاتصالُ.
+        /// </summary>
+        internal static string DisableMessage(string username, PppSessionState session) => session switch
+        {
+            PppSessionState.Dropped =>
+                $"عُطِّل حسابُ {username} وفُصلت جلستُهُ — خرجَ من الشبكةِ الآنَ",
+            PppSessionState.Survived =>
+                $"عُطِّل سِرُّ {username} لكنَّ جلستَهُ ما زالتْ قائمةً: الراوترُ لا يقطعُ اتصالاً " +
+                "حياً بتعطيلِ السِرِّ — افصلْها من شاشةِ الجلساتِ وإلا بقيَ متصلاً بالحدِّ القديمِ",
+            PppSessionState.Unknown =>
+                $"عُطِّل سِرُّ {username} ولم تُقرَأْ قائمةُ الجلساتِ — لا تَعُدَّه خارجاً قبلَ أن تتحققَ " +
+                "من اتصالِ الراوترِ",
+            _ =>
+                $"عُطِّل حسابُ {username} ولا جلسةَ حيّةً له على الراوترِ",
+        };
+
+        internal static string SpeedMessage(string username, string profile, PppSessionState session) => session switch
+        {
+            PppSessionState.Dropped =>
+                $"حُدِّثت سرعةُ {username} إلى {profile} وفُصلت جلستُهُ — سيتصلُ بالحدِّ الجديدِ",
+            PppSessionState.Survived =>
+                $"كُتبَ حدُّ {username} ({profile}) لكنَّ جلستَهُ قائمةٌ: لا يتبدلُ السقفُ في جلسةٍ " +
+                "حياةٍ — افصلْها من شاشةِ الجلساتِ وإلا بقيَ على السرعةِ القديمةِ",
+            PppSessionState.Unknown =>
+                $"كُتبَ حدُّ {username} ({profile}) ولم تُقرَأْ قائمةُ الجلساتِ — تحقق من الراوترِ",
+            _ =>
+                $"حُدِّثت سرعةُ {username} إلى {profile}، ولا جلسةَ حيّةً — يُطبَّقُ الحدُّ عند أولِ اتصالٍ",
+        };
 
         private static string? ValidateSubscriberRequest(string username, int? deviceId)
             => NetworkInputValidation.Identifier(username, "اسم المستخدم", 253)

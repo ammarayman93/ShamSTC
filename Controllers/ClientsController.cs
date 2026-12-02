@@ -784,9 +784,10 @@ namespace ISPSystem.Controllers
                 _logger.LogWarning("إيقافُ {User}: البابُ أُغلقَ في radcheck وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً واللوحةُ تقولُ موقوفاً.", client.Username);
 
             // 3) فصل الجلسة الفعلية من المايكروتيك فوراً
-            bool kicked = false;
-            try { kicked = await KickClientSession(client); }
-            catch (Exception ex) { Console.WriteLine($"KickActiveUser: {ex.Message}"); }
+            var session = await KickClientSession(client);
+            bool kicked = session == PppSessionState.Dropped;
+            if (session == PppSessionState.Survived)
+                _logger.LogWarning("إيقافُ {User}: كُتِبَ الرفضُ في RADIUS وبقِيَتِ الجلسةُ على الراوترِ حيّةً — اللوحةُ تقولُ موقوفاً وهو داخلٌ بالحدِّ القديمِ.", client.Username);
 
             await _audit.Log("Suspend", "Client", id);
 
@@ -797,9 +798,10 @@ namespace ISPSystem.Controllers
                 radiusDisabled = radiusOk,
                 radacctClosed,
                 sessionKicked = kicked,
-                message = (kicked
+                sessionState = session.ToString(),
+                message = (session == PppSessionState.Dropped
                     ? "تم إيقاف العميل وفصل جلسته من الشبكة"
-                    : "تم إيقاف العميل (لم تكن هناك جلسة نشطة على المايكروتيك)")
+                    : $"أُوقِفَ العميلُ {SessionClause(session)}")
                     + (radiusOk ? "" : " — ولم تُغلَقْ بطاقةُ RADIUS، فأعِدِ الإيقافَ قبلَ أن يعيدَ المشتركُ الاتصالَ")
                     + (radacctClosed ? "" : " — وبقِيَ سطرُ الجلسةِ في radacct مفتوحاً، تُحصى حيّةً واللوحةُ تقولُ موقوفاً")
             }));
@@ -887,8 +889,13 @@ namespace ISPSystem.Controllers
                         "تجديد {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
                         client.Username, sub.Plan?.Name ?? "(بلا باقة)");
                 }
-                try { await KickClientSession(client); }
-                catch { /* لا جلسة */ }
+                // الفصلُ بعدَ كتابةِ الحدِّ لا اختيارٌ: بلاهُ يبقى المشتركُ على سقفِهِ القديمِ
+                // والشاشةُ تقولَ «تجدَّدَ». لم تعدِ النتيجةُ تُرمى في فراغٍ ولا تُكتَفى بصمتِ «لا جلسة».
+                var renewedSession = await KickClientSession(client);
+                if (renewedSession == PppSessionState.Survived)
+                    _logger.LogWarning("تجديد {User}: حُدِّثَتِ البطاقةُ وبقِيَتِ الجلسةُ على الراوترِ حيّةً — السقفُ في اللوحةِ جديدٌ وفي الشارعِ قديمٌ.", client.Username);
+                else if (renewedSession == PppSessionState.Unknown)
+                    _logger.LogWarning("تجديد {User}: لم تُقرَأْ قائمةُ الجلساتِ — لا تَعُدَّه متصلٌ بالحدِّ الجديدِ قبلَ التحققِ.", client.Username);
 
                 // فاتورة + دفعة + صندوق القبض (التفعيلات ACT ما لم يُطلب صندوقٌ أو عملة)
                 decimal amount = sub.Plan?.Price ?? 0;
@@ -1013,21 +1020,24 @@ namespace ISPSystem.Controllers
 
             // لا يتبدل حد Mikrotik-Rate-Limit في جلسة PPP الموجودة. افصل
             // الجلسة من الراوتر الصحيح كي يعيد العميل المصادقة بالحد الجديد.
-            bool kicked = false;
-            try { kicked = await KickClientSession(client); }
-            catch (Exception ex) { Console.WriteLine($"Kick after speed: {ex.Message}"); }
+            var session = await KickClientSession(client);
+            bool kicked = session == PppSessionState.Dropped;
+            if (session == PppSessionState.Survived)
+                _logger.LogWarning("سرعةُ {User}: كُتِبَ الحدُّ في RADIUS وبقِيَتِ الجلسةُ على الراوترِ حيّةً — السقفُ في اللوحةِ جديدٌ وفي الشارعِ قديمٌ.", client.Username);
 
             await _audit.Log("UpdateSpeed", "Client", id);
 
             return Ok(ApiResponse<object>.Ok(new
             {
-                message = kicked
+                message = (kicked
                     ? "تم حفظ حد السرعة وفصل الجلسة — سيُعاد اتصال العميل بالسرعة الجديدة"
-                    : "تم حفظ حد السرعة في RADIUS؛ لم تُكتشف جلسة PPP نشطة لفصلها",
+                    : $"حُدِّثَ حدُّ السرعةِ في RADIUSِ {SessionClause(session)}")
+                    + (session == PppSessionState.None ? " ويُطبَّقُ الحدُّ عند أولِ اتصالٍ" : ""),
                 username = client.Username,
                 requestedSpeed = dto.Speed,
                 appliedRate,
-                sessionKicked = kicked
+                sessionKicked = kicked,
+                sessionState = session.ToString()
             }));
         }
 
@@ -1267,6 +1277,7 @@ namespace ISPSystem.Controllers
             // هذا المسارُ هو العلاجُ المسمّى في فحوصِ preflight لحزامٍ ميّتٍ، فإن هوَ
             // صمتَ على الفشلِ بقيَ المريضُ على حالِهِ والشاشةُ تقولُ «تمَّ التحديثُ».
             bool sessionKicked = false;
+            var session = PppSessionState.None;
             var radiusDateApplied = await _radius.UpdateExpiration(client.Username, sub.EndDate);
             if (!radiusDateApplied)
                 _logger.LogWarning("تواريخُ {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فاللوحةُ حيّةٌ والشبكةُ لا تعرفُ.",
@@ -1298,12 +1309,12 @@ namespace ISPSystem.Controllers
                 catch (Exception ex) { _logger.LogWarning(ex, "Close sessions after dates for {User}", client.Username); }
                 if (!radacctClosed)
                     _logger.LogWarning("تواريخُ {User}: كُتِبَ الرفضُ وبقِيَ سطرُ radacct مفتوحاً — الجلسةُ تُحصى حيّةً بعدَ التوقفِ.", client.Username);
-                bool kicked = false;
-                try { kicked = await KickClientSession(client); }
-                catch (Exception ex) { Console.WriteLine($"Kick after dates: {ex.Message}"); }
+                session = await KickClientSession(client);
+                sessionKicked = session == PppSessionState.Dropped;
+                if (session == PppSessionState.Survived)
+                    _logger.LogWarning("تواريخُ {User}: انتهى الاشتراكُ في اللوحةِ وبقِيَتِ الجلسةُ على الراوترِ حيّةً — هو داخلٌ رغمَ التاريخِ.", client.Username);
                 client.Status = "Suspended";
                 await _context.SaveChangesAsync();
-                sessionKicked = kicked;
             }
 
             await _audit.Log("UpdateSubscriptionDates", "Client", id);
@@ -1311,12 +1322,14 @@ namespace ISPSystem.Controllers
             return Ok(ApiResponse<object>.Ok(new
             {
                 message = "تم تحديث تواريخ الاشتراك"
+                    + (sub.IsActive ? "" : " " + SessionClause(session))
                     + (radiusDateApplied ? "" : " — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ"),
                 startDate = sub.StartDate,
                 endDate = sub.EndDate,
                 isActive = sub.IsActive,
                 radiusDateApplied,
-                sessionKicked
+                sessionKicked,
+                sessionState = session.ToString()
             }));
         }
 
@@ -1655,32 +1668,62 @@ namespace ISPSystem.Controllers
             }
         }
 
-        /// <summary>فصل جلسة العميل من الراوتر المرتبط به (MikroTikServerId) أو الافتراضي</summary>
-        private async Task<bool> KickClientSession(Client client)
+        /// <summary>
+        /// فصلُ جلسةِ العميل مع حالتِها. «صوابٌ/خطأٌ» القديمةُ كانتْ تجمعُ ثلاثَ حقائقَ في
+        /// واحدةٍ: لا جلسةَ، أو جلسةٌ بقيتْ لم تُقفَلْ، أو راوترٌ لم يُجِبْ — والثالثةُ ليستْ
+        /// «خارجٌ»، والثانيةُ تُبقي صاحبَها على حدِّهِ القديمِ وهو يظنُّ أنَّ اللوحةَ عدَّلَتْهُ.
+        /// </summary>
+        private async Task<PppSessionState> KickClientSession(Client client)
         {
             if (client == null || string.IsNullOrWhiteSpace(client.Username))
-                return false;
+                return PppSessionState.None;
             try
             {
+                var fromAssigned = PppSessionState.None;
                 if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
                 {
-                    var kickedFromAssignedRouter = await _mikroTik.KickActiveUserByDeviceId(
+                    fromAssigned = await _mikroTik.KickActiveUserByDeviceIdAndCheck(
                         client.Username,
                         client.MikroTikServerId.Value);
-                    if (kickedFromAssignedRouter)
-                        return true;
+                    if (fromAssigned == PppSessionState.Dropped)
+                        return PppSessionState.Dropped;
                 }
 
                 // العميل القديم أو ذو الربط الخاطئ: حدّد جلسة PPP أولاً ثم افصلها
                 // من الراوتر الذي توجد عليه، بدلاً من افتراض الراوتر الافتراضي.
-                return await _mikroTik.KickActiveUserAcrossDevices(client.Username);
+                var across = await _mikroTik.KickActiveUserAcrossDevicesAndCheck(client.Username);
+                if (across == PppSessionState.Dropped)
+                    return PppSessionState.Dropped;
+
+                // بقيةُ الراوتراتِ لا تمحو ما رُئِيَ على المرتبطِ: جلسةٌ بقيتْ هناك
+                // تُعدُّ باقيةً، وراوترٌ لم يُجِبْ يبقى «لا ندري» لا «لا جلسةَ».
+                return fromAssigned == PppSessionState.Survived || across == PppSessionState.Survived
+                    ? PppSessionState.Survived
+                    : fromAssigned == PppSessionState.Unknown || across == PppSessionState.Unknown
+                        ? PppSessionState.Unknown
+                        : PppSessionState.None;
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"KickClientSession {client.Username}: {ex.Message}");
-                return false;
+                _logger.LogWarning(ex, "فصلُ جلسةِ {User}: لم تُقرَأْ قائمةُ الجلساتِ من الراوترِ", client.Username);
+                return PppSessionState.Unknown;
             }
         }
+
+        /// <summary>
+        /// ذيلُ الجملةِ التي تقرأُها الشاشةُ بعدَ فصلٍ مُفترَضٍ: مايكروتيك لا يمسُّ جلسةً
+        /// حيّةً بتعطيلٍ في radcheck ولا بتغييرِ حدٍّ، فـ«فُصلت» قولٌ يحتاج دليلاً.
+        /// </summary>
+        internal static string SessionClause(PppSessionState session) => session switch
+        {
+            PppSessionState.Dropped => "وفُصلت الجلسةُ الحيّةُ",
+            PppSessionState.Survived =>
+                "لكنَّ جلسةَهُ الحيّةَ باقيةٌ لم تُفصلْ: الراوترُ لا يقطعُ اتصالاً حياً " +
+                "فأعِدِ الفصلَ من شاشةِ الجلساتِ وإلا بقِيَ على حدِّه القديمِ",
+            PppSessionState.Unknown =>
+                "ولم تُقرَأْ قائمةُ الجلساتِ من الراوترِ — لا تَعُدَّه خارجاً قبلَ أن تتحققَ من اتصالِهِ",
+            _ => "ولا جلسةَ حيّةً له على الراوترِ",
+        };
 
         /// <summary>جلب النشطين من راوتر العميل أو كل الأجهزة عند الحاجة.</summary>
         private async Task<List<ActiveUser>> GetActiveUsersForClient(Client client)

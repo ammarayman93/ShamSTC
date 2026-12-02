@@ -403,16 +403,19 @@ export default function Clients() {
             const body = response.data?.data ?? response.data?.Data ?? response.data;
             // «فُصلت» قولٌ قابل للتكذيب: إن بقيت حلقةٌ في radacct مفتوحةً فالبطاقةُ
             // معلّقةٌ والخطُّ ما زال حيّاً، فلا تُخبَرُ الشاشةُ بالنجاحِ المجرّد.
-            setSuccess((!body?.isActive
-                ? (body?.sessionKicked
-                    ? 'تم تحديث التواريخ وتعليق الاشتراك وفصل الجلسة'
-                    : 'تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')
-                : 'تم تحديث تواريخ الاشتراك')
-                // تاريخُ اللوحةِ لا يعني شيئاً للشارعِ: إن لم يُكتَبْ سطرُ Expirationِ
-                // فالبطاقةُ باقِيَةٌ على حِزامِها القديمِ رغمَ السطرِ الأخضرِ هنا.
-                + (body?.radiusDateApplied === false
-                    ? ' — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ'
-                    : ''));
+            // والجلسةُ الحيّةُ على الراوترِ لا تُدرَكُ من «sessionKicked» وحدَها:
+            // false تجمعُ «لا جلسةَ» و«بقيتْ» و«لم نُجِبْ»، فلا بديلَ عن جملةِ الخادمِ.
+            setSuccess(body?.message
+                || ((!body?.isActive
+                    ? (body?.sessionKicked
+                        ? 'تم تحديث التواريخ وتعليق الاشتراك وفصل الجلسة'
+                        : 'تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')
+                    : 'تم تحديث تواريخ الاشتراك')
+                    // تاريخُ اللوحةِ لا يعني شيئاً للشارعِ: إن لم يُكتَبْ سطرُ Expirationِ
+                    // فالبطاقةُ باقِيَةٌ على حِزامِها القديمِ رغمَ السطرِ الأخضرِ هنا.
+                    + (body?.radiusDateApplied === false
+                        ? ' — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ'
+                        : '')));
             setTimeout(() => setSuccess(''), 3000);
             // أعد تحميل الإحصاءات
             const ls = await api.get(`/clients/${id}/live-stats`);
@@ -645,11 +648,13 @@ export default function Clients() {
             const response = await api.put(`/clients/${selectedClient.id}/speed`, {
                 speed: newSpeed.trim(),
             });
-            const sessionKicked = response.data?.data?.sessionKicked
-                ?? response.data?.Data?.sessionKicked;
-            setSuccess(sessionKicked
-                ? 'تم حفظ السرعة وفصل الجلسة لتُطبّق عند إعادة الاتصال'
-                : 'تم حفظ السرعة؛ لا توجد جلسة PPP نشطة لفصلها');
+            const d = response.data?.data ?? response.data?.Data ?? response.data;
+            // السطرُ في radcheck جديدٌ والجلسةُ قد تكونُ قديمةً: «sessionKicked=false»
+            // ليستْ «لا جلسةَ»، فلا تُختَرَعْ الجملةُ في المتصفحِ حينَ يقولُ الخادمُ الحقيقةَ.
+            setSuccess(d?.message
+                ?? (d?.sessionKicked
+                    ? 'تم حفظ السرعة وفصل الجلسة لتُطبّق عند إعادة الاتصال'
+                    : 'تم حفظ السرعة؛ لم تُفصلْ جلسةٌ حيّةٌ، فتبقى السرعةُ القديمةُ حتى يُعادَ الاتصالَ'));
             setTimeout(() => setSuccess(''), 3000);
             setSpeedDialogOpen(false);
             fetchClients();

@@ -245,4 +245,51 @@ describe('Clients edit', () => {
         expect(await within(dialog).findByText(/لم تُغلَقْ بطاقةُ RADIUS/)).toBeInTheDocument();
         expect(within(dialog).getByText(/هل تريد حذف العميل/)).toBeInTheDocument();
     });
+
+    it('reads the survived session from the server after a date change', async () => {
+        // «sessionKicked: false» تجمعُ «لا جلسةَ» و«بقيتِ الجلسةُ» و«لم تُقرَأْ»:
+        // لا يملكُ المتصفحُ أن يخترعَ جملةً عن راوترٍ لا يعرفُهُ، فيقرؤُا قولَ الخادمِ.
+        const survived = 'تم تحديث تواريخ الاشتراك لكنَّ جلسةَهُ الحيّةَ باقيةٌ لم تُفصلْ';
+        api.put.mockImplementation(async (url: string) => (url === '/clients/7/subscription-dates'
+            ? { data: { success: true, data: { isActive: false, sessionKicked: false, sessionState: 'Survived', message: survived } } }
+            : { data: { success: true, data: {} } }));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        await setSubscriptionDates();
+        await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
+
+        expect(await screen.findByText(survived)).toBeInTheDocument();
+        expect(screen.queryByText('تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')).toBeNull();
+    });
+
+    it('keeps the old rate visible when the speed change left the session alive', async () => {
+        // السطرُ في radcheck جديدٌ والاتصالُ الحاليُّ على السقفِ القديمِ: لو قالتِ
+        // الشاشةُ «تم حفظ السرعة» وحدها بقِيَ المشتركُ على حدِّه وهو يظنَّهُ صعدَ.
+        const survived = 'حُدِّثَ حدُّ السرعةِ في RADIUSِ لكنَّ جلسةَهُ الحيّةَ باقيةٌ لم تُفصلْ';
+        api.put.mockImplementation(async (url: string) => (url === '/clients/7/speed'
+            ? { data: { success: true, data: { sessionKicked: false, sessionState: 'Survived', message: survived } } }
+            : { data: { success: true, data: {} } }));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        const username = await screen.findByText('client7');
+        const row = username.closest('tr');
+        expect(row).not.toBeNull();
+        await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+        await user.click(await screen.findByRole('menuitem', { name: 'تغيير السرعة' }));
+        await user.click(await screen.findByRole('button', { name: 'حفظ السرعة' }));
+
+        expect(await screen.findByText(survived)).toBeInTheDocument();
+        expect(screen.queryByText('تم حفظ السرعة؛ لا توجد جلسة PPP نشطة لفصلها')).toBeNull();
+    });
 });
