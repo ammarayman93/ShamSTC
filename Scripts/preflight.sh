@@ -467,6 +467,63 @@ else
 fi
 
 # ============================================================================
+head2 "10) الطبقةُ الإحصائيةُ المصاحبة (الرسومُ والشواذُ والانقطاع)"
+# ============================================================================
+# ثلاثُ حالاتٍ صامتةٍ عندَ هذا الباب: مطفأٌ فيردُّ الجسرُ 503 باسمِ الباب، ومفتوحٌ
+# بلا حاويةٍ فيردُّ 502، ومفتوحٌ بحاويةٍ لا يقرأُ بها أحداً من القاعدةِ فيُرجِعُ
+# أصفاراً على شاشةٍ خضراء. أخطَرُ الثلاثةِ الأخيرَةُ، فالبابُ هنا يُقرأُ من الحاويةِ
+# الحيّةِ لا من الملفِ لأنَّ ما في .env قد لا هو ما رُئيَ عندَ الإقلاع.
+ana="$(docker compose exec -T backend printenv Analytics__Service__Enabled 2>/dev/null | tr -d '\r')"
+[ -z "$ana" ] && ana="$(env_get "$ENV_FILE" ANALYTICS_SERVICE_ENABLED)"
+case "${ana:-false}" in
+  true|True|TRUE)
+    atok="$(docker compose exec -T backend printenv ANALYTICS_INTERNAL_TOKEN 2>/dev/null | tr -d '\r\n')"
+    if [ "${#atok}" -lt 32 ]; then
+      fail "ANALYTICS_SERVICE_ENABLED=true والتوكنُ الداخليُّ بطولِ ${#atok} في الخلفية — كلُّ /api/analytics/service/* سيردُّ 503؛ ولّدْ في .env سطراً ANALYTICS_INTERNAL_TOKEN=<مخرجُ أمرِ openssl rand -hex 32> ثم أعدْ إقلاعَ الخلفية"
+    else
+      ok "ANALYTICS_SERVICE_ENABLED=true والتوكنُ بطولِ ${#atok} محرفاً"
+    fi
+    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx isp_analytics; then
+      ast="$(docker inspect -f '{{.State.Health.Status}}' isp_analytics 2>/dev/null)"
+      if [ "$ast" = "healthy" ]; then
+        ok "حاويةُ isp_analytics عاملةٌ وفتحةُ حياتِها خضراءُ (بلا منفذٍ على المضيف)"
+      else
+        warn "حاويةُ isp_analytics حالتُها '${ast:-لا تُقرأ}' — راقِبْ سجلَها: docker logs --tail 40 isp_analytics"
+      fi
+    else
+      warn "البابُ مفتوحٌ ولا حاويةَ باسمِ isp_analytics — الجسرُ يردُّ 502: docker compose build analytics ثم docker compose --profile analytics up -d analytics"
+    fi
+    auser="$(env_get "$ENV_FILE" ANALYTICS_DB_USER)"; auser="${auser:-analytics_ro}"
+    case "$auser" in
+      *[^A-Za-z0-9_]*) warn "اسمُ مستخدمِ التحليلات '$auser' غيرُ صالحٍ للسؤالِ عنه" ;;
+      "") : ;;
+      *)
+        apw="$(env_get "$ENV_FILE" ANALYTICS_DB_PASSWORD)"
+        acnt="$(printf "SELECT COUNT(*) FROM mysql.user WHERE user='%s';" "$auser" \
+                | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -dc '0-9')"
+        if [ -z "$acnt" ]; then
+          warn "لم يُقرأَ وجودُ '$auser' من mysql.user — تحققُ يدوياً: docker compose exec mysql mysql -N -e \"SELECT user FROM mysql.user\""
+        elif [ "$acnt" = "0" ]; then
+          if [ -z "$apw" ]; then
+            warn "'$auser' غيرُ موجودٍ وANALYTICS_DB_PASSWORD فارغٌ في .env: بلا كلمةِ مرورٍ يتخطّى 02-analytics-user.sh العملَ فتصلُ الطبقةُ بغيرِ صلاحياتِها أو تفشل — ضعِ الكلمةَ ثم docker compose exec -T mysql sh /docker-entrypoint-initdb.d/02-analytics-user.sh"
+          else
+            warn "البابُ مفتوحٌ و'$auser' غيرُ موجودٍ في mysql.user — اكتبْ في .env ANALYTICS_DB_PASSWORD=… وأنشِئْهُ بـ docker compose exec -T mysql sh /docker-entrypoint-initdb.d/02-analytics-user.sh (SELECT على قاعدةِ التطبيقِ وحدَها)"
+          fi
+        else
+          ok "مستخدمُ التحليلات '$auser' موجود"
+        fi
+        ;;
+    esac
+    ;;
+  false|FALSE|"")
+    info "ANALYTICS_SERVICE_ENABLED=${ana:-false} — لا رسومَ من الطبقةِ المصاحبةِ ونقاطُ /api/analytics/service/* تردُّ 503 باسمِ الباب (هذا مقصودٌ لا عطل)"
+    ;;
+  *)
+    fail "ANALYTICS_SERVICE_ENABLED='$ana' ليست true ولا false — الافتراضيُّ في compose false، والقيمةُ الحاليةُ تُقرأُ كما كُتبت"
+    ;;
+esac
+
+# ============================================================================
 printf '\n'
 if [ "$FAILS" -gt 0 ]; then
   printf '\033[31m✗ %s حاجز و %s تحذير — لا تُقلاع قبل إصلاح الحواجز (فشل الإقلاع نفسه أو كسر صامت بعد نصف ساعة).\033[0m\n' "$FAILS" "$WARNS"
