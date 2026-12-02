@@ -13,6 +13,22 @@
 
 ### أُضيف
 
+- **ذرّيّةُ تفعيلِ الاشتراكِ — الماليةُ أوّلاً ثمَّ RADIUS بعدَ نجاحِ المعاملة**:
+    `SubscriptionsController.Create` كانَ يكتبُ في `radcheck` ويُفعّلُ المشتركَ في RADIUS
+    ثمَّ يبدأُ المعاملةَ الماليةَ، فإنْ فشِلَ الحفظُ أوْ Rolled-back بقيَ المشتركُ حيّاً في
+    الشبكةِ بلا قيدٍ في الدفترِ. نُقِلَت كتابةُ RADIUS (UpdateExpiration, EnableUser,
+    UpdateSpeed, MikroTik kick) إلى بعدَ `tx.Commit()`، فإنْ فشِلَتِ الكتابةُ سُجِّلتْ في
+    السجلِّ ولم تُوقفْ المعاملةَ الماليةَ.
+
+- **كنسُ ١٩ ملفاً ميتاً من الواجهة — لا صفحةَ يتيمةً بعدَ اليومِ (#32)**:
+    صفحاتٌ بقيتْ من النسخةِ القديمةِ بعدَ استبدالِها بشاشاتٍ جديدةٍ، لا يصلُ إليها routerُ
+    ولا يستوردُها ملفٌ حيٌّ: CreateUser, CreateSubscription, CreateInvoice, EditSubscription,
+    EditUser, ExportInvoices, Payments, RevenueChart, RevenueReport, Subscriptions,
+    SubscriptionDetail, UserDetail, Navbar, Register, Sidebar, PaymentComponent, signalRService،
+    وعميلُ axios يتيمٌ في `api/axios.ts` (الحيُّ هوَ `services/api.ts`). حُذفتْ الملفاتُ
+    وتفرّغَ حاجزُ اليتيمِ تماماً، فسقطَ شرطُ `unreachable.Count > 3` لأنَّ الماسحَ لم يعدْ
+    يحتاجُ رقابةً على يتيمٍ مفترضٍ. القياسُ: **٢٣٥ اختباراً أخضرَ** بلا تخطٍّ.
+
 - **عقدُ العملةِ بينَ الواجهةِ والخلفيةِ — لا مبلغَ يُعرَضُ بلا دفترِ عرضٍ ولا رمزَ عملةٍ بيدِ الكاتبِ (#244)**:
     «ل.س» كُتِبَت في شاشةٍ فوقَ رقمٍ هو دولارٌ في البطاقةِ، ومُنسِّقُ مالٍ محليٌّ (`const money =`)
     يعيدُ تعريفَ `lira()` في كلِّ صفحةٍ بلا رقابةٍ. الحاجزُ ثلاثةُ حقائقَ في
