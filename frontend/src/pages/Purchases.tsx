@@ -33,12 +33,15 @@ import {
 } from '@mui/icons-material';
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
+import { currencySymbol, priced } from '../services/money';
 
 interface Product {
   id: number;
   name: string;
   costPrice: number;
   sellPrice: number;
+  // التكلفةُ على البطاقةِ بعملةِ المادةِ، والافتراضيُّ دولارٌ.
+  priceCurrency?: string | null;
   quantity: number;
   modelNumber?: string;
 }
@@ -51,6 +54,8 @@ interface Purchase {
   quantity: number;
   costPerUnit: number;
   total: number;
+  // السطرُ يحملُ عملةَ بطاقةِ المادةِ المشترَاةِ: رقمٌ هنا بلا تسميةٍ يُقرأُ ليرةً.
+  currency?: string | null;
   supplier: string;
   invoiceNumber?: string;
   date: string;
@@ -204,6 +209,10 @@ export default function Purchases() {
     }
   };
 
+  // ثمنُ الوحدةِ يُحفَظُ بعملةِ بطاقةِ المادةِ: بلا هذهِ التسميةِ يُكتبُ سعرُ دولارٍ
+  // في الخانةِ على أنَّهُ ليرةٌ، فيُقيَّمُ الرفُّ بأربعِ مئةِ دولارٍ لا أربعِ مئةِ ليرة.
+  const costCurrency = products.find((p) => p.id === Number(formData.productId))?.priceCurrency;
+
   return (
     <Box>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
@@ -266,10 +275,10 @@ export default function Purchases() {
                   <TableCell>{purchase.modelNumber || '—'}</TableCell>
                   <TableCell align="center">{purchase.quantity}</TableCell>
                   <TableCell align="right">
-                    {Number(purchase.costPerUnit).toLocaleString()} ل.س
+                    {priced(purchase.costPerUnit, purchase.currency)}
                   </TableCell>
                   <TableCell align="right">
-                    {Number(purchase.total).toLocaleString()} ل.س
+                    {priced(purchase.total, purchase.currency)}
                   </TableCell>
                   <TableCell>{purchase.supplier || '—'}</TableCell>
                   <TableCell>{purchase.invoiceNumber || '—'}</TableCell>
@@ -355,7 +364,9 @@ export default function Purchases() {
                 value={formData.costPerUnit}
                 onChange={(e) => setFormData({ ...formData, costPerUnit: e.target.value })}
                 InputProps={{
-                  startAdornment: <InputAdornment position="start">ل.س</InputAdornment>,
+                  startAdornment: costCurrency ? (
+                    <InputAdornment position="start">{currencySymbol(costCurrency)}</InputAdornment>
+                  ) : undefined,
                 }}
                 inputProps={{ min: 0, step: 0.01 }}
               />

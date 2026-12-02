@@ -36,6 +36,7 @@ import {
   Save as SaveIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { lira } from '../services/money';
 import { noteRead, noteUnread } from '../services/readState';
 import {
   ReceivePointFields, emptyReceivePoint, isIPv4,
@@ -680,7 +681,7 @@ export default function ClientForm() {
                     onChange={(e) => set('planId', e.target.value === '' ? '' : Number(e.target.value))}>
                     <MenuItem value="">— اختر باقة —</MenuItem>
                     {plans.map((p) => (
-                      <MenuItem key={p.id} value={p.id}>{p.name} — {p.speed} — {Number(p.price).toLocaleString()} ل.س</MenuItem>
+                      <MenuItem key={p.id} value={p.id}>{p.name} — {p.speed} — {lira(p.price)}</MenuItem>
                     ))}
                   </TextField>
                 </Grid>

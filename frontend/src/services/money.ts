@@ -56,6 +56,15 @@ export function priced(n: number | string | null | undefined, currency?: string 
   return `${Number(n || 0).toLocaleString('ar-SY')} ${currencySymbol(currency)}`;
 }
 
+// الليرةُ بحكمِ التعريفِ لا بالحسبة: دفترُ القيودِ والإيراداتُ والمصروفاتُ والباقاتُ
+// وأرصدةُ الموزعينَ كلُّها ليرِيٌّ لا يُخزَّنُ معهُ عملةٌ. الأرقامُ تُترجمُ بحروفٍ لاتينيةٍ
+// ثابتةٍ لأنَّ شاشةً تقرأُ لغةَ المتصفِّحِ تعرضُ الرقمَ الواحدَ شكليْنِ على جهازيْن.
+// رمزُ العملةِ لا يُكتبُ في شاشةٍ بيدِها: إما lira وإما priced — وإلا وُسمَ دولارٌ بليرةٍ
+// في وجهِ من يدفع.
+export function lira(n: number | string | null | undefined): string {
+  return `${Number(n || 0).toLocaleString('en-US', { maximumFractionDigits: 2 })} ل.س`;
+}
+
 // ما يراه الموظّف في سطر الإجمالي: رقمُ العملة الأصلية، والليرة تحته إن اختلفتا.
 export function dualValue(foreign: number, base: number, currency?: string): string {
   const main = `${amount(foreign)} ${currencySymbol(currency)}`;

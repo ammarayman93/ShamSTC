@@ -10,6 +10,7 @@ import {
     Close as CloseIcon, PlayArrow as ApplyIcon, Undo as UndoIcon, Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { lira } from '../services/money';
 import { useAuth } from '../context/AuthContext';
 
 interface ApiResponse<T> {
@@ -111,10 +112,6 @@ const defaultBatch = () => {
 
 const numberLabel = (value: unknown) => Number(value ?? 0).toLocaleString('en-US', {
     minimumFractionDigits: 0, maximumFractionDigits: 2,
-});
-
-const money = (value: unknown) => Number(value ?? 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2,
 });
 
 const sizeLabel = (bytes: number) => bytes < 1024
@@ -518,7 +515,7 @@ export default function SubscriberImport() {
                                             <TableCell><CodeText value={row.rawSpeed} /></TableCell>
                                             <TableCell><CodeText value={row.normalizedSpeed} /></TableCell>
                                             <TableCell align="right">
-                                                <span dir="ltr">{money(row.dueAmount)} {row.currency}</span>
+                                                <span dir="ltr">{lira(row.dueAmount)} {row.currency}</span>
                                             </TableCell>
                                             <TableCell>{row.radiusAction || '—'}</TableCell>
                                             <TableCell align="center">

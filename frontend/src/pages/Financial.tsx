@@ -51,7 +51,7 @@ import {
   ResponsiveContainer,
 } from 'recharts';
 import api from '../services/api';
-import { boxCurrency, currencyLabel, useCashBoxes } from '../services/money';
+import { boxCurrency, currencyLabel, lira, useCashBoxes } from '../services/money';
 import { printNode, type PaperWidth } from '../services/printing';
 import { CHART_SERIES, MONEY_SERIES } from '../theme/charts';
 import { DashboardSkeleton } from '../components/SkeletonLoader';
@@ -188,19 +188,19 @@ export default function Financial() {
   const summaryCards = [
     {
       title: 'إجمالي الإيرادات',
-      value: `${(data?.totalRevenue || 0).toLocaleString()} ل.س`,
+      value: lira(data?.totalRevenue),
       icon: <TrendingUpIcon sx={{ fontSize: 40 }} />,
       color: 'success.main',
     },
     {
       title: 'إجمالي المصروفات',
-      value: `${(data?.totalExpenses || 0).toLocaleString()} ل.س`,
+      value: lira(data?.totalExpenses),
       icon: <TrendingDownIcon sx={{ fontSize: 40 }} />,
       color: 'error.main',
     },
     {
       title: 'صافي الربح',
-      value: `${(data?.totalProfit || 0).toLocaleString()} ل.س`,
+      value: lira(data?.totalProfit),
       icon: <MoneyIcon sx={{ fontSize: 40 }} />,
       color: 'primary.main',
     },
@@ -369,7 +369,7 @@ export default function Financial() {
                       {(data?.expensesByCategory || []).map((cat) => (
                         <TableRow key={cat.category}>
                           <TableCell>{cat.category}</TableCell>
-                          <TableCell align="right">{cat.amount.toLocaleString()} ل.س</TableCell>
+                          <TableCell align="right">{lira(cat.amount)}</TableCell>
                           <TableCell align="right">{cat.percentage}%</TableCell>
                         </TableRow>
                       ))}
@@ -412,7 +412,7 @@ export default function Financial() {
                     <Box display="flex" justifyContent="space-between" mt={2} pt={2} borderTop={(t) => `1px solid ${t.palette.divider}`}>
                       <Typography>قيمة المتأخرات:</Typography>
                       <Typography fontWeight="bold" color="error">
-                        {(data?.overdueAmount || 0).toLocaleString()} ل.س
+                        {lira(data?.overdueAmount)}
                       </Typography>
                     </Box>
                   </CardContent>
@@ -423,7 +423,7 @@ export default function Financial() {
                   <CardContent>
                     <Typography variant="h6">متوسط الدفع</Typography>
                     <Typography variant="h3" color="primary">
-                      {(data?.averagePayment || 0).toLocaleString()} ل.س
+                      {lira(data?.averagePayment)}
                     </Typography>
                     <Typography color="textSecondary">
                       إجمالي عدد المدفوعات: {data?.totalPayments || 0}

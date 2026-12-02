@@ -10,6 +10,7 @@ import {
     Edit as EditIcon, Refresh as RefreshIcon, Search as SearchIcon, AccountBalanceWallet as WalletIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { lira } from '../services/money';
 
 interface Reseller {
     id: number;
@@ -44,7 +45,6 @@ const emptyForm = {
     commissionPercent: '0', notes: '', isActive: true, userId: '',
 };
 
-const fmtMoney = (v?: number) => `${(v ?? 0).toLocaleString('ar-SY', { maximumFractionDigits: 2 })} ل.س`;
 const fmtDate = (v?: string) => {
     if (!v) return '—';
     const d = new Date(v);
@@ -216,7 +216,7 @@ export default function Resellers() {
             <Stack direction="row" alignItems="center" spacing={2} sx={{ mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
                 <Typography variant="h4" sx={{ fontWeight: 700 }}>الموزعون</Typography>
                 <Chip size="small" label={`${rows.length} موزع`} />
-                <Chip size="small" color="info" variant="outlined" label={`أرصدة المحفظات: ${fmtMoney(totalBalance)}`} />
+                <Chip size="small" color="info" variant="outlined" label={`أرصدة المحفظات: ${lira(totalBalance)}`} />
                 <Box sx={{ flexGrow: 1 }} />
                 <TextField
                     size="small"
@@ -275,7 +275,7 @@ export default function Resellers() {
                                         <TableCell align="center">{r.commissionPercent ?? 0}%</TableCell>
                                         <TableCell align="right">
                                             <Typography variant="body2" fontWeight={700} color={(r.balance || 0) < 0 ? 'error' : 'text.primary'}>
-                                                {fmtMoney(r.balance)}
+                                                {lira(r.balance)}
                                             </Typography>
                                         </TableCell>
                                         <TableCell align="center">
@@ -420,7 +420,7 @@ export default function Resellers() {
                     <>
                         <Typography variant="h6" fontWeight={800}>محفظة {walletFor.name}</Typography>
                         <Typography variant="subtitle2" color="primary" sx={{ mb: 1 }}>
-                            الرصيد الحالي: {fmtMoney(walletFor.balance)}
+                            الرصيد الحالي: {lira(walletFor.balance)}
                         </Typography>
                         <Divider sx={{ mb: 2 }} />
 
@@ -483,8 +483,8 @@ export default function Resellers() {
                                                     label={t.type || t.direction || 'حركة'}
                                                 />
                                             </TableCell>
-                                            <TableCell align="right">{fmtMoney(t.amount)}</TableCell>
-                                            <TableCell align="right">{fmtMoney(t.balanceAfter)}</TableCell>
+                                            <TableCell align="right">{lira(t.amount)}</TableCell>
+                                            <TableCell align="right">{lira(t.balanceAfter)}</TableCell>
                                             <TableCell>
                                                 <Typography variant="caption" color="text.secondary">
                                                     {t.notes || (t.referenceType ? `${t.referenceType}#${t.referenceId}` : '—')}

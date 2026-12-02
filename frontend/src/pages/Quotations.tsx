@@ -8,7 +8,7 @@ import { Add, Refresh, Delete, Visibility, Autorenew } from '@mui/icons-material
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
-import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
+import { CHANNELS, amount, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
 
 interface Line {
   productId: string;
@@ -359,7 +359,7 @@ export default function Quotations() {
                   <Grid item xs={2}>
                     <TextField fullWidth
                       label={draftCurrency ? `الإجمالي (${currencySymbol(draftCurrency)})` : 'الإجمالي'}
-                      value={((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)).toFixed(2)}
+                      value={amount((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0))}
                       InputProps={{ readOnly: true }} />
                   </Grid>
                   <Grid item xs={1}>
@@ -395,7 +395,7 @@ export default function Quotations() {
             <Grid item xs={3}>
               <TextField fullWidth
                 label={draftCurrency ? `المطلوب (${currencySymbol(draftCurrency)})` : 'المطلوب'}
-                value={grand.toFixed(2)} InputProps={{ readOnly: true }} />
+                value={amount(grand)} InputProps={{ readOnly: true }} />
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth multiline minRows={2} label="ملاحظات تظهر للعميل" value={form.notes}

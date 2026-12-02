@@ -13,6 +13,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { lira } from '../services/money';
 import InlineError from '../components/InlineError';
 
 interface Issue {
@@ -63,10 +64,6 @@ interface ImportResult {
     totalDebit: number;
     sampleRefs: string[];
 }
-
-const money = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
 
 // ملف دفاتر نموذجي أقل من كيلوبايت، والتقريب إلى عدد صحيح كان يُظهره «0 ك.ب»
 const sizeLabel = (bytes: number) => (bytes < 1024
@@ -321,8 +318,8 @@ export default function LedgerImport() {
                         <Chip size="small" variant="outlined" label={`يُضاف ${plan.willCreate}`} />
                         <Chip size="small" variant="outlined" color={plan.willSkip ? 'warning' : 'default'}
                             label={`يُتخطّى ${plan.willSkip}`} />
-                        <Chip size="small" variant="outlined" label={`مدين ${money(plan.totalDebit)}`} />
-                        <Chip size="small" variant="outlined" label={`دائن ${money(plan.totalCredit)}`} />
+                        <Chip size="small" variant="outlined" label={`مدين ${lira(plan.totalDebit)}`} />
+                        <Chip size="small" variant="outlined" label={`دائن ${lira(plan.totalCredit)}`} />
                         {plan.newAccounts?.length ? (
                             <Chip size="small" color="info" label={`حسابات جديدة: ${plan.newAccounts.join('، ')}`} />
                         ) : null}
@@ -378,8 +375,8 @@ export default function LedgerImport() {
                                             </TableCell>
                                             <TableCell>{p.description || '—'}</TableCell>
                                             <TableCell align="center">{p.lines}</TableCell>
-                                            <TableCell align="right">{money(p.debit)}</TableCell>
-                                            <TableCell align="right">{money(p.credit)}</TableCell>
+                                            <TableCell align="right">{lira(p.debit)}</TableCell>
+                                            <TableCell align="right">{lira(p.credit)}</TableCell>
                                         </TableRow>
                                     ))}
                                 </TableBody>
@@ -398,7 +395,7 @@ export default function LedgerImport() {
                         <Typography variant="body2" fontWeight={700}>دفعة {result.batch}</Typography>
                         {result.createdEntries > 0 && (
                             <Typography variant="body2">
-                                أُنشئ {result.createdEntries} قيداً ({result.createdLines} سطراً) بمدين {money(result.totalDebit)}
+                                أُنشئ {result.createdEntries} قيداً ({result.createdLines} سطراً) بمدين {lira(result.totalDebit)}
                             </Typography>
                         )}
                         {result.createdAccounts > 0 && (
@@ -454,7 +451,7 @@ export default function LedgerImport() {
                     <Stack spacing={1}>
                         <Typography variant="body2">
                             سيُضاف <b>{plan?.willCreate ?? 0}</b> قيداً ({plan?.lineCount ?? 0} سطراً) بمدين
-                            إجمالي <b>{money(plan?.totalDebit)}</b> إلى دفعة
+                            إجمالي <b>{lira(plan?.totalDebit)}</b> إلى دفعة
                             <b> <span style={{ direction: 'ltr' }}>{plan?.batch}</span></b>.
                         </Typography>
                         {!!plan?.newAccounts?.length && (

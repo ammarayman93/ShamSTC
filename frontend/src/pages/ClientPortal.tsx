@@ -59,6 +59,7 @@ import { BrandMark } from '../components/Brand';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import { currencySymbol, isForeign, lira, priced } from '../services/money';
 
 interface Subscription {
   id: number;
@@ -112,6 +113,9 @@ interface Product {
   unit?: string | null;
   description?: string | null;
   price: number;
+  // سعرُ الرفِّ اليومَ بالدولارِ ما لم تُبدِّلْهُ البطاقة، فالكتالوجُ كلُّهُ يُقيَّمُ
+  // بعملةِ المادةِ لا بعملةِ شاشةِ المشترك: بلا هذا الحقلِ تُسمِّي الشاشةُ دولاراً ليرة.
+  currency?: string | null;
   inStock: boolean;
   hasImage?: boolean;
 }
@@ -130,6 +134,9 @@ interface ClientOrder {
   status: string;
   subTotal?: number;
   total: number;
+  // عملةُ أسطرِ الطلبِ واحدةٌ بحارسِ الخادم: موادُ ليرِيّةٌ ودولاريّةٌ لا تجتمعُ في
+  // طلبٍ واحد، فعملةُ الرأسِ تُسمِّي كلَّ أسطرِه ولا يحتاجُ السطرُ عملةً مستقلّة.
+  currency?: string | null;
   itemsCount?: number;
   createdAt: string;
   handledAt?: string | null;
@@ -244,7 +251,6 @@ const PAY_CURRENCIES: { code: string; label: string }[] = [
 
 const PAGE_SIZE = 24;
 
-const money = (v?: number | null) => `${Number(v || 0).toLocaleString('en-US')} ل.س`;
 const arDate = (s?: string | null) =>
   s ? new Intl.DateTimeFormat('ar-SY', { dateStyle: 'medium' }).format(new Date(s)) : '—';
 // الموعد الذي يحدّده الفريق ساعةٌ لا يوماً: بلا ساعة يفتح العميل باباً انتظاراً طواله.
@@ -379,7 +385,7 @@ export default function ClientPortal() {
   const [orders, setOrders] = useState<ClientOrder[]>([]);
   const [installs, setInstalls] = useState<InstallationRequest[]>([]);
   const [cart, setCart] = useState<Record<number, number>>({});
-  const [cartMeta, setCartMeta] = useState<Record<number, { name: string; price: number; unit?: string | null }>>({});
+  const [cartMeta, setCartMeta] = useState<Record<number, { name: string; price: number; unit?: string | null; currency?: string | null }>>({});
   const [cartOpen, setCartOpen] = useState(false);
   const [orderBusy, setOrderBusy] = useState(false);
   const [orderNotes, setOrderNotes] = useState('');
@@ -477,7 +483,7 @@ export default function ClientPortal() {
   // الكتالوج تستبدل المنتجات، والسلة يجب أن تبقى مقروءة أثناء إتمام الطلب.
   const addToCart = (item: Product) => {
     setCart((prev) => ({ ...prev, [item.id]: (prev[item.id] || 0) + 1 }));
-    setCartMeta((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: { name: item.name, price: Number(item.price || 0), unit: item.unit } }));
+    setCartMeta((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: { name: item.name, price: Number(item.price || 0), unit: item.unit, currency: item.currency } }));
     setError('');
   };
 
@@ -491,11 +497,26 @@ export default function ClientPortal() {
   };
 
   const cartLines = useMemo(
-    () => Object.entries(cart).map(([id, qty]) => ({ id: Number(id), qty, ...(cartMeta[Number(id)] || { name: `مادة ${id}`, price: 0 }) })),
+    () => Object.entries(cart).map(([id, qty]) => ({
+      id: Number(id), qty, currency: 'SYP' as string | undefined, ...(cartMeta[Number(id)] || { name: `مادة ${id}`, price: 0 }),
+    })),
     [cart, cartMeta],
   );
   const cartCount = cartLines.reduce((sum, l) => sum + l.qty, 0);
-  const cartTotal = cartLines.reduce((sum, l) => sum + l.qty * l.price, 0);
+  // السلةُ تُجمَعُ داخلَ كلِّ عملةٍ لا عبرَها: الخادمُ يرفضُ طلباً يمزجُ دولارَ رفٍّ
+  // بليرتَه، فالإنذارُ هنا يسبقُ الرفضَ هناك بدلَ أن يلاحقَه بعدَ ضياعِ الطلب.
+  const lineCurrency = (l: { currency?: string | null }) => (l.currency || 'SYP').toUpperCase();
+  const cartTotalByCurrency = useMemo(() => {
+    const keys = Array.from(new Set(cartLines.map(lineCurrency))).sort();
+    return keys.map((currency) => ({
+      currency,
+      total: cartLines
+        .filter((l) => lineCurrency(l) === currency)
+        .reduce((sum, l) => sum + l.qty * Number(l.price || 0), 0),
+    }));
+  }, [cartLines]);
+  const cartMixed = cartTotalByCurrency.length > 1;
+  const cartTotalText = cartTotalByCurrency.map((x) => priced(x.total, x.currency)).join(' + ');
 
   const submitOrder = async () => {
     if (cartLines.length === 0) {
@@ -969,10 +990,12 @@ export default function ClientPortal() {
                   </Typography>
                 </Stack>
                 <Typography variant="h5" fontWeight={800} sx={{ mt: 1 }} color={unpaid.length ? 'warning.main' : 'success.main'}>
-                  {unpaidTotal.toLocaleString('en-US')}
+                  {/* الفاتورةُ ليرةٌ دائماً: لا عملةَ في سجلِّها، فالتسميةُ هنا صادقةٌ
+                      بلا حقلٍ يحملُها. */}
+                  {lira(unpaidTotal)}
                 </Typography>
                 <Typography variant="body2" color="text.secondary">
-                  {unpaid.length ? `${unpaid.length} فاتورة — ل.س` : 'لا مستحقات عليك'}
+                  {unpaid.length ? `${unpaid.length} فاتورة` : 'لا مستحقات عليك'}
                 </Typography>
               </CardContent>
             </Card>
@@ -1090,7 +1113,7 @@ export default function ClientPortal() {
                         <TableRow key={o.id} hover>
                           <TableCell sx={{ fontWeight: 600 }}>{o.orderNumber}</TableCell>
                           <TableCell>{o.itemsCount ?? o.items?.length ?? 0}</TableCell>
-                          <TableCell>{money(o.total)}</TableCell>
+                          <TableCell>{priced(o.total, o.currency)}</TableCell>
                           <TableCell>
                             <Chip size="small" color={st?.tone || 'default'} label={st?.label || o.status} />
                           </TableCell>
@@ -1204,7 +1227,7 @@ export default function ClientPortal() {
                     {invoices.map((inv) => (
                       <TableRow key={inv.id} hover>
                         <TableCell sx={{ fontWeight: 600 }}>{inv.invoiceNumber}</TableCell>
-                        <TableCell>{money(inv.total)}</TableCell>
+                        <TableCell>{lira(inv.total)}</TableCell>
                         <TableCell>{arDate(inv.date)}</TableCell>
                         <TableCell>{arDate(inv.dueDate)}</TableCell>
                         <TableCell>
@@ -1297,7 +1320,7 @@ export default function ClientPortal() {
                             </Typography>
                           )}
                           <Typography variant="h6" fontWeight={800} sx={{ mt: 1.5 }} color="primary.main">
-                            {money(p.price)}
+                            {priced(p.price, p.currency)}
                           </Typography>
                         </CardContent>
                         <Box sx={{ px: 2, pb: 2 }}>
@@ -1342,8 +1365,8 @@ export default function ClientPortal() {
                   }}
                 >
                   <ShoppingBagOutlined color="primary" />
-                  <Typography variant="body2" fontWeight={700}>
-                    {`${cartCount} قطعة في السلة · ${money(cartTotal)}`}
+                  <Typography variant="body2" fontWeight={700} color={cartMixed ? 'warning.main' : 'text.primary'}>
+                    {`${cartCount} قطعة في السلة · ${cartTotalText}${cartMixed ? ' — عملتان في سلة واحدة' : ''}`}
                   </Typography>
                   <Box sx={{ flexGrow: 1 }} />
                   <Button
@@ -1467,12 +1490,10 @@ export default function ClientPortal() {
                           <TableCell sx={{ fontWeight: 600 }}>{p.number}</TableCell>
                           <TableCell>{text(p.targetLabel)}</TableCell>
                           <TableCell>
-                            {p.currency === 'SYP'
-                              ? money(p.amount)
-                              : `${Number(p.amount || 0).toLocaleString('en-US')} $`}
-                            {p.currency !== 'SYP' && (
+                            {priced(p.amount, p.currency)}
+                            {isForeign(p.currency) && (
                               <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                                ≈ {money(p.amountBase)} بسعر {Number(p.exchangeRate || 0).toLocaleString('en-US')}
+                                ≈ {lira(p.amountBase)} بسعر {Number(p.exchangeRate || 0).toLocaleString('en-US')}
                               </Typography>
                             )}
                           </TableCell>
@@ -1692,9 +1713,9 @@ export default function ClientPortal() {
                             inputProps={{ min: 1, max: 9999, style: { width: 62, textAlign: 'center' } }}
                           />
                         </TableCell>
-                        <TableCell align="right">{money(l.price)}</TableCell>
+                        <TableCell align="right">{priced(l.price, lineCurrency(l))}</TableCell>
                         <TableCell align="right" sx={{ fontWeight: 700 }}>
-                          {money(l.qty * l.price)}
+                          {priced(l.qty * Number(l.price || 0), lineCurrency(l))}
                         </TableCell>
                         <TableCell align="right">
                           <Button size="small" color="error" onClick={() => setCartQty(l.id, 0)}>
@@ -1710,13 +1731,19 @@ export default function ClientPortal() {
                         </Typography>
                       </TableCell>
                       <TableCell align="right" colSpan={2}>
-                        <Typography variant="subtitle2" fontWeight={800} color="primary.main">
-                          {money(cartTotal)}
+                        <Typography variant="subtitle2" fontWeight={800} color={cartMixed ? 'warning.main' : 'primary.main'}>
+                          {cartTotalText}
                         </Typography>
                       </TableCell>
                     </TableRow>
                   </TableBody>
                 </Table>
+                {cartMixed && (
+                  <Alert severity="warning" sx={{ mt: 1 }}>
+                    سلّتُك تجمعُ ليرةً ودولاراً، والطلبُ عندَنا بعملةٍ واحدة — أزلْ مادةً
+                    من إحدى العملتينِ أو أرسلْ طلبينِ كلٌّ بعملتِه، وإلا رفضَ السيرفرُ الطلب.
+                  </Alert>
+                )}
               </TableContainer>
               <TextField
                 fullWidth
@@ -1827,7 +1854,11 @@ export default function ClientPortal() {
                   color={ORDER_STATUS[orderDetails.status]?.tone || 'default'}
                   label={ORDER_STATUS[orderDetails.status]?.label || orderDetails.status}
                 />
-                <Chip size="small" variant="outlined" label={`المبلغ: ${money(orderDetails.total)}`} />
+                <Chip
+                  size="small"
+                  variant="outlined"
+                  label={`المبلغ: ${priced(orderDetails.total, orderDetails.currency)}`}
+                />
                 {orderDetails.invoiceNumber && (
                   <Chip size="small" color="success" variant="outlined" label={`فاتورة ${orderDetails.invoiceNumber}`} />
                 )}
@@ -1847,8 +1878,8 @@ export default function ClientPortal() {
                       <TableRow key={l.productId}>
                         <TableCell sx={{ fontWeight: 600 }}>{l.productName}</TableCell>
                         <TableCell align="center">{l.quantity}</TableCell>
-                        <TableCell align="right">{money(l.unitPrice)}</TableCell>
-                        <TableCell align="right">{money(l.lineTotal)}</TableCell>
+                        <TableCell align="right">{priced(l.unitPrice, orderDetails.currency)}</TableCell>
+                        <TableCell align="right">{priced(l.lineTotal, orderDetails.currency)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -1910,9 +1941,9 @@ export default function ClientPortal() {
             </Alert>
           ) : payQuote ? (
             <Alert severity="info" sx={{ mt: 2 }}>
-              المستحقّ {money(payQuote.dueBase)}
-              {payQuote.currency !== 'SYP' &&
-                ` = ${Number(payQuote.dueForeign || 0).toLocaleString('en-US')} ${payQuote.currency} بسعر ${Number(payQuote.exchangeRate || 0).toLocaleString('en-US')}`}
+              المستحقّ {lira(payQuote.dueBase)}
+              {isForeign(payQuote.currency) &&
+                ` = ${priced(payQuote.dueForeign, payQuote.currency)} بسعر ${Number(payQuote.exchangeRate || 0).toLocaleString('en-US')}`}
               . ادفع هذا المبلغ في تطبيق شام كاش ثم انسخ رقم العملية.
             </Alert>
           ) : null}
@@ -1925,7 +1956,9 @@ export default function ClientPortal() {
             margin="normal"
             InputProps={{
               endAdornment: (
-                <InputAdornment position="end">{payQuote?.currency || payForm.currency}</InputAdornment>
+                <InputAdornment position="end">
+                  {currencySymbol(payQuote?.currency || payForm.currency)}
+                </InputAdornment>
               ),
             }}
           />

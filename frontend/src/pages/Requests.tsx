@@ -8,7 +8,7 @@ import { Search as SearchIcon, Visibility as VisibilityIcon } from '@mui/icons-m
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
-import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
+import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, lira, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
 
 interface OrderSummary {
   id: number;
@@ -137,7 +137,6 @@ const PAY_STATUS: Record<string, { label: string; tone: 'info' | 'warning' | 'su
   Cancelled: { label: 'ملغى من العميل', tone: 'default' },
 };
 
-const money = (v?: number | null) => `${Number(v || 0).toLocaleString('en-US')} ل.س`;
 const day = (s?: string | null) => (s ? new Intl.DateTimeFormat('ar-SY', { dateStyle: 'medium' }).format(new Date(s)) : '—');
 const when = (s?: string | null) =>
   (s ? new Intl.DateTimeFormat('ar-SY', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(s)) : '—');
@@ -686,16 +685,16 @@ export default function Requests() {
                     <TableCell>{dash(p.clientName)}</TableCell>
                     <TableCell>{dash(p.targetLabel)}</TableCell>
                     <TableCell align="right" sx={{ fontVariantNumeric: 'tabular-nums' }}>
-                      {p.currency === 'SYP' ? money(p.amount) : `${Number(p.amount || 0).toLocaleString('en-US')} $`}
+                      {priced(p.amount, p.currency)}
                       {p.currency !== 'SYP' && (
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-                          = {money(p.amountBase)} بسعر {Number(p.exchangeRate || 0).toLocaleString('en-US')}
+                          = {lira(p.amountBase)} بسعر {Number(p.exchangeRate || 0).toLocaleString('en-US')}
                         </Typography>
                       )}
                       {/* الفرقُ يظهر حين تغيّر المستحقُّ بعد الوعد: قبل التأكيد لا بعدَه. */}
                       {p.status === 'Pending' && Math.abs(Number(p.difference || 0)) > 1 && (
                         <Typography variant="caption" color="error" sx={{ display: 'block' }}>
-                          فرق {money(p.difference)} عن المستحقّ
+                          فرق {lira(p.difference)} عن المستحقّ
                         </Typography>
                       )}
                     </TableCell>
@@ -1191,11 +1190,9 @@ export default function Requests() {
                 {[
                   ['العميل', dash(pay.clientName)],
                   ['الهاتف', dash(pay.clientPhone)],
-                  ['المبلغ في التطبيق', pay.currency === 'SYP'
-                    ? money(pay.amount)
-                    : `${Number(pay.amount || 0).toLocaleString('en-US')} ${pay.currency}`],
-                  ['قيمته في الدفتر', `${money(pay.amountBase)}${pay.currency !== 'SYP' ? ` (سعر ${Number(pay.exchangeRate || 0).toLocaleString('en-US')})` : ''}`],
-                  ['المستحقّ لحظة الوعد', money(pay.dueAmount)],
+                  ['المبلغ في التطبيق', priced(pay.amount, pay.currency)],
+                  ['قيمته في الدفتر', `${lira(pay.amountBase)}${pay.currency !== 'SYP' ? ` (سعر ${Number(pay.exchangeRate || 0).toLocaleString('en-US')})` : ''}`],
+                  ['المستحقّ لحظة الوعد', lira(pay.dueAmount)],
                   ['رقم العملية', dash(pay.transactionRef)],
                   ['أُرسل', when(pay.createdAt)],
                   ['عُولج', pay.handledAt ? `${when(pay.handledAt)}${pay.handledByName ? ` — ${pay.handledByName}` : ''}` : '—'],
@@ -1219,7 +1216,7 @@ export default function Requests() {
 
               {pay.status === 'Pending' && Math.abs(Number(pay.difference || 0)) > 1 && (
                 <Alert severity="warning" sx={{ mt: 2 }}>
-                  تغيّر المستحقُّ منذ الوعد بـ {money(pay.difference)} — لا تؤكّد قبل أن يسدّد الفرق أو يُلغى الطلب.
+                  تغيّر المستحقُّ منذ الوعد بـ {lira(pay.difference)} — لا تؤكّد قبل أن يسدّد الفرق أو يُلغى الطلب.
                 </Alert>
               )}
 

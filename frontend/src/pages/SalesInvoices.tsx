@@ -8,7 +8,7 @@ import { Add, Refresh, Delete, Visibility, Print, ContentCopy, QrCodeScanner } f
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
-import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, useLatestRate } from '../services/money';
+import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, useLatestRate } from '../services/money';
 import { printHtml, receiptHtml } from '../services/printing';
 
 interface Line {
@@ -233,7 +233,7 @@ export default function SalesInvoices() {
     channelLabel: d.paymentChannel && d.paymentChannel !== 'Cash'
       ? (d.paymentChannelLabel || channelLabel(d.paymentChannel)) : '',
     reference: d.paymentReference, cashBox: d.cashBoxName, notes: d.notes,
-    footer: d.totalBase && d.currency !== 'SYP' ? `تُحتسب الدفاترُ بالليرة: ${amount(d.totalBase)} ل.س` : '',
+    footer: d.totalBase && d.currency !== 'SYP' ? `تُحتسب الدفاترُ بالليرة: ${lira(d.totalBase)}` : '',
     settle: d.settlementCurrency && d.settlementCurrency !== 'SYP'
       ? { currency: d.settlementCurrency, rate: d.settlementRate, amount: d.settlementAmount }
       : undefined,
@@ -313,7 +313,7 @@ export default function SalesInvoices() {
                   <TableCell>{r.clientName || '—'}</TableCell>
                   <TableCell>{new Date(r.date).toLocaleDateString('ar-EG')}</TableCell>
                   <TableCell align="right">
-                    <Tooltip title={isForeign(r.currency) ? `${amount(r.totalBase)} ل.س` : ''}>
+                    <Tooltip title={isForeign(r.currency) ? lira(r.totalBase) : ''}>
                       <span>{Number(r.total).toLocaleString()}
                         {isForeign(r.currency) && <Chip size="small" label={r.currency} sx={{ mr: 0.5 }} />}
                         {r.paymentChannel === 'ShamCash' && <Chip size="small" color="info" label="شام كاش" sx={{ mr: 0.5 }} />}
@@ -434,7 +434,7 @@ export default function SalesInvoices() {
                 </Grid>
                 <Grid item xs={2}>
                   <TextField fullWidth label="الإجمالي"
-                    value={((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0)).toFixed(2)}
+                    value={amount((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0))}
                     InputProps={{ readOnly: true }} />
                 </Grid>
                 <Grid item xs={1}>
@@ -464,8 +464,8 @@ export default function SalesInvoices() {
             <Grid item xs={3}><TextField fullWidth type="number" label="ضريبة" value={form.tax} onChange={(e) => setForm({ ...form, tax: e.target.value })} /></Grid>
             <Grid item xs={3}><TextField fullWidth type="number" label="خصم" value={form.discount} onChange={(e) => setForm({ ...form, discount: e.target.value })} /></Grid>
             <Grid item xs={3}><TextField fullWidth label={`المجموع (${currencySymbol(form.currency)})`}
-              value={grand.toFixed(2)}
-              helperText={isForeign(form.currency) ? `= ${amount(grandBase)} ل.س` : ''}
+              value={amount(grand)}
+              helperText={isForeign(form.currency) ? `= ${lira(grandBase)}` : ''}
               InputProps={{ readOnly: true }} /></Grid>
             <Grid item xs={3}>
               <TextField fullWidth select label="حالة الدفع" value={form.paymentStatus}
@@ -543,7 +543,7 @@ export default function SalesInvoices() {
               <Grid item xs={12}>
                 <Alert severity={rate > 0 ? 'info' : 'warning'} sx={{ py: 0.25 }}>
                   {rate > 0
-                    ? `تُحتسب الدفاترُ بالليرة: ${amount(grand)} ${currencySymbol(form.currency)} × ${amount(rate)} = ${amount(grandBase)} ل.س`
+                    ? `تُحتسب الدفاترُ بالليرة: ${amount(grand)} ${currencySymbol(form.currency)} × ${amount(rate)} = ${lira(grandBase)}`
                     : `لا سعرِ صرفٍ لـ${form.currency} — سجّله هنا أو من شاشة الصناديق قبل الحفظ`}
                 </Alert>
               </Grid>
@@ -585,7 +585,7 @@ export default function SalesInvoices() {
               <Typography>الإجمالي: {Number(detail.total).toLocaleString()} {currencySymbol(detail.currency)}</Typography>
               {isForeign(detail.currency) && (
                 <Typography color="text.secondary">
-                  بالليرة: {amount(detail.totalBase)} ل.س (سعر {amount(detail.exchangeRate)})
+                  بالليرة: {lira(detail.totalBase)} (سعر {amount(detail.exchangeRate)})
                 </Typography>
               )}
               <Typography>

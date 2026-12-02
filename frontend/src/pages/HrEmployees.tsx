@@ -15,7 +15,7 @@ import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import {
-    DAY_LABELS, LEAVE_STATUS, LEAVE_TYPE, apiError, fmtDay, fmtMoney, fmtNum, shiftLabel, todayIso, workDaysLabel,
+    DAY_LABELS, LEAVE_STATUS, LEAVE_TYPE, apiError, fmtDay, fmtNum, shiftLabel, todayIso, workDaysLabel,
 } from '../services/hrMeta';
 import { SALARY_CURRENCIES, currencySymbol, currencyLabel, priced, useLatestRate } from '../services/money';
 import InlineError from '../components/InlineError';
@@ -502,7 +502,7 @@ export default function HrEmployees() {
                                                 <TableCell align="center">
                                                     <Typography variant="body2" sx={{ direction: 'ltr' }}>{fmtDay(r.hireDate)}</Typography>
                                                 </TableCell>
-                                                <TableCell align="right">{fmtMoney(r.baseSalary, r.salaryCurrency)}</TableCell>
+                                                <TableCell align="right">{priced(r.baseSalary, r.salaryCurrency)}</TableCell>
                                                 <TableCell align="right">{fmtNum(r.dailySalary)}</TableCell>
                                                 <TableCell align="center">
                                                     <Typography variant="caption" sx={{ direction: 'ltr' }}>{r.fingerprintPin || '—'}</Typography>
@@ -782,8 +782,8 @@ export default function HrEmployees() {
                                 <Grid item xs={6}><Field label="رقم الهوية" value={detail.nationalId} ltr /></Grid>
                                 <Grid item xs={6}><Field label="تاريخ التعيين" value={fmtDay(detail.hireDate)} ltr /></Grid>
                                 <Grid item xs={6}><Field label="الوردية" value={detail.shiftName} /></Grid>
-                                <Grid item xs={6}><Field label="الراتب الأساسي" value={fmtMoney(detail.baseSalary, detail.salaryCurrency)} /></Grid>
-                                <Grid item xs={6}><Field label="اليومي" value={fmtMoney(detail.dailySalary, detail.salaryCurrency)} /></Grid>
+                                <Grid item xs={6}><Field label="الراتب الأساسي" value={priced(detail.baseSalary, detail.salaryCurrency)} /></Grid>
+                                <Grid item xs={6}><Field label="اليومي" value={priced(detail.dailySalary, detail.salaryCurrency)} /></Grid>
                                 <Grid item xs={6}><Field label="رقم البصمة" value={detail.fingerprintPin} ltr /></Grid>
                                 <Grid item xs={6}><Field label="حساب الدخول" value={detail.username} ltr /></Grid>
                             </Grid>
@@ -864,7 +864,7 @@ export default function HrEmployees() {
                                                         label={a.type === 'Addition' ? 'إضافة' : 'خصم'} />
                                                 </TableCell>
                                                 <TableCell>{a.category}</TableCell>
-                                                <TableCell align="right">{fmtMoney(a.amount, detail.salaryCurrency)}</TableCell>
+                                                <TableCell align="right">{priced(a.amount, detail.salaryCurrency)}</TableCell>
                                                 <TableCell>{a.reason || '—'}</TableCell>
                                             </TableRow>
                                         ))}

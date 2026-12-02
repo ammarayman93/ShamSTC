@@ -27,7 +27,7 @@ namespace ISPSystem.Controllers
             _branches = branches;
         }
 
-        /// <summary>أرصدة كل الصناديق + إجمالي</summary>
+        /// <summary>أرصدة كل الصناديق + مجموع لكل عملة</summary>
         [HttpGet("summary")]
         public async Task<IActionResult> Summary()
         {
@@ -35,23 +35,32 @@ namespace ISPSystem.Controllers
             var query = _context.CashBoxes.Where(c => c.IsActive);
             if (visible != null) query = query.Where(c => visible.Contains(c.Id));
 
-            var boxes = await query
+            var rows = await query
                 .OrderBy(c => c.Id)
-                .Select(c => new
-                {
-                    c.Id,
-                    c.Code,
-                    c.Name,
-                    c.Balance
-                })
+                .Select(c => new { c.Id, c.Code, c.Name, c.Balance, c.Currency })
                 .ToListAsync();
 
+            // رصيدُ الصندوقِ بعملةِ الصندوقِ لا بعملةِ الدفترِ: بلا هذا الحقلِ
+            // يُجمَعُ دولارُ جيبٍ مع ليراتِ جيبٍ في رقمٍ واحدٍ يُقرأُ ليرةً وهو
+            // ليسَ كذلك، وهوَ الخطأُ الذي لا يشرحُهُ أحدٌ عندَ تسويةِ النهارِ.
+            var boxes = rows.Select(c => new
+            {
+                c.Id, c.Code, c.Name, c.Balance,
+                currency = string.IsNullOrEmpty(c.Currency) ? InvoiceCurrency.Base : c.Currency
+            }).ToList();
+
             // الإجمالي من الصفوف المعروضة: رقمٌ خلفه صناديقُ لا يراها صاحبُ الشاشة
-            // كسرٌ لا ميزان — يوازيه ما في الأعلى حرفياً.
+            // كسرٌ لا ميزان — يوازيه ما في الأعلى حرفياً. والجمعُ لا يعبرُ العملاتِ:
+            // خمسةُ آلافِ دولارٍ وخمسةُ ملايينِ ليرةٍ لا تصيرُ خمسةَ ملايينٍ وخمسةِ
+            // آلافِ شيء، فتُعرَضُ قائمةُ رقمٍ لكلِّ عملةٍ بدلَ رقمٍ واحدٍ مُسمَّرٍ بليرة.
             return Ok(ApiResponse<object>.Ok(new
             {
                 boxes,
-                totalBalance = boxes.Sum(b => b.Balance)
+                byCurrency = boxes
+                    .GroupBy(b => b.currency)
+                    .Select(g => new { currency = g.Key, total = g.Sum(b => b.Balance) })
+                    .OrderBy(x => x.currency)
+                    .ToList()
             }));
         }
 
@@ -68,14 +77,14 @@ namespace ISPSystem.Controllers
                 .Where(t => t.Date >= day && t.Date < next);
             if (visible != null) q = q.Where(t => visible.Contains(t.CashBoxId));
 
-            var txs = await q
+            var rows = await q
                 .OrderByDescending(t => t.Date)
                 .Select(t => new
                 {
                     t.Id,
                     t.Direction,
                     t.Amount,
-                    t.BalanceAfter,
+                    t.Currency,
                     t.ReferenceType,
                     t.ReferenceId,
                     t.Notes,
@@ -85,15 +94,39 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
-            var incoming = txs.Where(t => t.Direction == "In").Sum(t => t.Amount);
-            var outgoing = txs.Where(t => t.Direction == "Out").Sum(t => t.Amount);
+            // الحركةُ بعملةِ الصندوقِ لا بعملةِ الشاشة: يومٌ فيه دولارٌ وليرةٌ لا يُجمَعُ
+            // في رقمٍ واحدٍ يُسمَّى ليرة، فلا يُعرَضُ واردٌ وصادرٌ وصافيٌ إلا مسوَّسينِ.
+            // السطرُ القديمُ الذي لا عملةَ لهُ ليرِيٌّ: الليرةُ عملةُ الدفاترِ لا تخمينٌ.
+            var txs = rows.Select(t => new
+            {
+                t.Id, t.Direction, t.Amount, t.ReferenceType, t.ReferenceId, t.Notes, t.Date,
+                t.CashBoxName, t.CashBoxCode,
+                currency = string.IsNullOrEmpty(t.Currency) ? InvoiceCurrency.Base : t.Currency
+            }).ToList();
+
+            var sumByCurrency = (string direction) => txs
+                .Where(t => t.Direction == direction)
+                .GroupBy(t => t.currency)
+                .Select(g => new { currency = g.Key, total = g.Sum(t => t.Amount) })
+                .OrderBy(x => x.currency)
+                .ToList();
+
+            var net = txs
+                .GroupBy(t => t.currency)
+                .Select(g => new
+                {
+                    currency = g.Key,
+                    net = g.Sum(t => t.Direction == "In" ? t.Amount : -t.Amount)
+                })
+                .OrderBy(x => x.currency)
+                .ToList();
 
             return Ok(ApiResponse<object>.Ok(new
             {
                 date = day,
-                incoming,
-                outgoing,
-                net = incoming - outgoing,
+                incomingByCurrency = sumByCurrency("In"),
+                outgoingByCurrency = sumByCurrency("Out"),
+                netByCurrency = net,
                 transactions = txs
             }));
         }
@@ -114,6 +147,7 @@ namespace ISPSystem.Controllers
                     t.Id,
                     t.Direction,
                     t.Amount,
+                    t.Currency,
                     t.ReferenceType,
                     t.Notes,
                     t.Date,
@@ -121,7 +155,11 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
-            return Ok(ApiResponse<object>.Ok(txs));
+            return Ok(ApiResponse<object>.Ok(txs.Select(t => new
+            {
+                t.Id, t.Direction, t.Amount, t.ReferenceType, t.Notes, t.Date, t.CashBoxName,
+                currency = string.IsNullOrEmpty(t.Currency) ? InvoiceCurrency.Base : t.Currency
+            })));
         }
     }
 }

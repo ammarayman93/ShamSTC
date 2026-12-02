@@ -6,11 +6,8 @@ import {
 } from '@mui/material';
 import { Print as PrintIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import api from '../services/api';
+import { lira } from '../services/money';
 import { printNode, type PaperWidth } from '../services/printing';
-
-const money = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
 
 const toInputDate = (d: Date) => {
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -249,18 +246,18 @@ export default function LedgerReports() {
                                     <TableCell align="center">
                                         <Chip size="small" variant="outlined" label={typeLabels[r.type] || r.type} />
                                     </TableCell>
-                                    <TableCell align="right">{money(r.totalDebit)}</TableCell>
-                                    <TableCell align="right">{money(r.totalCredit)}</TableCell>
-                                    <TableCell align="right" sx={{ fontWeight: r.debit ? 700 : 400 }}>{r.debit ? money(r.debit) : '—'}</TableCell>
-                                    <TableCell align="right" sx={{ fontWeight: r.credit ? 700 : 400 }}>{r.credit ? money(r.credit) : '—'}</TableCell>
+                                    <TableCell align="right">{lira(r.totalDebit)}</TableCell>
+                                    <TableCell align="right">{lira(r.totalCredit)}</TableCell>
+                                    <TableCell align="right" sx={{ fontWeight: r.debit ? 700 : 400 }}>{r.debit ? lira(r.debit) : '—'}</TableCell>
+                                    <TableCell align="right" sx={{ fontWeight: r.credit ? 700 : 400 }}>{r.credit ? lira(r.credit) : '—'}</TableCell>
                                 </TableRow>
                             ))}
                             <TableRow sx={{ bgcolor: alpha(theme.palette.primary.main, 0.07) }}>
                                 <TableCell colSpan={3}><b>الإجمالي</b></TableCell>
-                                <TableCell align="right">{money(trial?.totalDebit)}</TableCell>
-                                <TableCell align="right">{money(trial?.totalCredit)}</TableCell>
-                                <TableCell align="right"><b>{money(trial?.totalDebit)}</b></TableCell>
-                                <TableCell align="right"><b>{money(trial?.totalCredit)}</b></TableCell>
+                                <TableCell align="right">{lira(trial?.totalDebit)}</TableCell>
+                                <TableCell align="right">{lira(trial?.totalCredit)}</TableCell>
+                                <TableCell align="right"><b>{lira(trial?.totalDebit)}</b></TableCell>
+                                <TableCell align="right"><b>{lira(trial?.totalCredit)}</b></TableCell>
                             </TableRow>
                         </TableBody>
                     </Table>
@@ -286,11 +283,11 @@ export default function LedgerReports() {
                     <Grid item xs={12}>
                         <Paper variant="outlined" sx={{ p: 2 }}>
                             <Stack direction="row" spacing={3} alignItems="center" flexWrap="wrap" useFlexGap>
-                                <Typography variant="body2">إيراد: <b>{money(income?.totalRevenue)}</b></Typography>
-                                <Typography variant="body2">مصروف: <b>{money(income?.totalExpenses)}</b></Typography>
+                                <Typography variant="body2">إيراد: <b>{lira(income?.totalRevenue)}</b></Typography>
+                                <Typography variant="body2">مصروف: <b>{lira(income?.totalExpenses)}</b></Typography>
                                 <Typography variant="h6" fontWeight={800}
                                     color={(income?.netIncome ?? 0) >= 0 ? 'success.main' : 'error.main'}>
-                                    {income?.netIncomeLabel || 'صافي'} {money(Math.abs(income?.netIncome ?? 0))}
+                                    {income?.netIncomeLabel || 'صافي'} {lira(Math.abs(income?.netIncome ?? 0))}
                                 </Typography>
                             </Stack>
                         </Paper>
@@ -317,7 +314,7 @@ export default function LedgerReports() {
                             size="small"
                             color={sheet?.isBalanced ? 'success' : 'error'}
                             sx={{ mt: 1 }}
-                            label={`خصوم + حقوق = ${money(sheet?.totalLiabilitiesAndEquity)} مقابل أصول ${money(sheet?.totalAssets)}`}
+                            label={`خصوم + حقوق = ${lira(sheet?.totalLiabilitiesAndEquity)} مقابل أصول ${lira(sheet?.totalAssets)}`}
                         />
                     </Grid>
                 </Grid>
@@ -351,12 +348,12 @@ function StatementCard({ title, rows, tone }: {
                                 </Typography>
                             </TableCell>
                             <TableCell>{r.name}</TableCell>
-                            <TableCell align="right">{money(r.amount)}</TableCell>
+                            <TableCell align="right">{lira(r.amount)}</TableCell>
                         </TableRow>
                     ))}
                     <TableRow sx={{ bgcolor: alpha(theme.palette[tone].main, 0.08) }}>
                         <TableCell colSpan={2}><b>الإجمالي</b></TableCell>
-                        <TableCell align="right"><b>{money(total)}</b></TableCell>
+                        <TableCell align="right"><b>{lira(total)}</b></TableCell>
                     </TableRow>
                 </TableBody>
             </Table>
@@ -383,12 +380,12 @@ function BalanceCard({ title, rows, total }: { title: string; rows: SheetRow[]; 
                                 </Typography>
                             </TableCell>
                             <TableCell>{r.name}</TableCell>
-                            <TableCell align="right">{money(r.balance)}</TableCell>
+                            <TableCell align="right">{lira(r.balance)}</TableCell>
                         </TableRow>
                     ))}
                     <TableRow>
                         <TableCell colSpan={2}><b>الإجمالي</b></TableCell>
-                        <TableCell align="right"><b>{money(total)}</b></TableCell>
+                        <TableCell align="right"><b>{lira(total)}</b></TableCell>
                     </TableRow>
                 </TableBody>
             </Table>

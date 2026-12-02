@@ -14,7 +14,7 @@ import {
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { printHtml, printNode, receiptHtml, money, type PaperWidth } from '../services/printing';
-import { boxCurrency, currencyLabel, currencySymbol } from '../services/money';
+import { boxCurrency, currencyLabel, currencySymbol, lira, priced } from '../services/money';
 import InlineError from '../components/InlineError';
 
 interface CashBox {
@@ -399,7 +399,7 @@ export default function CashBoxes() {
       currency: t.currency, rate: Number(t.exchangeRate || 0), base: Number(t.sypAmount || 0),
       reference: t.reference ? esc(t.reference) : undefined,
       notes: t.notes ? esc(t.notes) : undefined,
-      footer: `التقييم لحظة الترحيل: ${money(t.sypAmount)} ل.س — ${currencySymbol(t.currency)} = ${money(t.exchangeRate)} ل.س`
+      footer: `التقييم لحظة الترحيل: ${lira(t.sypAmount)} — ${currencySymbol(t.currency)} = ${money(t.exchangeRate)}`
         + ` — المصدر: ${esc(t.source || 'Manual')}، وبلا طرفٍ مسجَّل لأن الحركةَ تقييدُ عملةٍ لا تحصيلُ عميل`,
     }), width);
   };
@@ -546,7 +546,7 @@ export default function CashBoxes() {
               <Box display="flex" gap={1} flexWrap="wrap" mb={1.5}>
                 {Object.entries(current).map(([c, v]) => (
                   <Chip key={c} color="primary" variant="outlined"
-                    label={`${c} = ${Number(v).toLocaleString()} ل.س`} />
+                    label={`${c} = ${priced(v, c)}`} />
                 ))}
               </Box>
             )}
@@ -710,7 +710,7 @@ export default function CashBoxes() {
             </Grid>
             <Grid item xs={12}>
               <Alert severity="info">
-                تُرحَّل {((Number(fxForm.amount) || 0) * (Number(fxForm.rate) || 0)).toLocaleString()} ل.س
+                تُرحَّل {lira((Number(fxForm.amount) || 0) * (Number(fxForm.rate) || 0))}
                 ({(Number(fxForm.amount) || 0).toLocaleString()} {fxForm.currency} @ {(Number(fxForm.rate) || 0).toLocaleString()})
               </Alert>
             </Grid>

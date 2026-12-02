@@ -16,6 +16,7 @@ import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import ImageThumbnail from '../components/ImageThumbnail';
 import InlineError from '../components/InlineError';
+import { currencySymbol, priced } from '../services/money';
 
 interface WarehouseQty {
   warehouseId: number;
@@ -35,6 +36,8 @@ interface StockLine {
   isLowStock: boolean;
   costPrice: number;
   sellPrice: number;
+  // التكلفةُ على البطاقةِ بعملةِ المادةِ، فلا يُجمعُ رقمُها مع الليرةِ في خانةٍ.
+  priceCurrency?: string | null;
   allocated: number;
   hasDrift: boolean;
   stocks: WarehouseQty[];
@@ -244,6 +247,8 @@ export default function StockBoard() {
   };
 
   const drifted = lines.filter((l) => l.hasDrift).length;
+  // عملةُ التكلفةِ تُقرأُ من بطاقةِ المادةِ لا من افتراضِ الشاشةِ.
+  const moveCurrency = lines.find((l) => l.productId === Number(moveForm.productId))?.priceCurrency;
 
   return (
     <Box>
@@ -398,7 +403,11 @@ export default function StockBoard() {
             <Grid item xs={12} sm={6}>
               <TextField fullWidth type="number" label="تكلفة الوحدة" value={moveForm.unitCost}
                 onChange={(e) => setMoveForm({ ...moveForm, unitCost: e.target.value })}
-                InputProps={{ endAdornment: <InputAdornment position="end">ل.س</InputAdornment> }} />
+                InputProps={{
+                  endAdornment: moveCurrency ? (
+                    <InputAdornment position="end">{currencySymbol(moveCurrency)}</InputAdornment>
+                  ) : undefined
+                }} />
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth label="السبب — يُقرأ في سجل الحركة" value={moveForm.notes} multiline rows={2}
@@ -634,7 +643,7 @@ function StockTable({ loading, lines, columns, onMove, onTransfer }: {
                   );
                 })}
                 <TableCell align="right" sx={{ color: l.hasDrift ? 'error.main' : 'text.secondary' }}>{l.allocated}</TableCell>
-                <TableCell align="right">{Math.round(l.total * Number(l.costPrice)).toLocaleString()} ل.س</TableCell>
+                <TableCell align="right">{priced(l.total * Number(l.costPrice), l.priceCurrency)}</TableCell>
                 {(onMove || onTransfer) && (
                   <TableCell>
                     {onMove && (

@@ -4,6 +4,7 @@ import {
     FormControlLabel, Grid, Switch, TextField, Typography,
 } from '@mui/material';
 import api from '../services/api';
+import { currencySymbol } from '../services/money';
 
 // الصيغ التي يفهمها MikroTik-Rate-Limit حرفياً؛ الحدّ الأعلى يبقى مفتوحاً للكتابة
 // اليدوية لأن الباقات غير مقيّدة بقائمة.
@@ -91,7 +92,7 @@ export default function SpeedBoostDialog({ open, onClose, client, onDone }: Prop
                             onChange={(e) => setDays(e.target.value)} />
                     </Grid>
                     <Grid item xs={6}>
-                        <TextField fullWidth size="small" type="number" label="المبلغ (ل.س)" value={amount}
+                        <TextField fullWidth size="small" type="number" label={`المبلغ (${currencySymbol('SYP')})`} value={amount}
                             inputProps={{ min: 0, step: 100 }}
                             helperText={paid ? 'تُفتح فاتورة ودَفعة في صندوق التفعيلات' : 'صفراً = هدية بلا فاتورة'}
                             onChange={(e) => setAmount(e.target.value)} />

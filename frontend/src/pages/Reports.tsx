@@ -43,9 +43,16 @@ import {
 } from 'recharts';
 import api from '../services/api';
 import { printNode, type PaperWidth } from '../services/printing';
+import { lira, priced } from '../services/money';
+import MoneyTotals from '../components/MoneyTotals';
 import { CHART_SERIES } from '../theme/charts';
 
 const COLORS = CHART_SERIES;
+
+// خلاصةُ سطرٍ واحدٍ في جدول: رقمٌ لكلِّ عملةٍ إلى جانبِ رقمِه، لا رقمٌ مجموعٌ
+// عبرَ العملاتِ ثمَّ يُسمَّى ليرةً لأنَّ الليرةَ عملةُ الدفاتر.
+const byCurrencyText = (rows: any[] | undefined) =>
+  (rows || []).map((r) => priced(Number(r.total || 0), r.currency)).join(' + ');
 
 export default function Reports() {
   const [reportType, setReportType] = useState('subscriptions');
@@ -103,12 +110,27 @@ export default function Reports() {
   const exportCsv = () => {
     const sheets: Array<{ name: string; head: string[]; rows: any[] }> = [];
     if (reportType === 'subscriptions') {
-      sheets.push({ name: 'byPlan', head: ['plan', 'count', 'revenue'], rows: data?.byPlan || [] });
+      // إيرادُ الباقةِ ليرِيٌّ بحكمِ التعريف: الاشتراكُ يخزّنُ PaidAmount بالليرةِ لا
+      // بخزائنِ العملات، فالملفُ يقولُ ذلكَ في اسمِ العمودِ بدلَ أن يتركَه لفمِ القارئ.
+      sheets.push({
+        name: 'byPlan',
+        head: ['plan', 'count', 'revenueSyp'],
+        rows: (data?.byPlan || []).map((p: any) => ({ ...p, revenueSyp: p.revenue })),
+      });
     } else if (reportType === 'clients') {
       sheets.push({ name: 'byStatus', head: ['status', 'count'], rows: data?.byStatus || [] });
     } else {
-      sheets.push({ name: 'topProducts', head: ['productName', 'quantitySold', 'totalRevenue'], rows: data?.topProducts || [] });
-      sheets.push({ name: 'lowStock', head: ['name', 'quantity', 'sellPrice'], rows: data?.lowStockProducts || [] });
+      // ورقةُ عملةٍ لا عمودُ «إيراداتٍ» واحد: ملفٌ يجمعُ دولارَ السطرِ وليرتَه في خانةٍ
+      // واحدةٍ يُفتحُ في Excel على أنَّه رقمٌ، والمرقُّ لا يفرقُ بينَ ١٠٠$ و١٠٠ ل.س.
+      sheets.push({ name: 'topProducts', head: ['productName', 'quantitySold'], rows: data?.topProducts || [] });
+      sheets.push({
+        name: 'revenueByCurrency',
+        head: ['productName', 'currency', 'total'],
+        rows: (data?.topProducts || []).flatMap((p: any) =>
+          (p.revenueByCurrency || []).map((r: any) => ({ productName: p.productName, currency: r.currency, total: r.total }))),
+      });
+      sheets.push({ name: 'lowStock', head: ['name', 'quantity', 'sellPrice', 'priceCurrency'], rows: data?.lowStockProducts || [] });
+      sheets.push({ name: 'stockValueByCurrency', head: ['currency', 'total'], rows: data?.stockValueByCurrency || [] });
     }
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = '\uFEFF' + sheets
@@ -282,7 +304,7 @@ export default function Reports() {
                         <TableRow key={plan.plan}>
                           <TableCell>{plan.plan}</TableCell>
                           <TableCell align="right">{plan.count}</TableCell>
-                          <TableCell align="right">{(plan.revenue || 0).toLocaleString()} ل.س</TableCell>
+                          <TableCell align="right">{lira(plan.revenue)}</TableCell>
                         </TableRow>
                       ))}
                       {(data.byPlan || []).length === 0 && (
@@ -396,7 +418,7 @@ export default function Reports() {
                             <TableRow key={product.productId}>
                               <TableCell>{product.productName}</TableCell>
                               <TableCell align="right">{product.quantitySold}</TableCell>
-                              <TableCell align="right">{(product.totalRevenue || 0).toLocaleString()} ل.س</TableCell>
+                              <TableCell align="right">{byCurrencyText(product.revenueByCurrency)}</TableCell>
                             </TableRow>
                           ))}
                           {(data.topProducts || []).length === 0 && (
@@ -433,7 +455,7 @@ export default function Reports() {
                                   size="small"
                                 />
                               </TableCell>
-                              <TableCell align="right">{(product.sellPrice || 0).toLocaleString()} ل.س</TableCell>
+                              <TableCell align="right">{priced(product.sellPrice, product.priceCurrency)}</TableCell>
                             </TableRow>
                           ))}
                           {(data.lowStockProducts || []).length === 0 && (
@@ -451,10 +473,10 @@ export default function Reports() {
 
                 <Card sx={{ mt: 3 }}>
                   <CardContent>
-                    <Typography variant="h6">إجمالي قيمة المخزون</Typography>
-                    <Typography variant="h3" color="primary.main">
-                      {(data.totalStockValue || 0).toLocaleString()} ل.س
-                    </Typography>
+                    <Typography variant="h6">قيمة المخزون حسب العملة</Typography>
+                    <Box color="primary.main">
+                      <MoneyTotals rows={data.stockValueByCurrency} variant="h4" />
+                    </Box>
                   </CardContent>
                 </Card>
               </>

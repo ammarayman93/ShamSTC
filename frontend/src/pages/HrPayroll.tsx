@@ -17,9 +17,9 @@ import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import {
     ADJUSTMENT_CATEGORIES, MONTHS_AR, RUN_STATUS, adjustmentLabel, apiError, fmtDateTime, fmtDay,
-    fmtMoney, fmtNum, runStatusLabel, todayIso,
+    fmtNum, runStatusLabel, todayIso,
 } from '../services/hrMeta';
-import { SETTLEMENT_CHOICES, currencyLabel, currencySymbol, boxCurrency, isForeign, useLatestRate } from '../services/money';
+import { SETTLEMENT_CHOICES, currencyLabel, currencySymbol, boxCurrency, isForeign, priced, useLatestRate } from '../services/money';
 import { ConfirmDialog } from './HrEmployees';
 import InlineError from '../components/InlineError';
 
@@ -435,7 +435,7 @@ export default function HrPayroll() {
                                                 </Typography>
                                             </TableCell>
                                             <TableCell align="center">{r.employeeCount}</TableCell>
-                                            <TableCell align="right">{fmtMoney(r.baseTotal, r.currency)}</TableCell>
+                                            <TableCell align="right">{priced(r.baseTotal, r.currency)}</TableCell>
                                             <TableCell align="right">
                                                 <Typography variant="body2" color="success.main">{fmtNum(r.additionsTotal)}</Typography>
                                             </TableCell>
@@ -443,7 +443,7 @@ export default function HrPayroll() {
                                                 <Typography variant="body2" color="error.main">{fmtNum(r.deductionsTotal)}</Typography>
                                             </TableCell>
                                             <TableCell align="right">
-                                                <Typography variant="body2" fontWeight={800}>{fmtMoney(r.netTotal, r.currency)}</Typography>
+                                                <Typography variant="body2" fontWeight={800}>{priced(r.netTotal, r.currency)}</Typography>
                                             </TableCell>
                                             <TableCell align="center">
                                                 <Chip size="small" color={RUN_STATUS[r.status]?.tone as any || 'default'}
@@ -540,10 +540,10 @@ export default function HrPayroll() {
                                 <Stack direction="row" spacing={1}>
                                     <Chip size="small" color="success"
                                         label={adjMixed ? `إضافات: ${fmtNum(adjSums.additions)} — عملاتٌ مختلفة`
-                                            : `إضافات: ${fmtMoney(adjSums.additions, adjCurrency)}`} />
+                                            : `إضافات: ${priced(adjSums.additions, adjCurrency)}`} />
                                     <Chip size="small" color="error"
                                         label={adjMixed ? `خصومات: ${fmtNum(adjSums.deductions)} — عملاتٌ مختلفة`
-                                            : `خصومات: ${fmtMoney(adjSums.deductions, adjCurrency)}`} />
+                                            : `خصومات: ${priced(adjSums.deductions, adjCurrency)}`} />
                                     <Chip size="small" variant="outlined" label={`${adjTotal} حركة`} />
                                 </Stack>
                             </Grid>
@@ -587,7 +587,7 @@ export default function HrPayroll() {
                                                         label={a.type === 'Addition' ? 'إضافة' : 'خصم'} />
                                                 </TableCell>
                                                 <TableCell>{adjustmentLabel(a.category)}</TableCell>
-                                                <TableCell align="right">{fmtMoney(a.amount, salaryCurrencyOf(a.employeeId))}</TableCell>
+                                                <TableCell align="right">{priced(a.amount, salaryCurrencyOf(a.employeeId))}</TableCell>
                                                 <TableCell>{a.reason || '—'}</TableCell>
                                                 <TableCell align="center">
                                                     <Typography variant="caption">
@@ -705,16 +705,16 @@ export default function HrPayroll() {
                                     <Summary label="الموظفون" value={String(runDetail.employeeCount)} />
                                 </Grid>
                                 <Grid item xs={6} sm={3}>
-                                    <Summary label="الأساسي" value={fmtMoney(runDetail.baseTotal, runDetail.currency)} />
+                                    <Summary label="الأساسي" value={priced(runDetail.baseTotal, runDetail.currency)} />
                                 </Grid>
                                 <Grid item xs={6} sm={3}>
-                                    <Summary label="الإضافات" value={fmtMoney(runDetail.additionsTotal, runDetail.currency)} />
+                                    <Summary label="الإضافات" value={priced(runDetail.additionsTotal, runDetail.currency)} />
                                 </Grid>
                                 <Grid item xs={6} sm={3}>
-                                    <Summary label="الخصومات" value={fmtMoney(runDetail.deductionsTotal, runDetail.currency)} />
+                                    <Summary label="الخصومات" value={priced(runDetail.deductionsTotal, runDetail.currency)} />
                                 </Grid>
                                 <Grid item xs={12} sm={4}>
-                                    <Summary label="الصافي" value={fmtMoney(runDetail.netTotal, runDetail.currency)} strong />
+                                    <Summary label="الصافي" value={priced(runDetail.netTotal, runDetail.currency)} strong />
                                 </Grid>
                                 <Grid item xs={12} sm={8}>
                                     <Summary label="التاريخ"
@@ -861,7 +861,7 @@ export default function HrPayroll() {
                             {boxes.length === 0 && <MenuItem value="" disabled>لا صناديق مفعّلة</MenuItem>}
                             {boxes.map((b) => (
                                 <MenuItem key={b.id} value={String(b.id)}>
-                                    {b.name} — {currencyLabel(boxCurrency(b))} · {fmtMoney(b.balance, b.currency)}
+                                    {b.name} — {currencyLabel(boxCurrency(b))} · {priced(b.balance, b.currency)}
                                 </MenuItem>
                             ))}
                         </TextField>
@@ -903,10 +903,10 @@ export default function HrPayroll() {
                             ) : null;
                         })()}
                         <Summary label={`الصافي المطلوب (${currencySymbol(payCurrency)})`}
-                            value={fmtMoney(payFor?.netTotal, payCurrency)} strong />
+                            value={priced(payFor?.netTotal, payCurrency)} strong />
                         {payShortfall > 0 && (
                             <Alert severity="warning">
-                                رصيد الصندوق أقل من الصافي بمقدار {fmtMoney(payShortfall, payCurrency)} — اشحن الصندوق أولاً
+                                رصيد الصندوق أقل من الصافي بمقدار {priced(payShortfall, payCurrency)} — اشحن الصندوق أولاً
                                 من صفحة الصناديق، وإلا رُفضت الحركة.
                             </Alert>
                         )}
@@ -918,7 +918,7 @@ export default function HrPayroll() {
                         )}
                         {paySameCurrency && payShortfall <= 0 && selectedPayBox && (
                             <Alert severity="info">
-                                يبقى في الصندوق بعد الصرف {fmtMoney(Number(selectedPayBox.balance) - Number(payFor?.netTotal || 0), selectedPayBox.currency)}.
+                                يبقى في الصندوق بعد الصرف {priced(Number(selectedPayBox.balance) - Number(payFor?.netTotal || 0), selectedPayBox.currency)}.
                             </Alert>
                         )}
                     </Stack>
@@ -1004,7 +1004,7 @@ export default function HrPayroll() {
             <ConfirmDialog
                 open={!!confirmAdj}
                 title="حذف الحركة"
-                message={`ستُحذف ${confirmAdj ? (confirmAdj.type === 'Addition' ? 'إضافة' : 'خصم') : ''} ${fmtMoney(confirmAdj?.amount, salaryCurrencyOf(confirmAdj?.employeeId))} عن ${confirmAdj?.employeeName || ''}. إن كانت ضمن مسودة فسيُعاد حساب المسير.`}
+                message={`ستُحذف ${confirmAdj ? (confirmAdj.type === 'Addition' ? 'إضافة' : 'خصم') : ''} ${priced(confirmAdj?.amount, salaryCurrencyOf(confirmAdj?.employeeId))} عن ${confirmAdj?.employeeName || ''}. إن كانت ضمن مسودة فسيُعاد حساب المسير.`}
                 onCancel={() => setConfirmAdj(null)}
                 onConfirm={deleteAdjustment}
             />

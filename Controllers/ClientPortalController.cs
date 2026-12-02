@@ -101,6 +101,10 @@ namespace ISPSystem.backend.Controllers
                     p.Unit,
                     p.Description,
                     price = p.SellPrice,
+                    // سعرُ البطاقة بعملةِ البطاقة: بلا هذا الحقلِ لا تملكُ الشاشةُ أن
+                    // تقولَ لأيِّ عملةٍ هذا الرقم، فتُسمِّيَ دولارَ الرفِّ ليرةً في وجهِ
+                    // من يدفع — والكتالوجُ كلُّه اليومَ بالدولارِ ما لم تُبدِّلْهُ البطاقة.
+                    currency = GoodsPricing.Effective(p.PriceCurrency),
                     inStock = p.Quantity > 0,
                     hasImage = p.Image != null && p.Image != ""
                 })

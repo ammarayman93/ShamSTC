@@ -27,6 +27,7 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { currencySymbol } from '../services/money';
 import { useConfirm } from '../components/Confirm';
 
 interface Plan {
@@ -229,7 +230,7 @@ export default function Plans() {
               <TableCell>#</TableCell>
               <TableCell>اسم الباقة</TableCell>
               <TableCell>السرعة</TableCell>
-              <TableCell>السعر (ل.س)</TableCell>
+              <TableCell>السعر ({currencySymbol('SYP')})</TableCell>
               <TableCell>المدة (يوم)</TableCell>
               <TableCell>الحالة</TableCell>
               <TableCell>الإجراءات</TableCell>
@@ -304,7 +305,7 @@ export default function Plans() {
             />
             <TextField
               fullWidth
-              label="السعر (ل.س)"
+              label={`السعر (${currencySymbol('SYP')})`}
               type="number"
               value={formData.price}
               onChange={(e) => setFormData({ ...formData, price: e.target.value })}

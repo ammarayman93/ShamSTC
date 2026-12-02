@@ -14,6 +14,7 @@ import {
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
+import { lira } from '../services/money';
 
 const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
   Online: 'success', Offline: 'error', Critical: 'error', Degraded: 'warning',
@@ -30,7 +31,6 @@ const SEVERITY: Record<string, 'error' | 'warning' | 'info'> = {
 
 const emptyTower = { name: '', code: '', region: '', location: '', latitude: '', longitude: '', notes: '', isActive: true };
 
-const money = (v: any) => Number(v || 0).toLocaleString('en-US') + ' ل.س';
 const shortDate = (v?: string) => (v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 const pct = (v?: number) => (v == null ? '—' : `${Math.round(v)}%`);
 
@@ -177,8 +177,8 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
         <StatChips label="منتهية" value={s.expiredSubscriptions} color={s.expiredSubscriptions ? 'error.main' : undefined} />
         <StatChips label="وصلات (ساقطة)" value={`${s.linksDown}/${s.linkCount}`} color={s.linksDown ? 'error.main' : undefined} />
         <StatChips label="تذاكر مفتوحة" value={s.openTickets} color={s.openTickets ? 'warning.main' : undefined} />
-        <StatChips label="تحصيل هذا الشهر" value={money(s.monthCollected)} />
-        <StatChips label="مستحقات" value={money(s.outstanding)} color={s.outstanding ? 'warning.main' : undefined} />
+        <StatChips label="تحصيل هذا الشهر" value={lira(s.monthCollected)} />
+        <StatChips label="مستحقات" value={lira(s.outstanding)} color={s.outstanding ? 'warning.main' : undefined} />
         <StatChips label="فواتير متأخرة" value={s.overdueInvoices} color={s.overdueInvoices ? 'error.main' : undefined} />
         <StatChips label="أجهزة إشارة ضعيفة" value={cpe.weak} color={cpe.weak ? 'warning.main' : undefined} />
         <StatChips label="متوسط الإشارة" value={cpe.avgSignal == null ? '—' : `${cpe.avgSignal} dBm`} />

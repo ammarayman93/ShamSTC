@@ -43,7 +43,7 @@ import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
-import { currencySymbol, boxCurrency, isForeign, settleChoices, useLatestRate } from '../services/money';
+import { currencySymbol, boxCurrency, isForeign, lira, settleChoices, useLatestRate } from '../services/money';
 import InlineError from '../components/InlineError';
 
 interface Client {
@@ -402,13 +402,13 @@ export default function Invoices() {
         <Grid item xs={12} md={3}>
           <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'success.main', color: 'success.contrastText' }}>
             <Typography variant="body2">المدفوع</Typography>
-            <Typography variant="h5">{totalPaid.toLocaleString()} ل.س</Typography>
+            <Typography variant="h5">{lira(totalPaid)}</Typography>
           </Paper>
         </Grid>
         <Grid item xs={12} md={3}>
           <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'error.main', color: 'error.contrastText' }}>
             <Typography variant="body2">غير المدفوع</Typography>
-            <Typography variant="h5">{totalUnpaid.toLocaleString()} ل.س</Typography>
+            <Typography variant="h5">{lira(totalUnpaid)}</Typography>
           </Paper>
         </Grid>
         <Grid item xs={12} md={3}>
@@ -460,7 +460,7 @@ export default function Invoices() {
                       title="بطاقةُ صاحبِ الفاتورة لم تُنسب لمركز: تُرى للمالك والمحاسبة وحدهما" />
                   )}
                 </TableCell>
-                <TableCell>{invoice.total.toLocaleString()} ل.س</TableCell>
+                <TableCell>{lira(invoice.total)}</TableCell>
                 <TableCell>{new Date(invoice.date).toLocaleDateString('ar-EG')}</TableCell>
                 <TableCell>{new Date(invoice.dueDate).toLocaleDateString('ar-EG')}</TableCell>
                 <TableCell>
@@ -538,7 +538,7 @@ export default function Invoices() {
               </FormControl>
             </Grid>
             <Grid item xs={12}>
-              <TextField fullWidth label="المبلغ" type="number" value={formData.amount} onChange={(e) => setFormData({ ...formData, amount: e.target.value })} InputProps={{ startAdornment: <InputAdornment position="start">ل.س</InputAdornment> }} />
+              <TextField fullWidth label="المبلغ" type="number" value={formData.amount} onChange={(e) => setFormData({ ...formData, amount: e.target.value })} InputProps={{ startAdornment: <InputAdornment position="start">{currencySymbol('SYP')}</InputAdornment> }} />
             </Grid>
             <Grid item xs={12}>
               <TextField fullWidth label="تاريخ الاستحقاق" type="date" value={formData.dueDate} onChange={(e) => setFormData({ ...formData, dueDate: e.target.value })} InputLabelProps={{ shrink: true }} />
@@ -580,7 +580,7 @@ export default function Invoices() {
                 <Grid item xs={12}>
                   <Divider sx={{ my: 2 }} />
                   <Typography variant="body2" color="textSecondary">المبلغ</Typography>
-                  <Typography variant="h4" color="primary">{selectedInvoice.total.toLocaleString()} ل.س</Typography>
+                  <Typography variant="h4" color="primary">{lira(selectedInvoice.total)}</Typography>
                 </Grid>
                 <Grid item xs={12}>
                   <Typography variant="body2" color="textSecondary">الحالة</Typography>
@@ -613,7 +613,7 @@ export default function Invoices() {
             <Grid container spacing={2} sx={{ mt: 1 }}>
               <Grid item xs={12}>
                 <Typography variant="body2" color="text.secondary">
-                  المبلغ: {payInvoice.total.toLocaleString()} ل.س
+                  المبلغ: {lira(payInvoice.total)}
                 </Typography>
               </Grid>
               <Grid item xs={12}>

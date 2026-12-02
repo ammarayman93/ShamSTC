@@ -8,12 +8,16 @@ import {
 import { Add as AddIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
+import { currencySymbol, priced } from '../services/money';
+import MoneyTotals from '../components/MoneyTotals';
 
 interface Product {
     id: number;
     name: string;
     modelNumber?: string;
     sellPrice: number;
+    // سعرُ البطاقةٍ يُحفَظ بعملةِ المادةِ لا بعملةِ الشاشةِ، والافتراضيُّ دولارٌ.
+    priceCurrency?: string | null;
     quantity: number;
 }
 
@@ -31,6 +35,9 @@ interface Sale {
     quantity: number;
     unitSellPrice: number;
     total: number;
+    // السطرُ يحملُ عملةَ بطاقةِ المادةِ التي بيعتْ: رقمٌ هنا بلا هذه التسميةِ يُقرأُ
+    // ليرةً وهو في الحقيقةِ دولارٌ.
+    currency?: string | null;
     clientId?: number;
     clientName?: string;
     serialNumber?: string;
@@ -166,7 +173,19 @@ export default function Sales() {
         }
     };
 
-    const totalAmount = sales.reduce((s, x) => s + x.total, 0);
+    // المجموعُ لا يعبرُ العملاتِ: الجمعُ المباشرُ يُلقي دولارَ سطرٍ في رقمٍ ليرِيٍّ،
+    // فتُجمَعُ كلُّ عملةٍ على حدةٍ وتُسمَّى.
+    const totalByCurrency = Array.from(
+        new Set(sales.map((s) => (s.currency || 'SYP').toUpperCase()))
+    )
+        .sort()
+        .map((currency) => ({
+            currency,
+            total: sales
+                .filter((s) => (s.currency || 'SYP').toUpperCase() === currency)
+                .reduce((sum, s) => sum + Number(s.total || 0), 0),
+        }));
+    const priceCurrency = products.find((p) => p.id === parseInt(formData.productId))?.priceCurrency;
 
     return (
         <Box>
@@ -197,8 +216,8 @@ export default function Sales() {
             <Grid container spacing={2} mb={3}>
                 <Grid item xs={12} md={4}>
                     <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'primary.main', color: 'primary.contrastText' }}>
-                        <Typography variant="body2">إجمالي المبيعات</Typography>
-                        <Typography variant="h5">{totalAmount.toLocaleString()} ل.س</Typography>
+                        <Typography variant="body2">إجمالي المبيعات حسب العملة</Typography>
+                        <MoneyTotals rows={totalByCurrency} />
                     </Paper>
                 </Grid>
                 <Grid item xs={12} md={4}>
@@ -236,8 +255,8 @@ export default function Sales() {
                                             <TableCell>{s.productName}</TableCell>
                                             <TableCell>{s.modelNumber || '-'}</TableCell>
                                             <TableCell>{s.quantity}</TableCell>
-                                            <TableCell>{(s.unitSellPrice ?? s.total / s.quantity).toLocaleString()} ل.س</TableCell>
-                                            <TableCell>{s.total.toLocaleString()} ل.س</TableCell>
+                                            <TableCell>{priced(s.unitSellPrice ?? s.total / s.quantity, s.currency)}</TableCell>
+                                            <TableCell>{priced(s.total, s.currency)}</TableCell>
                                             <TableCell>{s.clientName || '-'}</TableCell>
                                             <TableCell>{s.serialNumber || '-'}</TableCell>
                                             <TableCell>{new Date(s.date).toLocaleDateString('ar-EG')}</TableCell>
@@ -269,7 +288,7 @@ export default function Sales() {
                         <Select value={formData.productId} label="المنتج *" onChange={(e) => handleProductChange(e.target.value as string)}>
                             {products.filter((p) => p.quantity > 0).map((p) => (
                                 <MenuItem key={p.id} value={p.id}>
-                                    {p.name} {p.modelNumber ? `(${p.modelNumber})` : ''} — {p.sellPrice.toLocaleString()} ل.س — متوفر: {p.quantity}
+                                    {p.name} {p.modelNumber ? `(${p.modelNumber})` : ''} — {priced(p.sellPrice, p.priceCurrency)} — متوفر: {p.quantity}
                                 </MenuItem>
                             ))}
                         </Select>
@@ -281,10 +300,16 @@ export default function Sales() {
                                 onChange={(e) => setFormData({ ...formData, quantity: e.target.value })} />
                         </Grid>
                         <Grid item xs={6}>
+                            {/* المبلغُ يُحفَظُ بعملةِ بطاقةِ المادةِ لا بعملةِ هذهِ الشاشةِ:
+                                تسميةُ الخانةِ ليرةً تدعو المستخدمَ إلى كتابةِ سعرِ دولارٍ ليرياً. */}
                             <TextField fullWidth label="سعر المبيع للوحدة" type="number" margin="normal" value={formData.unitSellPrice}
                                 onChange={(e) => setFormData({ ...formData, unitSellPrice: e.target.value })}
-                                InputProps={{ endAdornment: <InputAdornment position="end">ل.س</InputAdornment> }}
-                                helperText="اتركه فارغاً لاستخدام سعر المنتج" />
+                                InputProps={{
+                                    endAdornment: priceCurrency ? (
+                                        <InputAdornment position="end">{currencySymbol(priceCurrency)}</InputAdornment>
+                                    ) : undefined
+                                }}
+                                helperText="اتركه فارغاً لاستخدام سعر المنتج — العملة من بطاقة المادة" />
                         </Grid>
                     </Grid>
 

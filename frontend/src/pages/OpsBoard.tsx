@@ -11,8 +11,7 @@ import {
   Inventory as StockIcon, Wallet as WalletIcon, Timer as TimerIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
-
-const money = (v: any) => `${Number(v || 0).toLocaleString('en-US')} ل.س`;
+import { lira } from '../services/money';
 const when = (v?: string) => (v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 const hm = (v: number) => (v < 1 ? 'الآن' : v < 24 ? `قبل ${Math.round(v)} س` : `قبل ${Math.round(v / 24)} يوم`);
 // القوائم تُقصّ عند سقف في الـ API؛ العنوان يذكر الكامل كي لا يُقرأ السقف كجردة
@@ -106,7 +105,7 @@ export default function OpsBoard() {
             <Grid item xs={6} md={3}><StatCard icon={<DayIcon />} tone="primary.main" label="زيارات مجدولة اليوم" value={c.visitsToday ?? 0} hint={`${c.visitsUnassigned ?? 0} طلب بلا فنّي`} /></Grid>
             <Grid item xs={6} md={3}><StatCard icon={<LateIcon />} tone={(c.visitsOverdue ?? 0) > 0 ? 'error.main' : 'success.main'} label="زيارات متأخرة عن موعدها" value={c.visitsOverdue ?? 0} /></Grid>
             <Grid item xs={6} md={3}><StatCard icon={<UrgentIcon />} tone={(c.ticketsUrgent ?? 0) > 0 ? 'error.main' : 'info.main'} label="تذاكر عاجلة مفتوحة" value={c.ticketsUrgent ?? 0} hint={`${c.ticketsUnassigned ?? 0} بلا مسؤول`} /></Grid>
-            <Grid item xs={6} md={3}><StatCard icon={<WalletIcon />} tone="success.main" label="تحصيل اليوم" value={money(c.collectedToday)} hint={`${c.overdueInvoices ?? 0} فاتورة متأخرة`} /></Grid>
+            <Grid item xs={6} md={3}><StatCard icon={<WalletIcon />} tone="success.main" label="تحصيل اليوم" value={lira(c.collectedToday)} hint={`${c.overdueInvoices ?? 0} فاتورة متأخرة`} /></Grid>
             <Grid item xs={6} md={3}><StatCard icon={<TowerIcon />} tone={(c.towersAttn ?? 0) > 0 ? 'warning.main' : 'success.main'} label="أبراج تحتاج انتباهاً" value={c.towersAttn ?? 0} /></Grid>
             <Grid item xs={6} md={3}><StatCard icon={<TimerIcon />} tone="warning.main" label="اشتراكات تنتهي اليوم" value={c.subsExpiringToday ?? 0} hint={`${c.subsExpired ?? 0} منتهية الآن`} /></Grid>
             <Grid item xs={6} md={3}><StatCard icon={<LinkIcon />} tone={(c.poolsNearFull ?? 0) > 0 ? 'error.main' : 'success.main'} label="نطاقات IP ≥ 75%" value={c.poolsNearFull ?? 0} /></Grid>
@@ -285,7 +284,7 @@ export default function OpsBoard() {
                   ))}
                 <Divider sx={{ my: 1 }} />
                 <Typography variant="caption" color="text.secondary">
-                  المستحقات المتأخرة: <b>{money(c.overdueAmount)}</b>
+                  المستحقات المتأخرة: <b>{lira(c.overdueAmount)}</b>
                 </Typography>
               </Paper>
             </Grid>

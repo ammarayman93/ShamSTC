@@ -298,7 +298,7 @@ export default function PurchaseInvoices() {
                   {/* غيرُ الليرة يُعلَّم بشارة؛ والأسطر الليرية تبقى بعرضها بلا زيادة. */}
                   <TableCell sx={{ width: 1, whiteSpace: 'nowrap' }}>
                     {isForeign(r.currency) && (
-                      <Tooltip title={r.exchangeRate ? `سعر الصرف: ${amount(r.exchangeRate)} ل.س` : 'بلا سعرٍ مسجَّل'}>
+                      <Tooltip title={r.exchangeRate ? `سعر الصرف: ${amount(r.exchangeRate)}` : 'بلا سعرٍ مسجَّل'}>
                         <Chip size="small" variant="outlined" label={r.currency} />
                       </Tooltip>
                     )}
@@ -410,7 +410,7 @@ export default function PurchaseInvoices() {
                     onChange={(e) => { const n = [...lines]; n[idx].unitCost = e.target.value; setLines(n); }} />
                 </Grid>
                 <Grid item xs={2}>
-                  <TextField fullWidth label="الإجمالي" value={((Number(line.quantity) || 0) * (Number(line.unitCost) || 0)).toFixed(2)} InputProps={{ readOnly: true }} />
+                  <TextField fullWidth label={`الإجمالي (${currencySymbol(form.currency)})`} value={amount((Number(line.quantity) || 0) * (Number(line.unitCost) || 0))} InputProps={{ readOnly: true }} />
                 </Grid>
                 <Grid item xs={1}>
                   <Button color="error" disabled={lines.length <= 1} onClick={() => setLines(lines.filter((_, i) => i !== idx))}>حذف</Button>
@@ -425,7 +425,7 @@ export default function PurchaseInvoices() {
             <Grid item xs={12}><Divider /></Grid>
             <Grid item xs={3}><TextField fullWidth type="number" label="ضريبة" value={form.tax} onChange={(e) => setForm({ ...form, tax: e.target.value })} /></Grid>
             <Grid item xs={3}><TextField fullWidth type="number" label="خصم" value={form.discount} onChange={(e) => setForm({ ...form, discount: e.target.value })} /></Grid>
-            <Grid item xs={3}><TextField fullWidth label="المجموع" value={grand.toFixed(2)} InputProps={{ readOnly: true }} /></Grid>
+            <Grid item xs={3}><TextField fullWidth label={`المجموع (${currencySymbol(form.currency)})`} value={amount(grand)} InputProps={{ readOnly: true }} /></Grid>
             <Grid item xs={3}>
               <TextField fullWidth select label="حالة الدفع" value={form.paymentStatus} onChange={(e) => setForm({ ...form, paymentStatus: e.target.value })}>
                 <MenuItem value="Paid">مدفوع</MenuItem>

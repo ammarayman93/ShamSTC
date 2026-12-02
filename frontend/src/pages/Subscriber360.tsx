@@ -19,6 +19,7 @@ import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
 import { onlineColors, onlineLabels, onlineNote, onlineTone, usageText } from '../services/liveState';
+import { lira } from '../services/money';
 import InlineError from '../components/InlineError';
 
 interface Overview {
@@ -67,8 +68,6 @@ const fmtDateTime = (v?: string) => {
     const d = new Date(v);
     return Number.isNaN(d.getTime()) ? v : d.toLocaleString('ar-SY', { dateStyle: 'short', timeStyle: 'short' });
 };
-const money = (v?: number) => `${(Number(v) || 0).toLocaleString('ar-SY', { maximumFractionDigits: 2 })} ل.س`;
-
 const payChip = (status?: string, isPaid?: boolean) => {
     const v = (status || (isPaid ? 'Paid' : 'Unpaid')).toLowerCase();
     if (v === 'paid') return { color: 'success' as const, label: 'مدفوعة' };
@@ -358,7 +357,7 @@ export default function Subscriber360() {
                                     <Stack direction="row" spacing={1} sx={{ my: 1, flexWrap: 'wrap', gap: 1 }}>
                                         {subscription.planSpeed && <Chip size="small" label={subscription.planSpeed} />}
                                         {typeof subscription.planPrice === 'number' && (
-                                            <Chip size="small" variant="outlined" label={money(subscription.planPrice)} />
+                                            <Chip size="small" variant="outlined" label={lira(subscription.planPrice)} />
                                         )}
                                         <Chip
                                             size="small"
@@ -492,7 +491,7 @@ export default function Subscriber360() {
                                         icon={<WalletIcon />}
                                         sx={{ mt: 1 }}
                                         color={(reseller.balance || 0) < 0 ? 'error' : 'success'}
-                                        label={`رصيد: ${money(reseller.balance)}`}
+                                        label={`رصيد: ${lira(reseller.balance)}`}
                                     />
                                     <Button size="small" sx={{ mt: 1 }} onClick={() => navigate('/resellers')}>
                                         فتح حساب الموزع
@@ -543,7 +542,7 @@ export default function Subscriber360() {
                                             <TableCell>{inv.invoiceNumber || `#${inv.id}`}</TableCell>
                                             <TableCell>{fmtDate(inv.date)}</TableCell>
                                             <TableCell>{fmtDate(inv.dueDate)}</TableCell>
-                                            <TableCell align="right">{money(inv.total)}</TableCell>
+                                            <TableCell align="right">{lira(inv.total)}</TableCell>
                                             <TableCell align="center"><Chip size="small" color={c.color} label={c.label} /></TableCell>
                                             <TableCell><Typography variant="caption">{inv.notes || '—'}</Typography></TableCell>
                                         </TableRow>
@@ -572,7 +571,7 @@ export default function Subscriber360() {
                                 {(payments ?? []).map((p) => (
                                     <TableRow key={p.id} hover>
                                         <TableCell>{fmtDateTime(p.date)}</TableCell>
-                                        <TableCell align="right">{money(p.amount)}</TableCell>
+                                        <TableCell align="right">{lira(p.amount)}</TableCell>
                                         <TableCell>{p.paymentMethod || '—'}</TableCell>
                                         <TableCell sx={{ direction: 'ltr' }}>{p.referenceNumber || '—'}</TableCell>
                                         <TableCell align="center">
@@ -708,7 +707,7 @@ export default function Subscriber360() {
                                                         <Chip size="small" color={boostActive.overdue ? 'error' : 'success'}
                                                             label={boostActive.overdue ? 'حان وقت رجوعه — ألِغِه ليعود الحدّ' : `سارٍ حتى ${fmtDateTime(boostActive.expiresAt)}`} />
                                                         <Chip size="small" variant="outlined" label={`${boostActive.daysLeft} يوم متبقٍ`} />
-                                                        <Chip size="small" variant="outlined" label={money(boostActive.amount)} />
+                                                        <Chip size="small" variant="outlined" label={lira(boostActive.amount)} />
                                                         {boostActive.invoiceId && <Chip size="small" label={`فاتورة #${boostActive.invoiceId}`} />}
                                                     </Stack>
                                                     <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
@@ -766,7 +765,7 @@ export default function Subscriber360() {
                                                     {fmtDate(b.startsAt)} ← {fmtDate(b.expiresAt)}
                                                 </Typography>
                                             </TableCell>
-                                            <TableCell align="right">{money(b.amount)}</TableCell>
+                                            <TableCell align="right">{lira(b.amount)}</TableCell>
                                             <TableCell>
                                                 <Chip size="small" color={b.status === 'Active' && !b.overdue ? 'success' : b.status === 'Active' ? 'warning' : 'default'}
                                                     label={b.status === 'Active' ? (b.overdue ? 'منتهٍ لم يُرجَّع' : 'سارٍ') : b.status === 'Cancelled' ? 'ملغى' : 'منتهٍ'} />

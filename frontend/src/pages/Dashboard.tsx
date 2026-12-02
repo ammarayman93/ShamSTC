@@ -16,6 +16,7 @@ import {
 } from '@mui/icons-material';
 import { alpha } from '@mui/material/styles';
 import api from '../services/api';
+import { lira } from '../services/money';
 
 interface DashboardData {
   clients: {
@@ -229,7 +230,7 @@ export default function Dashboard() {
         />
         <StatPill
           label="إيرادات الشهر"
-          value={`${Number(monthRevenue).toLocaleString('ar-SY')} ل.س`}
+          value={lira(monthRevenue)}
           icon={<MoneyIcon />}
           tone="primary"
         />

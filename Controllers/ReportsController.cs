@@ -158,45 +158,107 @@ namespace ISPSystem.backend.Controllers
             if (visibleShelves != null)
                 salesQuery = salesQuery.Where(s => s.WarehouseId == null || visibleShelves.Contains(s.WarehouseId.Value));
 
-            var topProducts = await salesQuery
+            var topProductsRaw = await salesQuery
                 .GroupBy(s => new { s.ProductId, s.Product.Name })
                 .Select(g => new
                 {
                     ProductId = g.Key.ProductId,
                     ProductName = g.Key.Name,
-                    QuantitySold = g.Sum(s => s.Quantity),
-                    TotalRevenue = g.Sum(s => s.Total)
+                    QuantitySold = g.Sum(s => s.Quantity)
                 })
                 .OrderByDescending(x => x.QuantitySold)
                 .Take(10)
                 .ToListAsync();
+
+            // الإيرادُ رقمٌ بعملةِ سطرِ البيعِ لا رقمٌ مجرَّدٌ: جمعُ «Totalِ» دولاريٍّ مع
+            // Totalِ ليرِيٍّ في خانةٍ واحدةٍ يُخرجُ عدداً لا يساوي نقوداً ولا بضاعةً،
+            // والعملةُ تُقرأُ من السطرِ لا من جهازِ المُشاهِد — فتُجمَعُ لكلِّ عملةٍ على حدةٍ
+            // وتُسمَّى، ولا يُخَمَّنُ لها سعرُ تحويلٍ لم يرضَ به أحدٌ.
+            var topIds = topProductsRaw.Select(p => p.ProductId).ToList();
+            var revenueByCurrency = await salesQuery
+                .Where(s => topIds.Contains(s.ProductId))
+                .GroupBy(s => new { s.ProductId, s.Currency })
+                .Select(g => new
+                {
+                    g.Key.ProductId,
+                    Currency = g.Key.Currency == null || g.Key.Currency == "" ? InvoiceCurrency.Base : g.Key.Currency,
+                    Total = g.Sum(s => s.Total)
+                })
+                .ToListAsync();
+
+            var topProducts = topProductsRaw
+                .Select(p => new
+                {
+                    p.ProductId,
+                    p.ProductName,
+                    p.QuantitySold,
+                    RevenueByCurrency = revenueByCurrency
+                        .Where(r => r.ProductId == p.ProductId)
+                        .OrderBy(r => r.Currency)
+                        .Select(r => new { currency = r.Currency, total = r.Total })
+                        .ToList()
+                })
+                .ToList();
 
             // الكميةُ رقمٌ على رفٍّ لا على بطاقة: المُقيَّدُ يرى نقصَ رفوفِه وقيمتَها
             // فقط، والمالكُ يرى بطاقةَ الشركة كما اعتاد (الرفوفُ عنده كلُّها).
             var lowStockProducts = visibleShelves == null
                 ? await _context.Products.AsNoTracking()
                     .Where(p => p.Quantity <= 10)
-                    .Select(p => new { Id = p.Id, Name = p.Name, Quantity = p.Quantity, SellPrice = p.SellPrice })
+                    .Select(p => new
+                    {
+                        Id = p.Id,
+                        Name = p.Name,
+                        Quantity = p.Quantity,
+                        SellPrice = p.SellPrice,
+                        PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency
+                    })
                     .ToListAsync()
                 : await _context.ProductStocks.AsNoTracking()
                     .Where(st => visibleShelves.Contains(st.WarehouseId))
-                    .GroupBy(st => new { Id = st.ProductId, Name = st.Product.Name, SellPrice = st.Product.SellPrice })
-                    .Select(g => new { Id = g.Key.Id, Name = g.Key.Name, Quantity = g.Sum(x => x.Quantity), SellPrice = g.Key.SellPrice })
+                    .GroupBy(st => new { Id = st.ProductId, Name = st.Product.Name, SellPrice = st.Product.SellPrice, st.Product.PriceCurrency })
+                    .Select(g => new
+                    {
+                        Id = g.Key.Id,
+                        Name = g.Key.Name,
+                        Quantity = g.Sum(x => x.Quantity),
+                        SellPrice = g.Key.SellPrice,
+                        PriceCurrency = g.Key.PriceCurrency == null || g.Key.PriceCurrency == "" ? InvoiceCurrency.Base : g.Key.PriceCurrency
+                    })
                     .Where(x => x.Quantity <= 10)
                     .ToListAsync();
 
-            var totalStockValue = (visibleShelves == null
-                ? await _context.Products.SumAsync(p => (decimal?)p.Quantity * p.CostPrice)
+            // قيمةُ المخزونِ تُجمَعُ داخلَ كلِّ عملةِ رفٍّ لا عبرَها: مضربُ الكميةِ في
+            // CostPrice يساوي ما تَساويهُ بطاقةُ المادة، وخلطُ دولارٍ بليرةٍ فيهِ
+            // يُقيّمُ الرفَّ بأرقامٍ لا بسعرٍ واحد.
+            var stockValueRaw = visibleShelves == null
+                ? await _context.Products.AsNoTracking()
+                    .GroupBy(p => p.PriceCurrency)
+                    .Select(g => new { Currency = g.Key, Value = g.Sum(p => (decimal?)p.Quantity * p.CostPrice) })
+                    .ToListAsync()
                 : await _context.ProductStocks.AsNoTracking()
                     .Where(st => visibleShelves.Contains(st.WarehouseId))
-                    .SumAsync(st => (decimal?)st.Quantity * st.Product.CostPrice)) ?? 0m;
+                    .GroupBy(st => st.Product.PriceCurrency)
+                    .Select(g => new { Currency = g.Key, Value = g.Sum(st => (decimal?)st.Quantity * st.Product.CostPrice) })
+                    .ToListAsync();
+
+            var stockValueByCurrency = stockValueRaw
+                .Select(x => new
+                {
+                    Currency = string.IsNullOrEmpty(x.Currency) ? InvoiceCurrency.Base : x.Currency,
+                    Value = x.Value ?? 0m
+                })
+                .GroupBy(x => x.Currency)
+                .Select(g => new { currency = g.Key, total = g.Sum(x => x.Value) })
+                .OrderBy(x => x.currency)
+                .ToList();
 
             return Ok(ApiResponse<object>.Ok(new
             {
                 Period = new { Start = start, End = end },
                 TopProducts = topProducts,
                 LowStockProducts = lowStockProducts,
-                TotalStockValue = totalStockValue
+                StockValueByCurrency = stockValueByCurrency
             }));
         }
 

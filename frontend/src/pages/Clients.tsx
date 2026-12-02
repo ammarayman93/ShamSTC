@@ -61,7 +61,7 @@ import { noteRead, noteUnread } from '../services/readState';
 import { ReceivePointFields } from '../components/ReceivePointFields';
 import { onlineColors, onlineLabels, onlineNote, onlineTone } from '../services/liveState';
 import { useAuth } from '../context/AuthContext';
-import { boxCurrency, currencySymbol, isForeign, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
+import { boxCurrency, currencySymbol, isForeign, lira, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
 
 interface Plan {
     id: number;
@@ -1729,7 +1729,7 @@ const handleResetPasswordConfirm = async () => {
                         >
                             {plans.map((plan) => (
                                 <MenuItem key={plan.id} value={plan.id}>
-                                    {plan.name} — {plan.speed} — {Number(plan.price).toLocaleString()} ل.س
+                                    {plan.name} — {plan.speed} — {lira(plan.price)}
                                     {plan.durationDays ? ` — ${plan.durationDays} يوم` : ''}
                                 </MenuItem>
                             ))}
@@ -1767,7 +1767,7 @@ const handleResetPasswordConfirm = async () => {
                     </Grid>
                     {renewPlan && Number(renewPlan.price) > 0 && (
                         <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
-                            {`يُدفع ${priced(renewPlan.price)} في الفاتورة والدفعة،`}
+                            {`يُدفع ${lira(renewPlan.price)} في الفاتورة والدفعة،`}
                             {isForeign(renewSettleCur)
                                 ? `وتُقبَض قيمتُها في جيبٍ بـ${currencySymbol(renewSettleCur)} بسعرِ يومِها.`
                                 : 'وهي الليرةُ نفسها التي تدخل الصندوق.'}

@@ -5,6 +5,8 @@ import {
 } from '@mui/material';
 import { AccountBalanceWallet, TrendingUp, TrendingDown } from '@mui/icons-material';
 import api from '../services/api';
+import { priced } from '../services/money';
+import MoneyTotals from '../components/MoneyTotals';
 
 export default function CashFlow() {
   const [summary, setSummary] = useState<any>(null);
@@ -58,7 +60,7 @@ export default function CashFlow() {
                 </Box>
                 <Typography variant="caption" color="text.secondary">{b.code}</Typography>
                 <Typography variant="h5" fontWeight={800} mt={1}>
-                  {Number(b.balance).toLocaleString()} ل.س
+                  {priced(b.balance, b.currency)}
                 </Typography>
               </CardContent>
             </Card>
@@ -67,10 +69,10 @@ export default function CashFlow() {
         <Grid item xs={12} sm={6} md={4}>
           <Card sx={{ borderRadius: 3, bgcolor: 'primary.main', color: '#fff' }}>
             <CardContent>
-              <Typography fontWeight={700}>إجمالي الأرصدة</Typography>
-              <Typography variant="h5" fontWeight={800} mt={1}>
-                {Number(summary?.totalBalance || 0).toLocaleString()} ل.س
-              </Typography>
+              <Typography fontWeight={700}>أرصدة الصناديق حسب العملة</Typography>
+              <Box mt={1} color="#fff">
+                <MoneyTotals rows={summary?.byCurrency} />
+              </Box>
             </CardContent>
           </Card>
         </Grid>
@@ -83,9 +85,9 @@ export default function CashFlow() {
               <TrendingUp color="success" />
               <Typography>وارد اليوم</Typography>
             </Box>
-            <Typography variant="h5" fontWeight={700} color="success.main">
-              {Number(daily?.incoming || 0).toLocaleString()}
-            </Typography>
+            <Box mt={0.5} color="success.main">
+              <MoneyTotals rows={daily?.incomingByCurrency} />
+            </Box>
           </Paper>
         </Grid>
         <Grid item xs={12} md={4}>
@@ -94,17 +96,17 @@ export default function CashFlow() {
               <TrendingDown color="error" />
               <Typography>صادر اليوم</Typography>
             </Box>
-            <Typography variant="h5" fontWeight={700} color="error.main">
-              {Number(daily?.outgoing || 0).toLocaleString()}
-            </Typography>
+            <Box mt={0.5} color="error.main">
+              <MoneyTotals rows={daily?.outgoingByCurrency} />
+            </Box>
           </Paper>
         </Grid>
         <Grid item xs={12} md={4}>
           <Paper sx={{ p: 2, borderRadius: 3 }}>
             <Typography>صافي اليوم</Typography>
-            <Typography variant="h5" fontWeight={700}>
-              {Number(daily?.net || 0).toLocaleString()}
-            </Typography>
+            <Box mt={0.5}>
+              <MoneyTotals rows={daily?.netByCurrency} />
+            </Box>
           </Paper>
         </Grid>
       </Grid>
@@ -133,7 +135,7 @@ export default function CashFlow() {
                   <Chip size="small" color={t.direction === 'In' ? 'success' : 'error'}
                     label={t.direction === 'In' ? 'وارد' : 'صادر'} />
                 </TableCell>
-                <TableCell align="right">{Number(t.amount).toLocaleString()}</TableCell>
+                <TableCell align="right">{priced(t.amount, t.currency)}</TableCell>
                 <TableCell>{t.referenceType || '—'}</TableCell>
                 <TableCell>{t.notes || '—'}</TableCell>
               </TableRow>

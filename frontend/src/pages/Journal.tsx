@@ -10,6 +10,7 @@ import {
     Print as PrintIcon, Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { lira } from '../services/money';
 import { noteRead, noteUnread } from '../services/readState';
 import { printNode, type PaperWidth } from '../services/printing';
 
@@ -37,10 +38,6 @@ interface AccountOption {
     isActive: boolean;
     isPostable: boolean;
 }
-
-const money = (v: unknown) => Number(v ?? 0).toLocaleString('en-US', {
-    minimumFractionDigits: 2, maximumFractionDigits: 2,
-});
 
 const fmtDate = (v?: string) => {
     if (!v) return '—';
@@ -102,7 +99,7 @@ export default function Journal() {
             <div><div class="doc-brand">SHAM TECH</div><div class="doc-sub">دفتر اليومية</div></div>
             <div class="doc-sub" style="text-align:left">${new Date().toLocaleString('ar-EG')}<br>
             الفترة: ${from || 'البداية'} – ${to || 'اليوم'}<br>
-            ${entries.length} قيداً — مدين ${money(totals.debit)} / دائن ${money(totals.credit)}
+            ${entries.length} قيداً — مدين ${lira(totals.debit)} / دائن ${lira(totals.credit)}
             ${cut ? `<br>يُطبع ما على الشاشة فقط (أحدث ${limit} قيداً)` : ''}</div>
           </div>`;
         printNode(bodyRef.current, width, header);
@@ -116,7 +113,7 @@ export default function Journal() {
                 <Chip size="small" label={`${entries.length} قيداً`} />
                 <Chip
                     size="small" variant="outlined"
-                    label={`مدين ${money(totals.debit)} / دائن ${money(totals.credit)}`}
+                    label={`مدين ${lira(totals.debit)} / دائن ${lira(totals.credit)}`}
                     sx={{
                         fontWeight: 700,
                         color: Math.abs(totals.debit - totals.credit) < 0.01 ? theme.palette.success.main : theme.palette.error.main,
@@ -217,8 +214,8 @@ export default function Journal() {
                                                     {e.createdBy || '—'}
                                                 </Typography>
                                             </TableCell>
-                                            <TableCell align="right">{money(sum(e.lines, 'debit'))}</TableCell>
-                                            <TableCell align="right">{money(sum(e.lines, 'credit'))}</TableCell>
+                                            <TableCell align="right">{lira(sum(e.lines, 'debit'))}</TableCell>
+                                            <TableCell align="right">{lira(sum(e.lines, 'credit'))}</TableCell>
                                         </TableRow>
                                         {expanded && (
                                             <TableRow>
@@ -242,8 +239,8 @@ export default function Journal() {
                                                                         </Typography>
                                                                     </TableCell>
                                                                     <TableCell>{l.accountName}</TableCell>
-                                                                    <TableCell align="right">{l.debit ? money(l.debit) : '—'}</TableCell>
-                                                                    <TableCell align="right">{l.credit ? money(l.credit) : '—'}</TableCell>
+                                                                    <TableCell align="right">{l.debit ? lira(l.debit) : '—'}</TableCell>
+                                                                    <TableCell align="right">{l.credit ? lira(l.credit) : '—'}</TableCell>
                                                                 </TableRow>
                                                             ))}
                                                         </TableBody>
@@ -415,12 +412,12 @@ function PostEntryDialog({ open, onClose, onPosted }: {
 
                 <Divider sx={{ my: 1.5 }} />
                 <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" useFlexGap>
-                    <Typography variant="body2">مدين: <b>{money(debit)}</b></Typography>
-                    <Typography variant="body2">دائن: <b>{money(credit)}</b></Typography>
+                    <Typography variant="body2">مدين: <b>{lira(debit)}</b></Typography>
+                    <Typography variant="body2">دائن: <b>{lira(credit)}</b></Typography>
                     <Chip
                         size="small"
                         color={Math.abs(diff) < 0.01 ? 'success' : 'error'}
-                        label={Math.abs(diff) < 0.01 ? 'متوازن' : `فرق ${money(diff)}`}
+                        label={Math.abs(diff) < 0.01 ? 'متوازن' : `فرق ${lira(diff)}`}
                     />
                 </Stack>
             </DialogContent>

@@ -12,6 +12,8 @@ import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
+import { priced } from '../services/money';
+import MoneyTotals from '../components/MoneyTotals';
 
 interface Warehouse {
   id: number;
@@ -25,6 +27,9 @@ interface Warehouse {
   productCount: number;
   totalUnits: number;
   stockValue: number;
+  // رفٌّ كلُّه دولارٌ له رقمٌ دولارِيّ، ورفٌّ مختلطٌ بلا سعرٍ محفوظٍ لا رقمَ له:
+  // null تعني «لم يُقيَّم»، لا «صفر».
+  stockValueCurrency?: string | null;
 }
 
 interface Branch {
@@ -147,10 +152,22 @@ export default function Warehouses() {
     }
   };
 
+  // الجمعُ لا يعبرُ العملاتِ: رفٌّ دولارِيٌّ في مجموعٍ ليرِيٍّ يُولّدُ ثروةً من فرقِ
+  // السعرين، فتُجمَعُ كلُّ عملةٍ على حدةٍ ويُعلَنُ الرفُّ الذي لم يُقيَّم.
   const totals = rows.reduce(
-    (acc, w) => ({ units: acc.units + w.totalUnits, value: acc.value + Number(w.stockValue) }),
-    { units: 0, value: 0 },
+    (acc, w) => ({ units: acc.units + w.totalUnits }),
+    { units: 0 },
   );
+  const valueByCurrency = Object.values(
+    rows.reduce<Record<string, { currency: string; total: number }>>((acc, w) => {
+      const currency = (w.stockValueCurrency || '').toUpperCase();
+      if (!currency) return acc;
+      const row = acc[currency] || (acc[currency] = { currency, total: 0 });
+      row.total += Number(w.stockValue) || 0;
+      return acc;
+    }, {}),
+  ).sort((a, b) => a.currency.localeCompare(b.currency));
+  const unvalued = rows.filter((w) => !w.stockValueCurrency && w.productCount > 0).length;
 
   return (
     <Box>
@@ -187,8 +204,13 @@ export default function Warehouses() {
         </Grid>
         <Grid item xs={12} sm={4}>
           <Paper sx={{ p: 2, textAlign: 'center', bgcolor: 'success.main', color: 'success.contrastText' }}>
-            <Typography variant="body2">قيمة المخزون</Typography>
-            <Typography variant="h5">{Math.round(totals.value).toLocaleString()} ل.س</Typography>
+            <Typography variant="body2">قيمة المخزون حسب العملة</Typography>
+            <MoneyTotals rows={valueByCurrency} />
+            {unvalued > 0 && (
+              <Typography variant="caption" sx={{ display: 'block', mt: 0.5 }}>
+                {`رفٌّ واحد أو ${unvalued} رفوفٌ مختلطةٌ لم تُقيَّم: لا سعر صرفٍ محفوظٍ لها.`}
+              </Typography>
+            )}
           </Paper>
         </Grid>
       </Grid>
@@ -241,7 +263,9 @@ export default function Warehouses() {
                     </Box>
                     <Box>
                       <Typography variant="caption" color="text.secondary">بالقيمة</Typography>
-                      <Typography fontWeight={700}>{Math.round(Number(w.stockValue)).toLocaleString()} ل.س</Typography>
+                      <Typography fontWeight={700}>
+                        {w.stockValueCurrency ? priced(w.stockValue, w.stockValueCurrency) : 'لم يُقيَّم'}
+                      </Typography>
                     </Box>
                   </Box>
                   {w.notes && (
