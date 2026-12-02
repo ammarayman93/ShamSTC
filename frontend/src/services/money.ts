@@ -3,6 +3,7 @@
 // تُخزّن سعرها لحظة صدورها، وإلّا تغيّر رقمُ فاتورةٍ قديمة بتغيّر السوق.
 import { useEffect, useState } from 'react';
 import api from './api';
+import { noteRead, noteUnread } from './readState';
 
 export const CURRENCIES = [
   { value: 'SYP', label: 'ليرة سورية', symbol: 'ل.س' },
@@ -63,6 +64,8 @@ export function dualValue(foreign: number, base: number, currency?: string): str
 
 // سعرُ آخر سجلٍّ لعملة؛ null يعني لا سجلّ — وعندها يحقّ للموظّف أن يُدخله يدوياً
 // ولا يحقّ للنظام أن يخمّن فيرحّل فاتورةً بتقييمٍ لم يرضَ هو به.
+// لكنَّ null هذهِ تغطِّي حالتينِ: سجلٌ غيرُ موجودٍ، ورحلةٌ لم تصلْ — والثانيةُ
+// تعني أنَّ السعرَ قد يكونُ موجوداً ولا يُعرَفُ، فلتُسمَّ قبلَ أن يُخمَّنَ رقمٌ.
 export function useLatestRate(currency?: string) {
   const [rate, setRate] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -76,8 +79,11 @@ export function useLatestRate(currency?: string) {
         if (!alive) return;
         const d = r.data?.data ?? r.data;
         setRate(d && d.rate ? Number(d.rate) : null);
+        noteRead('سعر الصرف');
       })
-      .catch(() => { if (alive) setRate(null); })
+      .catch((err) => {
+        if (alive) { noteUnread('سعر الصرف', err); setRate(null); }
+      })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [currency]);
@@ -116,8 +122,11 @@ export function useCashBoxes(path = '/cash-boxes') {
         const d = r.data?.data ?? r.data;
         const rows = Array.isArray(d) ? d : (d?.items || d?.rows || d?.data || []);
         setBoxes(Array.isArray(rows) ? rows : []);
+        noteRead('الصناديق');
       })
-      .catch(() => setBoxes([]))
+      // صندوقٌ لم يُعرَفْ غيرُ صندوقٍ لا وجودَ لهُ: البيعُ بلا صندوقٍ يُسنِدُ الخادمُ
+      // مالَهُ إلى الافتراضيِّ، فيُخصَمُ الدولارُ من جيبِ الليرةِ لأنَّ الرحلةَ تعثّرتْ.
+      .catch((err) => { noteUnread('الصناديق', err); setBoxes([]); })
       .finally(() => setLoading(false));
   };
   useEffect(() => { load(); }, [path]);

@@ -14,6 +14,7 @@ import {
     ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis,
 } from 'recharts';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import { TRAFFIC_COLORS } from '../theme/charts';
 
@@ -115,8 +116,10 @@ export default function Analytics() {
     useEffect(() => {
         if (!canView) return;
         api.get('/branches/options')
-            .then((res) => setBranches(res?.data?.data ?? []))
-            .catch(() => setBranches([]));
+            .then((res) => { setBranches(res?.data?.data ?? []); noteRead('الفروع'); })
+            // فرعٌ لم يصلْ في القائمةِ لا يعني أنَّ لا فروعَ: التحليلُ بلا فلترٍ يبدو
+            // كأنَّه للشبكةِ كلِّها، فيُقرأُ رقمُ فرعٍ غائبٍ على أنَّه صفرٌ حقيقيٌّ.
+            .catch((err) => { noteUnread('الفروع', err); setBranches([]); });
     }, [canView]);
 
     const client = clientId && Number(clientId) > 0 ? Number(clientId) : undefined;

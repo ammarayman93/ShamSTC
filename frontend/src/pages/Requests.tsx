@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Search as SearchIcon, Visibility as VisibilityIcon } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
 
@@ -254,8 +255,12 @@ export default function Requests() {
   useEffect(() => {
     let alive = true;
     Promise.all([
-      api.get('/users', { params: { pageSize: 200 } }).catch(() => null),
-      api.get('/cash-boxes').catch(() => null),
+      api.get('/users', { params: { pageSize: 200 } })
+        .then((r) => { noteRead('الموظفون'); return r; })
+        .catch((err) => { noteUnread('الموظفون', err); return null; }),
+      api.get('/cash-boxes')
+        .then((r) => { noteRead('الصناديق'); return r; })
+        .catch((err) => { noteUnread('الصناديق', err); return null; }),
     ]).then(([u, b]) => {
       if (!alive) return;
       const ud = u?.data?.data?.data ?? u?.data?.data ?? [];
@@ -263,6 +268,8 @@ export default function Requests() {
       const bd = b?.data?.data ?? b?.data ?? [];
       const boxes = Array.isArray(bd) ? bd : [];
       setCashBoxes(boxes);
+      // التحويلُ بلا صندوقٍ محددٍ يتركُ الخادمَ يختارُ «صندوقَ المبيعاتِ الافتراضيَّ»:
+      // قرارٌ ماليٌّ يُتَّخذُ لأنَّ الرحلةَ سقطتْ، لا لأنَّ الموظفَ أرادَ ذلكَ.
       const sales = boxes.find((x: any) => x.code === 'SALES');
       if (sales) setConvertForm((f) => ({ ...f, cashBoxId: String(sales.id) }));
     });

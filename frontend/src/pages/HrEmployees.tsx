@@ -10,6 +10,7 @@ import {
     Refresh as RefreshIcon, Schedule as ScheduleIcon, Search as SearchIcon, Visibility as ViewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import {
     DAY_LABELS, LEAVE_STATUS, LEAVE_TYPE, apiError, fmtDay, fmtMoney, fmtNum, shiftLabel, todayIso, workDaysLabel,
@@ -196,8 +197,11 @@ export default function HrEmployees() {
                 const data = res?.data?.data ?? {};
                 const list = data.data ?? data.items ?? [];
                 setUsers(list.map((u: any) => ({ id: u.id, label: `${u.fullName || u.username} (${u.username})` })));
+                noteRead('حسابات الدخول');
             })
-            .catch(() => setUsers([]));
+            // ربطُ الموظفِ بحسابِ دخولٍ اختيارٌ إن لم تُقرأْ القائمةُ صارَ نفياً:
+            // «لا حساباتٍ» تعني عندَ الشاشةِ أنَّ أحداً لم يُنشَأْ بعدَ، لا أنَّ أحداً لم يصلْ.
+            .catch((err) => { noteUnread('حسابات الدخول', err); setUsers([]); });
     }, [hasPermission]);
 
     const openCreate = () => {

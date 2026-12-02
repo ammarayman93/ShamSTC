@@ -11,6 +11,7 @@ import {
     Refresh as RefreshIcon, Search as SearchIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 
@@ -81,8 +82,10 @@ export default function IpPools() {
     useEffect(() => {
         if (!canManage) return;
         api.get('/clients/options')
-            .then((res) => setClients(res?.data?.data ?? []))
-            .catch(() => setClients([]));
+            // «لا مشتركينَ» في قائمةِ التخصيصِ تُقرَأُ أنَّ المجمَّعةَ كلَّها حرّةٌ،
+            // فيُخصَّصُ عنوانٌ هو عندَ بيتٍ آخرَ — والعطلُ في الرحلةِ لا في الجدولِ.
+            .then((res) => { setClients(res?.data?.data ?? []); noteRead('المشتركون'); })
+            .catch((err) => { noteUnread('المشتركون', err); setClients([]); });
     }, [canManage]);
 
     useEffect(() => {

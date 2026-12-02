@@ -11,6 +11,7 @@ import {
   QrCodeScanner, ViewModule, TableRows,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import ImageThumbnail, { materialImageHref } from '../components/ImageThumbnail';
 import BarcodeScanner from '../components/BarcodeScanner';
 import {
@@ -180,8 +181,10 @@ export default function Materials() {
 
   useEffect(() => {
     api.get('/warehouses')
-      .then((res) => setWarehouses(res.data?.data ?? []))
-      .catch(() => setWarehouses([]));
+      // المستودعُ مرشِّحُ الكميّةِ لا نتائجَها: فارغٌ لسقوطِ الرحلةِ يجعلُ كلَّ رفٍّ
+      // يبدو «غيرَ مخزَّنٍ»، فتُطلَبُ بضاعةٌ موجودةٌ فعلاً في مستودعٍ آخرَ.
+      .then((res) => { setWarehouses(res.data?.data ?? []); noteRead('المستودعات'); })
+      .catch((err) => { noteUnread('المستودعات', err); setWarehouses([]); });
   }, []);
 
   // المسحُ سؤالٌ مباشر لا فلترٌ نصّي: رقمٌ مطابقٌ لمادةٍ واحدة يفتح بطاقتها فوراً،

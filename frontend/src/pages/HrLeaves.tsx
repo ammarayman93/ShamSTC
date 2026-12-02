@@ -11,6 +11,7 @@ import {
     Block as BlockIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import {
     LEAVE_STATUS, LEAVE_STATUS_TONE, LEAVE_TYPES, LEAVE_TYPE, apiError, fmtDateTime, fmtDay,
@@ -177,13 +178,21 @@ export default function HrLeaves() {
 
     useEffect(() => {
         api.get('/hr/employees', { params: { pageSize: 500 } })
-            .then((res) => setEmployees((res?.data?.data?.items ?? []).map((e: any) => ({
-                id: e.id, label: e.jobTitle ? `${e.fullName} — ${e.jobTitle}` : e.fullName,
-            }))))
-            .catch(() => setEmployees([]));
+            .then((res) => {
+                setEmployees((res?.data?.data?.items ?? []).map((e: any) => ({
+                    id: e.id, label: e.jobTitle ? `${e.fullName} — ${e.jobTitle}` : e.fullName,
+                })));
+                noteRead('الموظفون');
+            })
+            // طلبُ إجازةٍ لموظفٍ «غيرِ موجودٍ» يُرفَضُ ظلماً: الفارغُ هنا قد يكونُ
+            // رحلةَ `/hr/employees` الساقطةَ، لا خلوَّ السجلِّ من أسماءٍ.
+            .catch((err) => { noteUnread('الموظفون', err); setEmployees([]); });
         api.get('/hr/departments/options')
-            .then((res) => setDepartments((res?.data?.data ?? []).map((d: any) => ({ id: d.id, label: d.name }))))
-            .catch(() => setDepartments([]));
+            .then((res) => {
+                setDepartments((res?.data?.data ?? []).map((d: any) => ({ id: d.id, label: d.name })));
+                noteRead('الأقسام');
+            })
+            .catch((err) => { noteUnread('الأقسام', err); setDepartments([]); });
     }, []);
 
     const refreshAll = () => { load(); loadBadge(); if (tab === 1) loadBalances(); };

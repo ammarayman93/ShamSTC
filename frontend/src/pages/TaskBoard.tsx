@@ -12,6 +12,7 @@ import {
   Phone as PhoneIcon, MoreVert as MoreIcon, AssignmentInd as AssignIcon, LinkOff as UnassignIcon, OpenInNew as OpenIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 
 const money0 = (v: any) => Number(v || 0);
@@ -132,7 +133,15 @@ function InstallWizard({ open, onClose, onDone, clients, staff }: any) {
     let alive = true;
     api.get('/client-requests/installations/conflicts', {
       params: { techId: form.assignedTo, date: new Date(form.scheduledDate).toISOString() },
-    }).then((res) => { if (alive) setConflict(res.data?.data ?? null); }).catch(() => { if (alive) setConflict(null); });
+    }).then((res) => {
+      if (!alive) return;
+      setConflict(res.data?.data ?? null);
+      noteRead('تعارض المواعيد');
+    }).catch((err) => {
+      // «لا تعارضَ» نتيجةُ سؤالٍ، لا غيابُ سؤالٍ: صفرُ التحذيرِ هنا يعني أنَّ فنيَّينِ
+      // في بيتينِ في الساعةِ ذاتِها، والسببُ أنَّ الخدمةَ لم تُجِبْ لا أنَّ اليومَ فارغٌ.
+      if (alive) { noteUnread('تعارض المواعيد', err); setConflict(null); }
+    });
     return () => { alive = false; };
   }, [form.assignedTo, form.scheduledDate]);
 
@@ -328,8 +337,12 @@ export default function TaskBoard() {
   useEffect(() => {
     let alive = true;
     Promise.all([
-      api.get('/clients/options').catch(() => null),
-      api.get('/users', { params: { pageSize: 200 } }).catch(() => null),
+      api.get('/clients/options')
+        .then((r) => { noteRead('المشتركون'); return r; })
+        .catch((err) => { noteUnread('المشتركون', err); return null; }),
+      api.get('/users', { params: { pageSize: 200 } })
+        .then((r) => { noteRead('الموظفون'); return r; })
+        .catch((err) => { noteUnread('الموظفون', err); return null; }),
     ]).then(([c, u]) => {
       if (!alive) return;
       const cd = c?.data?.data ?? [];

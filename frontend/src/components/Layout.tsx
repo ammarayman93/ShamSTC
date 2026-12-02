@@ -96,6 +96,7 @@ import { BrandMark, BrandTagline } from './Brand';
 import PageErrorBoundary from './PageErrorBoundary';
 import { ConfirmProvider } from './Confirm';
 import api from '../services/api';
+import { clearUnreadLists, unreadListsText, useUnreadLists } from '../services/readState';
 
 const drawerWidth = 280;
 
@@ -335,6 +336,7 @@ export default function Layout() {
         hr: false,
     });
     const { user, logout, isAdmin, permissionsUnknown, hasAnyPermission, hasPermission } = useAuth();
+    const unreadLists = useUnreadLists();
     const { isDarkMode, toggleTheme } = useAppTheme();
     const theme = useTheme();
     const navigate = useNavigate();
@@ -809,6 +811,15 @@ export default function Layout() {
                     <Alert severity="warning" sx={{ mb: 2, direction: 'rtl' }}>
                         لم تُقرأ صلاحياتك من الخادم، فقد لا تظهر بعض القوائم رغم أن حسابك يسمح بها.
                         المشكلة في الخدمة لا في دورك — أعد المحاولة بعد قليل أو أبلغ المدير.
+                    </Alert>
+                )}
+                {unreadLists.length > 0 && (
+                    // الفراغُ الذي سببُهُ طلبٌ ساقطٌ يُنتجُ قراراً خاطئاً: إضافةُ صندوقٍ
+                    // «جديدٍ» تكراراً، أو تحويلُ طلبٍ بلا صندوقٍ، أو فرعٌ ثانٍ باسمٍ ثانٍ.
+                    // الشاشةُ لا تملكُ أن تُصلحَ الطلبَ، لكنَّها تملكُ أن تُسمِّيَ ما لم تصلْ.
+                    <Alert severity="warning" sx={{ mb: 2, direction: 'rtl' }} onClose={clearUnreadLists}>
+                        لم تصلْ قوائم مساندة من الخادم: {unreadListsText(unreadLists)}.
+                        فراغُها عدمُ وصولٍ لا عدمُ وجودٍ — لا تُضِفْ بديلاً ولا تُغيِّرْ قيمةً اعتماداً عليها، وأعدْ فتح الشاشة.
                     </Alert>
                 )}
                 <ConfirmProvider>

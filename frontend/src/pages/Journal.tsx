@@ -10,6 +10,7 @@ import {
     Print as PrintIcon, Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { printNode, type PaperWidth } from '../services/printing';
 
 interface EntryLine {
@@ -290,9 +291,14 @@ function PostEntryDialog({ open, onClose, onPosted }: {
     useEffect(() => {
         if (!open) return;
         api.get('/accounting/accounts')
-            .then((res) => setAccounts((res?.data?.data ?? [])
-                .filter((a: AccountOption) => a.isActive && a.isPostable)))
-            .catch(() => setAccounts([]));
+            // شجرةُ الحساباتِ هي ما يمنعُ قيداً غيرَ متوازنٍ: فراغُها من رحلةٍ ساقطةٍ
+            // يتركُ الموظفَ يختارُ حساباً من ذاكرتِهِ، وقد يكتبُ رصيداً في غيرَ محلِّه.
+            .then((res) => {
+                setAccounts((res?.data?.data ?? [])
+                    .filter((a: AccountOption) => a.isActive && a.isPostable));
+                noteRead('حسابات دفتر الأستاذ');
+            })
+            .catch((err) => { noteUnread('حسابات دفتر الأستاذ', err); setAccounts([]); });
     }, [open]);
 
     const reset = () => {

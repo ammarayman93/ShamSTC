@@ -4,6 +4,7 @@ import {
   Select, MenuItem, TextField, Typography, Chip,
 } from '@mui/material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 
 export interface ReceivePointValue {
   /** '' = لم تُحدَّد بعد — صحن أو Dish أو علبة أو Box */
@@ -49,8 +50,11 @@ export function ReceivePointFields({
         const body = res.data;
         const list = Array.isArray(body) ? body : body?.data ?? body?.Data ?? [];
         setPoints(Array.isArray(list) ? list : []);
+        noteRead('نقاط التوزيع');
       })
-      .catch(() => setPoints([]))
+      // نقطةٌ لم تُعرَفْ لا تعني أنَّ لا نقطةً: من يرى الصمتَ «لا شيءَ» يكتبُ اسمَ
+      // النقطةِ نصّاً حرّاً، فيصيرُ «نقطة 3» اسماً يتكرَّرُ في كلِّ فرعٍ بمعنىً مختلفٍ.
+      .catch((err) => { noteUnread('نقاط التوزيع', err); setPoints([]); })
       .finally(() => setLoaded(true));
   }, []);
 

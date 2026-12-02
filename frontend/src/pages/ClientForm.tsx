@@ -36,6 +36,7 @@ import {
   Save as SaveIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import {
   ReceivePointFields, emptyReceivePoint, isIPv4,
 } from '../components/ReceivePointFields';
@@ -243,11 +244,14 @@ export default function ClientForm() {
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
+    // الباقاتُ تُقرأُ قبلَ أن يُسمِّيَ أحدٌ «لا باقاتٍ»: فارغٌ هنا يعني مشتركاً بلا
+    // سرعةٍ مُعلَنةٍ، أمَّا سقوطُ الطلبِ فيعني أنَّ السرعةَ مجهولةٌ لا أنَّها معدومةٌ.
     api.get('/plans').then((res) => {
       const body = res.data;
       const list = Array.isArray(body) ? body : body?.data ?? body?.Data ?? [];
       setPlans(Array.isArray(list) ? list : []);
-    }).catch(() => {});
+      noteRead('الباقات');
+    }).catch((err) => { noteUnread('الباقات', err); setPlans([]); });
 
     // السيرفرات + المدن من MikroTik
     api.get('/mikrotik-devices').then((res) => {
@@ -267,7 +271,11 @@ export default function ClientForm() {
       const unique = Array.from(new Set(normalized.map((d) => d.region)))
         .sort((a, b) => a.localeCompare(b, 'ar'));
       setRegions(unique);
-    }).catch(() => {
+      noteRead('السيرفرات');
+    }).catch((err) => {
+      // بلا راوترٍ معروفٍ لا يُختارَ برجٌ، وتسميةُ القائمةِ فارغةً تُنسي الموظفَ أنَّ
+      // السببَ رحلةٌ ساقطةٌ لا شبكةٌ خاليةٌ — فيُبدِّلَ البرجَ بدلَ أن يُعيدَ المحاولةَ.
+      noteUnread('السيرفرات', err);
       setServers([]);
       setRegions([]);
     });
@@ -278,7 +286,8 @@ export default function ClientForm() {
       setBranches((Array.isArray(list) ? list : [])
         .filter((b: any) => b.isActive !== false)
         .map((b: any) => ({ id: Number(b.id), name: String(b.name ?? ''), city: String(b.city ?? '').trim() })));
-    }).catch(() => setBranches([]));
+      noteRead('الفروع');
+    }).catch((err) => { noteUnread('الفروع', err); setBranches([]); });
   }, []);
 
   useEffect(() => {

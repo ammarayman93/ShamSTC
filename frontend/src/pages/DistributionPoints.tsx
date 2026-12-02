@@ -10,6 +10,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 
 const emptyForm: any = {
@@ -56,8 +57,10 @@ export default function DistributionPoints() {
 
   useEffect(() => {
     api.get('/network/towers')
-      .then((res) => setTowers(res.data?.data ?? []))
-      .catch(() => setTowers([]));
+      // الأبراجُ في العمودِ مرشِّحٌ لا نتائجُ: فارغٌ لأنَّ الرحلةَ سقطتْ يبدو كأنَّ
+      // لا أبراجَ في الشبكةِ، فيُترَكُ الفلترُ على «الكلِّ» ونقاطٌ تُعدَّلُ في غيرِ برجِها.
+      .then((res) => { setTowers(res.data?.data ?? []); noteRead('الأبراج'); })
+      .catch((err) => { noteUnread('الأبراج', err); setTowers([]); });
   }, []);
 
   const totals = useMemo(() => ({
