@@ -28,11 +28,6 @@ public sealed class FrontendOriginContractTests
     /// </summary>
     private static readonly string[] DeadFileAllowList =
     {
-        "frontend/src/components/common/PaymentComponent.tsx",        // مكوّنٌ تركَهُ الاستبدالُ القديمُ في مكانِهِ
-        "frontend/src/pages/Navbar.tsx",
-        "frontend/src/pages/Register.tsx",
-        "frontend/src/pages/Sidebar.tsx",
-        "frontend/src/services/signalRService.ts",                    // عميلُ الجرسِ الحيِّ: لا شاشةَ تستوردُهُ (الجرسُ يستفتي /api/dashboard/notifications)
     };
 
     /// <summary>الملفُ الذي يملكُ تعريفَ العميلِ، فاستيرادُ axios فيه ليسَ التفافاً.</summary>
@@ -93,8 +88,6 @@ public sealed class FrontendOriginContractTests
         var unreachable = all.Except(closure.Reachable, StringComparer.Ordinal).ToList();
 
         Assert.True(all.Count > 75, $"لم تُجردْ ملفاتُ الواجهةِ كما يُفترضُ ({all.Count}).");
-        Assert.True(unreachable.Count > 3,
-            $"صيغتُ الإغلاقِ تغيّرتْ أو تعطّلَ الماسحُ: لا يتيماً واحداً ({unreachable.Count}).");
 
         var newlyDead = unreachable
             .Where(f => !DeadFileAllowList.Contains(f, StringComparer.Ordinal))
