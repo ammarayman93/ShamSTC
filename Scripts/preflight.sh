@@ -539,6 +539,61 @@ PLAN_ROWS
           ;;
       esac
 
+      # « ويفصلُهُ إذا انتهى» يُقاسُ كما قيسَ الحدُّ: التاريخُ لا يعيشُ في الاشتراكِ بل في
+      # سطرِ Expiration بكتابةِ «dd MMM yyyy HH:mm:ss»، واللوحةُ خضراءُ كُتبَ أو لم يُكتَب.
+      # الحزامُ حيٌّ فعلاً: «expiration» في authorize بعدَ «-sql» (قيسَ 2026-12-02 في
+      # الحاويةِ)، والمُفسِّرُ يقرَأُ الكتابةَ أعلاهَ ويرمي ما سواها (radclient -x).
+      # البرهانُ على قاعدةٍ رَميٍّ 2026-12-02: من ستةِ أحوالٍ أمسكَ الاستعلامُ ثلاثةً —
+      # منتهيةٌ بلا حزامٍ، وحيّةٌ بلا حزامٍ، وحيّةٌ حزامُها مضى — وأخفى السليمةَ، فلا
+      # يخلطُ العددُ الواحدُ بينَ من يَدفَعُ ولا يدخلُ ومن يدخلُ بلا دَفْعٍ.
+      case " $have " in
+        *" radcheck "*)
+          date_rows="$(printf "SELECT 'expired_open', COUNT(DISTINCT c.Id) FROM \`%s\`.Clients c JOIN \`%s\`.Subscriptions s ON s.ClientId=c.Id WHERE s.EndDate=(SELECT MAX(s2.EndDate) FROM \`%s\`.Subscriptions s2 WHERE s2.ClientId=c.Id) AND s.EndDate<NOW() AND EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username) AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Auth-Type' AND rc.value='Reject') AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Expiration' AND STR_TO_DATE(rc.value,'%%d %%M %%Y %%H:%%i:%%s')<NOW()) UNION ALL SELECT 'active_no_belt', COUNT(DISTINCT c.Id) FROM \`%s\`.Clients c JOIN \`%s\`.Subscriptions s ON s.ClientId=c.Id AND s.EndDate>NOW() WHERE EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username) AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Expiration') UNION ALL SELECT 'live_belt_past', COUNT(DISTINCT c.Id) FROM \`%s\`.Clients c JOIN \`%s\`.Subscriptions s ON s.ClientId=c.Id WHERE s.EndDate=(SELECT MAX(s2.EndDate) FROM \`%s\`.Subscriptions s2 WHERE s2.ClientId=c.Id) AND s.EndDate>NOW() AND EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Expiration' AND STR_TO_DATE(rc.value,'%%d %%M %%Y %%H:%%i:%%s')<NOW()) AND NOT EXISTS(SELECT 1 FROM \`%s\`.radcheck rc WHERE rc.Username=c.Username AND rc.attribute='Auth-Type' AND rc.value='Reject') UNION ALL SELECT 'belt_unreadable', COUNT(DISTINCT rc.Username) FROM \`%s\`.radcheck rc JOIN \`%s\`.Clients c ON c.Username=rc.Username WHERE rc.attribute='Expiration' AND STR_TO_DATE(rc.value,'%%d %%M %%Y %%H:%%i:%%s') IS NULL AND STR_TO_DATE(rc.value,'%%Y-%%m-%%d %%H:%%i:%%s') IS NULL AND STR_TO_DATE(rc.value,'%%Y-%%m-%%d') IS NULL;" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" "$rdb" \
+                           | docker compose exec -T mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B' 2>/dev/null | tr -d '\r')"
+          dopen="$(printf '%s\n' "$date_rows" | awk -F'\t' '$1=="expired_open"{print $2}')"
+          dbelt="$(printf '%s\n' "$date_rows" | awk -F'\t' '$1=="active_no_belt"{print $2}')"
+          dpast="$(printf '%s\n' "$date_rows" | awk -F'\t' '$1=="live_belt_past"{print $2}')"
+          dbad="$(printf '%s\n' "$date_rows" | awk -F'\t' '$1=="belt_unreadable"{print $2}')"
+          case "$dopen" in
+            ""|*[!0-9]*)
+              warn "لم يُقرأَ تطبيقُ التاريخِ من '$rdb' — تحقّقُ يدوياً: SELECT c.Username FROM ${rdb}.Clients c JOIN ${rdb}.Subscriptions s ON s.ClientId=c.Id AND s.EndDate<NOW() WHERE NOT EXISTS (SELECT 1 FROM ${rdb}.radcheck rc WHERE rc.Username=c.Username AND (rc.attribute='Auth-Type' OR (rc.attribute='Expiration' AND STR_TO_DATE(rc.value,'%d %M %Y %H:%i:%s')<NOW())))"
+              ;;
+            0)
+              ok "لا بطاقةً انتهتْ ولا يزالُ بابُها مفتوحاً في '$rdb'"
+              ;;
+            *)
+              # منتهٍ يقبلُ الدخولَ مالٌ يذهبُ: حاجزٌ إن أطفأَ الموظفُ الحلقةَ التي تُغلِقُهُ،
+              # وتنبيهٌ إن كانتْ شغّالةً فإنَّ دورتَها القادمةَ تُغلِقُهُ.
+              if [ "$sch" = "false" ]; then
+                fail "$dopen بطاقةً انتهتْ ولا يزالُ بابُها مفتوحاً في '$rdb' وحلقةُ المنتهينَ مُطفأةٌ (SCHEDULING_ENABLED=false) — لا أحدَ يقطعُها: شغّلِ الحلقةَ أو اقطعْها من اللوحةِ سطراً سطراً"
+              else
+                warn "$dopen بطاقةً انتهتْ ولا يزالُ بابُها مفتوحاً في '$rdb' — تُغلِقُها دورةُ المنتهينَ القادمةَ، فلا تتّكلْ عليها إن كانتِ الحاويةُ موقوفةً"
+              fi
+              ;;
+          esac
+          case "$dbelt" in
+            ""|*[!0-9]*) : ;;
+            0) ok "كلُّ بطاقةٍ حيّةٍ في '$rdb' لها سطرُ Expiration" ;;
+            *) warn "$dbelt بطاقةً حيّةً بلا سطرِ Expiration في '$rdb' — تاريخُ الاشتراكِ لا يردُّها في RADIUS، فالقطعُ كلُّهُ على حلقةِ المنتهينَ" ;;
+          esac
+          # الحزامُ المكتوبُ أقدمُ من اليومِ والاشتراكُ حيٌّ = مشتركٌ يدفعُ ولا يدخلُ،
+          # وهوَ عكسُ الحالةِ السابقةِ ولا يُقرَرُ أيُّهما أصلحُ من سطرٍ واحدٍ.
+          case "$dpast" in
+            ""|*[!0-9]*) : ;;
+            0) ok "لا بطاقةً حيّةً ردَّها سطرُ Expirationٍ مضى في '$rdb'" ;;
+            *) warn "$dpast بطاقةً حيّةً في '$rdb' وسطرُ Expirationِها أقدمُ من اليومِ — تُرفَضُ في RADIUS باقتَها لم تنتهِ؛ العلاجُ تجديدُ الاشتراكِ أو حذفُ السطرِ فإنَّ القطعَ المقصودَ يُكتَبُ Auth-Type:=Reject" ;;
+          esac
+          # الصيغةُ عقدٌ لا زينةُ: مُفسِّرُ توقيتِ الراديوسِ يقرأُ «01 Jan 2025 12:00:00»
+          # و«2025-01-01 12:00:00» ويرمي «13/01/2025» بخطئِهِ — وسطرٌ لا يُقرَأُ حزامٌ
+          # مزخرفٌ، والفحصُ القارئُ وحدَهُ لا يمسيهِ صِفراً.
+          case "$dbad" in
+            ""|*[!0-9]*) : ;;
+            0) ok "صيغةُ سطورِ Expirationِ في '$rdb' يقرؤُها مُفسِّرُ توقيتِ الراديوسِ" ;;
+            *) warn "$dbad سطرَ Expirationِ صيغتُهُ لا تُقرَأُ وقتاً في '$rdb' — الحزامُ مزخرفٌ لا يردُّ أحداً؛ اكتبْهُ «dd MMM yyyy HH:mm:ss» أو ISO كما تكتبُهُما اللوحةُ" ;;
+          esac
+          ;;
+      esac
+
       # جدولُ nas يسجّلُ الراوترات بسرٍّ لكلِّ جهاز، لكنَّ read_clients=no في
       # mods-available/sql يجعلُ القرارَ في clients.conf وحدها: سطرٌ في nas لا اسمَ
       # له في RADIUS_ALLOWED_CLIENTS = لوحةٌ خضراءُ وراوترٌ تُردُّ كلُّ حزمةٍ منه

@@ -138,8 +138,7 @@ namespace ISPSystem.Services
 
                 if (expiration.HasValue)
                 {
-                    var exp = expiration.Value.ToString("dd MMM yyyy HH:mm:ss",
-                        System.Globalization.CultureInfo.InvariantCulture);
+                    var exp = FormatExpiration(expiration.Value);
                     await Exec(conn,
                         "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Expiration',':=',@e)",
                         ("@u", username), ("@e", exp));
@@ -197,7 +196,7 @@ namespace ISPSystem.Services
 
             if (expiration.HasValue)
             {
-                var exp = expiration.Value.ToString("dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture);
+                var exp = FormatExpiration(expiration.Value);
                 await Exec(connection, transaction,
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Expiration',':=',@e)",
                     ("@u", username), ("@e", exp));
@@ -766,7 +765,7 @@ namespace ISPSystem.Services
                 await using var conn = new MySqlConnection(_connectionString);
                 await conn.OpenAsync();
                 await Exec(conn, "DELETE FROM radcheck WHERE username=@u AND attribute='Expiration'", ("@u", username));
-                var exp = expiration.ToString("dd MMM yyyy HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture);
+                var exp = FormatExpiration(expiration);
                 await Exec(conn,
                     "INSERT INTO radcheck (username, attribute, op, value) VALUES (@u,'Expiration',':=',@e)",
                     ("@u", username), ("@e", exp));
@@ -864,6 +863,14 @@ namespace ISPSystem.Services
                 throw new ArgumentException("السرعة مطلوبة — مثال: 10M أو 5M/20M");
             return NormalizeSpeed(speed);
         }
+
+        /// <summary>
+        /// صيغةُ سطرِ Expiration كما يقرؤُها مُفسِّرُ التوقيتِ في الراديوس: اسمُ شهرٍ
+        /// إنجليزيٌّ دائماً. «يناير» لا وقتَ خلفَها، فسطرٌ كهذا حزامٌ مزخرفٌ لا يردُّ
+        /// أحداً واللوحةُ خضراءُ.
+        /// </summary>
+        public static string FormatExpiration(DateTime when) =>
+            when.ToString("dd MMM yyyy HH:mm:ss", CultureInfo.InvariantCulture);
 
         /// <summary>
         /// يحوّل الإدخال إلى صيغة MikroTik-Rate-Limit: رفع/تنزيل، مثل 5M/20M.
