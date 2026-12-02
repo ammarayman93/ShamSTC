@@ -28,31 +28,17 @@ public sealed class FrontendOriginContractTests
     /// </summary>
     private static readonly string[] DeadFileAllowList =
     {
-        "frontend/src/api/axios.ts",                                  // نسخةٌ ثانيةٌ من العميلِ لا يستوردُها أحدٌ (services/api.ts هو الحيُّ)
         "frontend/src/components/common/PaymentComponent.tsx",        // مكوّنٌ تركَهُ الاستبدالُ القديمُ في مكانِهِ
-        "frontend/src/pages/CreateInvoice.tsx",
-        "frontend/src/pages/CreateSubscription.tsx",
-        "frontend/src/pages/CreateUser.tsx",
-        "frontend/src/pages/EditSubscription.tsx",
-        "frontend/src/pages/EditUser.tsx",
-        "frontend/src/pages/ExportInvoices.tsx",
         "frontend/src/pages/Navbar.tsx",
-        "frontend/src/pages/Payments.tsx",
         "frontend/src/pages/Register.tsx",
-        "frontend/src/pages/RevenueChart.tsx",
-        "frontend/src/pages/RevenueReport.tsx",
         "frontend/src/pages/Sidebar.tsx",
-        "frontend/src/pages/SubscriptionDetail.tsx",
-        "frontend/src/pages/Subscriptions.tsx",
-        "frontend/src/pages/UserDetail.tsx",
         "frontend/src/services/signalRService.ts",                    // عميلُ الجرسِ الحيِّ: لا شاشةَ تستوردُهُ (الجرسُ يستفتي /api/dashboard/notifications)
     };
 
-    /// <summary>الملفانِ اللذانِ يملكُ كلٌّ منهُما تعريفَ العميلِ نفسِهِ، فاستيرادُ axios فيهما ليسَ التفافاً.</summary>
+    /// <summary>الملفُ الذي يملكُ تعريفَ العميلِ، فاستيرادُ axios فيه ليسَ التفافاً.</summary>
     private static readonly string[] ClientDefinitionFiles =
     {
         "frontend/src/services/api.ts",
-        "frontend/src/api/axios.ts",
     };
 
     [Fact]
@@ -106,8 +92,8 @@ public sealed class FrontendOriginContractTests
         var all = SourceFiles();
         var unreachable = all.Except(closure.Reachable, StringComparer.Ordinal).ToList();
 
-        Assert.True(all.Count > 90, $"لم تُجردْ ملفاتُ الواجهةِ كما يُفترضُ ({all.Count}).");
-        Assert.True(unreachable.Count > 5,
+        Assert.True(all.Count > 75, $"لم تُجردْ ملفاتُ الواجهةِ كما يُفترضُ ({all.Count}).");
+        Assert.True(unreachable.Count > 3,
             $"صيغتُ الإغلاقِ تغيّرتْ أو تعطّلَ الماسحُ: لا يتيماً واحداً ({unreachable.Count}).");
 
         var newlyDead = unreachable
