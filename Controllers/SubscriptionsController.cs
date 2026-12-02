@@ -94,61 +94,13 @@ namespace ISPSystem.backend.Controllers
                     await _context.SaveChangesAsync();
                 }
 
-                // RADIUS
-                // الحدُّ يُعلَنُ فشلُهُ منذَ #226، وبقيَ التاريخُ والتفعيلُ صمتاً: «تمَّ
-                // التفعيلُ» والبطاقةُ ما تزالُ مرفوضةً أو حزامُها أقدمُ من اليومِ.
-                if (!await _radius.UpdateExpiration(client.Username, sub.EndDate))
-                    _logger.LogWarning("تفعيل {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فالتجديدُ في اللوحةِ لا في الشبكةِ.",
-                        client.Username);
-                if (!await _radius.EnableUser(client.Username))
-                    _logger.LogWarning("تفعيل {User}: لم يُمحَ Auth-Type Reject — البطاقةُ ترفضُ الدخولَ رغمَ الاشتراكِ الحيِّ.",
-                        client.Username);
-                if (string.IsNullOrWhiteSpace(plan.Speed))
-                {
-                    // تخطٍّ بلا سطرٍ كانَ يعني مالاً دخلَ ومشترِكاً على غيرِ باقتِهِ.
-                    _logger.LogWarning("تفعيل {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
-                        client.Username, plan.Name);
-                }
-                else if (!await _radius.UpdateSpeed(client.Username, plan.Speed))
-                {
-                    _logger.LogWarning("تفعيل {User}: الحدُّ {Speed} لم يصلْ إلى RADIUS — بقِيَ على السقفِ القديمِ.",
-                        client.Username, plan.Speed);
-                }
-                try
-                {
-                    var session = PppSessionState.None;
-                    if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
-                    {
-                        session = await _mikroTik.KickActiveUserByDeviceIdAndCheck(
-                            client.Username,
-                            client.MikroTikServerId.Value);
-                    }
-
-                    // لا جلسةَ على جهازِهِ المحفوظِ: ابحثْ عنها على أيِّ راوترٍ يردُّ،
-                    // فالسقفُ الجديدُ لا يسري في اتصالٍ قائمٍ.
-                    if (session != PppSessionState.Dropped &&
-                        await _mikroTik.KickActiveUserAcrossDevices(client.Username))
-                    {
-                        session = PppSessionState.Dropped;
-                    }
-
-                    if (session == PppSessionState.Survived)
-                        _logger.LogWarning(
-                            "تفعيل {User}: السطرُ كُتبَ في RADIUS والجلسةُ على الراوترِ قائمةٌ — بقِيَ على الحدِّ القديمِ حتى تُفصلَ من شاشةِ الجلساتِ.",
-                            client.Username);
-                }
-                catch (Exception kex)
-                {
-                    // كانَ هنا catch خالٍ: لا أحدَ يدرِي أنَّ الجلسةَ لم تُقرَأْ أصلاً.
-                    _logger.LogWarning(kex, "تفعيل {User}: لم تُقرَأْ جلساتُ الراوترِ", client.Username);
-                }
-
                 // صندوقُ القبض — التفعيلات افتراضياً، وعملةُ الدفع إن طُولبت
                 decimal amount = plan.Price;
                 Payment payment = null;
                 CashBox receiptBox = null;
-                // مثل مسار التجديد: أربع حفظات متتالية بلا معاملة، وغياب ACT كان يعني
-                // فاتورة ودفعة بلا أي قبض في الصندوق — خطأ صامت في الدفتر.
+                // الذرّيةُ أولاً: الماليةُ داخلَ معاملةٍ، ثمَّ RADIUS بعدَ النجاحِ.
+                // لو قُلبَتِ المعاملةُ لم يُكتَبْ سطرُ راديوٍ فيبقى الشبكةُ كما هي؛
+                // ولو فشلَ RADIUS بعدَ القبضِ فالسجلُّ الماليُّ صحيحٌ ويُبلَّغُ يدوياً.
                 using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
@@ -211,6 +163,49 @@ namespace ISPSystem.backend.Controllers
                 client.PaymentStatus = amount > 0 ? "Paid" : client.PaymentStatus;
                 await _context.SaveChangesAsync();
                 tx.Commit();
+
+                // RADIUS بعدَ نجاحِ الماليةِ: لو فشلَ القبضُ لم يُكتَبْ سطرُ راديوٍ،
+                // ولو فشلَ RADIUS بعدَ القبضِ فالسجلُّ الماليُّ صحيحٌ ويُبلَّغُ.
+                if (!await _radius.UpdateExpiration(client.Username, sub.EndDate))
+                    _logger.LogWarning("تفعيل {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فالتجديدُ في اللوحةِ لا في الشبكةِ.",
+                        client.Username);
+                if (!await _radius.EnableUser(client.Username))
+                    _logger.LogWarning("تفعيل {User}: لم يُمحَ Auth-Type Reject — البطاقةُ ترفضُ الدخولَ رغمَ الاشتراكِ الحيِّ.",
+                        client.Username);
+                if (string.IsNullOrWhiteSpace(plan.Speed))
+                {
+                    _logger.LogWarning("تفعيل {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
+                        client.Username, plan.Name);
+                }
+                else if (!await _radius.UpdateSpeed(client.Username, plan.Speed))
+                {
+                    _logger.LogWarning("تفعيل {User}: الحدُّ {Speed} لم يصلْ إلى RADIUS — بقِيَ على السقفِ القديمِ.",
+                        client.Username, plan.Speed);
+                }
+                try
+                {
+                    var session = PppSessionState.None;
+                    if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
+                    {
+                        session = await _mikroTik.KickActiveUserByDeviceIdAndCheck(
+                            client.Username,
+                            client.MikroTikServerId.Value);
+                    }
+                    if (session != PppSessionState.Dropped &&
+                        await _mikroTik.KickActiveUserAcrossDevices(client.Username))
+                    {
+                        session = PppSessionState.Dropped;
+                    }
+                    if (session == PppSessionState.Survived)
+                        _logger.LogWarning(
+                            "تفعيل {User}: السطرُ كُتبَ في RADIUS والجلسةُ على الراوترِ قائمةٌ — بقِيَ على الحدِّ القديمِ حتى تُفصلَ من شاشةِ الجلساتِ.",
+                            client.Username);
+                }
+                catch (Exception kex)
+                {
+                    _logger.LogWarning(kex, "تفعيل {User}: لم تُقرَأْ جلساتُ الراوترِ", client.Username);
+                }
+
                 await _audit.Log("Activate/Renew", "Subscription", sub.Id);
                 await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
 
