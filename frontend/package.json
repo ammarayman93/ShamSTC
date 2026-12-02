@@ -19,7 +19,6 @@
     "@mui/icons-material": "^5.14.0",
     "@mui/material": "^5.14.0",
     "@tanstack/react-query": "^5.0.0",
-    "@types/papaparse": "^5.5.2",
     "@types/react-chartjs-2": "^2.0.2",
     "@zxing/library": "^0.23.0",
     "axios": "^1.21.1",
