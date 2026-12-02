@@ -8,9 +8,9 @@ using ISPSystem.Models;
 using ISPSystem.DTOs;
 using Microsoft.EntityFrameworkCore;
 using ISPSystem.Helpers;
+using Microsoft.Extensions.Logging.Abstractions;
 
-namespace ISPSystem.Services
-{
+namespace ISPSystem.Services{
     public class UserService
     {
         private readonly AppDbContext _context;
@@ -20,8 +20,9 @@ namespace ISPSystem.Services
         private readonly MikroTikService _mikroTik;
         private readonly PermissionService _permissions;
         private readonly BranchScopeService _branches;
+        private readonly ILogger<UserService> _logger;
 
-        public UserService(AppDbContext context, PasswordService password, AuditService audit, RadiusService radius, MikroTikService mikroTik, PermissionService permissions, BranchScopeService branches)
+        public UserService(AppDbContext context, PasswordService password, AuditService audit, RadiusService radius, MikroTikService mikroTik, PermissionService permissions, BranchScopeService branches, ILogger<UserService> logger = null)
         {
             _context = context;
             _password = password;
@@ -30,6 +31,7 @@ namespace ISPSystem.Services
             _mikroTik = mikroTik;
             _permissions = permissions;
             _branches = branches;
+            _logger = logger ?? NullLogger<UserService>.Instance;
         }
 
         // ============= طرق الموظفين (Users) =============
@@ -612,7 +614,9 @@ namespace ISPSystem.Services
             catch (Exception ex)
             {
                 await transaction.RollbackAsync();
-                Console.WriteLine($"❌ فشل إنشاء العميل: {ex.Message}");
+                // أُلغيَ كلُّ ما نُفِّذَ: لا بطاقةَ RADIUSُ ولا مشترِكٌ نصفُ موجودٍ.
+                //stdout لا يقرأُهُ أحدٌ في حاويةٍ، فالسجلُّ هو الذي يسمّي من فشلَ ولماذا.
+                _logger.LogError(ex, "إنشاءُ المشتركِ {User}: أُلغيَ كلُّ ما نُفِّذَ من المعاملةِ ولم يُحفظْ شيءٌ.", dto?.Username);
                 throw new Exception($"فشل إنشاء العميل: {ex.Message}");
             }
         }

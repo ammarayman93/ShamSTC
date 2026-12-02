@@ -58,6 +58,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { ReceivePointFields } from '../components/ReceivePointFields';
+import { onlineColors, onlineLabels, onlineNote, onlineTone } from '../services/liveState';
 import { useAuth } from '../context/AuthContext';
 import { boxCurrency, currencySymbol, isForeign, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
 
@@ -1585,8 +1586,9 @@ const handleResetPasswordConfirm = async () => {
                             <Box display="flex" gap={1} mb={2} flexWrap="wrap">
                                 <Chip
                                     size="small"
-                                    label={liveStats?.isOnline ? 'متصل' : 'غير متصل'}
-                                    color={liveStats?.isOnline ? 'success' : 'default'}
+                                    label={onlineLabels[onlineTone(liveStats)]}
+                                    color={onlineColors[onlineTone(liveStats)]}
+                                    title={onlineNote(liveStats)}
                                 />
                                 {liveStats?.configuredRate && (
                                     <Chip size="small" label={`الحد: ${liveStats.configuredRate}`} variant="outlined" />

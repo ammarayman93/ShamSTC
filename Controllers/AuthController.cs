@@ -24,9 +24,11 @@ using Microsoft.AspNetCore.Http;
             private readonly PermissionService _permissions;
             private readonly AuditService _audit;
             private readonly AuthSecurityService _guard;
+            private readonly ILogger<AuthController> _logger;
 
             public AuthController(AppDbContext context, JwtService jwt, PasswordService password,
-                PermissionService permissions, AuditService audit, AuthSecurityService guard)
+                PermissionService permissions, AuditService audit, AuthSecurityService guard,
+                ILogger<AuthController> logger)
             {
                 _context = context;
                 _jwt = jwt;
@@ -34,6 +36,7 @@ using Microsoft.AspNetCore.Http;
                 _permissions = permissions;
                 _audit = audit;
                 _guard = guard;
+                _logger = logger;
             }
 
             // 🏢 تسجيل دخول الموظفين (User)
@@ -98,6 +101,7 @@ using Microsoft.AspNetCore.Http;
 
                 // الصلاحيات اختيارية — لا تمنع تسجيل الدخول إن لم تُنشأ الجداول بعد
                 var permCodes = new List<string>();
+                bool permissionsRead = true;
                 try
                 {
                     var set = await _permissions.GetEffectivePermissionsAsync(user.Id);
@@ -105,8 +109,11 @@ using Microsoft.AspNetCore.Http;
                 }
                 catch (Exception perEx)
                 {
-                    Console.WriteLine($"[Login] permissions skipped: {perEx.Message}");
-                    // اترك القائمة فارغة — الفرونت يعامل Admin / القائمة الفارغة بأمان
+                    // القائمةُ الفارغةُ هنا ليستْ «لا صلاحيَ له» بل «لم تُقرَأْ»:
+                    // غيرُ المديرِ الذي دخلَ وهي فارغةٌ يرى شاشةً بلا قوائمَ، فيظنُّ
+                    // أنَّ حسابَهُ نُزِعَتْ صلاحياتُهُ. الفرقُ بينهما في السجلِّ لا في اللوحةِ.
+                    permissionsRead = false;
+                    _logger.LogWarning(perEx, "دخولُ الموظفِ {User}: لم تُقرَأْ صلاحياتُهُ — القائمةُ فارغةٌ لأنَّها لم تُسألْ، لا لأنَّ لا شيءَ له.", user.Username);
                 }
 
                 // حفظ الـ Token داخل الكوكيز لأمان الموظفين
@@ -132,7 +139,8 @@ using Microsoft.AspNetCore.Http;
                         fullName = user.FullName,
                         type = "user",
                         isAdmin = PermissionService.IsAdminRole(user.Role),
-                        permissions = permCodes
+                        permissions = permCodes,
+                        permissionsRead = permissionsRead,
                     }
                 }));
             }

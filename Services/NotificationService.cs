@@ -4,16 +4,19 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ISPSystem.Services
 {
     public class NotificationService
     {
         private readonly AppDbContext _context;
+        private readonly ILogger<NotificationService> _logger;
 
-        public NotificationService(AppDbContext context)
+        public NotificationService(AppDbContext context, ILogger<NotificationService> logger = null)
         {
             _context = context;
+            _logger = logger ?? NullLogger<NotificationService>.Instance;
         }
 
         public async Task<List<ExpiringSubscriptionDto>> GetExpiringSubscriptions(int daysThreshold = 3)
@@ -61,14 +64,14 @@ namespace ISPSystem.Services
                 .Include(i => i.Client)
                 .ToListAsync();
 
-            foreach (var invoice in dueInvoices)
-            {
-                var client = invoice.Client;
-                if (client != null)
-                {
-                    Console.WriteLine($"Invoice {invoice.Id} is pending for client {client.FullName}");
-                }
-            }
+            // سطرٌ لكل فاتورةٍ في stdout لا يقرؤُهُ أحدٌ في حاويةٍ؛ السجلُّ يسمّي
+            // العددَ ومَن هم، فلا تُطبعُ قائمةٌ ولا يضيعُ خبرُ التحصيلِ المتأخّرِ.
+            if (dueInvoices.Count > 0)
+                _logger.LogInformation(
+                    "فواتيرُ مستحقةٌ لم تُحصَّلْ: {Count} — {Names}",
+                    dueInvoices.Count,
+                    string.Join("، ", dueInvoices.Take(20)
+                        .Select(i => $"{i.Id}:{i.Client?.FullName ?? "بلا مشترِكٍ"}")));
         }
     }
 

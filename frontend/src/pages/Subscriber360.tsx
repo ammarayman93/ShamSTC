@@ -15,6 +15,7 @@ import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
+import { onlineColors, onlineLabels, onlineNote, onlineTone, usageText } from '../services/liveState';
 
 interface Overview {
     client: {
@@ -37,6 +38,8 @@ interface Overview {
 
 interface LiveStats {
     isOnline?: boolean;
+    onlineUnknown?: boolean;
+    onlineNote?: string;
     onlineIp?: string;
     uptime?: string;
     callerId?: string;
@@ -44,6 +47,7 @@ interface LiveStats {
     uploadSpeed?: string;
     sessionUsageHuman?: string;
     totalUsageHuman?: string;
+    radUsageRead?: boolean;
     connectedDevicesEstimate?: number;
     trafficInterface?: string;
     configuredRate?: string;
@@ -243,13 +247,14 @@ export default function Subscriber360() {
     const canSuspend = isAdmin || hasPermission('clients.suspend') || hasPermission('clients.activate');
     const hasServer = !!client.mikroTikServerId;
     const days = subscription?.daysRemaining ?? null;
+    const onlineState = onlineTone(live);
 
     return (
         <Box sx={{ direction: 'rtl', maxWidth: 1280, mx: 'auto' }}>
             {/* رأس البطاقة */}
             <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
                 <Stack direction="row" spacing={2} alignItems="center" sx={{ flexWrap: 'wrap', gap: 2 }}>
-                    <Avatar sx={{ bgcolor: live?.isOnline ? 'success.main' : 'grey.500' }}>
+                    <Avatar sx={{ bgcolor: onlineState === 'online' ? 'success.main' : 'grey.500' }}>
                         <PersonIcon />
                     </Avatar>
                     <Box sx={{ minWidth: 220 }}>
@@ -258,12 +263,14 @@ export default function Subscriber360() {
                             {client.username}
                         </Typography>
                     </Box>
-                    <Chip
-                        size="small"
-                        color={live?.isOnline ? 'success' : 'default'}
-                        icon={<WifiIcon />}
-                        label={live?.isOnline ? 'متصل الآن' : 'غير متصل'}
-                    />
+                    <Tooltip title={onlineNote(live)}>
+                        <Chip
+                            size="small"
+                            color={onlineColors[onlineState]}
+                            icon={<WifiIcon />}
+                            label={onlineLabels[onlineState]}
+                        />
+                    </Tooltip>
                     {client.status && <Chip size="small" variant="outlined" label={`الحالة: ${client.status}`} />}
                     {client.paymentStatus && (
                         <Chip
@@ -405,11 +412,11 @@ export default function Subscriber360() {
                                     </Grid>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">جلسة اليوم</Typography>
-                                        <Typography variant="body2">{live.sessionUsageHuman || '—'}</Typography>
+                                        <Typography variant="body2">{usageText(live, live.sessionUsageHuman)}</Typography>
                                     </Grid>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">استهلاك كلي</Typography>
-                                        <Typography variant="body2">{live.totalUsageHuman || '—'}</Typography>
+                                        <Typography variant="body2">{usageText(live, live.totalUsageHuman)}</Typography>
                                     </Grid>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">IP الحالي</Typography>

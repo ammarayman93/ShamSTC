@@ -1070,11 +1070,17 @@ namespace ISPSystem.Controllers
             long rxBps = 0, txBps = 0;
             string trafficIface = null;
             int arpCount = 0;
+            // «خارجٌ» و«لم نقرأْ» حقيقتانِ مختلفتانِ: الأولى سببُها أنَّ لا سطرَ جلسةٍ،
+            // والثانيةُ سببُها أنَّ أحداً لم يُجِبْ — والثانيةُ تُخطِّطُ الصيانةَ الخاطئةَ.
+            bool routerChecked = false, accountingChecked = false;
 
             try
             {
-                var active = await GetActiveUsersForClient(client);
-                var u = _mikroTik.FindActiveUser(active, client.Username);
+                var snapshot = await GetActiveSnapshotForClient(client);
+                // القائمةُ الفارغةُ من بابِ MikroTik:Enabled المطفأِ ليستْ «لا جلسةَ»:
+                // WasRouterChecked تفرزُ السؤالَ عنَ الصمتِ قبلَ أن تُفسَّرَ النتيجةُ.
+                routerChecked = snapshot.WasRouterChecked(client.MikroTikServerId);
+                var u = _mikroTik.FindActiveUser(snapshot.Users, client.Username);
                 if (u != null)
                 {
                     isOnline = true;
@@ -1092,7 +1098,7 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"live-stats mikrotik: {ex.Message}");
+                _logger.LogWarning(ex, "live-stats {User}: لم تُقرَأْ قائمةُ الجلساتِ من المايكروتيك — تُجرَّبُ radacct.", client.Username);
             }
 
             // إن لم يظهر من API → radacct
@@ -1101,6 +1107,7 @@ namespace ISPSystem.Controllers
                 try
                 {
                     var onlineMap = await _radius.GetOnlineUsers();
+                    accountingChecked = true;
                     if (_radius.TryFindOnlineSession(onlineMap, client.Username, out var sess) && sess != null)
                     {
                         isOnline = true;
@@ -1115,7 +1122,7 @@ namespace ISPSystem.Controllers
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"live-stats radacct: {ex.Message}");
+                    _logger.LogWarning(ex, "live-stats {User}: لم تُقرَأْ radacct — لا دليلَ عندنا على أنَّ لا جلسةَ لهُ.", client.Username);
                 }
             }
 
@@ -1140,6 +1147,7 @@ namespace ISPSystem.Controllers
 
             // استهلاك الجلسة: MikroTik أولاً، ثم RADIUS accounting
             long radSessionIn = 0, radSessionOut = 0, radTotalIn = 0, radTotalOut = 0;
+            bool radUsageRead = false;
             try
             {
                 // usage object من GetUserUsage
@@ -1148,8 +1156,16 @@ namespace ISPSystem.Controllers
                 radSessionOut = Convert.ToInt64(usageType.GetProperty("sessionOutputBytes")?.GetValue(usage) ?? 0);
                 radTotalIn = Convert.ToInt64(usageType.GetProperty("totalInputBytes")?.GetValue(usage) ?? 0);
                 radTotalOut = Convert.ToInt64(usageType.GetProperty("totalOutputBytes")?.GetValue(usage) ?? 0);
+                radUsageRead = true;
             }
-            catch { /* ignore */ }
+            catch (Exception ex)
+            {
+                // الصفرُ هنا ليسَ قياساً: بلا أرقامِ radacct تصيرُ «٠ B» على الشاشةِ
+                // شهادةَ نظافةٍ لمشتركٍ قد يكونَ استهلكَ حصَّتَهُ كلها.
+                _logger.LogWarning(ex,
+                    "live-stats {User}: لم تُقرَأْ أرقامُ الاستهلاكِ من radacct — الإجمالياتُ تُقالُ «لم تُقرَأْ» لا صفرًا.",
+                    client.Username);
+            }
 
             long liveIn = sessIn > 0 ? sessIn : radSessionIn;
             long liveOut = sessOut > 0 ? sessOut : radSessionOut;
@@ -1167,6 +1183,12 @@ namespace ISPSystem.Controllers
                 clientId = id,
                 username = client.Username,
                 isOnline,
+                // لم تُقرَأْ قناةٌ كلُّها ولم تُوجَدْ جلسةٌ: الشاشةُ تسمّيها «لا يُعلَمُ»،
+                // لأنَّ «غيرُ متصلٍ» هنا تبرئةٌ للراوترِ بغيرِ دليلٍ.
+                onlineUnknown = !isOnline && !routerChecked && !accountingChecked,
+                routerChecked,
+                accountingChecked,
+                onlineNote = OnlineSentence(isOnline, routerChecked, accountingChecked),
                 onlineIp,
                 uptime,
                 callerId,
@@ -1190,6 +1212,8 @@ namespace ISPSystem.Controllers
                 totalDownloadHuman = FmtBytes(grandIn),
                 totalUploadHuman = FmtBytes(grandOut),
                 usage,
+                // «٠ B» قياسٌ أم عدمُ معرفةٍ؟ الشاشةُ تفرّقُهما الآنَ لأنها تُسألُ.
+                radUsageRead,
                 mikrotikBytesIn = sessIn,
                 mikrotikBytesOut = sessOut,
                 connectedDevicesEstimate = isOnline ? Math.Max(arpCount, 1) : 0,
@@ -1213,23 +1237,44 @@ namespace ISPSystem.Controllers
             if (outsideScope != null) return outsideScope;
 
             string ip = null;
+            bool activeRead = false, accountingChecked = false;
             try
             {
                 var active = await _mikroTik.GetActiveUsers();
                 var u = _mikroTik.FindActiveUser(active, client.Username);
                 ip = u?.Address;
+                activeRead = true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                // الصمتُ هنا كانَ يقرّرُ نتيجةَ الفحصِ: بلا قائمةٍ من الراوترِ يُسألُ
+                // radacctُ وحدَهُ، فإذا لم يجدْهُ قالَ «لا عنوانَ» كأنَّ المشتركَ خارجٌ.
+                _logger.LogWarning(ex,
+                    "ping {User}: لم تُقرَأْ قائمةُ الجلساتِ من المايكروتيك — يُجرَّبُ radacct، " +
+                    "فالعنوانُ الذي لا يَظهرُ قد يكونُ عندَ راوترٍ صامتٍ لا عندَ مشتركٍ خارجٍ.",
+                    client.Username);
+            }
 
             if (string.IsNullOrEmpty(ip))
             {
-                var online = await _radius.GetOnlineUsers();
-                if (online.TryGetValue(client.Username, out var s))
-                    ip = s.FramedIp;
+                try
+                {
+                    var online = await _radius.GetOnlineUsers();
+                    if (online.TryGetValue(client.Username, out var s))
+                        ip = s.FramedIp;
+                    accountingChecked = true;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex,
+                        "ping {User}: لم تُقرَأْ radacctُ بعدَ صمتِ الراوترِ — لا عنوانَ عندنا ولا دليلَ على الخروجِ.",
+                        client.Username);
+                }
             }
 
             if (string.IsNullOrEmpty(ip))
-                return BadRequest(ApiResponse<string>.Fail("العميل غير متصل — لا يوجد IP لإجراء الـ Ping"));
+                return BadRequest(ApiResponse<string>.Fail(
+                    "لا عنوانَ لهُ يُجرَّبُ عليهِ الـ Ping — " + OnlineSentence(false, activeRead, accountingChecked)));
 
             try
             {
@@ -1666,8 +1711,9 @@ namespace ISPSystem.Controllers
             catch (Exception ex)
             {
                 await transaction.RollbackAsync();
-                // نص MySQL الخام يحمل أسماء جداول وأعمدة — لا يُعرض في اللوحة.
-                Console.WriteLine($"DeletePermanent client {id}: {ex.Message}");
+                // نص MySQL الخام يحمل أسماء جداول وأعمدة — لا يُعرض في اللوحةِ، ولا يُمحى
+                // في stdout: فالسجلُّ هو الشاهدُ الوحيدُ لمن يأتي بعدَ ساعاتٍ من العطلِ.
+                _logger.LogError(ex, "DeletePermanent client {Id}: أُلغيَ كلُّ ما نُفِّذَ من الحذفِ النهائيِّ.", id);
                 return BadRequest(ApiResponse<string>.Fail("تعذّر الحذف النهائي، وأُلغي كل ما نُفِّذ منه — أبلغ المدير برسمة الصفحة"));
             }
         }
@@ -1729,14 +1775,30 @@ namespace ISPSystem.Controllers
             _ => "ولا جلسةَ حيّةً له على الراوترِ",
         };
 
+        /// <summary>
+        /// «غيرُ متصلٍ» ليستْ حقيقةً تُقرأُ من قاعدةٍ، بل نتيجةُ سؤالٍ لم يُطرَحْ أحياناً:
+        /// راوترٌ صامتٌ وradacctٌ مقفولٌ معاً لا يعطيانِ دليلاً على خروجٍ، فالشاشةُ التي
+        /// تُسمّي ذلك «خارجٌ» تكذبُ على الموظفِ الذي يمشي إلى البرجِ بسببِها.
+        /// </summary>
+        internal static string OnlineSentence(bool isOnline, bool routerChecked, bool accountingChecked)
+        {
+            if (isOnline)
+                return "جلسةٌ حيّةٌ مقروءةٌ من الراوترِ";
+            if (routerChecked || accountingChecked)
+                return "لا جلسةَ في القناةِ التي قُرِئَتْ"
+                    + (routerChecked ? " (الراوترُ قالَ قائمةً فارغةً)" : " (radacct لم يورِدْ اتصالاً قائماً)");
+            return "لم تُقرَأْ قناةٌ: لا قائمةُ جلساتٍ من راوترٍ ولا radacct — " +
+                "فـ«غيرُ متصلٍ» قولٌ بلا دليلٍ، قد يكونُ داخلًا وأجهزتُنا صامتةٌ";
+        }
+
         /// <summary>جلب النشطين من راوتر العميل أو كل الأجهزة عند الحاجة.</summary>
-        private async Task<List<ActiveUser>> GetActiveUsersForClient(Client client)
+        private async Task<MikroTikActiveUsersSnapshot> GetActiveSnapshotForClient(Client client)
         {
             // تُستخدم خصائص MikroTikDeviceId في ActiveUser لاختيار الراوتر
             // للعمليات اللاحقة؛ وتُعاد القائمة الكاملة لاكتشاف العملاء القدامى
-            // أو ذوي الربط المخزّن الخاطئ.
-            var snapshot = await _mikroTik.GetCachedActiveUsersSnapshotAsync();
-            return snapshot.Users;
+            // أو ذوي الربط المخزّن الخاطئ. اللقطةُ نفسها تحملُ «مَن أُجيبَ منهُ»،
+            // فبلاها تصبحُ القائمةُ الفارغةُ برهاناً على الخروجِ لا على الصمتِ.
+            return await _mikroTik.GetCachedActiveUsersSnapshotAsync();
         }
 
     }

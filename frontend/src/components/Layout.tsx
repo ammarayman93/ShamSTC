@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Outlet, useNavigate, useLocation, Link as RouterLink } from 'react-router-dom';
 import {
     AppBar,
+    Alert,
     Box,
     Drawer,
     IconButton,
@@ -333,7 +334,7 @@ export default function Layout() {
         accounting: false,
         hr: false,
     });
-    const { user, logout, isAdmin, hasAnyPermission, hasPermission } = useAuth();
+    const { user, logout, isAdmin, permissionsUnknown, hasAnyPermission, hasPermission } = useAuth();
     const { isDarkMode, toggleTheme } = useAppTheme();
     const theme = useTheme();
     const navigate = useNavigate();
@@ -802,6 +803,14 @@ export default function Layout() {
                 }}
             >
                 <Toolbar />
+                {permissionsUnknown && (
+                    // قائمةٌ فارغةٌ لأنَّ الخادمَ تعذَّرَ ليستْ قائمةً فارغةً لأنَّ الدورَ صغيرٌ:
+                    // بلا هذهِ الإشارةِ يمشي الموظفُ إلى مديرِهِ يشكو «حُذِفَتْ صلاحياتي».
+                    <Alert severity="warning" sx={{ mb: 2, direction: 'rtl' }}>
+                        لم تُقرأ صلاحياتك من الخادم، فقد لا تظهر بعض القوائم رغم أن حسابك يسمح بها.
+                        المشكلة في الخدمة لا في دورك — أعد المحاولة بعد قليل أو أبلغ المدير.
+                    </Alert>
+                )}
                 <ConfirmProvider>
                     <PageErrorBoundary key={location.pathname}>
                         <Outlet />

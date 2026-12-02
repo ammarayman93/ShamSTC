@@ -9,6 +9,8 @@ interface User {
   email?: string;
   isAdmin?: boolean;
   permissions?: string[];
+  // false = القائمةُ لم تُقرَأْ (عطلٌ في جداولِ الصلاحياتِ)، لا «لا صلاحيَ له».
+  permissionsRead?: boolean;
   type?: string;
 }
 
@@ -26,6 +28,7 @@ interface AuthContextType {
   isAuthenticated: boolean;
   loading: boolean;
   permissions: string[];
+  permissionsUnknown: boolean;
   isAdmin: boolean;
   isClient: boolean;
   hasPermission: (code: string) => boolean;
@@ -63,6 +66,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const permissions = user?.permissions ?? [];
   const isAdmin = !!(user?.isAdmin || user?.role === 'Admin');
   const isClient = user?.type === 'client';
+  // شاشةٌ بلا قوائمَ لسببٍ في الخادمِ غيرُ شاشةٍ لصاحبِها بلا صلاحياتٍ: الأولى عطلٌ
+  // يجب أن يُرى، والثانيةُ قرارٌ إداريٌّ. الفرقُ لا يظهرُ إلا في هذهِ العلامةِ.
+  const permissionsUnknown = !isAdmin && user?.permissionsRead === false;
 
   const hasPermission = useCallback(
     (code: string) => {
@@ -101,6 +107,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       type: rawUser.type ?? rawUser.Type ?? 'user',
       isAdmin: rawUser.isAdmin === true || rawUser.IsAdmin === true || (rawUser.role ?? rawUser.Role) === 'Admin',
       permissions: rawUser.permissions ?? rawUser.Permissions ?? [],
+      permissionsRead: rawUser.permissionsRead !== false,
     };
 
     localStorage.setItem('token', token);
@@ -124,12 +131,20 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         ...user,
         isAdmin: !!data?.isAdmin,
         permissions: data?.permissions ?? [],
+        permissionsRead: true,
         role: data?.role ?? user.role,
       };
       localStorage.setItem('user', JSON.stringify(updated));
       setUser(updated);
     } catch {
-      /* ignore */
+      // القائمةُ القديمةُ تبقى معروضةً، لكنَّ العلامةَ تقولُ إنها لم تُحدَّثْ:
+      // صمتٌ هنا يعني شاشةً تُقفلُ قوائمَها لأنَّ الخادمَ تعذَّرَ — لا لأنَّ الدورَ تغيَّرَ.
+      setUser((current) => {
+        if (!current) return current;
+        const stale: User = { ...current, permissionsRead: false };
+        localStorage.setItem('user', JSON.stringify(stale));
+        return stale;
+      });
     }
   };
 
@@ -162,6 +177,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         isAuthenticated: !!user,
         loading,
         permissions,
+        permissionsUnknown,
         isAdmin,
         isClient,
         hasPermission,

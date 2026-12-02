@@ -4,13 +4,17 @@ using System.IO;
 using System.Linq;
 using ISPSystem.Models;
 using OfficeOpenXml;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ISPSystem.Services
 {
     public class ExcelService
     {
-        public ExcelService()
+        private readonly ILogger<ExcelService> _logger;
+
+        public ExcelService(ILogger<ExcelService> logger = null)
         {
+            _logger = logger ?? NullLogger<ExcelService>.Instance;
             // تعيين الترخيص (مطلوب لـ EPPlus)
             ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
         }
@@ -44,7 +48,9 @@ namespace ISPSystem.Services
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error in ExcelService: {ex.Message}");
+                // صفٌ من صفرٍ بايتٍ يُنزَّلُ كملفٍ «ناجحٍ»: السجلُّ وحدهُ يقولُ إنَّ
+                // الملفَ لم يُبنَ، وإلا بقيَ العطلُ في stdout لا يراهُ أحدٌ.
+                _logger.LogError(ex, "تعذّرَ بناءُ ملفِ Excel للمشترِكينَ — أُرجِعَ فارغاً.");
                 return Array.Empty<byte>();
             }
         }

@@ -83,7 +83,8 @@ namespace ISPSystem
             // المجلد محفوظ في volume (dataprotection_keys) فلا تضيع المفاتيح بإعادة بناء الحاوية.
             // ========================================
             // حلقة المفاتيح + حمايتها الاختيارية بشهادة X509 (انظر Services/DataProtectionSetup.cs)
-            services.AddPersistentKeyRing(Configuration);
+            // القائمةُ تُنطَقُ في Configure عبرَ ILoggerFactory: تحذيرُ المفاتيحِ لا يُمحى في stdout.
+            services.AddPersistentKeyRing(Configuration, _startupWarnings);
             services.AddSingleton<SecretProtector>();
 
             // ========================================

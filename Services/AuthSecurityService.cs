@@ -6,6 +6,7 @@ using ISPSystem.Data;
 using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace ISPSystem.Services
 {
@@ -14,8 +15,9 @@ namespace ISPSystem.Services
     /// لمرة واحدة، وإعادة تعيين كلمة مرور الزبون بمسار واحد مسموع.
     ///
     /// ثلاث قواعد تحكم هذا الملف:
-    /// 1) حالة الأمان لا تُفشل الدخول. أي عيب في جدول القفل يُبتلع ويُترك الطلب
-    ///    يمرّ، فحسابٌ توقفت بسببه الإدارة أضرّ من تخمينٍ نجح.
+    /// 1) حالة الأمان لا تُفشل الدخول. أي عيب في جدول القفل يُترك والطلبُ يمرّ — لكنهُ
+    ///    يُسجَّلُ باسمِهِ: حارسٌ لا يعملُ وصمتٌ في السجلِّ أضرُّ من قفلٍ كاذبٍ، ولا يجوزُ
+    ///    أن يُظَنَّ البابُ مؤصداً وهو مفتوحٌ. حسابٌ توقفت بسببهُ الإدارة أضرّ من تخمينٍ نجح.
     /// 2) الروابط تُخزَّن ببصمتها لا بمفتاحها، ومدة حياتها قصيرة، وتُستهلك مرة واحدة.
     /// 3) كل كلمة مرور تُبدَّل تمرّ من هنا: البوابة وRADIUS جسدٌ واحد، ونجاح أحدهما
     ///    دون الآخر يعني مشتركاً لا يعرف لماذا فُصل.
@@ -34,14 +36,16 @@ namespace ISPSystem.Services
         private readonly PasswordService _password;
         private readonly RadiusService _radius;
         private readonly AuditService _audit;
+        private readonly ILogger<AuthSecurityService> _logger;
 
         public AuthSecurityService(AppDbContext db, PasswordService password,
-            RadiusService radius, AuditService audit)
+            RadiusService radius, AuditService audit, ILogger<AuthSecurityService> logger = null)
         {
             _db = db;
             _password = password;
             _radius = radius;
             _audit = audit;
+            _logger = logger ?? NullLogger<AuthSecurityService>.Instance;
         }
 
         public class LockState
@@ -86,7 +90,9 @@ namespace ISPSystem.Services
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[AuthGuard] قراءة القفل أخفقت ({accountType}/{username}): {ex.Message}");
+                _logger.LogWarning(ex,
+                    "حارسُ الدخولِ: لم تُقرَأْ حالةُ القفلِ ({Type}/{User}) — مرَّ الطلبُ بلا حارسٍ هذهِ المرةَ، فبابُ التخمينِ مفتوحٌ ريثما تُصلَحُ القاعدةُ.",
+                    accountType, username);
                 return state;
             }
         }
@@ -145,7 +151,9 @@ namespace ISPSystem.Services
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[AuthGuard] تسجيل المحاولة أخفق ({accountType}/{username}): {ex.Message}");
+                _logger.LogWarning(ex,
+                    "حارسُ الدخولِ: لم يُكتَبْ عدّادُ المحاولةِ الفاشلةِ ({Type}/{User}) — القفلُ بعدَ {Max} لا يُطبَّقُ إن استمرَّ العطلُ، فالتخمينُ البطيءُ يمرُّ بلا رقيبٍ.",
+                    accountType, username, MaxFailures);
                 return state;
             }
         }
@@ -164,7 +172,9 @@ namespace ISPSystem.Services
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[AuthGuard] تصفير العدّاد أخفق ({accountType}/{username}): {ex.Message}");
+                _logger.LogWarning(ex,
+                    "حارسُ الدخولِ: لم يُمحَ عدّادُ المحاولاتِ بعدَ دخولٍ ناجحٍ ({Type}/{User}) — صاحبُ الحسابِ النظيفِ قد يُقفلُ لاحقاً بذنبٍ قديمٍ لم يُصفَّرْ.",
+                    accountType, username);
             }
         }
 

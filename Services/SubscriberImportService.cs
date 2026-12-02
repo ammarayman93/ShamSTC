@@ -964,7 +964,7 @@ namespace ISPSystem.Services
                 throw new SubscriberImportException("عملية استيراد أخرى تعمل الآن؛ أعد المحاولة بعد اكتمالها.");
         }
 
-        private static async Task ReleaseImportLockAsync(MySqlConnection connection)
+        private async Task ReleaseImportLockAsync(MySqlConnection connection)
         {
             if (connection.State != System.Data.ConnectionState.Open) return;
             try
@@ -973,11 +973,17 @@ namespace ISPSystem.Services
                 command.Parameters.AddWithValue("@name", ImportLockName);
                 await command.ExecuteScalarAsync();
             }
-            catch (MySqlException)
+            catch (MySqlException ex)
             {
+                // قفلٌ لم يُطلَقْ يُقفِلُ الاستيرادَ التاليَ حتى تنتهيَ مهلتُهُ: صمتٌ
+                // هنا يعني «لا شيءَ يحدثُ» بينما الانتظارُ هو ما يحدثُ فعلاً.
+                _logger.LogWarning(ex,
+                    "Subscriber import: تعذَّرَ تحريرُ قفلِ الاستيرادِ — قد يبقى مقفولاً حتى انتهاءِ مهلتِهِ (٣٠ ث.).");
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException ex)
             {
+                _logger.LogWarning(ex,
+                    "Subscriber import: الاتصالُ أُغلِقَ قبلَ تحريرِ القفلِ — MySQL يُحرِّرُهُ بانقطاعِ الجلسةِ.");
             }
         }
 

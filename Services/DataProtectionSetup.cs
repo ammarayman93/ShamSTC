@@ -22,8 +22,13 @@ namespace ISPSystem.Services
     /// </summary>
     public static class DataProtectionSetup
     {
+        /// <summary>
+        /// الإقلاعُ قبلَ أن يكونَ سجلٌّ: تُجمَعُ الأخبارُ في قائمةِ Startup وتُنطَقُ
+        /// في `Configure` عبر `ILoggerFactory`، فلا يضيعُ تحذيرُ حلقةِ المفاتيحِ في
+        /// stdout الذي لا يقرأهُ أحدٌ حين تُضافُ لاحقاً وجهةُ سجلٍّ حقيقيةٌ.
+        /// </summary>
         public static IDataProtectionBuilder AddPersistentKeyRing(
-            this IServiceCollection services, IConfiguration configuration)
+            this IServiceCollection services, IConfiguration configuration, ICollection<string> startupWarnings = null)
         {
             var builder = services.AddDataProtection().SetApplicationName("ShamSTC");
 
@@ -36,14 +41,15 @@ namespace ISPSystem.Services
                 }
                 catch (Exception ex)
                 {
-                    Console.WriteLine($"⚠️ تعذّر إنشاء مجلد حلقة المفاتيح {keyPath}: {ex.Message}");
+                    Warn(startupWarnings,
+                        $"⚠️ تعذّر إنشاء مجلد حلقة المفاتيح {keyPath}: {ex.Message}");
                 }
                 builder.PersistKeysToFileSystem(new DirectoryInfo(keyPath));
-                Console.WriteLine($"✅ حلقة مفاتيح Data Protection على القرص: {keyPath}");
+                Warn(startupWarnings, $"✅ حلقة مفاتيح Data Protection على القرص: {keyPath}");
             }
             else
             {
-                Console.WriteLine("⚠️ DataProtection:KeyPath غير مضبوط — المفاتيح في ذاكرة العملية فقط، " +
+                Warn(startupWarnings, "⚠️ DataProtection:KeyPath غير مضبوط — المفاتيح في ذاكرة العملية فقط، " +
                     "وكل سرّ مشفّر في قاعدة البيانات يصبح بلا فائدة بعد كل إعادة إقلاع.");
             }
 
@@ -78,11 +84,19 @@ namespace ISPSystem.Services
                         "جدّدها قبل الإقلاع وإلا ستفشل فك التشفير بعد الانتهاء.");
 
                 builder.ProtectKeysWithCertificate(certificate);
-                Console.WriteLine(
+                Warn(startupWarnings,
                     $"✅ ملفات حلقة المفاتيح محمية بشهادة X509 (بصمة {certificate.Thumbprint}، تنتهي {certificate.NotAfter:yyyy-MM-dd}).");
             }
 
             return builder;
+        }
+
+        private static void Warn(ICollection<string> startupWarnings, string message)
+        {
+            if (startupWarnings != null)
+                startupWarnings.Add(message);
+            else
+                Console.WriteLine(message);
         }
     }
 }

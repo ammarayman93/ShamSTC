@@ -23,9 +23,11 @@ namespace ISPSystem.Controllers
         private readonly BranchScopeService _branches;
         private readonly SystemSettingService _settings;
         private readonly AlertService _alerts;
+        private readonly ILogger<DashboardController> _logger;
 
         public DashboardController(AppDbContext context, MikroTikService mikroTik, RadiusService radius,
-            BranchScopeService branches, SystemSettingService settings, AlertService alerts)
+            BranchScopeService branches, SystemSettingService settings, AlertService alerts,
+            ILogger<DashboardController> logger)
         {
             _context = context;
             _mikroTik = mikroTik;
@@ -33,6 +35,7 @@ namespace ISPSystem.Controllers
             _branches = branches;
             _settings = settings;
             _alerts = alerts;
+            _logger = logger;
         }
 
         [HttpGet]
@@ -213,8 +216,12 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Dashboard Error: {ex.Message}");
-                return StatusCode(500, ApiResponse<string>.Fail($"Dashboard error: {ex.Message}"));
+                // الخطأُ المرميُّ في stdout لا يراهُ أحدٌ في حاويةٍ: يبقى الموظفُ أمامَ
+                // شاشةٍ فارغةٍ والعطلُ في مكانٍ آخرَ. والسببُ الخامُ — أسماءُ جداولَ
+                // وأعمدةٍ — لا يُعرضُ في اللوحةِ، يُذكرُ في السجلِّ وحدَه.
+                _logger.LogError(ex, "لوحةُ التحكمِ: تعذّرَ إتمامُ الإحصائياتِ المعروضةِ.");
+                return StatusCode(500, ApiResponse<string>.Fail(
+                    "تعذّرَ حسابُ لوحةِ التحكمِ — سُجِّلَ السببُ في السجلِّ"));
             }
         }
 
