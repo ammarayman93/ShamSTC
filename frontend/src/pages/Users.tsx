@@ -137,6 +137,8 @@ export default function Users() {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [permLoading, setPermLoading] = useState(false);
   const [showPerms, setShowPerms] = useState(true);
+  // تنبيهاتُ الصفحةِ تختبئُ خلفَ portal الحوارِ، فلا يُبلَّغُ فشلُ القالبِ إلّا هنا.
+  const [templateError, setTemplateError] = useState('');
 
   useEffect(() => {
     fetchUsers();
@@ -211,13 +213,18 @@ export default function Users() {
       } else {
         // مستخدم جديد — حمّل قالب الدور
         setPermIsAdmin(role === 'Admin');
+        let roleTemplateUnread = false;
         const [allRes, roleRes] = await Promise.all([
           api.get('/permissions')
             .then((r) => { noteRead('صلاحيات النظام'); return r; })
             .catch((e) => { noteUnread('صلاحيات النظام', e); return null; }),
           api.get(`/permissions/roles/${role}`)
             .then((r) => { noteRead('صلاحيات الدور'); return r; })
-            .catch((e) => { noteUnread('صلاحيات الدور', e); return null; }),
+            .catch((e) => {
+              noteUnread('صلاحيات الدور', e);
+              roleTemplateUnread = e?.response?.status !== 403;
+              return null;
+            }),
         ]);
         const groups = allRes?.data?.data ?? allRes?.data?.Data ?? allRes?.data ?? [];
         const roleCodes: string[] =
@@ -253,6 +260,13 @@ export default function Users() {
         setPermRows(flat);
         setChecked(init);
         setExpanded(exp);
+        if (roleTemplateUnread) {
+          // الصفرُ هنا ليس حكماً: مربَّاتٌ فارغةٌ لأنَّ الدورَ لا يملكُ شيئاً
+          // ومربَّاتٌ فارغةٌ لأنَّ القالبَ لم يصلْ — خبرانِ مختلفانِ قبلَ الحفظِ.
+          setTemplateError(
+            `قالبُ دورِ «${getRoleName(role)}» لم يصلْ، فكلُّ المربَّاتِ فارغةٌ. هذا لا يعني أنَّ الدورَ لا يملكُ صلاحيةً — أعدِ المحاولةَ أو حدِّدْ يدويّاً قبلَ الحفظِ.`,
+          );
+        }
       }
     } catch (err: any) {
       console.error(err);
@@ -268,6 +282,7 @@ export default function Users() {
   const handleOpenDialog = async (user?: User) => {
     setMode('custom');
     setShowPerms(true);
+    setTemplateError('');
     if (user) {
       setEditingUser(user);
       setFormData({
@@ -306,6 +321,7 @@ export default function Users() {
   const onRoleChange = async (role: string) => {
     setFormData((f) => ({ ...f, role }));
     setMode('template');
+    setTemplateError('');
     if (editingUser) {
       // أعد تطبيق قالب الدور الجديد على الشجرة
       try {
@@ -324,8 +340,14 @@ export default function Users() {
           });
           return next;
         });
-      } catch {
-        /* ignore */
+      } catch (err: any) {
+        // mode=template يُجمِّدُ المربَّاتَ: بلا قالبٍ تصلُ الشاشةُ مجمَّدةً على
+        // منحِ الدورِ القديمِ، والحفظُ بعدها يكتبُها تحتَ الدورِ الجديدِ صامتةً.
+        setMode('custom');
+        setTemplateError(
+          `قالبُ دورِ «${getRoleName(role)}» لم يصلْ، فلم يُطبَّقْ شيءٌ. بقيَ التحديدُ كما كانَ — أعدِ المحاولةَ أو اخترِ التخصيصَ اليدويَّ.`,
+        );
+        noteUnread('قالب الدور', err);
       }
     } else {
       await loadPermissionsFor(null, role);
@@ -463,6 +485,7 @@ export default function Users() {
 
   const applyRoleTemplate = async () => {
     setMode('template');
+    setTemplateError('');
     try {
       const res = await api.get(`/permissions/roles/${formData.role}`);
       const codes: string[] =
@@ -478,8 +501,12 @@ export default function Users() {
         });
         return next;
       });
-    } catch {
-      /* ignore */
+    } catch (err: any) {
+      setMode('custom');
+      setTemplateError(
+        `قالبُ دورِ «${getRoleName(formData.role)}» لم يصلْ، فلم يُطبَّقْ شيءٌ. بقيَ التحديدُ كما كانَ — أعدِ المحاولةَ أو اخترِ التخصيصَ اليدويَّ.`,
+      );
+      noteUnread('قالب الدور', err);
     }
   };
 
@@ -890,6 +917,12 @@ export default function Users() {
                     الدور: {getRoleName(formData.role)} [{formData.role}] — قالب
                   </Typography>
                 </Paper>
+
+                {templateError && (
+                  <Alert severity="warning" sx={{ mb: 1.5 }} onClose={() => setTemplateError('')}>
+                    {templateError}
+                  </Alert>
+                )}
 
                 <ToggleButtonGroup
                   exclusive
