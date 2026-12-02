@@ -87,6 +87,7 @@ import {
     ViewKanban as TaskBoardIcon,
     FactCheck as AuthLogIcon,
     Savings as SavingsIcon,
+    Insights as AnalyticsIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
@@ -207,6 +208,9 @@ const menuStructure: MenuEntry[] = [
                 { path: '/distribution-points', label: 'نقاط التوزيع', icon: <PointIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
                 { path: '/radios', label: 'أجهزة الراديو', icon: <RadioIcon />, permissions: ['radio.view', 'radio.manage'] },
                 { path: '/network-traffic', label: 'لوحة المرور والخريطة', icon: <TrafficIcon />, permissions: ['network.monitor'] },
+                // التحليلاتُ قراءةٌ من تلخيصٍ لا من الهواء: لا تفصلُ أحداً ولا تلمسُ راوتراً،
+                // لذلكَ حقُّها واحدٌ ولا تُجمَعُ معَ لوحةِ المرورِ في ورقةٍ واحدةٍ.
+                { path: '/analytics', label: 'لوحاتُ التحليلِ', icon: <AnalyticsIcon />, permissions: ['analytics.view'] },
                 { path: '/radius-sessions', label: 'جلسات RADIUS الحيّة', icon: <SessionsIcon />, permissions: ['radius.view', 'radius.disconnect', 'radius.boost'] },
                 { path: '/ip-pools', label: 'مجمّعات العناوين', icon: <IpamIcon />, permissions: ['ipam.view', 'ipam.manage'] },
                 { path: '/branches', label: 'الفروع والمدن', icon: <BranchIcon />, permissions: ['clients.view', 'mikrotik.view'] },

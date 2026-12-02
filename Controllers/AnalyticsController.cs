@@ -41,11 +41,12 @@ namespace ISPSystem.Controllers
         private readonly AuditService _audit;
         private readonly AnalyticsOptions _options;
         private readonly AnalyticsServiceClient _service;
+        private readonly AnalyticsExcelService _excel;
         private readonly IConfiguration _config;
 
         public AnalyticsController(AppDbContext db, BranchScopeService branches,
             UsageRollupService rollup, AuditService audit, IOptions<AnalyticsOptions> options,
-            AnalyticsServiceClient service, IConfiguration config)
+            AnalyticsServiceClient service, AnalyticsExcelService excel, IConfiguration config)
         {
             _db = db;
             _branches = branches;
@@ -53,6 +54,7 @@ namespace ISPSystem.Controllers
             _audit = audit;
             _options = options.Value;
             _service = service;
+            _excel = excel;
             _config = config;
         }
 
@@ -344,6 +346,82 @@ namespace ISPSystem.Controllers
         }
 
         /// <summary>
+        /// تصديرُ ما تراه اللوحةُ في ملفٍ واحد، من الرحلةِ نفسِها لا من قراءةٍ ثانية.
+        ///
+        /// حقٌّ مستقلٌّ عمداً: `analytics.view` تفتحُ شاشةً في المتصفّحِ تبقى ما فيها
+        /// محصورةً بما نظرَ فيهِ صاحبُها، أمّا الملفُ فيخرجُ من النظامِ إلى بريدٍ وقرصٍ
+        /// وشخصٍ ثالث. والفصلُ ليس وساما — من يملكُ الشاشةَ لا يملكُ بالضرورةِ أن
+        /// يحملَ تاريخَ السكّانِ كلِّهِ في جيبِه.
+        ///
+        /// لا مسارَ بياناتٍ هنا: نفسُ طرائقِ `AnalyticsServiceClient` ونفسُ الحارسِ
+        /// ونفسُ النطاقِ المطبَّقِ مرّتَينِ، فالفارقُ بينَ اللوحةِ والملفِ صيغةٌ لا أرقام.
+        /// والعطلُ لا يُغلَّفُ بورقةٍ فارغةٍ تُقرأ «لا استهلاكَ في الشهرِ» — يرجعُ كما
+        /// يرجعُ في الشاشةِ: رسالةٌ عربيةٌ ورمزٌ دلاليٌّ بلا ملفٍ على الإطلاق.
+        /// </summary>
+        [HttpGet("service/export")]
+        [HasPermission("analytics.view")]
+        [HasPermission("analytics.export")]
+        public async Task<IActionResult> ServiceExport(string kind = "daily", int? days = null,
+            int? hours = null, int? branchId = null, int? clientId = null, CancellationToken ct = default)
+        {
+            var key = AnalyticsExcelService.Normalize(kind);
+            if (!AnalyticsExcelService.Knows(key))
+                return BadRequest(ApiResponse<string>.Fail(
+                    "نوعُ التصديرِ غيرُ معروفٍ. الأنواعُ: " + string.Join("، ", AnalyticsExcelService.Kinds)));
+
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureFilter(scope, branchId, "المركز");
+
+            var now = DateTime.Now;
+            AnalyticsServiceReply reply;
+            switch (key)
+            {
+                case "hourly":
+                {
+                    // الساعيُ بالساعاتِ لا بالأيامِ: وعاءُ القراءةِ ساعةٌ، وتحويلُ طلبٍ
+                    // إلى «أيامٌ × ٢٤» يُغيّرُ نافذةً رآها الموظّفُ في اللوحةُ قبلَ دقيقة.
+                    var end = now;
+                    var start = end.AddHours(-Clamp(hours, 1, 24 * 92, 48));
+                    reply = await _service.HourlyAsync(start, end, scope, branchId, clientId, ct);
+                    break;
+                }
+                case "usage":
+                    reply = await _service.AnomaliesUsageAsync(Clamp(days, 2, 366, 30), scope, branchId, clientId, ct);
+                    break;
+                case "sessions":
+                    reply = await _service.AnomaliesSessionsAsync(Clamp(hours, 1, 24 * 92, 336), scope, branchId, clientId, ct);
+                    break;
+                case "churn":
+                    // الدرجاتُ لا المقاييسُ وحدَها: ملفٌ يأخذُ AUC ولا يأخذُ أسماءَ
+                    // البطاقاتِ لا يصلحُ لعملٍ بعدَه، والنموذجُ كلُّه معلَنٌ في الردِّ نفسِه.
+                    reply = await _service.ChurnScoresAsync(Clamp(days, 30, 730, 150), scope, branchId, clientId, ct);
+                    break;
+                default:
+                    reply = await _service.DailyAsync(Clamp(days, 1, 366, 30), scope, branchId, clientId, ct);
+                    break;
+            }
+
+            if (!reply.Ok) return Bridge(reply, scope);
+
+            var bytes = _excel.Build(key, PublicData(reply.Data), scope, now);
+            await _audit.Log("AnalyticsExport", "Analytics", 0,
+                $"تصديرٌ تحليليٌّ إلى Excel: نوع={key}، مراكز={ScopeNote(scope)}، " +
+                $"أيامٌ={days}، ساعاتٌ={hours}، حجمٌ={bytes.Length} بايتاً");
+
+            return File(bytes, AnalyticsExcelService.ContentType, AnalyticsExcelService.FileName(key, now));
+        }
+
+        /// <summary>الافتراضياتُ ملكُ نقاطِ اللوحةِ وحدَها: لا تصديرٌ بنافذةٍ لم يخترْها أحدٌ.</summary>
+        private static int Clamp(int? value, int min, int max, int fallback) =>
+            value == null || value < min || value > max ? fallback : value.Value;
+
+        private static string ScopeNote(BranchScope scope) =>
+            scope == null ? "غيرُ معروفٍ"
+            : scope.Unrestricted ? "الكلُّ"
+            : scope.BranchIds.Count == 0 ? "بلا مركزٍ مُسندٍ"
+            : string.Join("|", scope.BranchIds);
+
+        /// <summary>
         /// توحيدُ ردِّ الجسر: لا يُترك المتصفّحُ أمام صفرٍ لا سببَ له. تعطّلُ الخدمة
         /// أو غيابُ توكن البيئة يُرجعان برسالةٍ عربيةٍ ورمزٍ دلاليّ، والبياناتُ تمرّ
         /// كما هي لأن شكلَها ملكُ طبقةِ الإحصاء لا ملكُ هنا.
@@ -377,6 +455,19 @@ namespace ISPSystem.Controllers
             var node = JsonSerializer.SerializeToNode(data.Value)?.AsObject();
             if (node != null && node.ContainsKey("dsn")) node.Remove("dsn");
             return node;
+        }
+
+        /// <summary>
+        /// الحارسُ نفسُهُ في مسارِ الملفِ كما في مسارِ الشاشةِ، لا نسخةٌ ثانيةُ منه.
+        /// تصديرٌ يقولُ للموظّفِ «اكتبْهُ وأرسلْهُ» ثمَّ يُرفقُ عنوانَ القاعدةِ في ورقةٍ
+        /// أخطرُ من عرضِ اللوحةِ لأنَّ الملفَّ يعيشُ بعدَ الجلسةِ التي نزلَ فيها.
+        /// </summary>
+        private static JsonElement? PublicData(JsonElement? data)
+        {
+            var node = Masked(data);
+            if (node == null) return null;
+            using var doc = JsonDocument.Parse(node.ToJsonString());
+            return doc.RootElement.Clone();
         }
 
         /// <summary>

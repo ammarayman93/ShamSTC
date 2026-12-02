@@ -27,6 +27,7 @@ const Requests = lazy(() => import('./pages/Requests'));
 const ClientPortal = lazy(() => import('./pages/ClientPortal'));
 const Activate = lazy(() => import('./pages/Activate'));
 const Reports = lazy(() => import('./pages/Reports'));
+const Analytics = lazy(() => import('./pages/Analytics'));
 const Settings = lazy(() => import('./pages/Settings'));
 const MikroTikDevices = lazy(() => import('./pages/MikroTikDevices'));
 const MikroTikDiscovery = lazy(() => import('./pages/MikroTikDiscovery'));
@@ -127,6 +128,7 @@ function App() {
                                 <Route path="distribution-points" element={<Suspense fallback={<LoadingFallback />}><DistributionPoints /></Suspense>} />
                                 <Route path="radios" element={<Suspense fallback={<LoadingFallback />}><RadioDevices /></Suspense>} />
                                 <Route path="network-traffic" element={<Suspense fallback={<LoadingFallback />}><NetworkTraffic /></Suspense>} />
+                                <Route path="analytics" element={<Suspense fallback={<LoadingFallback />}><Analytics /></Suspense>} />
                                 <Route path="radius-sessions" element={<Suspense fallback={<LoadingFallback />}><RadiusSessions /></Suspense>} />
                                 <Route path="ip-pools" element={<Suspense fallback={<LoadingFallback />}><IpPools /></Suspense>} />
                                 <Route path="resellers" element={<Suspense fallback={<LoadingFallback />}><Resellers /></Suspense>} />

@@ -206,6 +206,9 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                 var o = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AnalyticsServiceOptions>>().Value;
                 http.Timeout = TimeSpan.FromSeconds(o.TimeoutSeconds < 1 ? 15 : o.TimeoutSeconds);
             });
+            // ورقةُ Excel تُبنى من ردِّ الجسرِ نفسِهِ: حالةٌ بلا حالةٍ في ذاكرتِها،
+            // فتسجيلُها singleton لا scoped — لا شيءَ فيها يُنسَبُ إلى مستخدمٍ واحد.
+            services.AddSingleton<AnalyticsExcelService>();
             services.AddScoped<IpamService>();
             services.AddScoped<RadiusSessionService>();
             services.AddScoped<SpeedBoostService>();
