@@ -48,6 +48,26 @@ function codeOnly(source: string): string {
     return out;
 }
 
+/** أجسامُ كتلِ catch بصيغتِها الأمريةِ، مع سطرِ بدايتِها ليقالَ أينَ الخرقُ. */
+function catchBlocks(code: string): { line: number; body: string }[] {
+    const blocks: { line: number; body: string }[] = [];
+    const re = /\bcatch\b[^\n{]*\{/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(code))) {
+        let depth = 1;
+        let i = m.index + m[0].length;
+        const start = i;
+        while (i < code.length && depth > 0) {
+            if (code[i] === '{') depth++;
+            else if (code[i] === '}') depth--;
+            i++;
+        }
+        blocks.push({ line: code.slice(0, m.index).split('\n').length, body: code.slice(start, i - 1) });
+        re.lastIndex = i;
+    }
+    return blocks;
+}
+
 function sourcesIn(...dirs: string[]): string[] {
     const root = resolve(process.cwd(), 'src');
     const found: string[] = [];
@@ -121,6 +141,23 @@ describe('readState', () => {
             });
         }
         expect(offenders, `قوائمُ تُفرَّغُ بلا تسميةٍ: ${offenders.join('، ')}`).toEqual([]);
+    });
+
+    it('حاجزٌ: صيغةُ الأمرِ catch {} لا تُفلتُ مما أفلتَتْهُ صيغةُ الخطِّ', () => {
+        // try/catch Statementُ كانَ يسمّرُ ما تسمّيه السلسلةُ: `catch { setRows([]) }`
+        // لا يقعونِ تحتَ خطِّ الـ .catch، فبقيَ الفراغُ بلا اسمٍ في عشرينَ شاشةً.
+        // الشاشةُ التي تقولُ «فشلَ التحميلُ» بنفسِها مُعفًى: المطلوبُ ألا يسكتَ فراغٌ.
+        const empties = /\bset[A-Za-z0-9_]+\s*\(\s*\[\s*\]/;
+        const offenders: string[] = [];
+        for (const file of sourcesIn('pages', 'components', 'services')) {
+            for (const block of catchBlocks(codeOnly(readFileSync(file, 'utf8')))) {
+                if (/noteUnread\s*\(|setError\s*\(/.test(block.body)) continue;
+                // جسمٌ لا شيءَ فيهِ غيرُ شرحِهُ: مُتسامَحٌ كما في حاجزِ السلسلةِ.
+                if (/^[@\s]*$/.test(block.body)) continue;
+                if (empties.test(block.body)) offenders.push(`${file.replace(/\\/g, '/')}:${block.line}`);
+            }
+        }
+        expect(offenders, `قوائمُ تُفرَّغُ بلا تسميةٍ في صيغةِ الأمرِ: ${offenders.join('، ')}`).toEqual([]);
     });
 
     it('التحذيرُ يُعرَضُ في الهيكلِ لا في كلِّ صفحةٍ على حدةٍ', () => {

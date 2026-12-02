@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, Refresh, Delete, Visibility, Print, ContentCopy } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import {
   CURRENCIES, CHANNELS, settleChoices, currencyLabel, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, dualValue, useLatestRate,
@@ -73,18 +74,21 @@ export default function PurchaseInvoices() {
   };
 
   const loadLookups = async () => {
-    try {
-      const [m, c] = await Promise.all([
-        api.get('/materials', { params: { pageSize: 200 } }),
-        api.get('/cash-boxes'),
-      ]);
-      const md = m.data?.data?.data ?? m.data?.data ?? [];
-      setMaterials(Array.isArray(md) ? md : []);
-      const cd = c.data?.data ?? c.data ?? [];
-      setCashBoxes(Array.isArray(cd) ? cd : []);
-      const pur = (Array.isArray(cd) ? cd : []).find((x: any) => x.code === 'PUR');
-      if (pur) setForm((f) => ({ ...f, cashBoxId: String(pur.id) }));
-    } catch { /* ignore */ }
+    const [m, c] = await Promise.all([
+      api.get('/materials', { params: { pageSize: 200 } })
+        .then((r) => { noteRead('المواد'); return r; })
+        .catch((err) => { noteUnread('المواد', err); return null; }),
+      api.get('/cash-boxes')
+        .then((r) => { noteRead('الصناديق'); return r; })
+        .catch((err) => { noteUnread('الصناديق', err); return null; }),
+    ]);
+    const md = m?.data?.data?.data ?? m?.data?.data ?? [];
+    setMaterials(Array.isArray(md) ? md : []);
+    const cd = c?.data?.data ?? c?.data ?? [];
+    const boxes = Array.isArray(cd) ? cd : [];
+    setCashBoxes(boxes);
+    const pur = boxes.find((x: any) => x.code === 'PUR');
+    if (pur) setForm((f) => ({ ...f, cashBoxId: String(pur.id) }));
   };
 
   useEffect(() => { load(); loadLookups(); }, [page]);

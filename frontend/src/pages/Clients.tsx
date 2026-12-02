@@ -57,6 +57,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { ReceivePointFields } from '../components/ReceivePointFields';
 import { onlineColors, onlineLabels, onlineNote, onlineTone } from '../services/liveState';
 import { useAuth } from '../context/AuthContext';
@@ -189,7 +190,9 @@ export default function Clients() {
             const list = Array.isArray(data.options) ? data.options : [];
             setBranches(list);
             setSeeAllBranches(data.unrestricted === true);
-        } catch {
+            noteRead('الفروع');
+        } catch (err) {
+            noteUnread('الفروع', err);
             setBranches([]);
         }
     };
@@ -200,7 +203,9 @@ export default function Clients() {
             const body = response.data;
             const list = Array.isArray(body) ? body : body?.data ?? body?.Data ?? [];
             setPlans(Array.isArray(list) ? list : []);
-        } catch {
+            noteRead('الباقات');
+        } catch (err) {
+            noteUnread('الباقات', err);
             setPlans([]);
         }
     };
@@ -360,7 +365,9 @@ export default function Clients() {
                 const ls = await api.get(`/clients/${selectedClient.id}/live-stats`);
                 const body2 = ls.data;
                 setLiveStats(body2?.data ?? body2?.Data ?? body2);
-            } catch {
+                noteRead('الجلسة الحيّة');
+            } catch (err) {
+                noteUnread('الجلسة الحيّة', err);
                 setLiveStats(null);
             }
             setPingResult(null);

@@ -143,8 +143,8 @@ export default function HrEmployees() {
         }
     }, []);
 
-    // الأقسام والمدير من شاشتين بأكود صلاحية قد لا يملكها المحاسب، فتُحمَّلان
-    // بصمت: غياب المنتقى أفضل من رسالة خطأ على شاشة موظفين.
+    // الأقسام والمدير من شاشتين بأكود صلاحية قد لا يملكها المحاسب، فتُترَكُ بلا صرخةٍ:
+    // الـ 403 جوابٌ معروفٌ لا عطلٌ، أما السقوطُ الآخرُ فيُسمَّى في التنبيهِ لا في المنتقَى.
     const loadOrgOptions = useCallback(async () => {
         try {
             const res = await api.get('/hr/departments/options');
@@ -155,13 +155,15 @@ export default function HrEmployees() {
                 id: d.id,
                 label: d.parentId && nameOf.has(d.parentId) ? `${d.name} — تحت ${nameOf.get(d.parentId)}` : d.name,
             })));
-        } catch { setDepartments([]); }
+            noteRead('الأقسام');
+        } catch (err) { noteUnread('الأقسام', err); setDepartments([]); }
         try {
             const res = await api.get('/hr/employees', { params: { status: 'Active', pageSize: 500 } });
             setManagers((res?.data?.data?.items ?? []).map((e: any) => ({
                 id: e.id, label: e.jobTitle ? `${e.fullName} — ${e.jobTitle}` : e.fullName,
             })));
-        } catch { setManagers([]); }
+            noteRead('الموظفون');
+        } catch (err) { noteUnread('الموظفون', err); setManagers([]); }
     }, []);
 
     const loadEmployees = useCallback(async () => {

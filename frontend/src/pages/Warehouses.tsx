@@ -9,6 +9,7 @@ import {
   Refresh as RefreshIcon, Storefront as StorefrontIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 
@@ -68,7 +69,9 @@ export default function Warehouses() {
         const res = await api.get('/branches');
         const data = res.data?.data ?? res.data ?? [];
         setBranches(Array.isArray(data) ? data : []);
-      } catch {
+        noteRead('الفروع');
+      } catch (err) {
+        noteUnread('الفروع', err);
         setBranches([]);
       }
     })();

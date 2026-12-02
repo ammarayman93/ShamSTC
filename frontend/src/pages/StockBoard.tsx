@@ -9,6 +9,7 @@ import {
   Search as SearchIcon, Refresh as RefreshIcon, SwapHoriz, Add, Difference, FactCheck,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import ImageThumbnail from '../components/ImageThumbnail';
@@ -493,9 +494,9 @@ function ProductPicker({ value, onChange, seed }: {
       try {
         const res = await api.get('/stock', { params: { page: 1, pageSize: 30, search: query || undefined } });
         const data = res.data?.data ?? {};
-        if (!cancelled) setOptions(Array.isArray(data.data) ? data.data : []);
-      } catch {
-        if (!cancelled) setOptions([]);
+        if (!cancelled) { setOptions(Array.isArray(data.data) ? data.data : []); noteRead('المخزون'); }
+      } catch (err) {
+        if (!cancelled) { noteUnread('المخزون', err); setOptions([]); }
       } finally {
         if (!cancelled) setLoading(false);
       }

@@ -12,6 +12,7 @@ import {
 } from '@mui/icons-material';
 import PersonIcon from '@mui/icons-material/Person';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
@@ -121,8 +122,9 @@ export default function Subscriber360() {
         try {
             const res = await api.get(`/clients/${clientId}/live-stats`);
             setLive(res?.data?.data ?? null);
-        } catch {
-            /* الحيّ يفشل بصمت — البطاقة نفسها أهم */
+            noteRead('الجلسة الحيّة');
+        } catch (err) {
+            noteUnread('الجلسة الحيّة', err);
         }
     }, [clientId]);
 
@@ -130,11 +132,22 @@ export default function Subscriber360() {
         try {
             const res = await api.get('/radius/speed-boosts', { params: { clientId, pageSize: 50 } });
             setBoosts(res?.data?.data?.data ?? []);
-        } catch { /* تاريخ الرفع تكميلي في البطاقة، لا يُطفئها */ }
+            noteRead('سجل رفع السرعة');
+        } catch (err) {
+            // عدُّ السجلِ في عنوانِ التبويبةِ عددٌ يُبنى عليهِ «لم يرفعْ بعدَ» — لا صمتٌ.
+            noteUnread('سجل رفع السرعة', err);
+            setBoosts([]);
+        }
         try {
             const res = await api.get(`/radius/speed-boosts/active/${clientId}`);
             setBoostActive(res?.data?.data ?? null);
-        } catch { /* */ }
+            noteRead('الرفعُ الساري');
+        } catch (err) {
+            // لا شيءَ هنا يفتحُ زرَّ «بيع رفع سرعة»: الرفعُ الساري يُباعُ مرتينِ إن
+            // لم تُسمَّ الرحلةُ التي لم تصلْ.
+            noteUnread('الرفعُ الساري', err);
+            setBoostActive(null);
+        }
     }, [clientId]);
 
     useEffect(() => {

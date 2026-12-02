@@ -8,6 +8,7 @@ import {
   Refresh as RefreshIcon, Undo as UndoIcon, SwapHoriz, ArrowUpward, ArrowDownward,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 
@@ -94,7 +95,9 @@ export default function StockMovements() {
         const res = await api.get('/warehouses');
         const data = res.data?.data ?? [];
         setWarehouses(Array.isArray(data) ? data.map((w: any) => ({ id: w.id, name: w.name })) : []);
-      } catch {
+        noteRead('المستودعات');
+      } catch (err) {
+        noteUnread('المستودعات', err);
         setWarehouses([]);
       }
     })();

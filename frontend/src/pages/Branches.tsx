@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import { Add, Refresh, Edit, Delete, Link, Business, LinkOff } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 
 interface Branch {
   id: number;
@@ -77,7 +78,9 @@ export default function Branches() {
         clientsWithoutCity: p.clientsWithoutCity ?? 0,
         clientsWithoutBranch: p.clientsWithoutBranch ?? 0,
       });
-    } catch {
+      noteRead('المدن');
+    } catch (err) {
+      noteUnread('المدن', err);
       setCities([]);
     }
   };
@@ -87,7 +90,9 @@ export default function Branches() {
       const res = await api.get('/network/towers');
       const data = res.data?.data ?? res.data ?? [];
       setTowers(Array.isArray(data) ? data : []);
-    } catch {
+      noteRead('الأبراج');
+    } catch (err) {
+      noteUnread('الأبراج', err);
       setTowers([]);
     }
   };

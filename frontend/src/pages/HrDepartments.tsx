@@ -10,6 +10,7 @@ import {
     FolderOpen as FolderIcon, Refresh as RefreshIcon, Search as SearchIcon, Visibility as ViewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import { apiError, fmtDay } from '../services/hrMeta';
 
@@ -80,8 +81,10 @@ export default function HrDepartments() {
             const res = await api.get('/branches');
             const data = res.data?.data ?? res.data ?? [];
             setBranches(Array.isArray(data) ? data.map((b: any) => ({ id: b.id, name: b.name })) : []);
-        } catch {
-            setBranches([]);   // الصلاحيات لا تفرض وجود الفروع على كل شاشة موظفين
+            noteRead('الفروع');
+        } catch (err) {
+            noteUnread('الفروع', err);
+            setBranches([]);
         }
     }, []);
 

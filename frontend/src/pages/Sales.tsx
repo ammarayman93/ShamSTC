@@ -7,6 +7,7 @@ import {
 } from '@mui/material';
 import { Add as AddIcon, Refresh as RefreshIcon } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 
 interface Product {
     id: number;
@@ -99,7 +100,9 @@ export default function Sales() {
             const res = await api.get('/products', { params: { pageSize: 500 } });
             const list = res.data?.success ? res.data.data.data : res.data;
             setProducts(Array.isArray(list) ? list : []);
-        } catch {
+            noteRead('المنتجات');
+        } catch (err) {
+            noteUnread('المنتجات', err);
             setProducts([]);
         }
     };
@@ -110,7 +113,9 @@ export default function Sales() {
             const res = await api.get('/clients/options');
             const list = res.data?.success ? res.data.data : res.data;
             setClients(Array.isArray(list) ? list : []);
-        } catch {
+            noteRead('المشتركون');
+        } catch (err) {
+            noteUnread('المشتركون', err);
             setClients([]);
         }
     };

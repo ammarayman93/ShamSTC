@@ -10,6 +10,7 @@ import {
     Edit as EditIcon, Link as LinkIcon, Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import {
     ATTENDANCE_STATUS, ATTENDANCE_STATUS_ORDER, DAY_SHORT, MONTHS_AR, apiError, attendanceLabel,
@@ -134,7 +135,9 @@ export default function HrAttendance() {
             // قائمة الأجهزة تحتاج hr.devices.view — المحاسب يراها بلا فلتر جهاز
             const res = await api.get('/hr/devices');
             setDevices(res?.data?.data ?? []);
-        } catch {
+            noteRead('أجهزة البصمة');
+        } catch (err) {
+            noteUnread('أجهزة البصمة', err);
             setDevices([]);
         }
     }, []);

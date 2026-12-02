@@ -45,6 +45,7 @@ import {
   Tune as TuneIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 
 interface User {
@@ -152,7 +153,9 @@ export default function Users() {
       const data = res.data?.data ?? res.data?.Data ?? res.data;
       setBranches(data?.options ?? []);
       setMyScope({ unrestricted: !!data?.unrestricted, empty: !!data?.empty });
-    } catch {
+      noteRead('الفروع');
+    } catch (err) {
+      noteUnread('الفروع', err);
       setBranches([]);
     }
   };
@@ -204,16 +207,21 @@ export default function Users() {
         });
         setChecked(init);
         setExpanded(exp);
+        noteRead('صلاحيات الموظف');
       } else {
         // مستخدم جديد — حمّل قالب الدور
         setPermIsAdmin(role === 'Admin');
         const [allRes, roleRes] = await Promise.all([
-          api.get('/permissions'),
-          api.get(`/permissions/roles/${role}`),
+          api.get('/permissions')
+            .then((r) => { noteRead('صلاحيات النظام'); return r; })
+            .catch((e) => { noteUnread('صلاحيات النظام', e); return null; }),
+          api.get(`/permissions/roles/${role}`)
+            .then((r) => { noteRead('صلاحيات الدور'); return r; })
+            .catch((e) => { noteUnread('صلاحيات الدور', e); return null; }),
         ]);
-        const groups = allRes.data?.data ?? allRes.data?.Data ?? allRes.data ?? [];
+        const groups = allRes?.data?.data ?? allRes?.data?.Data ?? allRes?.data ?? [];
         const roleCodes: string[] =
-          (roleRes.data?.data ?? roleRes.data?.Data ?? roleRes.data)?.permissions ?? [];
+          (roleRes?.data?.data ?? roleRes?.data?.Data ?? roleRes?.data)?.permissions ?? [];
         const roleSet = new Set(roleCodes.map((c: string) => c.toLowerCase()));
 
         const flat: PermRow[] = [];
@@ -248,7 +256,9 @@ export default function Users() {
       }
     } catch (err: any) {
       console.error(err);
-      // لا نمنع فتح الحوار
+      // لا نمنع فتح الحوار — لكنَّ مصفوفةً فارغةً هنا تعني أنَّ الحفظَ يسحبُ كلَّ
+      // منحٍ، فلا يُترَكُ الموظفُ يوقِفُ عليها وهو يظنُّها صلاحياتِهُ فعلياً.
+      if (userId) noteUnread('صلاحيات الموظف', err);
       setPermRows([]);
     } finally {
       setPermLoading(false);

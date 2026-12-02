@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, Refresh, Delete, Visibility, Print, ContentCopy, QrCodeScanner } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, useLatestRate } from '../services/money';
 import { printHtml, receiptHtml } from '../services/printing';
@@ -77,22 +78,27 @@ export default function SalesInvoices() {
   };
 
   const loadLookups = async () => {
-    try {
-      const [m, c, b] = await Promise.all([
-        api.get('/materials', { params: { pageSize: 200 } }),
-        api.get('/clients/options'),
-        api.get('/cash-boxes'),
-      ]);
-      const md = m.data?.data?.data ?? m.data?.data ?? [];
-      setMaterials(Array.isArray(md) ? md : []);
+    const [m, c, b] = await Promise.all([
+      api.get('/materials', { params: { pageSize: 200 } })
+        .then((r) => { noteRead('المواد'); return r; })
+        .catch((err) => { noteUnread('المواد', err); return null; }),
       // /clients/options: كل الدفتر، وسقف /clients 200 صفاً لا أكثر.
-      const cd = c.data?.data ?? [];
-      setClients(Array.isArray(cd) ? cd : []);
-      const bd = b.data?.data ?? b.data ?? [];
-      setCashBoxes(Array.isArray(bd) ? bd : []);
-      const sales = (Array.isArray(bd) ? bd : []).find((x: any) => x.code === 'SALES');
-      if (sales) setForm((f) => ({ ...f, cashBoxId: String(sales.id) }));
-    } catch { /* ignore */ }
+      api.get('/clients/options')
+        .then((r) => { noteRead('المشتركون'); return r; })
+        .catch((err) => { noteUnread('المشتركون', err); return null; }),
+      api.get('/cash-boxes')
+        .then((r) => { noteRead('الصناديق'); return r; })
+        .catch((err) => { noteUnread('الصناديق', err); return null; }),
+    ]);
+    const md = m?.data?.data?.data ?? m?.data?.data ?? [];
+    setMaterials(Array.isArray(md) ? md : []);
+    const cd = c?.data?.data ?? [];
+    setClients(Array.isArray(cd) ? cd : []);
+    const bd = b?.data?.data ?? b?.data ?? [];
+    const boxes = Array.isArray(bd) ? bd : [];
+    setCashBoxes(boxes);
+    const sales = boxes.find((x: any) => x.code === 'SALES');
+    if (sales) setForm((f) => ({ ...f, cashBoxId: String(sales.id) }));
   };
 
   useEffect(() => { load(); loadLookups(); }, [page]);

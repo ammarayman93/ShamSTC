@@ -12,6 +12,7 @@ import {
   Save as SaveIcon, Tune as TuneIcon, Visibility as PreviewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 
 const VENDORS = ['MikroTik', 'Ubiquiti', 'Mimosa', 'Cambium', 'TaRdya', 'Generic'];
@@ -96,18 +97,22 @@ export default function RadioDevices() {
   };
 
   const loadRefs = async () => {
-    try {
-      const [t, c, tpl] = await Promise.all([
-        api.get('/network/towers'),
-        // خفيفٌ متعمّد: /clients يدفع ثقل جدول كامل ويسقفه بمئتَي صفّ، فيظنّ الموظف
-        // أن لا غير ويُعيد خلق المكرَّر. options يعطي كل الدفتر بأربع خانات.
-        api.get('/clients/options'),
-        api.get('/radios/templates'),
-      ]);
-      setTowers(t.data?.data ?? []);
-      setClients((c.data?.data ?? []).map((x: any) => ({ id: x.id, fullName: x.fullName })));
-      setTemplates(tpl.data?.data ?? []);
-    } catch { /* قوائم الاختيار اختيارية في بطاقةٍ تُفتح للسجل فقط */ }
+    const [t, c, tpl] = await Promise.all([
+      api.get('/network/towers')
+        .then((r) => { noteRead('الأبراج'); return r; })
+        .catch((err) => { noteUnread('الأبراج', err); return null; }),
+      // خفيفٌ متعمّد: /clients يدفع ثقل جدول كامل ويسقفه بمئتَي صفّ، فيظنّ الموظف
+      // أن لا غير ويُعيد خلق المكرَّر. options يعطي كل الدفتر بأربع خانات.
+      api.get('/clients/options')
+        .then((r) => { noteRead('المشتركون'); return r; })
+        .catch((err) => { noteUnread('المشتركون', err); return null; }),
+      api.get('/radios/templates')
+        .then((r) => { noteRead('قوالب الراديو'); return r; })
+        .catch((err) => { noteUnread('قوالب الراديو', err); return null; }),
+    ]);
+    setTowers(t?.data?.data ?? []);
+    setClients((c?.data?.data ?? []).map((x: any) => ({ id: x.id, fullName: x.fullName })));
+    setTemplates(tpl?.data?.data ?? []);
   };
 
   useEffect(() => {

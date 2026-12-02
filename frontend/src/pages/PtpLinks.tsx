@@ -10,6 +10,7 @@ import {
   ExpandMore as ExpandIcon, Cable as LinkIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 
 const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
@@ -71,7 +72,11 @@ export default function PtpLinks() {
     try {
       const res = await api.get('/network/towers');
       setTowers(res.data?.data ?? []);
-    } catch { /* الجول منتقي اختياري */ }
+      noteRead('الأبراج');
+    } catch (err) {
+      noteUnread('الأبراج', err);
+      setTowers([]);
+    }
   };
 
   useEffect(() => { load(); }, [towerFilter, status]); // eslint-disable-line react-hooks/exhaustive-deps

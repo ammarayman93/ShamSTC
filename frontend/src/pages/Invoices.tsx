@@ -39,6 +39,7 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 import { currencySymbol, boxCurrency, isForeign, settleChoices, useLatestRate } from '../services/money';
@@ -128,7 +129,9 @@ export default function Invoices() {
       const data = res.data?.data ?? {};
       setBranches(Array.isArray(data.options) ? data.options : []);
       setSeeAllBranches(data.unrestricted === true);
-    } catch {
+      noteRead('الفروع');
+    } catch (err) {
+      noteUnread('الفروع', err);
       setBranches([]);
     }
   };
@@ -191,7 +194,9 @@ export default function Invoices() {
       const res = await api.get('/cash-boxes');
       const d = res.data?.data ?? res.data;
       setCashBoxes(Array.isArray(d) ? d : []);
-    } catch {
+      noteRead('الصناديق');
+    } catch (err) {
+      noteUnread('الصناديق', err);
       setCashBoxes([]);
     }
   };

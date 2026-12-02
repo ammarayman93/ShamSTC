@@ -11,6 +11,7 @@ import {
     Visibility as ViewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 import {
     ADJUSTMENT_CATEGORIES, MONTHS_AR, RUN_STATUS, adjustmentLabel, apiError, fmtDateTime, fmtDay,
@@ -129,7 +130,11 @@ export default function HrPayroll() {
         try {
             const res = await api.get('/hr/employees', { params: { pageSize: 200 } });
             setEmployees(res?.data?.data?.items ?? []);
-        } catch {
+            noteRead('الموظفون');
+        } catch (err) {
+            // فارغٌ هنا يعني رواتبَ صفرٌ في كشفٍ يُعتمَدُ: الفرقُ بين «لا موظفَ» و«لم
+            // تصلِ القائمةُ» قرارٌ إداريٌّ، فلا يُترَكُ صمتاً.
+            noteUnread('الموظفون', err);
             setEmployees([]);
         }
     }, []);

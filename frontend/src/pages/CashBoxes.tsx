@@ -10,6 +10,7 @@ import {
   CurrencyExchange, Delete as DeleteIcon, Print as PrintIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { printHtml, printNode, receiptHtml, money, type PaperWidth } from '../services/printing';
 import { boxCurrency, currencyLabel, currencySymbol } from '../services/money';
 
@@ -158,7 +159,9 @@ export default function CashBoxes() {
       const data = res.data?.data ?? {};
       setRates(Array.isArray(data.rows) ? data.rows : []);
       setCurrent(data.current ?? {});
-    } catch {
+      noteRead('سجل أسعار الصرف');
+    } catch (err) {
+      noteUnread('سجل أسعار الصرف', err);
       setRates([]);
       setCurrent({});
     }
@@ -166,7 +169,9 @@ export default function CashBoxes() {
       const res = await api.get('/accounting/cash-box-entries?take=40');
       const data = res.data?.data ?? res.data ?? [];
       setFxEntries(Array.isArray(data) ? data : []);
-    } catch {
+      noteRead('قيود الصناديق');
+    } catch (err) {
+      noteUnread('قيود الصناديق', err);
       setFxEntries([]);
     }
   };
@@ -189,7 +194,9 @@ export default function CashBoxes() {
       const res = await api.get(`/cash-boxes/${id}/transactions`);
       const data = res.data?.data ?? res.data ?? [];
       setTxs(Array.isArray(data) ? data : []);
-    } catch {
+      noteRead('حركات الصندوق');
+    } catch (err) {
+      noteUnread('حركات الصندوق', err);
       setTxs([]);
     }
   };

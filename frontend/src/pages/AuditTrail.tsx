@@ -9,6 +9,7 @@ import {
     Security as SecurityIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 
 interface AuditRow {
     id: number;
@@ -115,7 +116,10 @@ export default function AuditTrail() {
         try {
             const res = await api.get('/audit/security', { params: { hours: 24 } });
             setSecurity(res?.data?.data ?? null);
-        } catch {
+            noteRead('أحداث الأمان');
+        } catch (err) {
+            // «لا اختراقاتَ في ٢٤ ساعةً» حكمٌ أمنيٌّ: لا يُقالُ إنَّ الرحلةَ لم تصلْ.
+            noteUnread('أحداث الأمان', err);
             setSecurity(null);
         } finally {
             setSecurityLoading(false);

@@ -11,6 +11,7 @@ import {
   UploadFile as UploadIcon, WarningAmber as WarnIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 
 interface CatalogItem {
   key: string;
@@ -193,7 +194,10 @@ export default function Settings() {
     try {
       const res = await api.get('/backup/status');
       setStatus(res.data?.data ?? null);
-    } catch {
+      noteRead('حالة النسخ الاحتياطي');
+    } catch (err) {
+      // «لا نسخةَ بعدَ» و«لم نقرأْ حالةَ النسخةِ» خبرانِ مختلفانِ على شاشةِ المدير.
+      noteUnread('حالة النسخ الاحتياطي', err);
       setStatus(null);
     }
   }, []);

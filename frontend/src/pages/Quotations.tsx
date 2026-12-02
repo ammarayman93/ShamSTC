@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, Refresh, Delete, Visibility, Autorenew } from '@mui/icons-material';
 import api from '../services/api';
+import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
 
@@ -66,21 +67,28 @@ export default function Quotations() {
   };
 
   const loadLookups = async () => {
-    try {
-      const [m, c, b] = await Promise.all([
-        api.get('/materials', { params: { pageSize: 200 } }),
-        api.get('/clients/options'),
-        api.get('/cash-boxes'),
-      ]);
-      const md = m.data?.data?.data ?? m.data?.data ?? [];
-      setMaterials(Array.isArray(md) ? md : []);
-      const cd = c.data?.data ?? [];
-      setClients(Array.isArray(cd) ? cd : []);
-      const bd = b.data?.data ?? b.data ?? [];
-      setCashBoxes(Array.isArray(bd) ? bd : []);
-      const sales = (Array.isArray(bd) ? bd : []).find((x: any) => x.code === 'SALES');
-      if (sales) setConvert((f) => ({ ...f, cashBoxId: String(sales.id) }));
-    } catch { /* اللوائح اختيارية، والشاشة تعمل بلا قوائم */ }
+    // اللوائحُ اختياريةٌ في الشاشةِ، لا في القرارِ: ساقطٌ واحدٌ يُفرِغُ الثلاثةَ معاً،
+    // فيُخيَّلُ إلى الموظفِ أنَّ لا موادَ ولا مشتركَ ولا صندوقاً. كلُّ رجلٍ يُسمَّى وحدَهُ.
+    const [m, c, b] = await Promise.all([
+      api.get('/materials', { params: { pageSize: 200 } })
+        .then((r) => { noteRead('المواد'); return r; })
+        .catch((err) => { noteUnread('المواد', err); return null; }),
+      api.get('/clients/options')
+        .then((r) => { noteRead('المشتركون'); return r; })
+        .catch((err) => { noteUnread('المشتركون', err); return null; }),
+      api.get('/cash-boxes')
+        .then((r) => { noteRead('الصناديق'); return r; })
+        .catch((err) => { noteUnread('الصناديق', err); return null; }),
+    ]);
+    const md = m?.data?.data?.data ?? m?.data?.data ?? [];
+    setMaterials(Array.isArray(md) ? md : []);
+    const cd = c?.data?.data ?? [];
+    setClients(Array.isArray(cd) ? cd : []);
+    const bd = b?.data?.data ?? b?.data ?? [];
+    const boxes = Array.isArray(bd) ? bd : [];
+    setCashBoxes(boxes);
+    const sales = boxes.find((x: any) => x.code === 'SALES');
+    if (sales) setConvert((f) => ({ ...f, cashBoxId: String(sales.id) }));
   };
 
   useEffect(() => { load(); }, [page, status]); // eslint-disable-line react-hooks/exhaustive-deps
