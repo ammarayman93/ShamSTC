@@ -48,11 +48,14 @@ namespace ISPSystem.Services
             bool apply, bool updateMatched)
         {
             var result = new PosImportResult { SourceName = sourceName };
-            var temp = Path.Combine(Path.GetTempPath(), $"shamstc-pos-{Guid.NewGuid():N}.db");
+            BackupTempFiles.SweepStale();
+            var temp = BackupTempFiles.Create("pos", ".db");
 
             try
             {
-                using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                // الوسيطُ الذي يردُهُ Createُ موجودٌ فارغٌ حقّاً، فFileMode.CreateNew فوقَهُ
+                // استثناءُ «الملفُّ موجودٌ» في أوّلِ استيرادٍ حيٍّ — الكتابةُ على الموجودِ لا إنشاؤُه.
+                using (var fs = new FileStream(temp, FileMode.Open, FileAccess.Write, FileShare.None))
                     await upload.CopyToAsync(fs);
 
                 var head = ReadHeader(temp);

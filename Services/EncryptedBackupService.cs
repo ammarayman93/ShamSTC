@@ -95,6 +95,9 @@ namespace ISPSystem.Services
         public async Task<BackupRunReport> ProcessAsync(string plainPath, CancellationToken ct = default)
         {
             var at = DateTime.Now;
+            // تشغيلٌ قُتلَ في منتصفِ تحقّقِ الليلةِ الماضية ترك وسيطاً مكشوفاً؛ الكسحُ هنا
+            // يجعلُ النسخةَ اليوميةَ تُصلحُ أثرَ سلفِها بدلَ أن يتراكمَ في صمت.
+            BackupTempFiles.SweepStale();
             string? encFile = null, keyRingFile = null, sha = null;
             var verified = false;
             var offsite = new List<BackupFileResult>();
@@ -131,7 +134,7 @@ namespace ISPSystem.Services
                 // التحقق الحقيقي:نفكّ التشفير ونقارن البصمة، لأن نسخة لا تُفتح تساوي صفرًا
                 if (_configuration.GetValue("Backup:Encryption:Verify", true))
                 {
-                    var probe = Path.Combine(dir, ".verify_" + Guid.NewGuid().ToString("N") + ".sql");
+                    var probe = BackupTempFiles.Create("verify", ".sql");
                     try
                     {
                         await BackupCrypto.DecryptFileAsync(encPath, probe, passphrase, ct);

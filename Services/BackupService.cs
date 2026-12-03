@@ -30,11 +30,15 @@ namespace ISPSystem.Services
         public string BackupDirectory => _backupPath;
         public int RetentionDays => _retentionDays;
 
-        public async Task<string> CreateBackupAsync()
+        public async Task<string> CreateBackupAsync(string outputDirectory = null)
         {
             var timestamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            var fileName = $"backup_{timestamp}.sql";
-            var filePath = Path.Combine(_backupPath, fileName);
+            // اسمٌ فريدٌ لكل طلب: الزرُّ قد يُضغط مرّتين في الثانية ذاتها، فملفٌ باسمٍ
+            // ثابتٍ يجعلُ التنزيلَ الثاني يقرأ نصفَ نسخةِ الأول أو يحذفها.
+            var fileName = $"backup_{timestamp}_{Guid.NewGuid().ToString("N").Substring(0, 8)}.sql";
+            var targetDir = string.IsNullOrWhiteSpace(outputDirectory) ? _backupPath : outputDirectory;
+            if (!Directory.Exists(targetDir)) Directory.CreateDirectory(targetDir);
+            var filePath = Path.Combine(targetDir, fileName);
 
             try
             {
@@ -173,7 +177,7 @@ namespace ISPSystem.Services
 
         private static string GzipToTempSql(string path, out string tempPath)
         {
-            tempPath = Path.GetTempFileName() + ".sql";
+            tempPath = BackupTempFiles.Create("unpack", ".sql");
             using (var inF = File.OpenRead(path))
             using (var gz = new GZipStream(inF, CompressionMode.Decompress))
             using (var outF = File.Create(tempPath))

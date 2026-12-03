@@ -86,7 +86,10 @@ namespace ISPSystem.Controllers
             if (!System.IO.File.Exists(filePath))
                 return NotFound(ApiResponse<string>.Fail("الملف غير موجود في السيرفر"));
 
-            var probe = Path.Combine(Path.GetDirectoryName(filePath), ".verify_" + Guid.NewGuid().ToString("N") + ".sql");
+            // المفتَّحُ للتحقّقِ نصٌّ صريحٌ كلّه، فمكانُه الوسيطُ الخاصُّ لا جوارُ الأرشيف:
+            // اسمُ «.verify_» لا تلتقطُه كنسةٌ ولا يعرضُه «/list»، فقتلٌ في منتصفِ التحقّقِ
+            // كانَ يتركُ كلماتِ سرِّ المشتركين كلِّها في /app/Backups بلا شاهدٍ إلى الأبد.
+            var probe = BackupTempFiles.Create("verify", ".sql");
             try
             {
                 var passphrase = PassphraseOrThrow();
@@ -119,8 +122,8 @@ namespace ISPSystem.Controllers
             if (file == null || file.Length == 0)
                 return BadRequest(ApiResponse<string>.Fail("الملف غير موجود أو فارغ"));
 
-            var tempEnc = Path.GetTempFileName() + ".enc";
-            var tempSql = Path.GetTempFileName() + ".sql";
+            var tempEnc = BackupTempFiles.Create("restore", ".enc");
+            var tempSql = BackupTempFiles.Create("restore", ".sql");
             try
             {
                 await using (var stream = System.IO.File.Create(tempEnc))
@@ -168,9 +171,16 @@ namespace ISPSystem.Controllers
         [HttpPost("create")]
         public async Task<IActionResult> CreateBackup()
         {
+            // هذه نسخةٌ للتنزيل لا للأرشفة: تُولَّد في ملفٍ مؤقتٍ يُمسح بأوّل إغلاق،
+            // فمسارُ الزرِّ لم يكن يشفي كـ«run» ولا يحترم BACKUP_ENCRYPT/DELETE_PLAIN،
+            // وكان يترك كلَّ كلمات سرِّ المشتركين نصّاً صريحاً في /app/Backups.
+            // للنسخة التي تُحفظ واسترجاعُها لاحقاً استعمل «POST /api/backup/run».
+            var tempDir = BackupTempFiles.Directory;
+            string filePath = null;
             try
             {
-                var filePath = await _backupService.CreateBackupAsync();
+                BackupTempFiles.SweepStale();
+                filePath = await _backupService.CreateBackupAsync(tempDir);
 
                 if (!System.IO.File.Exists(filePath))
                     return BadRequest(ApiResponse<string>.Fail("فشل توليد ملف النسخة الاحتياطية."));
@@ -178,11 +188,16 @@ namespace ISPSystem.Controllers
                 var fileName = Path.GetFileName(filePath);
 
                 // 🚀 تحسين: استخدام FileStream بدلاً من ReadAllBytesAsync لتوفير الذاكرة ومنع قفل الملف
-                var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var fileStream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                    81920, FileOptions.DeleteOnClose);
                 return File(fileStream, "application/octet-stream", fileName);
             }
             catch (Exception ex)
             {
+                if (filePath != null && System.IO.File.Exists(filePath))
+                {
+                    try { System.IO.File.Delete(filePath); } catch { /* ملفٌ مؤقت */ }
+                }
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
             }
         }
@@ -191,29 +206,29 @@ namespace ISPSystem.Controllers
         [HttpPost("restore")]
         public async Task<IActionResult> RestoreBackup(IFormFile file)
         {
+            if (file == null || file.Length == 0)
+                return BadRequest(ApiResponse<string>.Fail("الملف غير موجود أو فارغ"));
+
+            // الاستعادةُ الفاشلةُ هي الغالبُ مع دفقٍ تالف: كانَ الحذفُ بعدَ النجاحِ وحدَه،
+            // فيبقى دفقُ كلماتِ سرِّ المشتركين كلِّها ملفّاً في /tmp بلا صاحبٍ ولا ذكر.
+            var tempPath = BackupTempFiles.Create("restore", ".sql");
             try
             {
-                if (file == null || file.Length == 0)
-                    return BadRequest(ApiResponse<string>.Fail("الملف غير موجود أو فارغ"));
-
-                var tempPath = Path.GetTempFileName();
-
-                using (var stream = System.IO.File.Create(tempPath))
+                await using (var stream = System.IO.File.Create(tempPath))
                 {
                     await file.CopyToAsync(stream);
                 }
 
                 var result = await _backupService.RestoreBackupAsync(tempPath);
-
-                // تنظيف الملف المؤقت بعد الانتهاء
-                if (System.IO.File.Exists(tempPath))
-                    System.IO.File.Delete(tempPath);
-
                 return Ok(ApiResponse<string>.Ok(result));
             }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+            finally
+            {
+                if (System.IO.File.Exists(tempPath)) System.IO.File.Delete(tempPath);
             }
         }
 

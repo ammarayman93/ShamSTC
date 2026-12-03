@@ -46,7 +46,7 @@ namespace ISPSystem.Services
                 throw new FileNotFoundException("ملف النسخة غير موجود", sourcePath);
 
             var salt = RandomNumberGenerator.GetBytes(SaltSize);
-            var tempGz = Path.ChangeExtension(Path.GetTempFileName(), ".gz");
+            var tempGz = BackupTempFiles.Create("crypto", ".gz");
             await CompressFileAsync(sourcePath, tempGz, ct);
 
             var key = DeriveKey(passphrase, salt, Iterations);
@@ -82,7 +82,7 @@ namespace ISPSystem.Services
             var isGzip = (flags & FlagGzip) != 0;
 
             var plainTarget = isGzip
-                ? Path.ChangeExtension(Path.GetTempFileName(), ".gz")
+                ? BackupTempFiles.Create("crypto", ".gz")
                 : destPath;
 
             var key = DeriveKey(passphrase, salt, (int)iterations);
