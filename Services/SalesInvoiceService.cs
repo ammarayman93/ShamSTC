@@ -19,10 +19,11 @@ namespace ISPSystem.Services
         private readonly AccountingService _accounting;
         private readonly ILogger<SalesInvoiceService> _logger;
         private readonly BranchScopeService _branches;
+        private readonly AuditService _audit;
 
         public SalesInvoiceService(AppDbContext context, CashBoxService cashBoxes,
             StockService stock, AccountingService accounting, ILogger<SalesInvoiceService> logger,
-            BranchScopeService branches)
+            BranchScopeService branches, AuditService audit)
         {
             _context = context;
             _cashBoxes = cashBoxes;
@@ -30,6 +31,7 @@ namespace ISPSystem.Services
             _accounting = accounting;
             _logger = logger;
             _branches = branches;
+            _audit = audit;
         }
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20, int? branchId = null)
@@ -368,15 +370,11 @@ namespace ISPSystem.Services
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "فشل ترحيل تكلفة المبيعات للفاتورة {InvoiceId}", invoice.Id);
-                    _context.AuditLogs.Add(new AuditLog
-                    {
-                        Action = "JournalMirrorFailed",
-                        Entity = "SalesInvoiceCOGS",
-                        EntityId = invoice.Id,
-                        Username = "system",
-                        Date = DateTime.Now
-                    });
-                    await _context.SaveChangesAsync();
+                    // الفاتورةُ صحيحةٌ فلا تُلغى لأنَّ الدفترَ تعذَّرَ، لكنَّ الشاهدَ لا
+                    // يُكتبُ بيدِ الطلبِ: إدخالٌ مباشرٌ بلا سببٍ ولا حالةٍ لا يعدُّهُ
+                    // عدّادُ الفشلِ في شاشةِ السجلِّ، ولو أخطأَ لكانَ أجهضَ الفاتورةَ (#279).
+                    await _audit.Log("JournalMirrorFailed", "SalesInvoiceCOGS", invoice.Id,
+                        $"تكلفةُ مبيعاتِ الفاتورةِ لم تُرحَّلْ إلى دفترِ القيدِ: {ex.Message}", "Failed");
                 }
 
                 await tx.CommitAsync();

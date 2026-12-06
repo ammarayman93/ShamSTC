@@ -703,26 +703,27 @@ public class MultiCurrencyAccountingTests
 
         public AccountingService CreateAccounting(AppDbContext context) => new(context);
 
+        public AuditService CreateAudit(AppDbContext context) =>
+            new(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance);
+
         public CashBoxService CreateCashBoxes(AppDbContext context) =>
             new(context, CreateAccounting(context), CreateBranches(context),
-                NullLogger<CashBoxService>.Instance);
+                NullLogger<CashBoxService>.Instance, CreateAudit(context));
 
         private StockService CreateStock(AppDbContext context) => new(context, CreateBranches(context));
 
         public SalesInvoiceService CreateSalesInvoices(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),
-                NullLogger<SalesInvoiceService>.Instance, CreateBranches(context));
+                NullLogger<SalesInvoiceService>.Instance, CreateBranches(context), CreateAudit(context));
 
         public MaterialService CreateMaterials(AppDbContext context) =>
             new(context, CreateStock(context), CreateBranches(context));
 
         public HrService CreateHr(AppDbContext context) =>
-            new(context, new AuditService(context, new HttpContextAccessor(),
-                NullLogger<AuditService>.Instance), CreateCashBoxes(context));
+            new(context, CreateAudit(context), CreateCashBoxes(context));
 
         public ExpenseService CreateExpenses(AppDbContext context) =>
-            new(context, CreateCashBoxes(context), new AuditService(context,
-                new HttpContextAccessor(), NullLogger<AuditService>.Instance), CreateBranches(context));
+            new(context, CreateCashBoxes(context), CreateAudit(context), CreateBranches(context));
 
         public async Task SeedUsdRateAsync(decimal rate = UsdToLira, DateTime? effectiveDate = null)
         {

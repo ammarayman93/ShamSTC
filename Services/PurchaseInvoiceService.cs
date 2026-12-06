@@ -19,10 +19,11 @@ namespace ISPSystem.Services
         private readonly AccountingService _accounting;
         private readonly ILogger<PurchaseInvoiceService> _logger;
         private readonly BranchScopeService _branches;
+        private readonly AuditService _audit;
 
         public PurchaseInvoiceService(AppDbContext context, CashBoxService cashBoxes,
             StockService stock, AccountingService accounting, ILogger<PurchaseInvoiceService> logger,
-            BranchScopeService branches)
+            BranchScopeService branches, AuditService audit)
         {
             _context = context;
             _cashBoxes = cashBoxes;
@@ -30,6 +31,7 @@ namespace ISPSystem.Services
             _accounting = accounting;
             _logger = logger;
             _branches = branches;
+            _audit = audit;
         }
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20, int? branchId = null)
@@ -334,15 +336,11 @@ namespace ISPSystem.Services
                     // الفاتورة صحيحة تشغيلياً فلا تُلغى لأن الدفتر تعذّر؛ الفجوة تُسجَّل
                     // وتُردم بمنفذ التسوية كما في بقية المرآات.
                     _logger.LogError(ex, "فشل ترحيل مقابض الموردون للفاتورة {InvoiceId}", invoice.Id);
-                    _context.AuditLogs.Add(new AuditLog
-                    {
-                        Action = "JournalMirrorFailed",
-                        Entity = "PurchaseInvoicePayable",
-                        EntityId = invoice.Id,
-                        Username = "system",
-                        Date = DateTime.Now
-                    });
-                    await _context.SaveChangesAsync();
+                    // الشاهدُ من بابِ التدقيقِ لا بإدخالٍ يدويٍّ: السببُ داخلَ السطرِ
+                    // والحالةُ «Failed» تُعدُّ في شاشةِ السجلِّ، وخطأُ الكتابةِ لا يُجهضُ
+                    // الفاتورةَ لأنَّ البابَ يبتلعُ نفسَهُ (#279).
+                    await _audit.Log("JournalMirrorFailed", "PurchaseInvoicePayable", invoice.Id,
+                        $"مقابلُ فاتورةِ الشراءِ لم يُرحَّلْ إلى دفترِ القيدِ: {ex.Message}", "Failed");
                 }
 
                 await tx.CommitAsync();

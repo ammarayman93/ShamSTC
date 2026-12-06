@@ -364,6 +364,7 @@ curl -fsS http://127.0.0.1:5000/health
 | `RADIUS_HOST` / `RADIUS_ACCT_PORT` / `RADIUS_TIMEOUT_SECONDS` / `RADIUS_RETRIES` | أين خادم RADIUS وكم ينتظر | `host.docker.internal` / 1813 / 5 / 3 |
 | `RADIUS_DEBUG` (compose، لا التطبيق) | وضع `-X` في حاوية FreeRADIUS: يطبع كل حزمةٍ وكل كلمة مرورٍ فيها | `no` |
 | `RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR` (compose) | إلزامُ NAS بتوقيعِ Access-Request بـ Message-Authenticator | `no` |
+| `SECRETS_REVEAL_ENABLED` | بابُ شاشةِ «الأسرارِ» (#275): هل يُخرجُ النقرُ قيمةً أم يرفضُ ويسجّلُ الرفضَ | `false` |
 | `RADACCT_INDEXES_ENABLED` / `RADACCT_PARTITIONING_ENABLED` / `ANALYTICS_ROLLUPS_ENABLED` | DDL وتلخيصات على جداول حيّة | `true` / `false` / `false` |
 | `BACKUP_HEALTH_MAX_AGE_HOURS` | بعد كم ساعة صمتٍ يشتكي `/health` | 36 |
 | `BACKUP_ENCRYPTION_PASSPHRASE_FILE` | كلمة التشفير من ملفٍ بدل البيئة | فارغ (المضبوط في `BACKUP_ENCRYPTION_PASSPHRASE` مقدَّم) |

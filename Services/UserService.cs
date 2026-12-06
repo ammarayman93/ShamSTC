@@ -130,14 +130,21 @@ namespace ISPSystem.Services{
                 user.Role = dto.Role;
             if (!string.IsNullOrWhiteSpace(dto.Status))
                 user.Status = dto.Status;
-            if (!string.IsNullOrWhiteSpace(dto.Password))
+            var passwordReplaced = !string.IsNullOrWhiteSpace(dto.Password);
+            if (passwordReplaced)
                 user.Password = _password.Hash(dto.Password);
 
             // الانتماء إلى المراكز: 0/سالِب = بلا فرع (يُنسَب المجهول، لا يُخترع واحد).
             await ApplyBranchAsync(user, dto.BranchId, dto.BranchScope);
 
             await _context.SaveChangesAsync();
-            await _audit.Log("Update", "User", user.Id);
+            // كلمةُ المرورِ جزءٌ من البطاقةِ لا زينةٌ فيها: بلا هذهِ التفاصيلِ لا يجدُ
+            // من يسألُ «هل بُدِّلتْ كلمةُ مرورِ هذا الحسابِ يومَ كذا؟» غيرَ سطرٍ يقولُ
+            // إنَّ البطاقةَ لُمِسَتْ. والعددُ مكتوبٌ بلا تسميةِ سرٍّ لاتينيةٍ قبلَهُ لأنَّ
+            // الصاحيَ يمسحُ القيمةَ التي تحتَ تلكَ التسميةِ، فيبقى السطرُ يعدُّ بلا عددٍ (#277 #278).
+            await _audit.Log("Update", "User", user.Id, passwordReplaced
+                ? $"بُدِّلت كلمةُ المرورِ مع بقيةِ البطاقةِ ({dto.Password.Trim().Length} محرفاً) — ولا تُخزَّنُ في السجلِّ"
+                : "بلا تبديلِ كلمةِ المرورِ");
 
             if (dto.BranchIds != null)
                 await SetBranchAccessesAsync(id, dto.BranchIds);

@@ -31,6 +31,7 @@ const Analytics = lazy(() => import('./pages/Analytics'));
 const Settings = lazy(() => import('./pages/Settings'));
 const MikroTikDevices = lazy(() => import('./pages/MikroTikDevices'));
 const RadiusNas = lazy(() => import('./pages/RadiusNas'));
+const Secrets = lazy(() => import('./pages/Secrets'));
 const MikroTikDiscovery = lazy(() => import('./pages/MikroTikDiscovery'));
 const Accounts = lazy(() => import('./pages/Accounts'));
 const CashBoxes = lazy(() => import('./pages/CashBoxes'));
@@ -150,6 +151,7 @@ function App() {
                                 <Route path="settings" element={<Suspense fallback={<LoadingFallback />}><Settings /></Suspense>} />
                                 <Route path="mikrotik-devices" element={<Suspense fallback={<LoadingFallback />}><MikroTikDevices /></Suspense>} />
                                 <Route path="radius-nas" element={<Suspense fallback={<LoadingFallback />}><RadiusNas /></Suspense>} />
+                                <Route path="secrets" element={<Suspense fallback={<LoadingFallback />}><Secrets /></Suspense>} />
                                 <Route path="mikrotik-discovery" element={<Suspense fallback={<LoadingFallback />}><MikroTikDiscovery /></Suspense>} />
                                 <Route path="accounts" element={<Suspense fallback={<LoadingFallback />}><Accounts /></Suspense>} />
                                 <Route path="cash-boxes" element={<Suspense fallback={<LoadingFallback />}><CashBoxes /></Suspense>} />

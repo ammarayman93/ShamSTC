@@ -1429,6 +1429,11 @@ namespace ISPSystem.Controllers
         [Authorize(Roles = "Admin")]
         public async Task<IActionResult> GetPassword(int id)
         {
+            // الجوابُ كلمةُ مرورٍ نصّاً صريحاً، فلا مكانَ لها في ذاكرةِ المتصفحِ ولا في
+            // أثرِ الوسيطِ: بلا هذهِ الترويسةِ يكفي أن يفتحَها الأدمنُ مرّةً لتبقى في تاريخِ الجلسةِ.
+            Response.Headers["Cache-Control"] = "no-store, max-age=0";
+            Response.Headers["Pragma"] = "no-cache";
+
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
 
@@ -1436,7 +1441,11 @@ namespace ISPSystem.Controllers
             if (string.IsNullOrEmpty(clear))
                 return NotFound(ApiResponse<string>.Fail("لم يتم العثور على كلمة مرور في RADIUS لهذا المستخدم"));
 
-            await _audit.Log("ViewPassword", "Client", id);
+            // الطولُ والمصدرُ لا القيمةُ: بلا هذا السطرِ يبقى كشفُ كلمةِ مرورِ مشتركٍ بلا شاهدٍ
+            // في السجلِّ، بينما كلُّ كشفٍ آخرَ في اللوحةِ يعدُّ محارفَهُ.
+            // والصياغةُ بلا «Password:» عمداً — صاحي السجلِّ يبتلعُ الرقمَ خلفَ هذا الاسمِ فيصيرُ الطولُ نقاطاً.
+            await _audit.Log("ViewPassword", "Client", id,
+                $"من سطرِ Cleartext في radcheck: {clear.Length} محرفاً");
 
             return Ok(ApiResponse<object>.Ok(new
             {

@@ -276,6 +276,9 @@ services:
       Quota__EnforceEnabled: ${QUOTA_ENFORCE_ENABLED:-false}
       Quota__IntervalMinutes: ${QUOTA_INTERVAL_MINUTES:-5}
       Quota__SendCoaDisconnect: ${QUOTA_SEND_COA_DISCONNECT:-false}
+      # بابُ كشفِ الأسرارِ للأدمن (#275): موصدٌ افتراضياً لأنَّ ما خلفَهُ مفاتيحُ حيّة،
+      # ولا يُفتَحُ إلا وقتَ الحاجةِ ثم يُوصَد — الشاشةُ تشرحُ الإطفاءَ ولا تشتكي منه.
+      Secrets__RevealEnabled: ${SECRETS_REVEAL_ENABLED:-false}
       Radacct__IndexesEnabled: ${RADACCT_INDEXES_ENABLED:-true}
       Radacct__PartitioningEnabled: ${RADACCT_PARTITIONING_ENABLED:-false}
       Seed__AllowDemoAccounts: ${SEED_ALLOW_DEMO_ACCOUNTS:-false}

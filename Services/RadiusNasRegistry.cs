@@ -481,6 +481,65 @@ namespace ISPSystem.Services
             }
         }
 
+        /// <summary>
+        /// نتيجةُ كشفِ سرِّ سطرٍ واحد. القيمةُ هنا مقصودةُ الطلبِ وحده: لا تدخلُ قائمةً
+        /// ولا سجلاً، والسطرُ الذي لم تُقرأْ قاعدتُهُ يُسمَّى سببُهُ لا يُردُّ فراغاً.
+        /// </summary>
+        public class NasSecretResult
+        {
+            public bool Ok { get; set; }
+            public string Error { get; set; }
+            public string NasName { get; set; }
+            public string Secret { get; set; }
+
+            /// <summary>يطابق السرَّ العام — أي أن clients.conf هو النافذ لا هذا السطر.</summary>
+            public bool EqualsGlobal { get; set; }
+
+            /// <summary>القاعدةُ أو الجدولُ لم يُقرأ: لا حكمَ على السطرِ أصلاً.</summary>
+            public bool Unreadable { get; set; }
+
+            public static NasSecretResult Fail(string error, bool unreadable = false)
+                => new NasSecretResult { Ok = false, Error = error, Unreadable = unreadable };
+        }
+
+        /// <summary>
+        /// القراءةُ الصريحةُ لسرِّ سطرٍ واحد، باسمِ العمودِ لا بلوحَةِ الجدولِ كلِّه:
+        /// اللوحةُ تُعطِي الأطوالَ والمصادرَ لكلِّ الأسطر، والقيمةُ لا تخرجُ إلا لعنوانٍ
+        /// سُئلَ هو بعينِه.
+        /// </summary>
+        public async Task<NasSecretResult> RevealSecretAsync(int id)
+        {
+            if (id <= 0) return NasSecretResult.Fail("معرّف السطر غير صالح");
+            if (!IsConfigured) return NasSecretResult.Fail(NasUnavailable, unreadable: true);
+
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    "SELECT nasname, IFNULL(secret,'') FROM nas WHERE id=@id LIMIT 1", conn);
+                cmd.Parameters.AddWithValue("@id", id);
+                await using var reader = await cmd.ExecuteReaderAsync();
+                if (!await reader.ReadAsync()) return NasSecretResult.Fail(MissingRow);
+
+                var secret = reader.GetString(1);
+                return new NasSecretResult
+                {
+                    Ok = true,
+                    NasName = reader.GetString(0).Trim(),
+                    Secret = secret,
+                    EqualsGlobal = _globalSecret.Length > 0 && secret == _globalSecret
+                };
+            }
+            catch (Exception ex)
+            {
+                // لا قيمةَ في السجل: معرّفٌ وعِلّةٌ فقط.
+                _logger.LogWarning(ex, "فشل كشف سرّ السطر {Id} من جدول nas", id);
+                return NasSecretResult.Fail("تعذّرت قراءة السطر — راجع اتصال قاعدة RADIUS وسجل الخادم",
+                    unreadable: true);
+            }
+        }
+
         private const string NasUnavailable =
             "قاعدة RADIUS غير مضبوطة (RadiusConnection/DefaultConnection فارغتان)";
 

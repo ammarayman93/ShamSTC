@@ -31,15 +31,15 @@ namespace ISPSystem.Services
         private const int MaxEndpoint = 200;
         private const int MaxDetails = 8000;
 
-        // الاقتباس بعد الاسم اختياري في الحالتين: `"password": "x"` شكل JSON
-        // و`password=x` شكل سطر أمر — بدونه يبقى سرّ JSON بلا صحو.
-        private static readonly (Regex Pattern, string Replacement)[] SecretPatterns =
-        {
-            (new Regex(@"(?i)(\b(?:password|passwd|secret|token|api_?key|community|challenge)\b""?\s*[=:]\s*)""[^""]*"""),
-                "$1\"•••••\""),
-            (new Regex(@"(?i)(\b(?:password|passwd|secret|token|api_?key|community|challenge)\b""?\s*[=:]\s*)[^\s,;&""]+"),
-                "$1•••••"),
-        };
+        // الاسمُ كلُّه لا حدُّ آخرِه: «nasSecret» و«RADIUS_SECRET» و«oldPassword» أسماءٌ
+        // مركَّبةٌ لا يقعُ فيها حدٌّ ('\b') بينَ جزئِها واسمِها، فكانَ الصاحيُ يمسحُ
+        // «password: س» ويمرُّ على «nasSecret: س» — والسرُّ في الموضعينِ سرٌّ واحدٌ.
+        // الحدُّ الأماميُّ بقيَ لأنَّ ما قبلَ الاسمِ في الشيفرةِ حدٌّ فعلاً (مسافةٌ أو
+        // اقتباسٌ أو شرطةٌ مائلةٌ في سطرِ أمرٍ).
+        private static readonly Regex CredentialLabel = new Regex(
+            @"(?i)\b[A-Za-z0-9_.\-]*(?:password|passwd|secret|token|api_?key|community|challenge)\b""?\s*[=:]\s*");
+
+        private const string Mask = "•••••";
 
         private readonly AppDbContext _context;
         private readonly IHttpContextAccessor _http;
@@ -97,14 +97,74 @@ namespace ISPSystem.Services
             });
         }
 
-        /// <summary>يخفي أي سرّ داخل نص حر قبل دخوله السجل.</summary>
+        /// <summary>
+        /// يخفي أي سرّ داخل نص حر قبل دخوله السجل. الصحوُ يبدأ من تسميةِ سرٍّ ويمتدُّ إلى
+        /// آخرِ قيمتِها، لا إلى كلمةٍ واحدةٍ بعدها: «password: من «…» إلى «…»» قيمتانِ في
+        /// سطرٍ واحدٍ، ومسحُ إحداهما والإبقاءُ على الأخرى شاهدٌ يوحي بأنَّ السطرَ محجوبٌ
+        /// وهوَ أخطرُ من الصراحةِ. والامتدادُ يقفُ عندَ الفواصلِ وعندَ مفتاحٍ جديدٍ،
+        /// فلا يبتلعَ سطرُ الأمرِ أو كائنُ JSON بقيةَ حقولِه التي لا سرَّ فيها.
+        /// </summary>
         public static string Redact(string text)
         {
             if (string.IsNullOrEmpty(text)) return text;
-            var redacted = text;
-            foreach (var rule in SecretPatterns)
-                redacted = rule.Pattern.Replace(redacted, rule.Replacement);
-            return redacted;
+            var sb = new StringBuilder();
+            var at = 0;
+            foreach (Match label in CredentialLabel.Matches(text))
+            {
+                if (label.Index < at) continue;
+                sb.Append(text, at, label.Index - at).Append(label.Value);
+                var from = label.Index + label.Length;
+                var end = ValueEnd(text, from);
+                if (end > from) sb.Append(text[from] == '"' ? "\"" + Mask + "\"" : Mask);
+                at = end;
+            }
+            sb.Append(text, at, text.Length - at);
+            return sb.ToString();
+        }
+
+        /// <summary>موضعُ آخرِ رمزٍ من القيمةِ التي تبدأ من «from».</summary>
+        private static int ValueEnd(string text, int from)
+        {
+            if (from < text.Length && text[from] == '"')
+            {
+                var close = text.IndexOf('"', from + 1);
+                return close < 0 ? text.Length : close + 1;
+            }
+
+            var end = from;
+            var i = from;
+            while (i < text.Length)
+            {
+                var c = text[i];
+                if (c == ',' || c == ';' || c == '&' || c == '|' || c == '"'
+                    || c == '\r' || c == '\n' || c == '،') break;
+                if (char.IsWhiteSpace(c))
+                {
+                    var next = i;
+                    while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+                    // «اسم=قيمة» بعدَ مسافةٍ معناها أنَّ القيمةِ انتهتْ هنا، فالذي
+                    // بعدها حقلٌ آخرُ لا جزءٌ من السرِّ (سطورُ أوامرِ الراوتر كلُّها هكذا).
+                    if (next < text.Length && !IsQuoted(text, next) && FollowsAssignment(text, next)) break;
+                    i = next;
+                    continue;
+                }
+                end = i + 1;
+                i++;
+            }
+            return end;
+        }
+
+        private static bool IsQuoted(string text, int at) => text[at] == '"';
+
+        private static bool FollowsAssignment(string text, int at)
+        {
+            var i = at;
+            while (i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '_'
+                || text[i] == '-' || text[i] == '.')) i++;
+            if (i == at) return false;
+            while (i < text.Length && text[i] == '"') i++;
+            while (i < text.Length && text[i] == ' ') i++;
+            return i < text.Length && (text[i] == '=' || text[i] == ':');
         }
 
         private async Task Write(AuditLog log)

@@ -19,6 +19,7 @@ namespace ISPSystem.Services
         private readonly AccountingService _accounting;
         private readonly BranchScopeService _branches;
         private readonly ILogger<CashBoxService> _logger;
+        private readonly AuditService _audit;
 
         /// <summary>الحساب المقابل الافتراضي لحركات وارد حسب نوع المرجع، حين لا يحدد المستدعي حساباً نشطاً</summary>
         private static readonly Dictionary<string, string> InCounterFallback = new()
@@ -32,12 +33,13 @@ namespace ISPSystem.Services
         };
 
         public CashBoxService(AppDbContext context, AccountingService accounting,
-            BranchScopeService branches, ILogger<CashBoxService> logger)
+            BranchScopeService branches, ILogger<CashBoxService> logger, AuditService audit)
         {
             _context = context;
             _accounting = accounting;
             _branches = branches;
             _logger = logger;
+            _audit = audit;
         }
 
         public async Task<List<CashBoxDto>> GetAll()
@@ -1075,22 +1077,11 @@ namespace ISPSystem.Services
                 // الحركة النقدية هي الحقيقة التشغيلية ولا تُرفض لأن الدفتر فشل؛
                 // الفجوة تُسجَّل في سجل التدقيق ويُعاد ترحيلها يدوياً أو بإعادة الاحتساب.
                 _logger.LogError(ex, "فشل ترحيل حركة الصندوق {TrxId} إلى دفتر القيد المزدوج", trx.Id);
-                try
-                {
-                    _context.AuditLogs.Add(new AuditLog
-                    {
-                        Action = "JournalMirrorFailed",
-                        Entity = "CashBoxTransaction",
-                        EntityId = trx.Id,
-                        Username = "system",
-                        Date = DateTime.Now
-                    });
-                    await _context.SaveChangesAsync();
-                }
-                catch (Exception auditEx)
-                {
-                    _logger.LogError(auditEx, "فشل تسجيل فجوة الترحيل للحركة {TrxId}", trx.Id);
-                }
+                // السطرُ من بابِ التدقيقِ لا بإدخالٍ يدويٍّ: فاليدويُّ لا يسمّي سبباً ولا
+                // حالةً، فيبقى «فشلَ الترحيلُ» بلا سببٍ في شاشةٍ تعدُّ الفشلَ بالحالةِ،
+                // ولو أخطأَ لكانَ خطأهُ سبباً في إسقاطِ الحركةِ النقديةِ (#279).
+                await _audit.Log("JournalMirrorFailed", "CashBoxTransaction", trx.Id,
+                    $"حركةُ الصندوقِ لم تُرحَّلْ إلى دفترِ القيدِ المزدوجِ: {ex.Message}", "Failed");
                 return false;
             }
         }

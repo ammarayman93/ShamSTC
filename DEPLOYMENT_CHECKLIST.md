@@ -24,7 +24,7 @@ docker compose --profile tls up -d
 
 **التحقق:**
 ```bash
-curl -s https://shamstc.tech/api/health | jq .
+curl -fsS https://shamstc.tech/health
 ```
 
 ---

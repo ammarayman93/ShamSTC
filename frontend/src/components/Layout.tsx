@@ -91,6 +91,7 @@ import {
     Savings as SavingsIcon,
     Insights as AnalyticsIcon,
     ListAlt as NasIcon,
+    VpnKey as SecretsIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
@@ -290,6 +291,15 @@ const menuStructure: MenuEntry[] = [
         label: 'الدخول والتفعيل',
         permissions: ['audit.view'],
         icon: <AuthLogIcon />,
+    },
+    // الشاشةُ للأدمنِ وحدَهُ بلا حقٍّ مسمّى هنا: القرارُ في الدورِ وفي بيئةِ الخادمِ معاً،
+    // فلو سُمِّيَ حقٌّ لظنَّ القارئُ أنّ صلاحيةً ناقصةٌ عندَهُ، والبابُ في الحقيقةِ متغيّرُ بيئة.
+    {
+        type: 'item',
+        path: '/secrets',
+        label: 'الأسرار وكلمات السر',
+        adminOnly: true,
+        icon: <SecretsIcon />,
     },
     {
         type: 'item',

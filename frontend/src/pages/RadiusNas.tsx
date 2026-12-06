@@ -71,7 +71,7 @@ const actionLabels: Record<string, string> = {
 
 export default function RadiusNas() {
     const ask = useConfirm();
-    const { hasAnyPermission } = useAuth();
+    const { hasAnyPermission, isAdmin } = useAuth();
     const canManage = hasAnyPermission('mikrotik.manage');
 
     const [board, setBoard] = useState<Board | null>(null);
@@ -238,6 +238,13 @@ export default function RadiusNas() {
                     )}
                 </Box>
                 <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    {isAdmin && (
+                        <Tooltip title="صفحةُ الأدمنِ لكشفِ قيمةِ سطرٍ أو سرِّ جهازٍ أو السرِّ العامِّ — لا تُفتحُ إلا بأمرٍ صريحٍ وكلُّ كشفٍ فيها مكتوبٌ في السجل.">
+                            <Button startIcon={<ShowIcon />} color="inherit" component={RouterLink} to="/secrets">
+                                الأسرار
+                            </Button>
+                        </Tooltip>
+                    )}
                     <Button startIcon={loading ? <CircularProgress size={18} /> : <RefreshIcon />}
                         onClick={fetchBoard} disabled={loading}>
                         تحديث
@@ -367,7 +374,7 @@ export default function RadiusNas() {
                                         )}
                                     </TableCell>
                                     <TableCell>
-                                        <Tooltip title="المنصّة لا تعرض قيمة السرّ: الطولُ ومصدرُه فقط.">
+                                        <Tooltip title="هذه اللوحةُ لا تعرضُ قيمةَ السرّ: الطولُ ومصدرُه فقط. القيمةُ تخرجُ من صفحة «الأسرار وكلمات السر» للأدمنِ وحدَه، سطرًا سطرًا وبسطرٍ في السجل.">
                                             <Chip
                                                 size="small"
                                                 color={r.secretFrom === 'بلا سرّ' ? 'error' : 'default'}

@@ -390,7 +390,8 @@ public class SpeedBoostServiceTests
             var branches = new BranchScopeService(
                 context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor());
             var cashBoxes = new CashBoxService(
-                context, new AccountingService(context), branches, NullLogger<CashBoxService>.Instance);
+                context, new AccountingService(context), branches, NullLogger<CashBoxService>.Instance,
+                new AuditService(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance));
             var radius = new RadiusService(Configuration, NullLogger<RadiusService>.Instance);
             return new SpeedBoostService(context, radius, cashBoxes, branches);
         }

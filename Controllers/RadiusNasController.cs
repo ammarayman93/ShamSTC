@@ -203,7 +203,10 @@ namespace ISPSystem.Controllers
             Add(changes, "type", before?.Type, after.Type);
             Add(changes, "description", before?.Description, after.Description);
             if (before == null || before.SecretLength != after.SecretLength)
-                changes["secret"] = $"الطول {after.SecretLength}، مصدره {SecretSource(after)}";
+                // المفتاحُ يسمّي ما فيهِ: لو بقيَ «secret» لامتدَّ صاحيُ السجلِّ من بعدَ
+                // النقطتينِ إلى أوّلِ فاصلٍ فمحَا الطولَ نفسَهُ الذي يَعدُّهُ، فصارَ الشاهدُ
+                // في شاشةِ التدقيقِ نقاطاً — وشاهدٌ لا يُقرأُ أسوأُ من لا شاهدٍ (#277 #278).
+                changes["secret_len"] = $"{after.SecretLength} محرفاً، ومصدره {SecretSource(after)}";
             return changes;
         }
 

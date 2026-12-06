@@ -265,7 +265,7 @@ namespace ISPSystem.Services
                 {
                     ["nasname"] = host,
                     ["shortname"] = device.Name,
-                    ["secret"] = $"مصدره: {res.SecretFrom}",
+                    ["secret_source"] = res.SecretFrom,
                     ["differsFromGlobal"] = res.DiffersFromGlobal ? "نعم" : "لا"
                 });
         }
