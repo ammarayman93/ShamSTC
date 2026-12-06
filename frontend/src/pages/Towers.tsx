@@ -548,16 +548,21 @@ function AlertTargetsDialog({ siteId, siteName, onClose, onSaved }:
     setLoading(true);
     setError('');
     try {
+      // حدثان مستقلّان: قراءتهما واحداً بعد الآخر تضاعف زمن فتح النافذة بلا سبب،
+      // والدمج تحت ينتظر الجوابين معاً فيبقى ترتيب الأعمدة كما هو.
+      const answers = await Promise.all(
+        ALERT_EVENTS.map((ev) => api.get('/alerts/recipients', { params: { eventType: ev.key, towerSiteId: tid } })),
+      );
       const merged = new Map<number, any>();
-      for (const ev of ALERT_EVENTS) {
-        const res = await api.get('/alerts/recipients', { params: { eventType: ev.key, towerSiteId: tid } });
+      answers.forEach((res, i) => {
+        const ev = ALERT_EVENTS[i];
         for (const u of res.data?.data ?? []) {
           const row = merged.get(u.userId) || { userId: u.userId, fullName: u.fullName, username: u.username, role: u.role };
           row[ev.key] = !!u.isEnabled;
           row[`own_${ev.key}`] = !!u.scopedToTower;
           merged.set(u.userId, row);
         }
-      }
+      });
       setList(Array.from(merged.values()));
     } catch (e: any) {
       setError(e.response?.data?.message || 'تعذّر قراءة المحدَّدين');

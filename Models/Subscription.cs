@@ -14,6 +14,13 @@ namespace ISPSystem.Models
         public string Status { get; set; } = "Active";
         public DateTime? RenewedAt { get; set; }
 
+        // ثلاثُ قراءاتٍ لا قرارٌ: القياسُ يعيدُهُ الرقيبُ كلَّ دورةٍ من radacct، والقطعُ
+        // وقعتُهُ، والفحصُ ساعتُهُ — فالبطاقةُ تقولُ «قراءةٌ منذُ ساعتين» بدلَ أن ترميَ
+        // رقماً قديماً في وجهِ الموظفِ كأنَّهُ الآن.
+        public long? QuotaUsedBytes { get; set; }
+        public DateTime? QuotaCutAt { get; set; }
+        public DateTime? QuotaCheckedAt { get; set; }
+
         // Navigation properties
         public Client Client { get; set; }
         public Plan Plan { get; set; }

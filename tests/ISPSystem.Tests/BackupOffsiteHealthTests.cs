@@ -26,33 +26,35 @@ public class BackupOffsiteHealthTests : IDisposable
     }
 
     [Fact]
-    public void OffsiteRequestedWhileEncryptionOff_IsNamedNotGuessed()
+    public async Task OffsiteRequestedWhileEncryptionOff_IsNamedNotGuessed()
     {
         var pipeline = Arrange("offsite-encrypted-off", encryption: false, offsite: true, out _);
+        var drive = await pipeline.ResolveDriveAsync();
 
         // البابُ مطفأٌ والطلبُ مرفوع: لا تخرج نسخةٌ أبداً، والسكوتُ هنا هو الضياعُ نفسه.
-        Assert.Equal("blocked-no-encryption", pipeline.OffsiteState);
-        Assert.False(pipeline.OffsiteEnabled);
-        Assert.True(pipeline.OffsiteRequested);
+        Assert.Equal("blocked-no-encryption", pipeline.StateFor(drive));
+        Assert.False(drive.CanPush);
+        Assert.True(drive.Requested);
     }
 
     [Fact]
-    public void OffsiteArmedButNothingRanYet_IsWaitingNotPushing()
+    public async Task OffsiteArmedButNothingRanYet_IsWaitingNotPushing()
     {
         var pipeline = Arrange("offsite-waiting", encryption: true, offsite: true, out _);
+        var drive = await pipeline.ResolveDriveAsync();
 
         // لم يعمل الخطُّ في هذه الجلسة: «في Drive نسخةٌ اليوم» كذبٌ لم يُثبَت بعد.
-        Assert.Equal("waiting", pipeline.OffsiteState);
-        Assert.True(pipeline.OffsiteEnabled);
+        Assert.Equal("waiting", pipeline.StateFor(drive));
+        Assert.True(drive.CanPush);
     }
 
     [Fact]
-    public void OffsiteNeverRequested_IsOffAndStaysQuiet()
+    public async Task OffsiteNeverRequested_IsOffAndStaysQuiet()
     {
         var pipeline = Arrange("offsite-none", encryption: true, offsite: false, out _);
 
         // من لا يرفع نسخه إلى الخارج لا يُقلَق: لا Degraded ولا Unhealthy بلا طلب.
-        Assert.Equal("off", pipeline.OffsiteState);
+        Assert.Equal("off", await pipeline.GetOffsiteStateAsync());
     }
 
     [Fact]
@@ -70,7 +72,7 @@ public class BackupOffsiteHealthTests : IDisposable
             var result = await health.CheckHealthAsync(new HealthCheckContext());
 
             Assert.Equal(expected, result.Status);
-            Assert.Equal(pipeline.OffsiteState, result.Data["offsite"]);
+            Assert.Equal(await pipeline.GetOffsiteStateAsync(), result.Data["offsite"]);
         }
     }
 
@@ -84,7 +86,7 @@ public class BackupOffsiteHealthTests : IDisposable
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
         Assert.Contains("لا توجد أي نسخة احتياطية", result.Description);
-        Assert.Equal("waiting", pipeline.OffsiteState);
+        Assert.Equal("waiting", await pipeline.GetOffsiteStateAsync());
     }
 
     /// <summary>يبني خطَّ نسخٍ على مجلدٍ رمزيٍّ — ونسخةٌ عمرها دقيقةٌ كي لا يقرّبَها عمرُها.</summary>

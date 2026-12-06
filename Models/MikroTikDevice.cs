@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace ISPSystem.Models
 {
@@ -37,6 +38,14 @@ namespace ISPSystem.Models
         /// <summary>نوع الاتصال: L2TP | WireGuard | Direct</summary>
         public string ConnectionType { get; set; } = "L2TP";
 
+        /// <summary>
+        /// كيف يوزّع هذا الراوتر الخدمة: PPPoE | HotSpot.
+        /// ليس زينةً ولا اسماً ثانياً للاتصال: به تُقرأ الجلساتُ من <c>/ppp/active</c> أو
+        /// <c>/ip/hotspot/active</c>، وبه يُحكم هل يسأل الراوترُ RADIUSَ أصلاً — فراوترٌ
+        /// حيٌّ يصادق على مشتركيه من قائمته المحليّة يبدو «متصلاً» بينما لا يصلُ الخادمَ طلبٌ.
+        /// </summary>
+        public string ServerMode { get; set; } = "PPPoE";
+
         public string Username { get; set; }
         public string Password { get; set; }
         public int ApiPort { get; set; } = 8728;
@@ -61,6 +70,20 @@ namespace ISPSystem.Models
 
         /// <summary>إصدار RouterOS المقروء من /system/resource (مثال: 7.14.3).</summary>
         public string RouterOsVersion { get; set; }
+
+        /// <summary>
+        /// أسبابٌ قرأها آخرُ فحصٍ تمنعُ PPPoE من سؤال RADIUS — لا تُخزَّنُ: هي حالةُ
+        /// الراوترِ لا حالتُنا، وقد تتبدَّلُ بينَ فحصينِ. فارغةٌ = سليمٌ، وقيمةُ null = لم يُفحص بعدُ.
+        /// </summary>
+        [NotMapped]
+        public List<string> RadiusWarnings { get; set; }
+
+        /// <summary>
+        /// ما فعلتهُ هذه الرميةُ من إبراجٍ وقراءةِ تجهيزاتٍ — لا تُخزَّنُ: حالةُ الراوترِ
+        /// وقتَ الإضافةِ لا وصفُ البطاقة، وتُقرَأُ مرةً واحدةً في ردِّ الإضافةِ أو الفحص.
+        /// </summary>
+        [NotMapped]
+        public TowerAdoptionReport TowerAdoption { get; set; }
         public string Location { get; set; }
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;

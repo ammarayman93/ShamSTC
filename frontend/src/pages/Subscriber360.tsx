@@ -54,8 +54,16 @@ interface LiveStats {
     totalUsageHuman?: string;
     radUsageRead?: boolean;
     connectedDevicesEstimate?: number;
+    devicesEstimateRead?: boolean;
+    trafficRead?: boolean;
     trafficInterface?: string;
     configuredRate?: string;
+    quotaLimitBytes?: number | null;
+    quotaUsedBytes?: number | null;
+    quotaHuman?: string;
+    quotaPercent?: number | null;
+    quotaCutAt?: string | null;
+    quotaCheckedAt?: string | null;
 }
 
 const fmtDate = (v?: string) => {
@@ -172,10 +180,14 @@ export default function Subscriber360() {
     // Survived = تسرُّبٌ معروفٌ: الجلسةُ على الراوترِ لم تُقفَلْ والبطاقةُ تغيَّرتْ،
     // فهو أحمرُ لا أخضرُ. أما Unknown فتقولُهُ الجملةُ نفسُها بلا إنذارٍ، لأنَّ راوتراً
     // غيرَ مسجَّلٍ لا حيلةَ للموظفِ فيه الآنَ.
+    // «change-speed» يردُّ حالتَ الجلسةِ تحتَ اسمٍ غيرِ اسمِ الرفعِ (pppSessionState)،
+    // فقراءتُها هنا كانت عمياءَ: السقفُ كُتِبَ والجلسةُ على القديمِ والشاشةُ خضراءُ.
+    // وrateWritten=false تعني أنَّ radreply رفضَ القيمةَ، فلا سقفَ لمن يسألُ RADIUSَ.
     const cardIncomplete = (d: any) =>
         d?.radiusEnabled === false || d?.radiusDisabled === false ||
         d?.radiusDateApplied === false || d?.radacctClosed === false ||
-        d?.sessionState === 'Survived';
+        d?.rateWritten === false ||
+        d?.sessionState === 'Survived' || d?.pppSessionState === 'Survived';
 
     const act = async (label: string, fn: () => Promise<any>) => {
         setBusy(label);
@@ -419,11 +431,19 @@ export default function Subscriber360() {
                                 <Grid container spacing={1.5} sx={{ mt: 0 }}>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">تنزيل</Typography>
-                                        <Typography variant="h6" color="success.main">{live.downloadSpeed || '—'}</Typography>
+                                        {/* «٠ bps» قد تكون رابطاً ساكناً وقد تكون راوترًا صامتًا:
+                                            اللوحةُ تسألُ القارئَ ولا تخمِنُ من الرقمِ وحدَه. */}
+                                        <Typography variant="h6"
+                                            color={live.trafficRead === false ? 'text.secondary' : 'success.main'}>
+                                            {live.trafficRead === false ? 'لم تُقرأ' : (live.downloadSpeed || '—')}
+                                        </Typography>
                                     </Grid>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">رفع</Typography>
-                                        <Typography variant="h6" color="info.main">{live.uploadSpeed || '—'}</Typography>
+                                        <Typography variant="h6"
+                                            color={live.trafficRead === false ? 'text.secondary' : 'info.main'}>
+                                            {live.trafficRead === false ? 'لم تُقرأ' : (live.uploadSpeed || '—')}
+                                        </Typography>
                                     </Grid>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">جلسة اليوم</Typography>
@@ -451,8 +471,46 @@ export default function Subscriber360() {
                                     </Grid>
                                     <Grid item xs={6}>
                                         <Typography variant="caption" color="text.secondary">أجهزة متصلة (تقديري)</Typography>
-                                        <Typography variant="body2">{live.connectedDevicesEstimate ?? '—'}</Typography>
+                                        <Typography variant="body2">
+                                            {live.devicesEstimateRead === false
+                                                ? 'لم تُقرأ قائمة ARP'
+                                                : (live.connectedDevicesEstimate ?? '—')}
+                                        </Typography>
                                     </Grid>
+                                    {(live.quotaLimitBytes ?? 0) > 0 && (
+                                        <Grid item xs={12}>
+                                            {/* الحصةُ تُقرأُ على دورةِ الاشتراكِ لا على الجلسةِ:
+                                                إعادةُ الاتصالِ لا تُرجِعُ شيئاً مما أُكِلَ. */}
+                                            <Stack direction="row" alignItems="baseline" spacing={1}>
+                                                <Typography variant="caption" color="text.secondary">
+                                                    حصةُ البيانات
+                                                </Typography>
+                                                <Typography variant="body2">
+                                                    {live.quotaHuman || '—'}
+                                                    {live.quotaPercent != null ? ` · ${live.quotaPercent}%` : ''}
+                                                </Typography>
+                                            </Stack>
+                                            <LinearProgress
+                                                variant="determinate"
+                                                value={Math.min(100, Math.max(0, live.quotaPercent ?? 0))}
+                                                color={
+                                                    (live.quotaPercent ?? 0) >= 100
+                                                        ? 'error'
+                                                        : (live.quotaPercent ?? 0) >= 85
+                                                            ? 'warning'
+                                                            : 'success'
+                                                }
+                                                sx={{ mt: 0.5, borderRadius: 2 }}
+                                            />
+                                            <Typography variant="caption" color="text.secondary" display="block">
+                                                {live.quotaCutAt
+                                                    ? `انتهت الحصةُ وقُطِعَ الاتصالُ ${fmtDateTime(live.quotaCutAt)}`
+                                                    : live.quotaUsedBytes == null
+                                                        ? 'لم تُقرَأْ دورةُ الاشتراكِ من RADIUS'
+                                                        : `آخرُ قياسٍ ${live.quotaCheckedAt ? fmtDateTime(live.quotaCheckedAt) : '—'}`}
+                                            </Typography>
+                                        </Grid>
+                                    )}
                                     {(live.configuredRate || live.trafficInterface) && (
                                         <Grid item xs={12}>
                                             <Chip size="small" variant="outlined"

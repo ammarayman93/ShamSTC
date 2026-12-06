@@ -37,6 +37,14 @@ namespace ISPSystem.Services
         public int? Max { get; init; }
         public int MaxLength { get; init; } = 255;
         public bool Required { get; init; }
+
+        /// <summary>
+        /// صيغةٌ اختياريةٌ للنصِّ الحرِّ: من يكتب وجهةَ رفعٍ أو عنوانَ اتصالٍ لا يحتمل
+        /// الحقلُ منه أيَّ سطرٍ، لأنَّ قيمتَهُ تمرُّ لاحقاً إلى سطر أوامرٍ أو مسار.
+        /// تُرفض القيمةُ هنا لحظةَ الحفظِ برسالةٍ عربيةٍ، لا أن تُقرأَ في الخلفيةِ بشكلٍ لا يتوقعه أحد.
+        /// </summary>
+        public string Pattern { get; init; }
+        public string PatternError { get; init; }
     }
 
     public sealed class SettingGroup
@@ -48,6 +56,9 @@ namespace ISPSystem.Services
 
     public static class SettingsCatalog
     {
+        // مجموعةُ «النسخ إلى Drive» (backup) موجودةٌ في المفاتيح أدناه لكنها ليست هنا:
+        // تحريرُها في تبويب النسخ الاحتياطي وحده، فمحرّرانِ للوجهةِ نفسِها في شاشةٍ واحدةٍ
+        // بدايةُ «أيّهما صدقٌ؟». قراءتُها وعرضُها في GET /api/backup/drive.
         public static readonly IReadOnlyList<SettingGroup> Groups = new List<SettingGroup>
         {
             new() { Key = "brand", Label = "هوية الشركة", Description = "ما يطبعه النظام على مستنداته باسم مالكه." },
@@ -211,6 +222,28 @@ namespace ISPSystem.Services
                        "حتى لا يسقط النظام صامتاً عند أول انقطاع.",
                 UsedBy = "AlertService ← TowerTelemetryWorker"
             },
+
+            // ===== النسخ إلى Google Drive =====
+            new()
+            {
+                Key = "backup_drive_remote", Group = "backup", Label = "وجهة Google Drive",
+                Kind = SettingKind.Text, Default = "", MaxLength = 200,
+                Pattern = @"^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}:[^/""'`$;|&<>\x00-\x1f\\][^""'`$;|&<>\x00-\x1f\\]{0,127}$",
+                PatternError = "الوجهةُ تُكتب كما يراها rclone: اسمُ الاتصال ثم النقطتان ثم المجلد — " +
+                               "مثال drive:shamstc-backups. لا «/» في أولها ولا «..» في وسطها.",
+                Hint = "تُكتب مرةً واحدة: اسمُ الوجهة هو ما هيّأته على السيرفر (drive افتراضياً) والمجلدُ " +
+                       "داخل حسابِ Google. اتركها فارغةً ليظلَّ الرفعُ كما ضبطته متغيّراتُ البيئة؛ " +
+                       "ومتى كُتبت هنا سبقَتْها، فلا تحتاج إعادةَ تشغيلٍ ولا تبديلاً في ملفٍ.",
+                UsedBy = "EncryptedBackupService — بعد كل نسخةٍ مشفّرة"
+            },
+            new()
+            {
+                Key = "backup_drive_enabled", Group = "backup", Label = "رفعٌ دوريٌّ إلى هذه الوجهة",
+                Kind = SettingKind.Bool, Default = "true",
+                Hint = "لا معنى له والوجهةُ فارغة: بوجهةٍ مكتوبةٍ يُدفع بعد كل نسخةٍ ليليةٍ وبعدَ كل «نسخةٍ الآن»، " +
+                       "وبإطفائِه تبقى الوجهةُ محفوظةً بلا رفعٍ — وهو إيقافٌ لا حذفٌ، فلا يُستأنفُ بتوثيقٍ من جديد.",
+                UsedBy = "EncryptedBackupService — قرارُ الدفعِ بعد كل نسخة"
+            },
         };
 
         public static IReadOnlyList<SettingDescriptor> All => Descriptors;
@@ -320,6 +353,14 @@ namespace ISPSystem.Services
                         ? Regex.Replace(value.Replace("\r\n", "\n").Replace('\r', '\n'), @"\n{3,}", "\n\n")
                         : value.Replace('\r', ' ').Replace('\n', ' ');
                     value = Regex.Replace(value, @"[ ]{2,}", " ").Trim();
+                    // الفارغُ لا يُقاسُ على الصيغةِ إطلاقاً: من تركَ وجهةَ الرفعِ فارغةً لم
+                    // يكتبْ خطأً بل قالَ «لا رأيَ للوحةِ» — فرضُ الصيغةِ هنا كانَ يردُّ
+                    // الحفظَ في أوّلِ فتحٍ للوحةٍ قبلَ أن يكتبَ أحدٌ شيئاً.
+                    if (value.Length > 0 && !string.IsNullOrEmpty(d.Pattern) && !Regex.IsMatch(value, d.Pattern))
+                    {
+                        error = $"«{d.Label}» بصيغةٍ أخرى: {(string.IsNullOrEmpty(d.PatternError) ? "تحقّق من القيمة." : d.PatternError)}";
+                        return false;
+                    }
                     return true;
             }
         }

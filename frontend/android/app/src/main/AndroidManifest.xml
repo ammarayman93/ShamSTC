@@ -32,4 +32,12 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- بلا هذا السطرِ تُرفَضُ الكاميرا في تطبيقِ الهاتفِ رفضاً صامتاً: واجهةُ
+         العرضِ تسألُ النظامَ عن إذنٍ لم تُعلِنْهُ، فلا يظهرُ حوارُ «اسمحْ بالكاميراِ»
+         ولا تصلُ صورةٌ إلى القارئِ — وهوَ «القارئُ لا يعملُ» الذي لا سطرَ لهُ في السجلِّ.
+         والكاميرا غيرُ مطلوبةٍ للتركيبِ، فلا يُستبعدُ جهازٌ بلا عدسةٍ من المتجرِ. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 </manifest>

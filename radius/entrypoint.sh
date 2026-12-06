@@ -128,7 +128,68 @@ echo "[radius] allowed clients: ${RADIUS_ALLOWED_CLIENTS}"
 chmod 640 "$CONFDIR/clients.conf" "$CONFDIR/mods-available/sql" 2>/dev/null || true
 
 # ---------------------------------------------------------------------------
-# 3) تشغيل بدون وضع debug (-X يكشف الحزم وكلمات السر في اللوجات)
+# 3) radpostauth — لا تُخزّن كلمة المرور نصّاً (بديلٌ عن query الافتراضي)
+# ---------------------------------------------------------------------------
+# الافتراضيُ في FreeRADIUS يُدخل `%{User-Password}` في radpostauth.pass — أي
+# كلمةُ مرورِ كلِّ مصادَقةٍ تظهرُ في الجدولِ نصّاً. نستبدلُها بقيمةٍ ثابتةٍ
+# تحفظُ نوعَ المصادقةِ فقط (Accept/Reject) بلا كشفِ السرّ.
+QUERIES_CONF="$CONFDIR/mods-config/sql/main/mysql/queries.conf"
+if [ -f "$QUERIES_CONF" ]; then
+    # استبدلُ قيمةَ pass من %{User-Password} إلى %{reply:Packet-Type}
+    sed -i 's/%{%{User-Password}:-%{Chap-Password}}/%{reply:Packet-Type}/g' "$QUERIES_CONF"
+    echo "[radius] radpostauth: كلمةُ المرورِ لا تُخزَّن (pass = reply packet type)"
+fi
+
+# ---------------------------------------------------------------------------
+# 4) Acct-Interim-Interval — السيرفرُ هو من يطلب التحديثَ الدوريَ للمحاسبة
+# ---------------------------------------------------------------------------
+# راوتراتُنا تعملُ بـ radius-interim-update=received، أي أنها لا ترسلُ أيَّ
+# تحديثٍ دورٍ ما لم يُرسَل إليها هذا الرقمُ في Access-Accept. بدونه يبقى سطرُ
+# radacct بلا إغلاقٍ وبلا زمنٍ متجدّد، فتظهرُ الجلساتُ الحيّةُ في اللوحةِ
+# جامدةً حتى تُنهى الجلسةُ نفسها. القيمةُ الافتراضيةُ 60 ثانيةً تطابقُ
+# interim-update=60s الافتراضيَ في /ppp/aaa، فمصدرُ الحقيقةِ واحدٌ للبروتوكولين.
+RADIUS_ACCT_INTERIM="${RADIUS_ACCT_INTERIM_INTERVAL:-60}"
+case "$RADIUS_ACCT_INTERIM" in
+    ''|*[!0-9]*)
+        echo "FATAL: RADIUS_ACCT_INTERIM_INTERVAL='$RADIUS_ACCT_INTERIM' — رقمُ ثوانٍ صحيحٌ فقط." >&2
+        exit 1
+        ;;
+esac
+if [ "$RADIUS_ACCT_INTERIM" -lt 1 ]; then
+    echo "FATAL: RADIUS_ACCT_INTERIM_INTERVAL=$RADIUS_ACCT_INTERIM — الصفرُ يُسكِتُ المحاسبةَ دورياً." >&2
+    exit 1
+fi
+
+SITE_CONF="$CONFDIR/sites-enabled/default"
+if [ -f "$SITE_CONF" ] && grep -q '^post-auth {' "$SITE_CONF"; then
+    if grep -q 'shamstc-interim' "$SITE_CONF"; then
+        # ملفٌّ محقونٌ سابقاً (حاويةٌ أُعيد استخدامها بلا بناءٍ جديد): نُحدّثُ الرقمَ وحده.
+        sed -i "s/Acct-Interim-Interval = [0-9][0-9]*/Acct-Interim-Interval = ${RADIUS_ACCT_INTERIM}/" "$SITE_CONF"
+        echo "[radius] Acct-Interim-Interval = ${RADIUS_ACCT_INTERIM}s (تحديثُ قيمةٍ موجودة)"
+    else
+        awk -v sec="$RADIUS_ACCT_INTERIM" '
+            { print }
+            /^post-auth \{/ && !done {
+                print "\t# shamstc-interim: يطلبُ السيرفرُ تحديثَ محاسبةٍ كلَّ هذا العددِ من الثواني"
+                print "\tif (reply:Packet-Type == Access-Accept) {"
+                print "\t\tupdate reply {"
+                print "\t\t\tAcct-Interim-Interval = " sec
+                print "\t\t}"
+                print "\t}"
+                done = 1
+            }' "$SITE_CONF" > "${SITE_CONF}.shamstc"
+        # لا استبدالَ إلا بنصٍّ فيه الحقنةَ، وإلا بقيَ الملفُ الأصليُّ كما هو وفشلَ الإقلاعُ بصوتٍ عالٍ.
+        grep -q 'shamstc-interim' "${SITE_CONF}.shamstc"
+        mv "${SITE_CONF}.shamstc" "$SITE_CONF"
+        echo "[radius] Acct-Interim-Interval = ${RADIUS_ACCT_INTERIM}s أُضيف إلى post-auth"
+    fi
+else
+    echo "FATAL: لا سطرَ post-auth في $SITE_CONF — تعذّرت إضافةُ Acct-Interim-Interval." >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------------------
+# 5) تشغيل بدون وضع debug (-X يكشف الحزم وكلمات السر في اللوجات)
 # ---------------------------------------------------------------------------
 if [ "${RADIUS_DEBUG:-no}" = "yes" ]; then
     exec freeradius -f -X

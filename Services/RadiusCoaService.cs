@@ -181,7 +181,7 @@ namespace ISPSystem.Services
 
         /// <summary>
         /// CoA-/Disconnect-Request حسب RFC 5176: مصادق طلبٍ عشوائي، ثم HMAC-MD5 على
-        /// الحزمة كاملة مع تصفير قيمة الـ MA وحدها (RFC 2869 §2.2).
+        /// الحزمة كاملة مع تصفير قيمة الـ MA **ومصادق الطلب** معاً.
         /// </summary>
         public static byte[] BuildCoaRequest(byte code, byte identifier, string username,
             string nasIdentifier, string secret)
@@ -238,9 +238,16 @@ namespace ISPSystem.Services
             packet.AddRange(attrs);
 
             var secretBytes = Utf8.GetBytes(secret);
-            using var hmac = new HMACMD5(secretBytes);
-            var mac = hmac.ComputeHash(packet.ToArray());
             var final = packet.ToArray();
+
+            // المصادق العشوائي يُرسل كما هو لأنه مِقياسُ مصادقِ الردّ، لكن HMAC الـMA
+            // يُحسب عليه مُصفَّراً: RB5009/7.25 تجاهلَ إحدى عشرةَ حزمةٍ بحسابِ RFC
+            // الكامل بصمتٍ والجلسةُ حيّة، وردَّ Disconnect-ACK وقطعَ الاتصالَ حين جاءَ
+            // الحسابُ بمصادقٍ مُصفَّر — وهو ما يرسله radclient نفسه.
+            var forHash = (byte[])final.Clone();
+            Array.Clear(forHash, 4, 16);
+            using var hmac = new HMACMD5(secretBytes);
+            var mac = hmac.ComputeHash(forHash);
             Array.Copy(mac, 0, final, final.Length - 16, 16);
             return final;
         }

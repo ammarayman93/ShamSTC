@@ -238,6 +238,11 @@ namespace ISPSystem.Data
                 if (TableExists("MikroTikDevices") && !ColumnExists("MikroTikDevices", "RouterOsVersion"))
                     Exec("ALTER TABLE MikroTikDevices ADD COLUMN RouterOsVersion VARCHAR(32) NULL");
 
+                // نمطُ الخدمة: البطاقاتُ القائمةُ كلُّها PPPoE، فمن تُركَ بلا قيمةٍ صار
+                // راوتره يسأل قوائمَ PPP ولا يقرأ منه HotSpot شيئاً.
+                if (TableExists("MikroTikDevices") && !ColumnExists("MikroTikDevices", "ServerMode"))
+                    Exec("ALTER TABLE MikroTikDevices ADD COLUMN ServerMode VARCHAR(16) NULL DEFAULT 'PPPoE'");
+
                 if (!TableExists("JournalEntries"))
                 {
                     Exec(@"CREATE TABLE JournalEntries (
@@ -435,6 +440,7 @@ namespace ISPSystem.Data
                         Model VARCHAR(100) NULL,
                         Ssid VARCHAR(80) NULL,
                         ManagementIp VARCHAR(45) NULL,
+                        MacAddress VARCHAR(30) NULL,
                         Status VARCHAR(20) NOT NULL,
                         LastSeenAt datetime(6) NULL,
                         Notes VARCHAR(300) NULL,
@@ -444,6 +450,11 @@ namespace ISPSystem.Data
                             REFERENCES TowerSites (Id) ON DELETE RESTRICT
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 }
+
+                // بصمةُ العلبةِ لا عنوانُها: من قرأِ البرجَ مرَّتينِ بعدَ أن تبدّلَ IPُ
+                // القطاعِ كتبَ بطاقةً ثانيةً له، والجردُ يمتلئ أشباحاً.
+                if (!ColumnExists("AccessPoints", "MacAddress"))
+                    Exec("ALTER TABLE AccessPoints ADD COLUMN MacAddress VARCHAR(30) NULL");
 
                 if (!TableExists("SubscriberCpes"))
                 {
@@ -2285,6 +2296,23 @@ namespace ISPSystem.Data
                         Exec($"ALTER TABLE `{table}` MODIFY COLUMN `{column}` DECIMAL(18,2)" +
                              (IsNullable(table, column) ? " NULL" : " NOT NULL"));
                     }
+                }
+
+                // ===== حصةُ البياناتِ على الباقةِ وقراءاتُ الرقابةِ =====
+                // «محدودةٌ بـ N GB ثمَّ قطعٌ»: العمودُ على الباقةِ لأنَّ السقفَ يُشتَرى
+                // معها، والقياسُ على الاشتراكِ لأنَّ الدورةَ هي التي تتجدَّدُ لا السقفُ.
+                // أعمدةٌ قابلةٌ للتعبئةِ: كلُّ ما وُجِدَ قبلَها غيرُ محدودٍ ولم يقطَعْهُ أحد.
+                if (!ColumnExists("Plans", "QuotaGB"))
+                    Exec("ALTER TABLE Plans ADD COLUMN QuotaGB INT NULL");
+
+                if (TableExists("Subscriptions"))
+                {
+                    if (!ColumnExists("Subscriptions", "QuotaUsedBytes"))
+                        Exec("ALTER TABLE Subscriptions ADD COLUMN QuotaUsedBytes BIGINT NULL");
+                    if (!ColumnExists("Subscriptions", "QuotaCutAt"))
+                        Exec("ALTER TABLE Subscriptions ADD COLUMN QuotaCutAt datetime(6) NULL");
+                    if (!ColumnExists("Subscriptions", "QuotaCheckedAt"))
+                        Exec("ALTER TABLE Subscriptions ADD COLUMN QuotaCheckedAt datetime(6) NULL");
                 }
 
                 // ===== جداولُ النموذجِ التي لا توجدُ في القاعدةِ =====

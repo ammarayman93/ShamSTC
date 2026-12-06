@@ -201,6 +201,15 @@ public sealed class SilentFailureProofTests
         Assert.Contains("onlineUnknown", frontend);
         Assert.Contains("onlineNote", frontend);
 
+        // النغمةُ الثالثةُ تسري على قياسِ الرابطِ وعدِّ الأجهزةِ كما سرتْ على حالةِ
+        // الاتصالِ: صفرٌ من راوترٍ صامتٍ كانَ يظهرُ «رابطًا ساكنًا» فيُخطِّطُ زيارةً
+        // لتصليحِ ما لا عطلَ فيهِ، فلا يُقبَلُ حقلٌ من غيرِ شاهدِهِ في الطرفين.
+        Assert.Contains("trafficRead,", backend);
+        Assert.Contains("devicesEstimateRead =", backend);
+        var subscriber = File.ReadAllText(RepoFile("frontend", "src", "pages", "Subscriber360.tsx"));
+        Assert.Contains("trafficRead", subscriber);
+        Assert.Contains("devicesEstimateRead", subscriber);
+
         var authBackend = File.ReadAllText(RepoFile("Controllers", "AuthController.cs"));
         var authContext = File.ReadAllText(RepoFile("frontend", "src", "context", "AuthContext.tsx"));
         Assert.Contains("permissionsRead = permissionsRead", authBackend);

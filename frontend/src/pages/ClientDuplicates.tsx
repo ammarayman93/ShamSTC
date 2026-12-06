@@ -84,6 +84,11 @@ const VER_LABEL: Record<string, string> = { Verified: 'موثّق', Rejected: '�
 
 const fmtDate = (s?: string) => (s ? new Date(s).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 
+// مئة وعشرون مجموعة تُرسم كلها تعني آلاف العناصر على خيط الرسم الواحد، فالشاشة
+// تُحجب قبل أن تظهر. تُعرض منها دفعات، والبيانات كلها تصل في رحلةٍ واحدة فلم يزد
+// «اعرض المزيد» طلباً جديداً — فقط رسماً على قدر ما ينظر إليه المدير.
+const GROUPS_PER_BATCH = 25;
+
 export default function ClientDuplicates() {
     const { hasPermission, isAdmin } = useAuth();
     const canSee = hasPermission('clients.duplicates');
@@ -92,6 +97,7 @@ export default function ClientDuplicates() {
     const [groups, setGroups] = useState<Group[]>([]);
     const [report, setReport] = useState<any>(null);
     const [merges, setMerges] = useState<MergeRow[]>([]);
+    const [shown, setShown] = useState(GROUPS_PER_BATCH);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
@@ -231,7 +237,7 @@ export default function ClientDuplicates() {
                 <Alert severity="success">لا مكرّرين ظاهرين بالوجوه الأربعة.</Alert>
             ) : (
                 <Box display="grid" gap={2}>
-                    {groups.map((g, gi) => {
+                    {groups.slice(0, shown).map((g, gi) => {
                         const win = chosenWinner(g);
                         return (
                             <Paper key={`${g.primaryReason}-${gi}-${g.matchValue}`} sx={{ p: 2 }}>
@@ -328,6 +334,16 @@ export default function ClientDuplicates() {
                             </Paper>
                         );
                     })}
+                    {groups.length > shown && (
+                        <Box display="flex" justifyContent="center" alignItems="center" gap={1} flexWrap="wrap">
+                            <Typography variant="caption" color="text.secondary">
+                                تُعرض {shown} من {groups.length} مجموعة — الباقي مذكورٌ في العدّ أعلى الصفحة.
+                            </Typography>
+                            <Button size="small" variant="outlined" onClick={() => setShown((s) => s + GROUPS_PER_BATCH)}>
+                                اعرض {GROUPS_PER_BATCH} مجموعة أخرى
+                            </Button>
+                        </Box>
+                    )}
                 </Box>
             )}
 

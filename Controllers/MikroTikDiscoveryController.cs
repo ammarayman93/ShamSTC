@@ -87,7 +87,8 @@ namespace ISPSystem.Controllers
                     probe.Identity,
                     probe.Version,
                     probe.BoardName,
-                    probe.Uptime
+                    probe.Uptime,
+                    probe.RadiusWarnings
                 }, $"متصل بـ {probe.Identity ?? "الجهاز"}"));
             }
             catch (Exception ex)
@@ -157,6 +158,10 @@ namespace ISPSystem.Controllers
                     : apply == null
                         ? "تم تسجيل الجهاز"
                         : $"سُجِّل الجهاز وطُبّق القالب ({apply.Count(o => o.Ok)}/{apply.Count} أمراً)";
+                // السطرُ هو ما يقرؤهُ الفنيُّ في تلكَ اللحظة: إبراجُ السيرفرِ وجيرانُهُ
+                // عملٌ تمَّ عليهِ، فلو لم يُذكَرْ ظَنَّ البطاقةَ وُضِعَت وحدها في الصفحة.
+                if (device.TowerAdoption != null)
+                    message = $"{message} — {device.TowerAdoption.Sentence}";
                 return Ok(ApiResponse<object>.Ok(new
                 {
                     device = MikroTikDeviceResponse.From(device),

@@ -135,6 +135,8 @@ export default function MikroTikDiscovery() {
     const [probeOpen, setProbeOpen] = useState(false);
     const [probeForm, setProbeForm] = useState({ address: '', port: 8728, username: 'admin', password: '' });
     const [probeResult, setProbeResult] = useState<string>('');
+    // undefined = لم يُفحص بعدُ، null = فُحص ولم تُقرأ الإعدادات، [] = جاهزٌ بلا ملاحظات
+    const [probeWarnings, setProbeWarnings] = useState<string[] | null | undefined>(undefined);
 
     // ---- حوار التجاهل ----
     const [ignoreRow, setIgnoreRow] = useState<DiscoveredRow | null>(null);
@@ -257,11 +259,18 @@ export default function MikroTikDiscovery() {
         setBusy(true);
         setError('');
         setProbeResult('');
+        setProbeWarnings(undefined);
         try {
             const res = await api.post('/mikrotik-discovery/probe', probeForm);
             const d = res.data?.data ?? res.data;
             setProbeResult(res.data?.message || 'متصل');
-            setNotice(`فحصٌ ناجح: ${d?.identity || 'بدون اسم'} — ${d?.version || 'إصدار غير معروف'}`);
+            const warnings = d?.radiusWarnings as string[] | null | undefined;
+            setProbeWarnings(warnings ?? null);
+            const readiness = warnings?.length ? ` — ${warnings.join(' | ')}`
+                : warnings === undefined || warnings === null
+                    ? ' — لم تُقرأ إعدادات الراديوس'
+                    : '';
+            setNotice(`فحصٌ ناجح: ${d?.identity || 'بدون اسم'} — ${d?.version || 'إصدار غير معروف'}${readiness}`);
             await load(true);
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل الفحص');
@@ -384,7 +393,7 @@ export default function MikroTikDiscovery() {
                     مسحٌ الآن
                 </Button>
                 <Button startIcon={<SearchIcon />} disabled={!isAdmin}
-                    onClick={() => { setProbeOpen(true); setProbeResult(''); setError(''); }}>
+                    onClick={() => { setProbeOpen(true); setProbeResult(''); setProbeWarnings(undefined); setError(''); }}>
                     افحص عنواناً
                 </Button>
             </Stack>
@@ -668,6 +677,16 @@ export default function MikroTikDiscovery() {
                         <TextField label="كلمة المرور" type="password" size="small" autoComplete="new-password"
                             value={probeForm.password} onChange={(e) => setProbeForm({ ...probeForm, password: e.target.value })} />
                         {probeResult && <Alert severity="success">{probeResult}</Alert>}
+                        {probeWarnings !== undefined && probeWarnings !== null && probeWarnings.length > 0 && (
+                            <Alert severity="warning">
+                                {probeWarnings.map((w) => (
+                                    <Typography key={w} variant="body2">{w}</Typography>
+                                ))}
+                            </Alert>
+                        )}
+                        {probeWarnings === null && (
+                            <Alert severity="warning">لم تُقرأ إعدادات الراديوس من الجهاز — لا حكمَ على جاهزيّتهِ</Alert>
+                        )}
                     </Stack>
                 </DialogContent>
                 <DialogActions>

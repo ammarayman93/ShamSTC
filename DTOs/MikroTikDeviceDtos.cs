@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 using ISPSystem.Models;
 using ISPSystem.Services;
 
@@ -19,6 +20,9 @@ namespace ISPSystem.DTOs
         public string PublicIp { get; set; }
         public string VpnIp { get; set; }
         public string ConnectionType { get; set; }
+
+        /// <summary>نمطُ الخدمةِ: PPPoE أو HotSpot — هو ما يحدّدُ أين تُقرأُ الجلساتُ ومن يصادقُ عليها.</summary>
+        public string ServerMode { get; set; }
         public string Username { get; set; }
         public int ApiPort { get; set; }
         public bool IsEnabled { get; set; }
@@ -34,10 +38,32 @@ namespace ISPSystem.DTOs
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; }
 
+        /// <summary>
+        /// أسبابٌ تسمّى ما قرأهُ الفحصُ من الجهازِ — أو جملةُ «لم تُقرأ» نفسُها. تُحذفُ من
+        /// الردِّ حينَ لا فحصَ بعدَ هذا التشغيلِ، فغيابُها ليسَ حكماً على الجاهزيةِ.
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<string> RadiusWarnings { get; set; }
+
+        /// <summary>
+        /// ما أخرجتهُ هذه الرميةُ من إبراجٍ وقراءةِ تجهيزات. تُحذَفُ من الردِّ حين لا
+        /// رميةَ: فراغُها «لم يُبرَجْ الآن» لا «السيرفرُ بلا برج».
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public TowerAdoptionReport TowerAdoption { get; set; }
+
         public bool HasPassword { get; set; }
         public bool HasRadiusSecret { get; set; }
 
-        public static MikroTikDeviceResponse From(MikroTikDevice d) => new MikroTikDeviceResponse
+        /// <summary>
+        /// كم عميلاً معلَّقٌ بهذه البطاقة. غائبٌ في الردودِ التي لم تجمَعِ الأعداد:
+        /// الفراغُ في الصفحةِ يجبُ أن يبقى «لم نعدَّ» لا «لا أحدَ على هذا السيرفر».
+        /// </summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? ClientsCount { get; set; }
+
+        public static MikroTikDeviceResponse From(MikroTikDevice d, int? clientsCount = null)
+            => new MikroTikDeviceResponse
         {
             Id = d.Id,
             Name = d.Name,
@@ -46,6 +72,7 @@ namespace ISPSystem.DTOs
             PublicIp = d.PublicIp,
             VpnIp = d.VpnIp,
             ConnectionType = d.ConnectionType,
+            ServerMode = d.ServerMode,
             Username = d.Username,
             ApiPort = d.ApiPort,
             IsEnabled = d.IsEnabled,
@@ -55,15 +82,21 @@ namespace ISPSystem.DTOs
             LastError = MikroTikDeviceService.SafeLastError(d.LastError, d.IsOnline),
             RouterIdentity = d.RouterIdentity,
             RouterOsVersion = d.RouterOsVersion,
+            RadiusWarnings = d.RadiusWarnings,
+            TowerAdoption = d.TowerAdoption,
             Location = d.Location,
             Notes = d.Notes,
             CreatedAt = d.CreatedAt,
             HasPassword = !string.IsNullOrEmpty(d.Password),
-            HasRadiusSecret = !string.IsNullOrEmpty(d.RadiusSecret)
+            HasRadiusSecret = !string.IsNullOrEmpty(d.RadiusSecret),
+            ClientsCount = clientsCount
         };
 
-        public static List<MikroTikDeviceResponse> FromMany(IEnumerable<MikroTikDevice> devices)
-            => devices.Select(From).ToList();
+        public static List<MikroTikDeviceResponse> FromMany(IEnumerable<MikroTikDevice> devices,
+            IReadOnlyDictionary<int, int> clientsByServer = null)
+            => devices.Select(d => From(d, clientsByServer == null
+                ? (int?)null
+                : clientsByServer.TryGetValue(d.Id, out var n) ? n : 0)).ToList();
     }
 
     /// <summary>
@@ -79,6 +112,9 @@ namespace ISPSystem.DTOs
         public string PublicIp { get; set; }
         public string VpnIp { get; set; }
         public string ConnectionType { get; set; }
+
+        /// <summary>PPPoE أو HotSpot. الفراغُ عند التحديثِ لا يغيّرُ ما في البطاقةِ، كسائرِ الحقولِ الاختياريّةِ.</summary>
+        public string ServerMode { get; set; }
         public string Username { get; set; }
         public string Password { get; set; }
         public int? ApiPort { get; set; }
@@ -105,6 +141,8 @@ namespace ISPSystem.DTOs
             if (Notes != null) device.Notes = Notes;
             if (!string.IsNullOrWhiteSpace(ConnectionType))
                 device.ConnectionType = ConnectionType;
+            if (!string.IsNullOrWhiteSpace(ServerMode))
+                device.ServerMode = MikroTikService.NormalizeServerMode(ServerMode);
         }
 
         public MikroTikDevice ToEntity() => new MikroTikDevice
@@ -115,6 +153,7 @@ namespace ISPSystem.DTOs
             PublicIp = PublicIp ?? string.Empty,
             VpnIp = string.IsNullOrWhiteSpace(VpnIp) ? IpAddress : VpnIp,
             ConnectionType = ConnectionType,
+            ServerMode = MikroTikService.NormalizeServerMode(ServerMode),
             Username = Username ?? string.Empty,
             Password = Password,
             ApiPort = ApiPort ?? 8728,

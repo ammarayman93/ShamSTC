@@ -21,6 +21,7 @@ frontend/.vite/
 # بقيا خارج المستودع بينما .env والنسخ الاحتياطية غير محميّين بقاعدة واضحة.
 .env
 .env.local
+.env.bak*
 !.env.example
 *.pem
 *.pfx

@@ -889,6 +889,15 @@ namespace ISPSystem.Controllers
                         "تجديد {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
                         client.Username, sub.Plan?.Name ?? "(بلا باقة)");
                 }
+                // السقفُ والبياناتُ وجهانِ لباقةٍ واحدة: حدٌّ يُكتَبُ وحصةٌ تُترَكُ في
+                // اللوحةِ يَعِدُ بمقطوعٍ لا يقطَعُهُ شيءٌ حتى دورةِ الرقيب.
+                if (sub.Plan != null &&
+                    !await _radius.UpdateQuota(client.Username, QuotaGuardService.QuotaBytes(sub.Plan.QuotaGB)))
+                {
+                    _logger.LogWarning(
+                        "تجديد {User}: حصةُ الباقةِ «{Plan}» ({Quota} GB) لم تصلْ إلى RADIUS — لا سقفاً لبياناتِهِ على الشبكةِ.",
+                        client.Username, sub.Plan.Name, sub.Plan.QuotaGB);
+                }
                 // الفصلُ بعدَ كتابةِ الحدِّ لا اختيارٌ: بلاهُ يبقى المشتركُ على سقفِهِ القديمِ
                 // والشاشةُ تقولَ «تجدَّدَ». لم تعدِ النتيجةُ تُرمى في فراغٍ ولا تُكتَفى بصمتِ «لا جلسة».
                 var renewedSession = await KickClientSession(client);
@@ -1069,7 +1078,10 @@ namespace ISPSystem.Controllers
             string uptime = null, callerId = null;
             long rxBps = 0, txBps = 0;
             string trafficIface = null;
-            int arpCount = 0;
+            // الصفرُ واللامعرفةِ شيءٌ واحدٌ إن ابتلعَ القارئُ الخطأ: كلاهما يُبقي السؤالَ
+            // مفتوحاً هنا حتى تسمّيَ الشاشةُ عدَّ الأجهزةِ وقياسَ الرابطِ «لم يُقرَأْ».
+            int? arpCount = null;
+            bool trafficRead = false;
             // «خارجٌ» و«لم نقرأْ» حقيقتانِ مختلفتانِ: الأولى سببُها أنَّ لا سطرَ جلسةٍ،
             // والثانيةُ سببُها أنَّ أحداً لم يُجِبْ — والثانيةُ تُخطِّطُ الصيانةَ الخاطئةَ.
             bool routerChecked = false, accountingChecked = false;
@@ -1089,11 +1101,15 @@ namespace ISPSystem.Controllers
                     sessOut = u.BytesOut;
                     uptime = u.Uptime;
                     callerId = u.CallerId;
-                    arpCount = await _mikroTik.CountArpNearAsync(u.Address);
-                    var mon = await _mikroTik.TryMonitorTrafficAsync(client.Username);
+                    // الجلسةُ تحملُ راوترَها: عدُّ ARPِ وقياسُ الرابطِ يُطلَبانِ منهُ هو،
+                    // فالبطاقةُ الافتراضيةُ برجٌ آخرُ قد لا يعرفُ عنوانَ هذا المشترك.
+                    var sessionDevice = u.MikroTikDeviceId ?? client.MikroTikServerId;
+                    arpCount = await _mikroTik.CountArpNearAsync(u.Address, sessionDevice);
+                    var mon = await _mikroTik.TryMonitorTrafficAsync(client.Username, sessionDevice);
                     rxBps = mon.rxBps;
                     txBps = mon.txBps;
                     trafficIface = mon.iface;
+                    trafficRead = mon.trafficRead;
                 }
             }
             catch (Exception ex)
@@ -1178,6 +1194,14 @@ namespace ISPSystem.Controllers
             if (grandTotal < liveTotal)
                 grandTotal = liveTotal;
 
+            // الحصةُ تُعرَضُ وإن بقيَتِ الرقابةُ مطفأةً: من لا يرى رقمَهُ لا يصدّقُ قطعَهُ،
+            // والقياسُ المجهولُ يبقى مجهولاً (null) لا صِفرَ «نظيفٍ» يبرّئُ مسروقاً.
+            var quotaLimit = QuotaGuardService.QuotaBytes(sub?.Plan?.QuotaGB);
+            long? quotaUsed = quotaLimit.GetValueOrDefault() > 0 && sub != null
+                ? await _radius.GetPeriodBytesAsync(client.Username,
+                    QuotaGuardService.WindowStart(sub.StartDate, sub.RenewedAt), DateTime.Now)
+                : (long?)null;
+
             return Ok(ApiResponse<object>.Ok(new
             {
                 clientId = id,
@@ -1216,7 +1240,24 @@ namespace ISPSystem.Controllers
                 radUsageRead,
                 mikrotikBytesIn = sessIn,
                 mikrotikBytesOut = sessOut,
-                connectedDevicesEstimate = isOnline ? Math.Max(arpCount, 1) : 0,
+                connectedDevicesEstimate = isOnline ? Math.Max(arpCount ?? 1, 1) : 0,
+                // عدٌّ من راوترٍ لم يُجِبْ ليس «جهازاً واحداً»: الشاشةُ تفرزُ الآنَ
+                // «لم نقرأْ ARP» عن «قرأنا فنرجّحُ جهازاً واحداً».
+                devicesEstimateRead = arpCount.HasValue,
+                trafficRead,
+                // الحصةُ بأرقامِها لا بحُكمِها: الشاشةُ تقولُ كم أُكِلَ وكم بقيَ ومتى قُطِع،
+                // وهي تفرّقُ «غيرُ محدودةٍ» عن «لم تُقرَأِ الدورةُ» عن «صفرٌ مقروء».
+                quotaLimitBytes = quotaLimit,
+                quotaUsedBytes = quotaUsed,
+                quotaUnlimited = quotaLimit == null,
+                quotaHuman = quotaLimit.GetValueOrDefault() > 0 && quotaUsed.HasValue
+                    ? $"{FmtBytes(quotaUsed.Value)} / {FmtBytes(quotaLimit.Value)}"
+                    : (quotaLimit.GetValueOrDefault() > 0 ? "لم تُقرَأِ الدورةُ" : "غير محدودة"),
+                quotaPercent = quotaLimit.GetValueOrDefault() > 0 && quotaUsed.HasValue
+                    ? (int)Math.Round(quotaUsed.Value * 100.0 / quotaLimit.Value)
+                    : (int?)null,
+                quotaCutAt = sub?.QuotaCutAt,
+                quotaCheckedAt = sub?.QuotaCheckedAt,
                 subscription = sub == null ? null : new
                 {
                     sub.Id,

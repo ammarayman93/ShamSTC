@@ -149,24 +149,31 @@ export default function HrEmployees() {
     // الأقسام والمدير من شاشتين بأكود صلاحية قد لا يملكها المحاسب، فتُترَكُ بلا صرخةٍ:
     // الـ 403 جوابٌ معروفٌ لا عطلٌ، أما السقوطُ الآخرُ فيُسمَّى في التنبيهِ لا في المنتقَى.
     const loadOrgOptions = useCallback(async () => {
-        try {
-            const res = await api.get('/hr/departments/options');
-            const opts = res?.data?.data ?? [];
-            const nameOf = new Map(opts.map((d: any) => [d.id, d.name]));
-            setDepartments(opts.map((d: any) => ({
-                // اسم الأب داخل البند: «الدعم» وحدها قد تكون تحت الشبكة أو تحت الإدارة.
-                id: d.id,
-                label: d.parentId && nameOf.has(d.parentId) ? `${d.name} — تحت ${nameOf.get(d.parentId)}` : d.name,
-            })));
-            noteRead('الأقسام');
-        } catch (err) { noteUnread('الأقسام', err); setDepartments([]); }
-        try {
-            const res = await api.get('/hr/employees', { params: { status: 'Active', pageSize: 500 } });
-            setManagers((res?.data?.data?.items ?? []).map((e: any) => ({
-                id: e.id, label: e.jobTitle ? `${e.fullName} — ${e.jobTitle}` : e.fullName,
-            })));
-            noteRead('الموظفون');
-        } catch (err) { noteUnread('الموظفون', err); setManagers([]); }
+        // رحلتان لا تحتاج إحداهما الأخرى: أسماء الأقسام تُبنى من جوابها وحده، وقائمة
+        // المديرين تجيب منها. تسلسلهما يضيف زمن رحلةٍ كاملاً إلى انتظار الشاشة.
+        const departments = api.get('/hr/departments/options')
+            .then((res) => {
+                const opts = res?.data?.data ?? [];
+                const nameOf = new Map(opts.map((d: any) => [d.id, d.name]));
+                setDepartments(opts.map((d: any) => ({
+                    // اسم الأب داخل البند: «الدعم» وحدها قد تكون تحت الشبكة أو تحت الإدارة.
+                    id: d.id,
+                    label: d.parentId && nameOf.has(d.parentId) ? `${d.name} — تحت ${nameOf.get(d.parentId)}` : d.name,
+                })));
+                noteRead('الأقسام');
+            })
+            .catch((err) => { noteUnread('الأقسام', err); setDepartments([]); });
+
+        const managers = api.get('/hr/employees', { params: { status: 'Active', pageSize: 500 } })
+            .then((res) => {
+                setManagers((res?.data?.data?.items ?? []).map((e: any) => ({
+                    id: e.id, label: e.jobTitle ? `${e.fullName} — ${e.jobTitle}` : e.fullName,
+                })));
+                noteRead('الموظفون');
+            })
+            .catch((err) => { noteUnread('الموظفون', err); setManagers([]); });
+
+        await Promise.all([departments, managers]);
     }, []);
 
     const loadEmployees = useCallback(async () => {

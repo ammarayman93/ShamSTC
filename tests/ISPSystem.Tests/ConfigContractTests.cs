@@ -26,6 +26,10 @@ public sealed class ConfigContractTests
     private static readonly string[] FrameworkKeys =
     {
         "ASPNETCORE_ENVIRONMENT", "ASPNETCORE_URLS", "DOTNET_ENVIRONMENT", "TZ",
+        // ومسارُ البحثِ نفسُهُ: «هل الأداةُ في الصورةِ؟» سؤالٌ عن نظامِ الملفاتِ لا عن
+        // ضبطٍ للتطبيقِ، وجعلُهُ باباً يعني أنَّ متغيّرَ بيئةٍ واحداً يكفي لإخفاءِ rclone
+        // عن النسخِ صامتاً — وهو أخطرُ من أن يُعرَضَ كقبضَةٍ على الشاشةِ.
+        "PATH", "PATHEXT",
     };
 
     private static readonly string[] DeadKnobAllowList =

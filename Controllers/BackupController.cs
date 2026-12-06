@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Configuration;
 using ISPSystem.Helpers;
 using ISPSystem.Services;
 using System.IO;
@@ -17,25 +18,32 @@ namespace ISPSystem.Controllers
     {
         private readonly BackupService _backupService;
         private readonly EncryptedBackupService _pipeline;
+        private readonly SystemSettingService _settings;
+        private readonly IConfiguration _config;
 
-        public BackupController(BackupService backupService, EncryptedBackupService pipeline)
+        public BackupController(BackupService backupService, EncryptedBackupService pipeline,
+            SystemSettingService settings, IConfiguration config)
         {
             _backupService = backupService;
             _pipeline = pipeline;
+            _settings = settings;
+            _config = config;
         }
 
         /// <summary>حالة خط النسخ: الإعدادات الفعّالة وآخر تشغيل — حتى لا تكون النسخة عمياء.</summary>
         [HttpGet("status")]
-        public IActionResult Status()
+        public async Task<IActionResult> Status()
         {
             var last = _pipeline.LastRun;
+            var drive = await _pipeline.ResolveDriveAsync();
             return Ok(ApiResponse<object>.Ok(new
             {
                 encryptionEnabled = _pipeline.EncryptionEnabled,
-                offsiteEnabled = _pipeline.OffsiteEnabled,
-                offsiteRequested = _pipeline.OffsiteRequested,
-                // الحالةُ باسمها: faceٌ أخضرُ لا يعني أن في Drive شيئاً.
-                offsiteState = _pipeline.OffsiteState,
+                offsiteEnabled = drive.CanPush,
+                offsiteRequested = drive.Requested,
+                // الحالةُ باسمها: وجهٌ أخضرُ لا يعني أن في Drive شيئاً.
+                offsiteState = _pipeline.StateFor(drive),
+                offsiteSource = drive.Source,
                 backupDirectory = _backupService.BackupDirectory,
                 retentionDays = _backupService.RetentionDays,
                 last = last == null ? null : new
@@ -54,6 +62,55 @@ namespace ISPSystem.Controllers
                     offsite = last.Offsite.Select(o => new { o.Name, o.Size, o.OffsiteOk, o.Error })
                 }
             }));
+        }
+
+        /// <summary>
+        /// وجهةُ Google Drive كما هي الآن: ما كُتبَ في اللوحةِ، وما تبقّى من متغيّراتِ
+        /// البيئةِ خلفَهُ، وأيُّهما يحكمُ — فالشاشةُ التي تعرضُ «البيئةَ» بينما اللوحةُ
+        /// قد كتبتْ وجهةً أخرى هي شاشةٌ تكذبُ على صاحبِها.
+        /// </summary>
+        [HttpGet("drive")]
+        public async Task<IActionResult> Drive()
+        {
+            var drive = await _pipeline.ResolveDriveAsync();
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                panelRemote = await _settings.GetStringAsync(EncryptedBackupService.DriveRemoteKey, ""),
+                panelEnabled = await _settings.GetBoolAsync(EncryptedBackupService.DriveEnabledKey, true),
+                remote = drive.Remote,
+                source = drive.Source,
+                requested = drive.Requested,
+                canPush = drive.CanPush,
+                state = _pipeline.StateFor(drive),
+                tool = drive.Tool,
+                toolFound = drive.ToolFound,
+                keepCount = drive.KeepCount,
+                encryptionEnabled = _pipeline.EncryptionEnabled,
+                env = new
+                {
+                    enabled = _config.GetValue("Backup:Offsite:Enabled", false),
+                    remote = _config["Backup:Offsite:Remote"] ?? "",
+                },
+            }));
+        }
+
+        /// <summary>
+        /// تجربةٌ حيّةٌ على الوجهةِ بملفٍ وسطيٍّ لا نسخةً حقيقية: يُدفَعُ وتُراجَعُ بصمتُه
+        /// ثمَّ يُمحى. لا يلمسُ القاعدةَ ولا مجلدَ النسخِ، فيُستعملُ متى شاءَ المديرُ.
+        /// </summary>
+        [HttpPost("drive/test")]
+        public async Task<IActionResult> TestDrive()
+        {
+            var probe = await _pipeline.TestDriveAsync();
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                ok = probe.Ok,
+                remote = probe.Target.Remote,
+                source = probe.Target.Source,
+                toolFound = probe.Target.ToolFound,
+                state = _pipeline.StateFor(probe.Target),
+                message = probe.Message,
+            }, probe.Ok ? "نجحت التجربةُ على الوجهة." : "لم تنجح التجربةُ — والسببُ مكتوبٌ في الرسالة."));
         }
 
         /// <summary>نسخة فورية الآن حسب الإعدادات (dump ← تشفير ← تحقق ← دفع خارجي).</summary>

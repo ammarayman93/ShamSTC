@@ -145,6 +145,10 @@ namespace ISPSystem.Data
             modelBuilder.Entity<MikroTikDevice>().Property(d => d.Password).HasConversion(secretConverter);
             modelBuilder.Entity<MikroTikDevice>().Property(d => d.RadiusSecret).HasConversion(secretConverter);
 
+            // طولٌ صريحٌ كما يبنيه DatabaseUpgrader: قاعدةٌ جديدةٌ وقاعدةٌ مُرقّاةٌ تتطابقان
+            // في «نمط الخدمة»، فلا يختلف حكمُ الجاهزيّة باختلاف طريق إنشاء الجدول.
+            modelBuilder.Entity<MikroTikDevice>().Property(d => d.ServerMode).HasMaxLength(16);
+
             // سجل التدقيق: أطوال صريحة حتى يطابق مخطط قاعدة جديدة ما يبنيه DatabaseUpgrader على قاعدة قائمة
             modelBuilder.Entity<AuditLog>().Property(x => x.Action).HasMaxLength(60);
             modelBuilder.Entity<AuditLog>().Property(x => x.Entity).HasMaxLength(60);

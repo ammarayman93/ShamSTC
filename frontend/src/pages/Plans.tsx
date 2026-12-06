@@ -38,6 +38,14 @@ interface Plan {
   durationDays: number;
   isActive: boolean;
   sortOrder: number;
+  quotaGB: number | null;
+}
+
+// سقفٌ منطقيٌّ للعرض: ما فوقَهُ رقمٌ كُتِبَ سهواً لا باقة، وال_backendُ يرفضُهُ أيضاً.
+const MAX_QUOTA_GB = 102400;
+
+function quotaLabel(quotaGB?: number | null) {
+  return quotaGB && quotaGB > 0 ? `${quotaGB} GB` : 'غير محدودة';
 }
 
 export default function Plans() {
@@ -55,6 +63,7 @@ export default function Plans() {
     speed: '',
     price: '',
     durationDays: '30',
+    quotaGB: '',
   });
 
   useEffect(() => {
@@ -91,6 +100,7 @@ export default function Plans() {
         speed: plan.speed,
         price: plan.price.toString(),
         durationDays: plan.durationDays.toString(),
+        quotaGB: plan.quotaGB ? plan.quotaGB.toString() : '',
       });
     } else {
       // للإضافة - تعبئة حقول فارغة
@@ -100,6 +110,7 @@ export default function Plans() {
         speed: '',
         price: '',
         durationDays: '30',
+        quotaGB: '',
       });
     }
     setDialogOpen(true);
@@ -113,6 +124,7 @@ export default function Plans() {
       speed: '',
       price: '',
       durationDays: '30',
+      quotaGB: '',
     });
     setError('');
   };
@@ -135,6 +147,20 @@ export default function Plans() {
       setError('المدة يجب أن تكون أكبر من صفر');
       return;
     }
+    // الفراغُ معنىً صالحٌ (غير محدودة)، أمّا صفرٌ أو سالبٌ أو كسرٌ فلا: تُترَكُ الخانةُ
+    // كما كتبَها الموظفُ لتُرفَضَ في الخادمِ بدلَ أن تُقلَّبَ صامتةً إلى سقفٍ آخر.
+    const quotaText = formData.quotaGB.trim();
+    if (quotaText !== '') {
+      const q = Number(quotaText);
+      if (!Number.isInteger(q) || q <= 0) {
+        setError('الحصةُ عددٌ صحيحٌ من الغيغابايت، أو اتركها فارغةً لتصبح الباقة غير محدودة');
+        return;
+      }
+      if (q > MAX_QUOTA_GB) {
+        setError(`الحصةُ معقولةٌ حتى ${MAX_QUOTA_GB} GB — راجع الرقم قبل الحفظ`);
+        return;
+      }
+    }
 
     setSubmitting(true);
     setError('');
@@ -145,7 +171,10 @@ export default function Plans() {
         speed: formData.speed,
         price: parseFloat(formData.price),
         durationDays: parseInt(formData.durationDays),
-        isActive: true,
+        quotaGB: quotaText === '' ? null : parseInt(quotaText, 10),
+        // التعديلُ لا يُحيّي باقةً أُطفئت: كانت true المطلقةُ تُرجِعُ باقاتِ الاستيرادِ
+        // المعلَّقةَ إلى البيعِ لمجرَّدِ أنَّ أحداً فتحَ بطاقتَها وأغلقَها.
+        isActive: editingPlan ? editingPlan.isActive : true,
         sortOrder: plans.length + 1,
       };
 
@@ -232,6 +261,7 @@ export default function Plans() {
               <TableCell>السرعة</TableCell>
               <TableCell>السعر ({currencySymbol('SYP')})</TableCell>
               <TableCell>المدة (يوم)</TableCell>
+              <TableCell>حصة البيانات</TableCell>
               <TableCell>الحالة</TableCell>
               <TableCell>الإجراءات</TableCell>
             </TableRow>
@@ -244,6 +274,14 @@ export default function Plans() {
                 <TableCell>{plan.speed}</TableCell>
                 <TableCell>{plan.price.toLocaleString()}</TableCell>
                 <TableCell>{plan.durationDays}</TableCell>
+                <TableCell>
+                  <Chip
+                    size="small"
+                    variant={plan.quotaGB ? 'filled' : 'outlined'}
+                    color={plan.quotaGB ? 'info' : 'default'}
+                    label={quotaLabel(plan.quotaGB)}
+                  />
+                </TableCell>
                 <TableCell>
                   <Chip
                     label={plan.isActive ? 'نشطة' : 'غير نشطة'}
@@ -263,7 +301,7 @@ export default function Plans() {
             ))}
             {(Array.isArray(plans) ? plans : []).length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} align="center" sx={{ py: 5, color: 'text.secondary' }}>
+                <TableCell colSpan={8} align="center" sx={{ py: 5, color: 'text.secondary' }}>
                   {error ? 'لا باقات معروضة لأن التحميل لم ينجح.' : 'لا باقات بعد — أول باقة تُضاف تظهر في الفوترة والاشتراكات.'}
                 </TableCell>
               </TableRow>
@@ -322,6 +360,17 @@ export default function Plans() {
               margin="normal"
               required
               InputProps={{ inputProps: { min: 1 } }}
+            />
+            <TextField
+              fullWidth
+              label="حصة البيانات (GB)"
+              type="number"
+              value={formData.quotaGB}
+              onChange={(e) => setFormData({ ...formData, quotaGB: e.target.value })}
+              margin="normal"
+              placeholder="اتركها فارغة = غير محدودة"
+              InputProps={{ inputProps: { min: 1, step: 1 } }}
+              helperText={`باقةٌ محدودةٌ بحصةٍ: تُكتَبُ الحصةُ في radreply عندَ كلِّ تفعيلٍ أو تجديدٍ، والرقيبُ يقيسُ الاستهلاكَ من جلساتِ RADIUS على دورةِ الاشتراكِ لا على الجلسةِ الواحدةِ — فإذا أُكِلَت قطَع. القطعُ نفسُهُ يعملُ فقط بعدَ فتحِ Quota:EnforceEnabled في النشرِ، وإلا كانَ الرقمُ عرضاً. الحدُّ الأقصى ${MAX_QUOTA_GB} GB.`}
             />
           </Box>
         </DialogContent>

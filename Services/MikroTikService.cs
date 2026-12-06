@@ -48,6 +48,9 @@ namespace ISPSystem.Services
         private readonly AppDbContext _db;
         private readonly IMemoryCache _cache;
         private readonly RouterCircuitBreaker _breaker;
+        private readonly int _radiusCoaPort;
+        private readonly string _defaultServerMode;
+        private readonly int? _defaultDeviceId;
         private const string ActiveUsersCacheKey = "mikrotik-active-users-snapshot";
 
         public MikroTikService(
@@ -70,6 +73,15 @@ namespace ISPSystem.Services
             _maxParallel = Math.Max(1, config.GetValue<int?>("MikroTik:MaxParallel") ?? 6);
             // لا راوتر يُلمَس بضغطة تشغيل غافلة: التشغيل قرارٌ في الإعدادات لا افتراض.
             _enabled = config.GetValue<bool>("MikroTik:Enabled", false);
+            // المنفذُ الذي تُرسلُ إليهِ المنصَّةُ Disconnect-Request هو نفسُهُ ما يجبُ أن
+            // يسمعَهُ الراوترُ، فلا يُقالُ في التحذيرِ رقمٌ غيرُ الذي في الإعداداتِ.
+            _radiusCoaPort = config.GetValue<int?>("RadiusServer:CoAPort") ?? 3799;
+            // نمطُ الراوتر الافتراضي: كلُّ بطاقةٍ قديمةٍ PPPoE، فالافتراضُ غيرُ ذلك
+            // كانَ يحوّلُ نسخاً عاملةً إلى قراءةِ قوائمِ HotSpotٍ الفارغةِ.
+            _defaultServerMode = NormalizeServerMode(config["MikroTik:ServerMode"]);
+            // الجهازُ الافتراضيُ برقمِهِ لا بعنوانٍ مضمّنٍ: الأرقامُ تبقى حين يتبدّلُ
+            // النفقُ وتتبَدّلُ الأجهزةُ، والصفحةُ هي التي تختارُ لا الشيفرةُ.
+            _defaultDeviceId = config.GetValue<int?>("MikroTik:DefaultDeviceId");
             _logger = logger;
             _db = db;
             _cache = cache;
@@ -87,22 +99,70 @@ namespace ISPSystem.Services
             public string Password { get; set; }
             public int Port { get; set; }
             public string Label { get; set; }
+
+            /// <summary>
+            /// PPPoE أو HotSpot: يقرّرُ القوائمَ التي تُقرأُ منها الجلساتُ والجاهزيّةُ،
+            /// وnull تعني «لم تُفتح بطاقةٌ بعدُ» فيُسألُ الراوترُ عن خدمتِهِ.
+            /// </summary>
+            public string ServerMode { get; set; } = MikroTikService.ServerModePppoe;
         }
 
-        private ConnInfo DefaultConn()
+        public const string ServerModePppoe = "PPPoE";
+        public const string ServerModeHotSpot = "HotSpot";
+
+        /// <summary>
+        /// القيمتانِ المعروفتانِ وحدهما: كلُّ نصٍّ آخرَ PPPoE، لأنَّ النمطَ الغامضَ لو
+        /// تُرِكَ كما هو لقرأَ راوترُ HotSpotٍ قوائمَ PPP وقالَ «لا أحدَ متصلٍ» على شبكةٍ عامرةٍ.
+        /// </summary>
+        public static string NormalizeServerMode(string raw)
+            => string.Equals((raw ?? string.Empty).Trim(), ServerModeHotSpot, StringComparison.OrdinalIgnoreCase)
+                ? ServerModeHotSpot
+                : ServerModePppoe;
+
+        private static bool IsHotSpot(ConnInfo conn)
+            => conn.ServerMode == ServerModeHotSpot;
+
+        /// <summary>
+        /// الوصلةُ المستعملةُ حين لم يُحدَّد جهازٌ في الطلب: رقمٌ مضبوطٌ صراحةً، ثمّ
+        /// عنوانُ الإعدادِ القديمِ، ثمّ راوترٌ مفعّلٌ واحدٌ في القاعدة. ومع أكثرَ من
+        /// واحدٍ لا تخمينَ في «أوّلِ صفٍّ»: الفصلُ كان يصلُ إلى برجٍ غيرِ الذي تراهُ
+        /// الشاشةُ أخضرَ، والسطرُ الخاطئُ يُقرَأُ نجاحاً في سجلٍّ لا يشكُّ فيه أحد.
+        /// </summary>
+        private async Task<ConnInfo> DefaultConnAsync()
         {
-            if (string.IsNullOrWhiteSpace(_host))
-                throw new Exception("لا جهاز مايكروتيك افتراضي مضبوط (MikroTik:Ip فارغ) — "
-                    + "سجّل الراوتر في صفحة «أجهزة MikroTik» واربط العميل به");
-            return new ConnInfo
-            {
-                Host = _host,
-                Username = _username,
-                Password = _password,
-                Port = _port,
-                Label = $"default({_host})"
-            };
+            if (_defaultDeviceId.GetValueOrDefault() > 0)
+                return FromDevice(await GetDeviceAsync(_defaultDeviceId.Value));
+
+            if (!string.IsNullOrWhiteSpace(_host))
+                return new ConnInfo
+                {
+                    Host = _host,
+                    Username = _username,
+                    Password = _password,
+                    Port = _port,
+                    Label = $"default({_host})",
+                    ServerMode = _defaultServerMode
+                };
+
+            var devices = await _db.MikroTikDevices
+                .AsNoTracking()
+                .Where(d => d.IsEnabled)
+                .OrderBy(d => d.Id)
+                .ToListAsync();
+
+            if (devices.Count == 1)
+                return FromDevice(devices[0]);
+
+            var listed = string.Join("، ", devices.Select(d => $"{d.Name}#{d.Id}"));
+            throw new Exception(devices.Count == 0
+                ? "لا جهاز مايكروتيك افتراضي: لا MikroTik:DefaultDeviceId ولا MikroTik:Ip مضبوطٌ "
+                  + "ولا بطاقةَ مفعّلةً في القاعدة — سجّل الراوتر في صفحة «أجهزة MikroTik» واربط العميل به"
+                : $"لا جهاز افتراضي مضبوط وفي القاعدة {devices.Count} أجهزة مفعّلة ({listed}) — "
+                  + "مرّر deviceId في الطلب أو اضبط MikroTik:DefaultDeviceId على رقم الراوتر المقصود");
         }
+
+        private Task<ConnInfo> ResolveConnAsync(MikroTikDevice device)
+            => device == null ? DefaultConnAsync() : Task.FromResult(FromDevice(device));
 
         private static ConnInfo FromDevice(MikroTikDevice d)
         {
@@ -120,7 +180,10 @@ namespace ISPSystem.Services
                 Username = string.IsNullOrWhiteSpace(d.Username) ? "admin" : d.Username,
                 Password = d.Password,
                 Port = d.ApiPort > 0 ? d.ApiPort : 8728,
-                Label = $"{d.Name}({host})"
+                Label = $"{d.Name}({host})",
+                // بطاقةٌ بلا نمطٍ تُترَكُ مجهولةً لا PPPoE: راوترٌ لم تخترْ لهُ الشاشةُ
+                // خدمةً بعدُ يُسألُ هو، فالقياسُ على نصٍّ فارغٍ يحكمُ على HotSpotٍ بحكمِ PPPoEٍ.
+                ServerMode = string.IsNullOrWhiteSpace(d.ServerMode) ? null : NormalizeServerMode(d.ServerMode)
             };
         }
 
@@ -207,6 +270,11 @@ namespace ISPSystem.Services
                     // الإصدار زينة، والهوية هي الدليل — فشل قراءته لا يُبطل الفحص.
                     _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /system/resource", conn.Label);
                 }
+
+                // «متصل» وحدها لا تقول إن الراوتر يسأل RADIUS: بثلاثة أسطر في الجهاز
+                // يبقى PPPoE مصادقاً من أسرار PPP المحلية فلا يرى FreeRADIUS طلباً واحداً،
+                // وتظهر البطاقة خضراءَ والمشتركُ لا يدخل.
+                result.RadiusWarnings = await ReadRadiusReadinessAsync(stream, conn, timeout.Token);
                 return result;
             }
             catch (OperationCanceledException)
@@ -226,6 +294,258 @@ namespace ISPSystem.Services
         private static string OrNull(string v)
             => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
 
+        /// <summary>
+        /// قراءةٌ لا كتابةٌ لجاهزيةِ الراديوسِ في الراوترِ: هل يسألُ خدمتُهُ خادمَ
+        /// الراديوسِ، هل يُعرَفُ خادمٌ لخدمتِهِ، وهل يسمعُ رسائلَ الفصلِ الواردةِ.
+        /// الردُّ قائمةُ أسبابٍ تسمّي الأمرَ الناقصَ، أو null حينَ لم يُقرَأْ شيءٌ —
+        /// فـ«لم ندرِ» لا تُلبَسُ لبوسَ «سليمٌ».
+        /// </summary>
+        private async Task<List<string>> ReadRadiusReadinessAsync(
+            NetworkStream stream, ConnInfo conn, CancellationToken ct)
+        {
+            // النمطُ يقرّرُ القائمةَ التي يُقرأُ منها الحكمُ: أسطرُ `/ppp aaa` لا وجودَ لها
+            // في راوترِ HotSpotٍ، فقياسُها هناك إمّا صمتٌ مُضلٌّ أو «لم تُقرأْ» دائمةٌ؛
+            // والبروفايلاتُ لا وجودَ لها في راوترِ PPPoEٍ فتُخبرُ عن جاهزيّةٍ لا يمسُّها العملُ.
+            if (IsHotSpot(conn))
+                return await ReadHotSpotRadiusReadinessAsync(stream, conn, ct);
+
+            // عنوانٌ بلا بطاقةٍ: لا أحدَ قالَ للمنصّةِ أيُّ خدمةٍ يقدّمُ، فالراوترُ نفسُهُ
+            // يُخبِرُ — خادمُ HotSpotٍ حيٌّ واحدٌ يكفي، ومن لا يقدّمُ HotSpotٍ يُقاسُ بPPP.
+            if (conn.ServerMode == null && await ServesHotSpotAsync(stream, conn, ct))
+                return await ReadHotSpotRadiusReadinessAsync(stream, conn, ct);
+
+            return await ReadPppRadiusReadinessAsync(stream, conn, ct);
+        }
+
+        /// <summary>هل يقدّمُ هذا الراوترُ خدمةَ HotSpotٍ؟ الفشلُ في القراءةِ لا يقدّمُ جواباً — فتبقى القاعدةُ PPP.</summary>
+        private async Task<bool> ServesHotSpotAsync(NetworkStream stream, ConnInfo conn, CancellationToken ct)
+        {
+            try
+            {
+                var servers = await ReadRowsAsync(stream, "/ip/hotspot", ct);
+                return servers != null && servers.Any(s => !IsYes(GetValue(s, "disabled")));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /ip/hotspot للتعرف على نمط الخدمة", conn.Label);
+                return false;
+            }
+        }
+
+        private static async Task<List<Dictionary<string, string>>> ReadRowsAsync(
+            NetworkStream stream, string path, CancellationToken ct)
+        {
+            await RouterOsWire.WriteSentenceAsync(stream, new[] { path + "/print" }, ct);
+            var reply = await RouterOsWire.ReadResponseAsync(stream, ct);
+            if (!reply.Any(s => s.FirstOrDefault() == "!done") ||
+                reply.Any(s => s.FirstOrDefault() is "!trap" or "!fatal"))
+                return null;
+            return GetDataRows(reply);
+        }
+
+        private static bool Flag(Dictionary<string, string> row, string key)
+            => row.TryGetValue(key, out var v) && IsYes(v);
+
+        private static bool Named(Dictionary<string, string> row, string key)
+            => row != null && row.ContainsKey(key);
+
+        /// <summary>RouterOS يكتب «yes» في الأعلامِ و«true» في بعضِ حقولِ disabled — والاثنانِ نفيٌ للحضورِ.</summary>
+        private static bool IsYes(string value)
+        {
+            var v = (value ?? string.Empty).Trim();
+            return v.Equals("yes", StringComparison.OrdinalIgnoreCase)
+                || v.Equals("true", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// خادمٌ في `/radius` مُعلَنٌ لهذهِ الخدمةِ أم لا. السطرُ الذي service=login
+        /// وحدها يُبقي المنفذَ حيّاً والطلباتَ لا تصلُ إليهِ: فالعبرةُ بالخدمةِ لا بالخادمِ.
+        /// </summary>
+        private async Task<bool> AppendRadiusServiceWarningAsync(
+            NetworkStream stream, ConnInfo conn, string displayName, string serviceToken,
+            List<string> warnings, CancellationToken ct)
+        {
+            try
+            {
+                var servers = await ReadRowsAsync(stream, "/radius", ct);
+                if (servers == null) return false;
+                if (!servers.Any(r =>
+                    (GetValue(r, "service") ?? string.Empty)
+                    .IndexOf(serviceToken, StringComparison.OrdinalIgnoreCase) >= 0))
+                    warnings.Add($"لا خادم RADIUS لخدمة {displayName} في /radius: أضف سطر address=<عنوان الخادم> service={serviceToken} secret=<السر المشترك>");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /radius", conn.Label);
+                return false;
+            }
+        }
+
+        private async Task<bool> AppendIncomingWarningAsync(
+            NetworkStream stream, ConnInfo conn, List<string> warnings, CancellationToken ct)
+        {
+            try
+            {
+                var incoming = await ReadRowsAsync(stream, "/radius/incoming", ct);
+                if (incoming == null) return false;
+                var row = incoming.FirstOrDefault();
+                if (Named(row, "accept") && !Flag(row, "accept"))
+                    warnings.Add($"الراوتر لا يقبل رسائل الفصل الواردة: نفّذ /radius incoming set accept=yes port={Math.Max(1, _radiusCoaPort)} — وإلا بقيت الجلسة الحيّة قائمةً بعد التعطيل");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /radius/incoming", conn.Label);
+                return false;
+            }
+        }
+
+        private async Task<List<string>> ReadPppRadiusReadinessAsync(
+            NetworkStream stream, ConnInfo conn, CancellationToken ct)
+        {
+            var warnings = new List<string>();
+            var anyRead = false;
+
+            try
+            {
+                var aaa = await ReadRowsAsync(stream, "/ppp/aaa", ct);
+                if (aaa != null)
+                {
+                    anyRead = true;
+                    var row = aaa.FirstOrDefault();
+                    // الـAPI يحذف ما كان على قيمتِه الافتراضية، فغيابُ السمةِ جوابٌ لا
+                    // سؤال: `use-radius` الافتراضيُ «no» فغيابُها معطَّلٌ، و`accounting`
+                    // الافتراضيُ «yes» فغيابُها مُفعَّلٌ. تساويا في النظرةِ الأولى فبقيَ
+                    // راوترٌ لا يسألُ RADIUS يُعلَنُ «جاهزاً» والمشتركونَ على الأسرارِ المحلية.
+                    if (row != null && !Flag(row, "use-radius"))
+                        warnings.Add("PPPoE لا يسأل RADIUS: نفّذ /ppp aaa set use-radius=yes — فبلاهُ تُقرأ بطاقة المشترك من أسرار PPP المحلية ولا يصل إلى الخادم طلبٌ");
+                    if (Named(row, "accounting") && !Flag(row, "accounting"))
+                        warnings.Add("محاسبة RADIUS مطفأة: نفّذ /ppp aaa set accounting=yes — بلاهُ لا تُفتح سطور في radacct فتبقى الجلسات والاستهلاك بلا شاهدٍ");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /ppp/aaa", conn.Label);
+            }
+
+            if (await AppendRadiusServiceWarningAsync(stream, conn, "PPP", "ppp", warnings, ct))
+                anyRead = true;
+            if (await AppendIncomingWarningAsync(stream, conn, warnings, ct))
+                anyRead = true;
+
+            return anyRead ? warnings : null;
+        }
+
+        /// <summary>
+        /// جاهزيّةُ راوترِ HotSpot: بوصلةُ المصادقةِ هنا في `/ip hotspot profile` لا
+        /// `/ppp aaa`، فمشتركو الـ HotSpotِ يدخلونَ من البروفايلِ المرتبطِ بخادمِ الواجهةِ.
+        /// بروفايلٌ بلا `use-radius=yes` يصادقُ من `/ip hotspot user` المحليّةِ فلا يرى
+        /// FreeRADIUS طلباً واحداً — وتبقى السرعةُ والمدةُ والاستهلاكُ كلُّها في القاعدةِ لا في الجهازِ.
+        /// لا يُلمَسُ شيءٌ فيِ الراوترِ: قراءةٌ خالصةٌ كأختِها.
+        /// </summary>
+        private async Task<List<string>> ReadHotSpotRadiusReadinessAsync(
+            NetworkStream stream, ConnInfo conn, CancellationToken ct)
+        {
+            var warnings = new List<string>();
+            var anyRead = false;
+            HashSet<string> inUse = null;
+
+            try
+            {
+                var servers = await ReadRowsAsync(stream, "/ip/hotspot", ct);
+                if (servers != null)
+                {
+                    anyRead = true;
+                    var live = servers
+                        .Where(s => !IsYes(GetValue(s, "disabled")))
+                        .ToList();
+                    if (live.Count == 0)
+                    {
+                        warnings.Add("لا خادم HotSpot مفعّل في /ip hotspot: أضف /ip hotspot add interface=<الواجهة> profile=<اسم البروفايل> — فلا صفحة دخولٍ ولا سؤالَ للراديوسِ");
+                        // لا بروفايلَ يصادقُ على أحدٍ الآنَ: لومُ hsprof1 الافتراضِيِّ فوقَ
+                        // هذهِ الرسالةِ ضجيجٌ — العملُ كلُّهُ في إنشاءِ الخادمِ.
+                        inUse = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    }
+                    else if (live.Any(s => Named(s, "profile")))
+                    {
+                        // البروفايلُ غيرُ المرتبطِ بخادمٍ حيٍّ لا يصادقُ على أحدٍ،
+                        // فالافتراضِيُّ hsprof1 المعطَّلُ تحذيرٌ بلا عملٍ وراءَهُ.
+                        inUse = new HashSet<string>(
+                            live.Select(s => (GetValue(s, "profile") ?? string.Empty).Trim())
+                                .Where(n => n.Length > 0),
+                            StringComparer.OrdinalIgnoreCase);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /ip/hotspot", conn.Label);
+            }
+
+            try
+            {
+                var profiles = await ReadRowsAsync(stream, "/ip/hotspot/profile", ct);
+                if (profiles != null)
+                {
+                    anyRead = true;
+                    var candidates = profiles
+                        .Where(p => inUse == null || inUse.Contains((GetValue(p, "name") ?? string.Empty).Trim()))
+                        .ToList();
+
+                    var noRadius = NamedNames(candidates, "use-radius", wantFlag: false, absentCounts: true);
+                    if (noRadius.Count > 0)
+                        warnings.Add($"بروفايل HotSpot لا يسأل RADIUS ({string.Join("، ", noRadius)}): نفّذ /ip hotspot profile set {noRadius[0]} use-radius=yes — فبلاهُ يدخلُ المشتركُ من قائمةِ المستخدمين المحليّةِ ولا يصلُ إلى الخادمِ طلبٌ");
+
+                    var noAcct = NamedNames(candidates, "accounting", wantFlag: false);
+                    if (noAcct.Count > 0)
+                        warnings.Add($"محاسبة RADIUS مطفأة في بروفايل HotSpot ({string.Join("، ", noAcct)}): نفّذ /ip hotspot profile set {noAcct[0]} accounting=yes — بلاهُ لا تُفتحُ سطورٌ في radacct");
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "فحص {Label}: تعذرت قراءة /ip/hotspot/profile", conn.Label);
+            }
+
+            if (await AppendRadiusServiceWarningAsync(stream, conn, "HotSpot", "hotspot", warnings, ct))
+                anyRead = true;
+            if (await AppendIncomingWarningAsync(stream, conn, warnings, ct))
+                anyRead = true;
+
+            return anyRead ? warnings : null;
+        }
+
+        /// <summary>
+        /// أسماءُ البروفايلاتِ التي هذا العلمُ فيها مطفأٌ. العمودُ الغائبُ لا يُعرَفُ
+        /// حالُهُ إلا حينِ كانَ غيابُهُ هو الإطفاءَ — أي `absentCounts` لسمةٍ قيمتُها
+        /// الافتراضيةُ «no» يُلغيها الـAPI من الردّ. الأسماءُ تُقتطَعُ عند خمسةٍ حتى لا
+        /// يبتلعَ السطرُ البطاقةَ حينَ تكونِ البروفايلاتُ عشراتٍ.
+        /// </summary>
+        private static List<string> NamedNames(
+            List<Dictionary<string, string>> rows, string key, bool wantFlag, bool absentCounts = false)
+        {
+            return rows
+                .Where(r => (Named(r, key) || absentCounts) && Flag(r, key) == wantFlag)
+                .Select(r => string.IsNullOrWhiteSpace(GetValue(r, "name")) ? "(بلا اسم)" : GetValue(r, "name").Trim())
+                .Take(5)
+                .ToList();
+        }
+
+        /// <summary>الحكمُ حينَ لم تُعطَ القراءةُ: لا «سليمٌ» ولا «عطبٌ»، بل عدمُ علمٍ مُسمّى.</summary>
+        public const string RadiusUnreadableNote =
+            "لم تُقرأ إعدادات الراديوس من الجهاز — لا حكمَ على جاهزيّتهِ";
+
+        /// <summary>
+        /// قائمةُ الأسبابِ إلى جملةٍ واحدةٍ للسجلِّ: صمتٌ حينَ سلامٌ، وجملةٌ حينَ خللٌ أو
+        /// حينَ لم تُقرَأْ. الشاشةُ تُغلَقُ والسطرُ في سجلِّ التدقيقِ يبقى شاهداً لمن يجيءُ بعدَها.
+        /// </summary>
+        public static string DescribeRadiusReadiness(List<string> warnings)
+        {
+            if (warnings == null) return RadiusUnreadableNote;
+            if (warnings.Count == 0) return null;
+            return "الراوترُ متصلٌ لكنه غيرُ جاهزٍ للراديوسِ: " + string.Join(" | ", warnings);
+        }
+
         // =========================================================
         // اكتشاف الجيران وتنفيذ دفعة أوامر (قراءةٌ ثم كتابةٌ صريحة)
         // =========================================================
@@ -241,7 +561,7 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<List<RouterNeighbor>> GetNeighborsAsync(MikroTikDevice device)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             var found = new List<RouterNeighbor>();
             var byKey = new Dictionary<string, RouterNeighbor>(StringComparer.OrdinalIgnoreCase);
 
@@ -337,7 +657,10 @@ namespace ISPSystem.Services
                 IpAddress = address,
                 ApiPort = port,
                 Username = username,
-                Password = password
+                Password = password,
+                // لا بطاقةَ ولا نمطٌ مختارٌ: الجهلُ مُعلَنٌ كي يقرأَ الفحصُ خدمةَ
+                // الراوترِ منهِ، لا كي يُحكمَ على HotSpotٍ بأسطرِ PPPoEٍ التي لا تعنيهِ.
+                ServerMode = null
             });
 
         /// <summary>
@@ -395,9 +718,9 @@ namespace ISPSystem.Services
         }
 
         /// <summary>دفعةُ أوامر على جهازٍ مسجّل.</summary>
-        public Task<List<CommandOutcome>> RunCommandsAsync(
+        public async Task<List<CommandOutcome>> RunCommandsAsync(
             MikroTikDevice device, IReadOnlyList<string[]> sentences)
-            => RunSentencesAsync(device == null ? DefaultConn() : FromDevice(device), sentences);
+            => await RunSentencesAsync(await ResolveConnAsync(device), sentences);
 
         /// <summary>دفعةُ أوامر على عنوانٍ لم يُسجَّل بعد، باعتمادياتٍ من الطلب وحدها.</summary>
         public Task<List<CommandOutcome>> RunCommandsAsync(
@@ -409,7 +732,7 @@ namespace ISPSystem.Services
             => values?.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
 
         /// <summary>CC:DD:EE:11:22:33 — صيغةٌ واحدةٌ للمقارنة مهما كتبها الراوتر.</summary>
-        private static string NormalizeMac(string mac)
+        internal static string NormalizeMac(string mac)
         {
             var m = OrNull(mac);
             if (m == null) return null;
@@ -524,15 +847,15 @@ namespace ISPSystem.Services
         }
 
         /// <summary>تنفيذ أمر على الجهاز الافتراضي (للتوافق)</summary>
-        private Task<List<List<string>>> ExecuteCommandAsync(params string[] words)
-            => ExecuteCommandAsync(DefaultConn(), words);
+        private async Task<List<List<string>>> ExecuteCommandAsync(params string[] words)
+            => await ExecuteCommandAsync(await DefaultConnAsync(), words);
 
         /// <summary>تنفيذ أمر على جهاز محدد من قاعدة البيانات</summary>
         private async Task<List<List<string>>> ExecuteOnDeviceAsync(
             MikroTikDevice device,
             params string[] words)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             return await ExecuteCommandAsync(conn, words);
         }
 
@@ -541,7 +864,7 @@ namespace ISPSystem.Services
             params string[] words)
         {
             if (deviceId == null || deviceId <= 0)
-                return await ExecuteCommandAsync(DefaultConn(), words);
+                return await ExecuteCommandAsync(await DefaultConnAsync(), words);
 
             var device = await GetDeviceAsync(deviceId.Value);
             return await ExecuteOnDeviceAsync(device, words);
@@ -564,7 +887,7 @@ namespace ISPSystem.Services
             string username,
             ConnInfo conn = null)
         {
-            conn ??= DefaultConn();
+            conn ??= await DefaultConnAsync();
             var response =
                 await ExecuteCommandAsync(
                     conn,
@@ -590,12 +913,12 @@ namespace ISPSystem.Services
 
         // =========================================================
         // واجهة متعددة الأجهزة (L2TP / WireGuard / Direct)
-        // device = null → الجهاز الافتراضي من الإعدادات
+        // device = null → الجهاز الافتراضي (DefaultDeviceId ثم Ip ثم جهاز مفعّل وحيد)
         // =========================================================
 
         public async Task<List<ActiveUser>> GetActiveUsers(MikroTikDevice device)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             return await GetActiveUsersInternal(conn);
         }
 
@@ -631,7 +954,7 @@ namespace ISPSystem.Services
             {
                 try
                 {
-                    var users = await GetActiveUsersInternal(DefaultConn());
+                    var users = await GetActiveUsersInternal(await DefaultConnAsync());
                     snapshot.DefaultRouterQueried = true;
                     snapshot.DeviceResults.Add(new MikroTikActiveDeviceResult
                     {
@@ -757,7 +1080,7 @@ namespace ISPSystem.Services
         public async Task<List<ActiveUser>>
             GetActiveUsers()
         {
-            return await GetActiveUsersInternal(DefaultConn());
+            return await GetActiveUsersInternal(await DefaultConnAsync());
         }
 
         private async Task<List<ActiveUser>> GetActiveUsersInternal(ConnInfo conn)
@@ -765,26 +1088,37 @@ namespace ISPSystem.Services
             var users =
                 new List<ActiveUser>();
 
+            var hotSpot = IsHotSpot(conn);
+
             try
             {
                 var response =
                     await ExecuteCommandAsync(
                         conn,
-                        "/ppp/active/print",
-                        "=.proplist=name,address,uptime,caller-id,service,bytes-in,bytes-out");
+                        hotSpot ? "/ip/hotspot/active/print" : "/ppp/active/print",
+                        hotSpot
+                            ? "=.proplist=username,address,uptime,mac-address,service,bytes-in,bytes-out"
+                            : "=.proplist=name,address,uptime,caller-id,service,bytes-in,bytes-out");
 
                 var rows =
                     GetDataRows(response);
 
                 foreach (var row in rows)
                 {
+                    var name = hotSpot ? GetValue(row, "username") : GetValue(row, "name");
+
+                    // سطرُ HotSpotٍ بلا اسمٍ آلَةٌ ارتبطتْ بالواي‑فاي ولم تدخلْ بعدُ:
+                    // لا مشتركَ يَستَدلُّ عليهِ، وعرضُهُ في قائمةِ المتصلين يملأُ الشاشةَ أسطراً فارغةً.
+                    if (hotSpot && string.IsNullOrWhiteSpace(name))
+                        continue;
+
                     users.Add(
                         new ActiveUser
                         {
-                            Name = GetValue(row, "name"),
+                            Name = name,
                             Address = GetValue(row, "address"),
                             Uptime = GetValue(row, "uptime"),
-                            CallerId = GetValue(row, "caller-id"),
+                            CallerId = hotSpot ? GetValue(row, "mac-address") : GetValue(row, "caller-id"),
                             Service = GetValue(row, "service"),
                             BytesIn = ParseLong(GetValue(row, "bytes-in")),
                             BytesOut = ParseLong(GetValue(row, "bytes-out"))
@@ -835,15 +1169,18 @@ namespace ISPSystem.Services
             if (string.IsNullOrWhiteSpace(username))
                 return PppSessionState.None;
 
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
+            var hotSpot = IsHotSpot(conn);
 
             List<Dictionary<string, string>> rows;
             try
             {
+                // قائمةُ PPPoEٍ على راوترِ HotSpotٍ فارغةٌ دائماً، فالفصلُ منها يقولُ
+                // «لا جلسةَ» بينما المشتركُ داخلَ الشبكةِ على `/ip hotspot active`.
                 var response = await ExecuteCommandAsync(
                     conn,
-                    "/ppp/active/print",
-                    $"?name={username}");
+                    hotSpot ? "/ip/hotspot/active/print" : "/ppp/active/print",
+                    hotSpot ? $"?username={username}" : $"?name={username}");
                 rows = GetDataRows(response);
             }
             catch (Exception ex)
@@ -870,7 +1207,7 @@ namespace ISPSystem.Services
                 {
                     var removeResp = await ExecuteCommandAsync(
                         conn,
-                        "/ppp/active/remove",
+                        hotSpot ? "/ip/hotspot/active/remove" : "/ppp/active/remove",
                         $"=.id={id}");
 
                     if (IsDone(removeResp))
@@ -926,7 +1263,7 @@ namespace ISPSystem.Services
         public async Task<List<PppUser>>
             GetAllPppUsers(MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             var users =
                 new List<PppUser>();
 
@@ -998,7 +1335,7 @@ namespace ISPSystem.Services
                 string comment = "",
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var response =
@@ -1040,7 +1377,7 @@ namespace ISPSystem.Services
                 string username,
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var id =
@@ -1090,7 +1427,7 @@ namespace ISPSystem.Services
                 string username,
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var id =
@@ -1138,7 +1475,7 @@ namespace ISPSystem.Services
                 string username,
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var id =
@@ -1183,7 +1520,7 @@ namespace ISPSystem.Services
                 string newProfile,
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var id =
@@ -1235,7 +1572,7 @@ namespace ISPSystem.Services
                 string comment = "Blocked by ISP System",
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var response =
@@ -1268,7 +1605,7 @@ namespace ISPSystem.Services
                 string address,
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var response =
@@ -1324,7 +1661,7 @@ namespace ISPSystem.Services
                 string parentQueue = "none",
                 MikroTikDevice device = null)
         {
-            var conn = device == null ? DefaultConn() : FromDevice(device);
+            var conn = await ResolveConnAsync(device);
             try
             {
                 var response =
@@ -1455,35 +1792,61 @@ namespace ISPSystem.Services
             };
         }
 
-        /// <summary>إحصاء ARP تقريبي مرتبط بعنوان العميل (غالباً 1 على PPPoE)</summary>
-        public async Task<int> CountArpNearAsync(string ip)
+        /// <summary>
+        /// إحصاء ARP تقريبي مرتبط بعنوان العميل (غالباً 1 على PPPoE).
+        /// الوصلةُ من معرَّفٍ لا من الافتراضية: من قرأَ ARPَ برجٍ ثانٍ ليُكملَ شاشةَ
+        /// مشتركٍ في أوّلِ برجٍ عدَّ جيرانَ غيرِهِ، والفشلُ هنا صفرٌ كاذبٌ لا «لم نقرأْ».
+        /// </summary>
+        public async Task<int?> CountArpNearAsync(string ip, int? deviceId = null)
         {
             if (string.IsNullOrWhiteSpace(ip)) return 0;
+            List<List<string>> response;
             try
             {
-                var response = await ExecuteCommandAsync("/ip/arp/print");
-                var rows = GetDataRows(response);
-                // نفس الـ IP أو نفس الـ /24
-                var parts = ip.Split('.');
-                string prefix = parts.Length >= 3 ? $"{parts[0]}.{parts[1]}.{parts[2]}." : ip;
-                int n = 0;
-                foreach (var row in rows)
-                {
-                    var addr = GetValue(row, "address") ?? "";
-                    if (addr == ip || addr.StartsWith(prefix))
-                        n++;
-                }
-                return n;
+                response = await ExecuteOnDeviceIdAsync(deviceId, "/ip/arp/print");
             }
-            catch
+            catch (Exception ex)
             {
-                return 0;
+                _logger.LogWarning(ex, "CountArpNear {Ip}: لم تُقرَأْ قائمةُ ARP من {Device}",
+                    ip, deviceId.GetValueOrDefault() > 0 ? $"الجهاز {deviceId}" : "الوصلة الافتراضية");
+                return null;
             }
+
+            var rows = GetDataRows(response);
+            // نفس الـ IP أو نفس الـ /24
+            var parts = ip.Split('.');
+            string prefix = parts.Length >= 3 ? $"{parts[0]}.{parts[1]}.{parts[2]}." : ip;
+            int n = 0;
+            foreach (var row in rows)
+            {
+                var addr = GetValue(row, "address") ?? "";
+                if (addr == ip || addr.StartsWith(prefix))
+                    n++;
+            }
+            return n;
         }
 
-        /// <summary>قراءة سرعة لحظية على واجهة (إن وُجدت)</summary>
-        public async Task<(long rxBps, long txBps, string iface)> TryMonitorTrafficAsync(string username)
+        /// <summary>
+        /// قراءة سرعة لحظية على واجهة (إن وُجدت). المفتّحُ يُتَّخذُ مرّةً واحدة:
+        /// خمسةُ أسماءٍ مرشَّحةٍ على راوترٍ صامتٍ كانت تعني خمسَ محاولاتِ اتصالٍ تُرمى
+        /// جميعاً في فراغٍ فتظهرُ الشاشةُ «٠ bps» كأنَّ الرابطَ ساكنٌ وهو لم يُسأَلْ.
+        /// </summary>
+        public async Task<(long rxBps, long txBps, string iface, bool trafficRead)> TryMonitorTrafficAsync(
+            string username, int? deviceId = null)
         {
+            ConnInfo conn;
+            try
+            {
+                conn = deviceId.GetValueOrDefault() > 0
+                    ? FromDevice(await GetDeviceAsync(deviceId.Value))
+                    : await DefaultConnAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "MonitorTraffic {User}: الراوترُ لم يُجِبْ على فتحِ الجلسة", username);
+                return (0, 0, "", false);
+            }
+
             // أسماء شائعة لواجهات PPP
             var candidates = new[]
             {
@@ -1510,23 +1873,25 @@ namespace ISPSystem.Services
                 try
                 {
                     var response = await ExecuteCommandAsync(
+                        conn,
                         "/interface/monitor-traffic",
                         $"=interface={iface}",
                         "=once=");
                     var rows = GetDataRows(response);
                     var row = rows.FirstOrDefault();
                     if (row == null) continue;
-                    var rx = ParseLong(GetValue(row, "rx-bits-per-second"));
-                    var tx = ParseLong(GetValue(row, "tx-bits-per-second"));
-                    if (rx > 0 || tx > 0)
-                        return (rx, tx, iface);
+                    // سطرٌ صفرُ العدّادِ قراءةٌ ناجحةٌ على رابطٍ ساكن، لا إخفاقٌ يُجرَّبُ
+                    // اسمٌ ثانٍ بعده: الاسمُ موجودٌ والواجهةُ هي هي في الحالتين.
+                    return (ParseLong(GetValue(row, "rx-bits-per-second")),
+                            ParseLong(GetValue(row, "tx-bits-per-second")),
+                            iface, true);
                 }
                 catch
                 {
                     // جرب الاسم التالي
                 }
             }
-            return (0, 0, "");
+            return (0, 0, "", true);
         }
 
         public ActiveUser FindActiveUser(List<ActiveUser> list, string username, int? deviceId = null)
@@ -1566,6 +1931,12 @@ namespace ISPSystem.Services
         public string BoardName { get; set; }
         public string Uptime { get; set; }
         public double? CpuLoad { get; set; }
+
+        /// <summary>
+        /// أسبابٌ تسمّي ما ينقص ليصلَ PPPoE إلى FreeRADIUS، أو null حينَ لم تُقرَأْ
+        /// إعداداتُ الراديوسَ من الجهازِ. القائمةُ الفارغةُ هي الحالةُ السليمةُ وحدها.
+        /// </summary>
+        public List<string> RadiusWarnings { get; set; }
     }
 
     /// <summary>

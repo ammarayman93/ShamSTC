@@ -106,6 +106,14 @@ namespace ISPSystem.Models
         /// <summary>IP إدارة داخل شبكة البرج</summary>
         public string ManagementIp { get; set; }
 
+        /// <summary>
+        /// بصمةُ العلبةِ نفسها: العنوانُ يتبدّل بين مساءٍ وصباحٍ فتعودُ القراءةُ وتُنشِئ
+        /// بطاقةً ثانيةً للراديو نفسِه، والماك هو الجهاز. فارغٌ = نقطةٌ كتبَها المشغّلُ
+        /// يدوياً ولم يقرأها أحدٌ من الراوتر بعد.
+        /// </summary>
+        [MaxLength(30)]
+        public string MacAddress { get; set; }
+
         public string Status { get; set; } = "Unknown";
         public DateTime? LastSeenAt { get; set; }
 

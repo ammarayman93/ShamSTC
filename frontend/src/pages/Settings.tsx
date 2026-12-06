@@ -8,7 +8,7 @@ import {
   Business as BusinessIcon, Print as PrintIcon, Notifications as NotifyIcon,
   Backup as BackupIcon, Speed as SpeedIcon, Save as SaveIcon, Undo as UndoIcon,
   Refresh as RefreshIcon, Download as DownloadIcon, VerifiedUser as VerifyIcon,
-  UploadFile as UploadIcon, WarningAmber as WarnIcon,
+  UploadFile as UploadIcon, WarningAmber as WarnIcon, CloudSync as DriveIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
@@ -72,6 +72,28 @@ const OFFSITE_STATE: Record<string, { color: 'success' | 'warning' | 'error' | '
   pushing: { color: 'success', label: 'دفعٌ خارجي مؤكَّدٌ في آخر تشغيل' },
   failing: { color: 'error', label: 'الدفعُ الخارجي يفشل' },
 };
+
+// وجهةُ الرفعِ كما قرّرتْها الخلفيةُ الآن: ما في اللوحةِ وما بقيَ من ملفِ الإعداداتِ
+// خلفَهُ، وأيُّهما يحكمُ — لأنَّ شاشةً تعرضُ أحدهما وتكتبُ الآخرَ تُضيّعُ نسخةً كاملة.
+interface DriveInfo {
+  panelRemote: string;
+  panelEnabled: boolean;
+  remote: string;
+  source: string;
+  requested: boolean;
+  canPush: boolean;
+  state: string;
+  tool: string;
+  toolFound: boolean;
+  keepCount: number;
+  encryptionEnabled: boolean;
+  env: { enabled: boolean; remote: string };
+}
+
+function driveView(d: DriveInfo | null): { color: 'success' | 'warning' | 'error' | 'default'; label: string } {
+  if (!d) return { color: 'default', label: 'لم تُقرأ الوجهة بعد' };
+  return OFFSITE_STATE[d.state] ?? { color: 'default', label: d.state };
+}
 
 interface RuntimeRow { key: string; label: string; value?: string | null; hint?: string | null }
 interface RuntimeSection { title: string; note?: string | null; rows: RuntimeRow[] }
@@ -149,6 +171,11 @@ export default function Settings() {
   const [runtime, setRuntime] = useState<RuntimeInfo | null>(null);
   const [status, setStatus] = useState<BackupStatus | null>(null);
   const [backups, setBackups] = useState<BackupRow[]>([]);
+  // الوجهةُ في حالةٍ واحدةٍ لا ثلاث: ما قرأته الشاشةُ وما كتبتْه اليدُ، لأنَّ
+  // تحديثَ الحالةِ بعدَ نسخةٍ لا يملكُ أن يمحوَ وجهةً كُتبتْ ولم تُحفظ بعد.
+  const [drive, setDrive] = useState<{ info: DriveInfo | null; remote: string; enabled: boolean }>({
+    info: null, remote: '', enabled: true,
+  });
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreAck, setRestoreAck] = useState(false);
 
@@ -202,6 +229,24 @@ export default function Settings() {
     }
   }, []);
 
+  // الوجهةُ تُقرأ من نقطة النسخِ لا من الكتالوج: ما تراه الشاشةُ هو ما قرّرتْه
+  // الخلفيةُ فعلاً — بما فيها بقايا متغيّراتِ البيئةِ حين تتركُ اللوحةُ الحقلَ فارغاً.
+  const loadDrive = useCallback(async () => {
+    try {
+      const res = await api.get('/backup/drive');
+      const info: DriveInfo | null = res.data?.data ?? null;
+      setDrive((prev) => {
+        const untouched = !prev.info
+          || (prev.remote === (prev.info.panelRemote ?? '') && prev.enabled === (prev.info.panelEnabled ?? true));
+        return untouched
+          ? { info, remote: info?.panelRemote ?? '', enabled: info?.panelEnabled ?? true }
+          : { ...prev, info };
+      });
+    } catch (e) {
+      setError(messageOf(e, 'تعذّر قراءة وجهة الرفع.'));
+    }
+  }, []);
+
   const loadRuntime = useCallback(async () => {
     try {
       const res = await api.get('/settings/runtime');
@@ -216,7 +261,8 @@ export default function Settings() {
     loadBackups();
     loadStatus();
     loadRuntime();
-  }, [loadCatalog, loadBackups, loadStatus, loadRuntime]);
+    loadDrive();
+  }, [loadCatalog, loadBackups, loadStatus, loadRuntime, loadDrive]);
 
   const valueOf = (item: CatalogItem) =>
     Object.prototype.hasOwnProperty.call(draft, item.key) ? draft[item.key] : item.value;
@@ -243,6 +289,15 @@ export default function Settings() {
 
   const activeGroup = tab < TAB_BACKUP ? groups[tab] : null;
   const activeDirty = activeGroup ? dirtyIn(activeGroup.key) : 0;
+
+  const driveDirty =
+    drive.remote.trim() !== (drive.info?.panelRemote ?? '') || drive.enabled !== (drive.info?.panelEnabled ?? true);
+
+  const revertDrive = () => setDrive((p) => ({
+    info: p.info,
+    remote: p.info?.panelRemote ?? '',
+    enabled: p.info?.panelEnabled ?? true,
+  }));
 
   const saveGroup = async (groupKey: string) => {
     const items = (groups.find((g) => g.key === groupKey)?.items ?? []).filter((i) => i.key in draft);
@@ -298,7 +353,43 @@ export default function Settings() {
       setError(messageOf(e, 'فشلت النسخة الاحتياطية.'));
     } finally {
       setBusy('');
-      await Promise.all([loadBackups(), loadStatus()]);
+      await Promise.all([loadBackups(), loadStatus(), loadDrive()]);
+    }
+  };
+
+  // الوجهةُ تُكتبُ من مسارِ الحفظِ نفسه الذي تعرفه اللوحة: صيغةٌ تُنظَّفُ وتُرفَضُ
+  // قبلَ الكتابة، فسطرُ تدقيقٍ بعدَها — لا حقلٌ جانبيٌّ يكتبُ في القاعدةِ سراً.
+  const saveDrive = async () => {
+    setBusy('drive');
+    try {
+      const res = await api.put('/settings/bulk', {
+        values: {
+          backup_drive_remote: drive.remote.trim(),
+          backup_drive_enabled: drive.enabled ? 'true' : 'false',
+        },
+      });
+      const body = res.data?.data;
+      flash(typeof body === 'string' ? body : body?.message ?? res.data?.message ?? 'حُفظت وجهةُ الرفع.');
+    } catch (e) {
+      setError(messageOf(e, 'لم تُحفظ الوجهة: رُفضت القيمة قبل الكتابة.'));
+    } finally {
+      setBusy('');
+      await Promise.all([loadDrive(), loadStatus()]);
+    }
+  };
+
+  const testDrive = async () => {
+    setBusy('drive-test');
+    try {
+      const res = await api.post('/backup/drive/test');
+      const d = res.data?.data ?? {};
+      if (d.ok) flash(d.message ?? 'الوجهةُ تعمل: دُفع ملفٌ وسُحِبَ من عندَها.');
+      else setError(d.message ?? 'لم تنجح التجربةُ على الوجهة.');
+    } catch (e) {
+      setError(messageOf(e, 'تعذّرت تجربةُ الوجهة.'));
+    } finally {
+      setBusy('');
+      await Promise.all([loadDrive(), loadStatus()]);
     }
   };
 
@@ -570,10 +661,95 @@ export default function Settings() {
               >
                 نسخة وتحميل
               </Button>
-              <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => { loadBackups(); loadStatus(); }}>
+              <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => { loadBackups(); loadStatus(); loadDrive(); }}>
                 تحديث القائمة
               </Button>
             </Box>
+
+            <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 2 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+                <DriveIcon fontSize="small" />
+                <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
+                  نسخةٌ دوريّةٌ في Google Drive
+                </Typography>
+                <Box sx={{ flex: 1 }} />
+                <Chip size="small" color={driveView(drive.info).color} label={driveView(drive.info).label} />
+                {drive.info && (
+                  <Chip
+                    size="small"
+                    variant="outlined"
+                    label={drive.info.source === 'panel' ? 'اللوحةُ تحكم' : 'ملفُ الإعداداتِ يحكم'}
+                  />
+                )}
+              </Box>
+
+              <Grid container spacing={2} alignItems="flex-start">
+                <Grid item xs={12} md={7}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    dir="ltr"
+                    label="الوجهة"
+                    placeholder="drive:shamstc-backups"
+                    value={drive.remote}
+                    onChange={(e) => setDrive((p) => ({ ...p, remote: e.target.value }))}
+                    inputProps={{ maxLength: 200, style: { fontFamily: 'monospace' } }}
+                    helperText={
+                      drive.info && drive.info.source === 'env' && (drive.info.env?.remote || '')
+                        ? `الحقلُ فارغٌ في اللوحة، فمتغيّرُ البيئةِ يحكم: ${drive.info.env.remote}`
+                        : 'اسمُ الاتصالِ ثم النقطتانِ ثم المجلد، كما يراه rclone. اتركها فارغةً ليحكمَ ما ضبطته متغيّراتُ البيئة.'
+                    }
+                  />
+                </Grid>
+                <Grid item xs={12} md={5}>
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={drive.enabled}
+                        onChange={(e) => setDrive((p) => ({ ...p, enabled: e.target.checked }))}
+                      />
+                    }
+                    label="رفعٌ دوريٌّ بعدَ كل نسخة"
+                  />
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    إطفاءٌ لا حذف: الوجهةُ تبقى مكتوبةً ولا يخرجُ شيء، وأحدثُ {drive.info?.keepCount ?? '—'} نسخةٍ
+                    تُحفظُ في الوجهة. {' '}
+                    {drive.info ? `${drive.info.tool}${drive.info.toolFound ? '' : ' — لا وجودَ له في الحاوية'}` : ''}
+                  </Typography>
+                </Grid>
+              </Grid>
+
+              {drive.info && !drive.info.encryptionEnabled && (
+                <Alert severity="warning" sx={{ mt: 1 }}>
+                  التشفيرُ مطفأٌ الآن فلا تخرجُ نسخةٌ إلى أيِّ وجهةٍ إطلاقاً — افتحْه من تبويب النسخِ أولاً.
+                </Alert>
+              )}
+              {drive.info && drive.info.source === 'env' && !drive.info.canPush && !drive.info.env?.enabled && (
+                <Alert severity="info" sx={{ mt: 1 }}>
+                  لا وجهةَ مكتوبةً في اللوحةِ ولا دفعٌ مضبوطٌ في البيئة: الخطُّ يعملُ محليّاً وحسب.
+                </Alert>
+              )}
+
+              <Box sx={{ display: 'flex', gap: 1, mt: 1.5, flexWrap: 'wrap' }}>
+                <Button
+                  variant={driveDirty ? 'contained' : 'text'}
+                  startIcon={<SaveIcon />}
+                  disabled={!driveDirty || busy === 'drive'}
+                  onClick={saveDrive}
+                >
+                  {busy === 'drive' ? 'جارٍ الحفظ…' : 'حفظُ الوجهة'}
+                </Button>
+                <Button variant="outlined" startIcon={<DriveIcon />} disabled={busy === 'drive-test'} onClick={testDrive}>
+                  {busy === 'drive-test' ? 'تُجرَّب…' : 'تجربةُ الوجهةِ الآن'}
+                </Button>
+                {driveDirty && (
+                  <Button startIcon={<UndoIcon />} onClick={revertDrive}>تراجع</Button>
+                )}
+              </Box>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                التجربةُ تدفعُ ملفاً وسطيّاً صغيراً وتراجِعُ حجمَه ثم تمحوه: لا تلمسُ القاعدةَ ولا شيئاً من النسخ.
+              </Typography>
+            </Paper>
 
             <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, maxHeight: 340 }}>
               <Table size="small" sx={{ minWidth: 640 }}>

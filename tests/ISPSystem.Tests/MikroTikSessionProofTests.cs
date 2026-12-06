@@ -33,6 +33,9 @@ public sealed class MikroTikSessionProofTests
         public bool SessionAlive { get; set; }
         public bool RemoveFails { get; set; }
         public bool PrintFails { get; set; }
+
+        /// <summary>راوترٌ يقدّمُ HotSpot: لا سطورَ PPPoEَ حيّةً فيهِ إطلاقاً.</summary>
+        public bool HotSpot { get; set; }
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _commands = new();
         public IEnumerable<string> Commands => _commands;
         public int Port { get; }
@@ -107,17 +110,58 @@ public sealed class MikroTikSessionProofTests
                             continue;
                         }
 
-                        if (SessionAlive)
+                        // راوترُ HotSpotٍ لا يقدّمُ PPPoE أصلاً: سطورٌ فارغةٌ هنا هي
+                        // الاختبارُ — فمن قرأَ هذهِ القائمةَ قالَ «لا جلسةَ» تهرّباً.
+                        if (SessionAlive && !HotSpot)
                             await Send(stream, ct, "!re", $"=name={User}", "=.id=*5");
 
                         await Send(stream, ct, "!done");
                         continue;
                     }
 
-                    if (verb == "/ppp/active/remove")
+                    if (verb == "/ip/hotspot/active/print")
+                    {
+                        if (PrintFails)
+                        {
+                            await Send(stream, ct, "!trap", "=message=not running");
+                            continue;
+                        }
+
+                        var wanted = sentence
+                            .FirstOrDefault(w => w.StartsWith("?username=", StringComparison.Ordinal))
+                            ?.Substring("?username=".Length);
+
+                        if (SessionAlive && (wanted == null || wanted == User))
+                            await Send(stream, ct, "!re", $"=username={User}",
+                                "=address=13.1.1.60", "=mac-address=F4:1E:57:7A:00:01", "=service=hotspot", "=.id=*7");
+
+                        // آلَةٌ ارتبطتْ بالواي‑فاي ولم تدخلْ: سطرٌ بلا اسمٍ، كما يردُّهُ الراوترُ حقاً.
+                        if (wanted == null)
+                            await Send(stream, ct, "!re", "=address=13.1.1.61",
+                                "=mac-address=F4:1E:57:7A:00:02", "=service=hotspot", "=.id=*8");
+
+                        await Send(stream, ct, "!done");
+                        continue;
+                    }
+
+                    if (verb == "/ip/hotspot/active/remove")
                     {
                         if (RemoveFails)
                         {
+                            await Send(stream, ct, "!trap", "=message=no such entry");
+                            continue;
+                        }
+
+                        SessionAlive = false;
+                        await Send(stream, ct, "!done");
+                        continue;
+                    }
+
+                    if (verb == "/ppp/active/remove")
+                    {
+                        if (RemoveFails || HotSpot)
+                        {
+                            // لا سطرَ PPPoEٍ على راوترِ HotSpotٍ يُزالةُ منه: لا «لا جلسةَ».
                             await Send(stream, ct, "!trap", "=message=no such entry");
                             continue;
                         }
@@ -152,13 +196,14 @@ public sealed class MikroTikSessionProofTests
     }
 
     private static (MikroTikService Service, FakeRouter Router) ConnectedRouter(
-        bool sessionAlive, bool removeFails = false, bool printFails = false)
+        bool sessionAlive, bool removeFails = false, bool printFails = false, string serverMode = "PPPoE")
     {
         var router = new FakeRouter
         {
             SessionAlive = sessionAlive,
             RemoveFails = removeFails,
-            PrintFails = printFails
+            PrintFails = printFails,
+            HotSpot = serverMode == "HotSpot"
         };
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -172,6 +217,7 @@ public sealed class MikroTikSessionProofTests
             ["MikroTik:ConnectTimeout"] = "2000",
             ["MikroTik:Attempts"] = "1",
             ["MikroTik:FailThreshold"] = "50",
+            ["MikroTik:ServerMode"] = serverMode,
         }).Build();
 
         var service = new MikroTikService(
@@ -273,6 +319,64 @@ public sealed class MikroTikSessionProofTests
     }
 
     [Fact]
+    public async Task HotSpot_Kick_Drops_FromTheHotSpotTable_NotFromPpp()
+    {
+        // راوترُ الـ HotSpot لا سطرَ PPPoE فيه إطلاقاً: من قرأَ `/ppp active` قالَ
+        // «لا جلسةَ» وتركُ داخلَ الشبكةِ. الفصلُ يجبُ أن يمرَّ بقائمةِ الجلساتِ الصحيحةِ.
+        var (service, router) = ConnectedRouter(sessionAlive: true, serverMode: "HotSpot");
+        await using (router)
+        {
+            // دعوةٌ واحدةٌ: بعدَ أولِ فصلٍ لا جلسةَ تُقرَأُ مرةً ثانيةً، فقياسُ الحالةِ
+            // يكونُ على أولِ محاولةٍ لا على ثانيةٍ تُعيدُ «لا جلسةَ» وتُوهمُ بالفشلِ.
+            Assert.Equal(PppSessionState.Dropped, await service.KickActiveUserAndCheck(User));
+
+            Assert.Contains("/ip/hotspot/active/remove =.id=*7", router.Commands);
+            Assert.DoesNotContain(router.Commands, c => c.StartsWith("/ppp/active", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
+    public async Task HotSpot_Kick_ReportsSurvived_WhenTheRouterRefusesTheRemove()
+    {
+        var (service, router) = ConnectedRouter(sessionAlive: true, removeFails: true, serverMode: "HotSpot");
+        await using (router)
+        {
+            Assert.False(await service.KickActiveUser(User));
+            Assert.Equal(PppSessionState.Survived, await service.KickActiveUserAndCheck(User));
+        }
+    }
+
+    [Fact]
+    public async Task HotSpot_Sessions_ListOnlyStationsThatActuallyLoggedIn()
+    {
+        // سطرُ `/ip hotspot active` بلا اسمٍ مستخدمٍ آلَةٌ ارتبطتْ ولم تدخلْ: عدُّها مشتركاً
+        // يملأُ الشاشةَ أسطراً فارغةً ويُنسَبُ إليها فصلٌ لا معنى لهُ.
+        var (service, router) = ConnectedRouter(sessionAlive: true, serverMode: "HotSpot");
+        await using (router)
+        {
+            var users = await service.GetActiveUsers();
+
+            var only = Assert.Single(users);
+            Assert.Equal(User, only.Name);
+            Assert.Equal("F4:1E:57:7A:00:01", only.CallerId);
+        }
+    }
+
+    [Fact]
+    public async Task Pppoe_Card_NeverTouchesTheHotSpotTables()
+    {
+        // النمطُ المعلومُ لا يُستَنطَقُ من الراوترِ: البطاقةُ تقولُ أيُّ قائمةٍ تُقرأُ،
+        // فلو تسرّبَ قراءةُ HotSpot إلى بطاقةِ PPPoE لأصبحَ الفصلُ مزدوجاً على جهازٍ لا يملكُه.
+        var (service, router) = ConnectedRouter(sessionAlive: true);
+        await using (router)
+        {
+            Assert.True(await service.KickActiveUser(User));
+            Assert.Contains("/ppp/active/remove =.id=*5", router.Commands);
+            Assert.DoesNotContain(router.Commands, c => c.Contains("/ip/hotspot", StringComparison.Ordinal));
+        }
+    }
+
+    [Fact]
     public void Messages_NeverPromiseExit_WhileTheSessionIsStillUp()
     {
         // العبارةُ التي يقرؤها العاملُ هي الدليلُ الأخيرُ: «تمَّ» بلا ذكرِ الجلسةِ كذبٌ.
@@ -353,21 +457,43 @@ public sealed class MikroTikSessionProofTests
         // «تم تغيير السرعة» كانتِ الجملةَ العلويّةَ في الـ API ولو بقيَتِ الجلسةُ:
         // الحدُّ يُكتَبُ والفاعلُ هو القطعُ، فالجملةُ تسمّي الاثنينِ.
         var survived = DeviceControlService.SpeedSentence(User, "50M", profileUpdated: true,
-            PppSessionState.Survived, new List<CoaResult>(), applyNow: false, radacctClosed: true);
+            rateWritten: true, PppSessionState.Survived, new List<CoaResult>(), applyNow: false, radacctClosed: true);
         Has("باقيةٌ", survived);
         Hasnt("\u062a\u0645\u0651", survived);   // تمَّ
 
         var unwritten = DeviceControlService.SpeedSentence(User, "50M", profileUpdated: false,
-            PppSessionState.None, new List<CoaResult>(), applyNow: true, radacctClosed: true);
+            rateWritten: false, PppSessionState.None, new List<CoaResult>(), applyNow: true, radacctClosed: true);
         Has("لم يُكتَبْ", unwritten);
         Hasnt("كُتِبَ حدُّ", unwritten);
 
         var dropped = DeviceControlService.SpeedSentence(User, "50M", profileUpdated: true,
-            PppSessionState.Dropped,
+            rateWritten: true, PppSessionState.Dropped,
             new List<CoaResult> { new() { Host = "127.0.0.1", Responded = true, Acknowledged = true } },
             applyNow: true, radacctClosed: true);
         Has("فُصلتِ الجلسةُ", dropped);
         Hasnt("باقيةٌ", dropped);
+    }
+
+    [Fact]
+    public void SpeedSentence_NamesTheCeilingThatWasWritten_WhenOnlyRadiusHoldsIt()
+    {
+        // مع «use-radius=yes» لا سِرَّ في /ppp secret تُكتَبُ إليهِ، فالسقفُ كلُّهُ في
+        // radreply. كانَ «لم يُكتَبْ في الراوترِ» يرمي الكتابةَ الصحيحةَ في سلّةِ الفشلِ،
+        // فيُعيدُ المشغّلُ طلبًا صارَ مُعلَناً ويحسبُ أنَّ أحداً لم يسمعْ.
+        var radiusOnly = DeviceControlService.SpeedSentence(User, "50M", profileUpdated: false,
+            rateWritten: true, PppSessionState.Dropped,
+            new List<CoaResult> { new() { Host = "10.200.0.2", Responded = true, Acknowledged = true } },
+            applyNow: true, radacctClosed: true);
+        Has("كُتِبَ حدُّ", radiusOnly);
+        Has("radreply", radiusOnly);
+        Hasnt("لم يُكتَبْ", radiusOnly);
+
+        // والاسمُ الذي لا يُقرَأُ رقماً يُسمَّى رفضُهُ: الكتابةُ على السِرِّ وحدَها لا
+        // تسري على راوترٍ يسألُ RADIUSَ، فذاك السقفُ القديمُ هو الباقي.
+        var rejectedRate = DeviceControlService.SpeedSentence(User, "باقة-ذهبية", profileUpdated: true,
+            rateWritten: false, PppSessionState.None, new List<CoaResult>(),
+            applyNow: false, radacctClosed: true);
+        Has("رُفِضَتِ القيمةُ", rejectedRate);
     }
 
     // الفحصُ الثقافيُّ (وهو ما يفعلُهُ Assert.Contains مع النصوصِ) يُسقط الحركاتِ

@@ -182,6 +182,12 @@ namespace ISPSystem.backend.Controllers
                     _logger.LogWarning("تفعيل {User}: الحدُّ {Speed} لم يصلْ إلى RADIUS — بقِيَ على السقفِ القديمِ.",
                         client.Username, plan.Speed);
                 }
+                // الحصةُ تُكتَبُ معَ الحدِّ: باقةٌ محدودةٌ بلا سطرٍ في radreply تعني أنَّ
+                // السقفَ في اللوحةِ وحدَها، ومن يسألُ RADIUSَ يدخلُ بلا سقفٍ حتى دورةِ الرقيب.
+                if (!await _radius.UpdateQuota(client.Username, QuotaGuardService.QuotaBytes(plan.QuotaGB)))
+                    _logger.LogWarning(
+                        "تفعيل {User}: حصةُ الباقةِ «{Plan}» ({Quota} GB) لم تصلْ إلى RADIUS — لا سقفاً لبياناتِهِ على الشبكةِ.",
+                        client.Username, plan.Name, plan.QuotaGB);
                 try
                 {
                     var session = PppSessionState.None;

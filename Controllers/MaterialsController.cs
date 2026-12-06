@@ -1,5 +1,6 @@
 using System;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
@@ -77,6 +78,8 @@ namespace ISPSystem.Controllers
         /// <summary>
         /// بايتات الصورة وحدها للمصغّرات في قوائم المخزون. المسار خلف نفس سياسة
         /// الموظفين، والصورة نفسها تصل كاملة في البطاقة (GET /api/materials/{id}).
+        /// البصمة تُرسل مع الجواب: المتصفح الذي يسأل بعد ساعةٍ لا تنزل عليه
+        /// البايتات من جديد، ونقطة البيع مفتوحة النهار كلّه تُعيد رسم الرفّ مراراً.
         /// </summary>
         [HttpGet("{id:int}/image")]
         public async Task<IActionResult> GetImage(int id)
@@ -84,8 +87,13 @@ namespace ISPSystem.Controllers
             var image = await _service.GetImage(id);
             if (image == null) return NotFound();
 
+            var bytes = image.Value.Bytes;
+            var etag = "\"" + Convert.ToHexString(SHA256.HashData(bytes).AsSpan(0, 16)) + "\"";
             Response.Headers["Cache-Control"] = "private, max-age=3600";
-            return File(image.Value.Bytes, image.Value.ContentType);
+            Response.Headers["ETag"] = etag;
+            if (Request.Headers.IfNoneMatch == etag) return StatusCode(StatusCodes.Status304NotModified);
+
+            return File(bytes, image.Value.ContentType);
         }
 
         /// <summary>

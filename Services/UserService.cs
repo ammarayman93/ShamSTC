@@ -580,7 +580,8 @@ namespace ISPSystem.Services{
                         client.Username,
                         plainPassword,
                         speed,
-                        endDate
+                        endDate,
+                        plan?.QuotaGB
                     );
                 }
                 catch (Exception ex)

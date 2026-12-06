@@ -42,6 +42,23 @@ namespace ISPSystem.backend.Controllers
             }
         }
 
+        // 📏 الحصةُ لا تُترَكُ كما جَاءَت: صفرٌ وسالبٌ وفراغٌ ثلاثتُها معنى واحدٌ عندَ
+        // المُشغِّلِ (غيرُ محدودة)، فالتخزينُ على الفراغِ لا على رقمٍ يُقرأُ «صفرُ ميغا
+        // فيُقطعُ المشتركُ أولَ ثانيةٍ» — وهذا خطأٌ في الشبكةِ لا في الشاشةِ.
+        internal static string QuotaErrorIfBad(int? quotaGB)
+        {
+            if (quotaGB.HasValue && quotaGB.Value < 0)
+                return "الحصةُ لا تكونُ سالبة: اترِكها فارغةً لتصبحَ الباقةُ غيرَ محدودة";
+            if (quotaGB > MaxQuotaGB)
+                return $"الحصةُ معقولةٌ حتى {MaxQuotaGB} GB — ما فوقَها رقمٌ كُتِبَ سهواً لا باقة";
+            return null;
+        }
+
+        internal const int MaxQuotaGB = 102_400;
+
+        internal static int? NormalizeQuota(int? quotaGB)
+            => quotaGB.GetValueOrDefault() > 0 ? quotaGB : null;
+
         // 📋 الحصول على جميع الباقات مرتبة حسب رغبة العرض
         [HttpGet]
         public async Task<IActionResult> Get()
@@ -85,6 +102,10 @@ namespace ISPSystem.backend.Controllers
             var createSpeedError = SpeedErrorIfUnreadable(plan.Speed);
             if (createSpeedError != null) return BadRequest(ApiResponse<string>.Fail(createSpeedError));
 
+            var createQuotaError = QuotaErrorIfBad(plan.QuotaGB);
+            if (createQuotaError != null) return BadRequest(ApiResponse<string>.Fail(createQuotaError));
+            plan.QuotaGB = NormalizeQuota(plan.QuotaGB);
+
             // تعيين ترتيب افتراضي تلقائي متسلسل في قاعدة البيانات
             var maxOrder = await _context.Plans.MaxAsync(p => (int?)p.SortOrder) ?? 0;
             plan.SortOrder = maxOrder + 1;
@@ -114,6 +135,9 @@ namespace ISPSystem.backend.Controllers
             var updateSpeedError = SpeedErrorIfUnreadable(updatedPlan.Speed);
             if (updateSpeedError != null) return BadRequest(ApiResponse<string>.Fail(updateSpeedError));
 
+            var updateQuotaError = QuotaErrorIfBad(updatedPlan.QuotaGB);
+            if (updateQuotaError != null) return BadRequest(ApiResponse<string>.Fail(updateQuotaError));
+
             // تحديث الحقول الأساسية
             plan.Name = updatedPlan.Name;
             plan.Speed = updatedPlan.Speed;
@@ -122,6 +146,7 @@ namespace ISPSystem.backend.Controllers
             plan.Description = updatedPlan.Description;
             plan.IsActive = updatedPlan.IsActive;
             plan.SortOrder = updatedPlan.SortOrder;
+            plan.QuotaGB = NormalizeQuota(updatedPlan.QuotaGB);
 
             try
             {

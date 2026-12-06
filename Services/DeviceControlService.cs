@@ -87,6 +87,16 @@ namespace ISPSystem.Services
 
             var (profileUpdated, pppSession) = await _mikroTik.UpdateUserSpeedByDeviceId(username, profile, mikrotikDeviceId);
 
+            // السقفُ يُقرَأُ من مكانينِ والراوترُ هو من يحكمُ أيُّهما يسري: سِرٌّ محليٌّ
+            // إن كانَ، وradreply إن كانَ يسألُ RADIUS. مع «use-radius=yes» لا سِرَّ هناك
+            // أصلاً، فالكتابةُ على /ppp secret كانت تعودُ «لم يُكتَبْ» وتُبقِي المشتركَ
+            // على حدِّه القديمِ أخضرَ في الشاشةِ.
+            bool rateWritten = await _radius.UpdateSpeed(username, profile);
+            if (!rateWritten)
+                _logger.LogWarning(
+                    "تغييرُ سرعةِ {User}: لم يُبلَغْ {Profile} في radreply — إن كانَ الراوترُ يسألُ RADIUSَ فالسقفُ القديمُ باقٍ.",
+                    username, profile);
+
             var results = new List<CoaResult>();
             if (applyNow)
             {
@@ -95,6 +105,16 @@ namespace ISPSystem.Services
                     results = await _coa.SendDisconnectToManyAsync(
                         targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
             }
+
+            // لا سِرَّ هُنا يُصنَّفُ بعدَ كتابتِهِ، فالحالةُ تُؤخَذُ من سامعيِ الفصلِ:
+            // «لا جلسةَ» من راوترٍ لا يُسألُ عنهُ تعني جهلَنا لا خلوَّ الشبكةِ،
+            // وهي التي كانت تقولُ للمشغّلِ «ولا أحدَ متصلٍ» ومشترِكُهُ على الحدِّ القديمِ.
+            if (!profileUpdated && pppSession == PppSessionState.None && applyNow)
+                pppSession = results.Count == 0
+                    ? PppSessionState.Unknown
+                    : results.Any(r => r.Acknowledged)
+                        ? PppSessionState.Dropped
+                        : PppSessionState.Survived;
 
             // الغلقُ بلا سامعٍ كانَ يعني سرعةً جديدةً في اللوحةِ وجلسةً قديمةً في radacct:
             // تُحصى حيّةً وتُقفِلُ الحسابَ الفريدَ وتُبطِئُ صاحبَها على السقفِ القديمِ.
@@ -111,11 +131,12 @@ namespace ISPSystem.Services
 
             return new
             {
-                message = SpeedSentence(username, profile, profileUpdated, pppSession,
+                message = SpeedSentence(username, profile, profileUpdated, rateWritten, pppSession,
                     results, applyNow, radacctClosed),
                 username,
                 profile,
                 profileUpdated,
+                rateWritten,
                 pppSessionState = pppSession.ToString(),
                 radacctClosed,
                 disconnectedNow = results.Count > 0,
@@ -142,14 +163,24 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// الحدُّ يُكتَبُ في السِرِّ والفاعلُ هو قطعُ الاتصالِ؛ الجملةُ تسمّي الكتابةَ
-        /// والحالةَ التي تُقرَأُ من الراوترِ وعددَ السامعينَ، لا «تمَّ» وحدها.
+        /// الحدُّ يُكتَبُ في مكانينِ يحكمُ الراوتَرُ أيُّهما يسري: سِرٌّ محليٌّ إن وُجِدَ،
+        /// وradreply إن كانَ يسألُ RADIUS. أحدهما لا يُعلِنُ نجاحَ الآخرَ، والفاعلُ
+        /// بعدَ الكتابةِ قطعُ الاتصالِ؛ الجملةُ تسمّي المكانَ والحالةَ وعددَ السامعينَ.
         /// </summary>
         internal static string SpeedSentence(string username, string profile, bool profileUpdated,
-            PppSessionState session, IReadOnlyCollection<CoaResult> results, bool applyNow, bool radacctClosed)
+            bool rateWritten, PppSessionState session, IReadOnlyCollection<CoaResult> results,
+            bool applyNow, bool radacctClosed)
         {
-            if (!profileUpdated)
-                return $"لم يُكتَبْ حدُّ {username} ({profile}) في الراوترِ — بقِيَ على بروفايلِهِ، والفصلُ قبلَ الكتابةِ لا يُغيّرُ شيئاً";
+            if (!profileUpdated && !rateWritten)
+                return $"لم يُكتَبْ حدُّ {username} ({profile}) لا في سِرِّ الراوترِ ولا في radreply — "
+                    + "بقِيَ على سقفِهِ، والفصلُ قبلَ الكتابةِ لا يُغيّرُ شيئاً";
+
+            var where = (profileUpdated, rateWritten) switch
+            {
+                (true, true) => "في سِرِّ الراوترِ وفي radreply معاً",
+                (true, false) => "في سِرِّ الراوترِ وحدَهُ، ورُفِضَتِ القيمةُ في radreply فمن يسألُ RADIUSَ يبقى على القديمِ",
+                _ => "في radreply وحدَهُ إذ لا سِرَّ محليًّا لهذا الاسمِ على الراوترِ",
+            };
 
             var clause = session switch
             {
@@ -161,7 +192,7 @@ namespace ISPSystem.Services
             var heard = applyNow
                 ? CoaSentence(username, results, radacctClosed)
                 : "ولا طلبَ فصلٍ الآنَ، فيُطبَّقُ الحدُّ عند أولِ اتصالٍ";
-            return $"كُتِبَ حدُّ {username} ({profile}) {clause} — {heard}";
+            return $"كُتِبَ حدُّ {username} ({profile}) {where} {clause} — {heard}";
         }
 
         /// <summary>

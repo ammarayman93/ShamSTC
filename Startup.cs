@@ -145,6 +145,8 @@ services.AddHostedService<RadacctMaintenanceService>();
 // وإلا كان للوحة نسخةٌ ثانيةُ الحالةٍ عن الحلقة الخلفية.
 services.AddSingleton<UsageRollupService>();
 services.AddHostedService(sp => sp.GetRequiredService<UsageRollupService>());
+// رقيبُ الحِصص: مُطفأٌ افتراضياً لأنَّهُ يقطعُ مشتركاً حيّاً لا يُلخِّصُ أرقاماً.
+services.AddHostedService<QuotaGuardService>();
 
             // Singleton Services
             services.AddSingleton<JwtService>();
@@ -215,6 +217,9 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             services.AddScoped<SpeedBoostService>();
             services.AddScoped<ResellerService>();
             services.AddScoped<NetworkInventoryService>();
+            // قراءةُ التجهيزاتِ من الراوترِ تُبرِجُهُ، فتحتاجُ البطاقةَ والمُجمِّعَ معاً
+            // في طلبٍ واحد — لا عاملةٌ في الخلفيةِ تُابرِجُ بعدَ أن يغلقَ المشغّلُ الصفحة.
+            services.AddScoped<TowerAdoptionService>();
             services.AddScoped<NetworkTrafficService>();
             services.AddScoped<TowerReportService>();
             services.AddScoped<PtpLinkService>();

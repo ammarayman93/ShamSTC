@@ -102,7 +102,8 @@ namespace ISPSystem.Services
             cmd.Parameters.AddWithValue("@probe", IdentityKey(u) + "@%");
         }
 
-        public async Task<bool> CreateUser(string username, string password, string speed, DateTime? expiration = null)
+        public async Task<bool> CreateUser(string username, string password, string speed,
+            DateTime? expiration = null, int? quotaGB = null)
         {
             try
             {
@@ -135,6 +136,17 @@ namespace ISPSystem.Services
                 await Exec(conn,
                     "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
                     ("@u", username), ("@s", rate));
+
+                // الحصةُ تُكتَبُ معَ الحدِّ في الرحلةِ نفسِها: البطاقةُ تُبنى من الباقةِ،
+                // فلو تُرِكَتِ الحصةُ لدورةِ الرقيبِ دخلَ المشتركُ أولَ يومِهِ بلا سقفٍ.
+                // وما لا يدخُلُ الوعاءَ الثلاثينيَّ لا يُكتَبُ — نصفُ الرقمِ الأصغرُ قطعٌ باكر.
+                var ceiling = RouterCeilingValue(QuotaGuardService.QuotaBytes(quotaGB).GetValueOrDefault());
+                if (ceiling != null)
+                {
+                    await Exec(conn,
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Total-Limit',':=',@q)",
+                        ("@u", username), ("@q", ceiling));
+                }
 
                 if (expiration.HasValue)
                 {
@@ -756,6 +768,115 @@ namespace ISPSystem.Services
                 "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Rate-Limit',':=',@s)",
                 ("@u", username), ("@s", rate));
             await EnsurePppReplyAttrs(connection, username, transaction);
+        }
+
+        /// <summary>
+        /// سقفُ البياناتِ بايتاتٍ في radreply. الوحدةُ بايتٌ عندَ المُجمِّعِ، لكنَّ الراوترَ
+        /// يعدُّها من أولِ بايتٍ في الجلسةِ لا من أولِ بايتٍ في الدورةِ، ومن أعادَ الاتصالَ
+        /// استأنفَ رصيدَهُ — فلا يُعَدُّ بهذا السطرِ وحدَهُ قطعٌ لحصةٍ شهرية. القطعُ الصحيحُ
+        /// عملُ QuotaGuardService الذي يجمعُ radacct على دورةِ الاشتراكِ. السطرُ هنا سطرُ
+        /// دفاعٍ ثانٍ: يوقفُ التنزيلَ الضخمَ في الجلسةِ الواحدةِ حتى لو تأخَّرَتِ الدورة.
+        /// لا حصةَ = لا سطراً: سطرٌ بايتاتُهُ صفرٌ عندَ بعضِ الإصداراتِ بابٌ مُغلَقٌ لا بابٌ مفتوح.
+        /// والسطرُ يُمسحُ معَ Gigawords لا اسمَهُ وحدَهُ: صيغةٌ قديمةٌ كتبتْ نصفَ الرقمِ
+        /// في الأعلى تبقى حيّةً فتُقرَأُ الحصةُ أكبرَ مما هي، والقطعُ لا يأتي أبداً.
+        /// </summary>
+        public async Task<bool> UpdateQuota(string username, long? totalBytes)
+        {
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await Exec(conn,
+                    "DELETE FROM radreply WHERE username=@u AND attribute IN ('Mikrotik-Total-Limit','Mikrotik-Total-Limit-Gigawords')",
+                    ("@u", username));
+
+                var ceiling = RouterCeilingValue(totalBytes.GetValueOrDefault());
+                if (ceiling != null)
+                {
+                    await Exec(conn,
+                        "INSERT INTO radreply (username, attribute, op, value) VALUES (@u,'Mikrotik-Total-Limit',':=',@b)",
+                        ("@u", username), ("@b", ceiling));
+                }
+                else if (totalBytes.GetValueOrDefault() > 0)
+                {
+                    _logger.LogInformation(
+                        "RADIUS UpdateQuota {User}: حصةٌ {Bytes} بايتٍ تتجاوزُ وعاءَ الراوترِ — لا سقفَ على الجلسةِ، والقطعُ من دورةِ الرقيبِ وحدَها.",
+                        username, totalBytes.Value);
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "RADIUS UpdateQuota failed: {User} ({Bytes} بايت)", username, totalBytes);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// الوعاءُ ثلاثينيُّ البتِّ (dictionary.mikrotik: Mikrotik-Total-Limit integer،
+        /// وGigawords لم يُثبَت أنَّ PPPoE يجمعُهُ معَهُ في Access-Accept): كتابةُ 100 GB
+        /// في حقلٍ ثلاثينيِّ البتِّ تُخرجُ رقماً صغيراً يقطعُ المشتركَ في أوّلِ يومِهِ —
+        /// فأكبرُ من الوعاءِ لا يُكتَبُ إطلاقاً، ولا سقفَ خيرٌ من سقفٍ كاذب.
+        /// </summary>
+        internal static string RouterCeilingValue(long totalBytes)
+            => totalBytes > 0 && totalBytes <= uint.MaxValue ? totalBytes.ToString() : null;
+
+        /// <summary>
+        /// بايتاتُ الهويةِ كلِّها (بكلِّ صيغِها) بين لحظتين. القسطُ من الجلسةِ لا الجلسةُ
+        /// كلُّها: اتصالٌ فُتِحَ قبلَ التجديدِ بشهرٍ وبقيَ حيّاً يأكلُ من حصَّتَيْنِ، فعدُّهُ
+        /// كاملاً في إحداهُما ظلمٌ والأخرى لا تُحصى به إطلاقاً. القسمةُ بالثواني كما تعدُّها
+        /// طبقةُ التلخيصِ — لا بالجلسات.
+        /// null تعني «لم تُقرَأْ»، وهي أمانةٌ عندَ الرقيبِ: صفرٌ لا يُقطَعُ عليهِ مشترك.
+        /// لا يُعرَفُ المفعولُ به من الجلساتِ الحيّةِ إلّا بآخرِ تحديثٍ محاسبي، فتأخّرُ
+        /// interim-update يؤخّرُ القياسَ وحدَهُ لا يُلغيه.
+        /// والنافذةُ «مِنَ» لا «بعدَ» الجلسةِ حتى حدِّها كما يقطعُها Clip: جلسةٌ صفريةُ
+        /// الثواني على الحدِّ بالضبطِ بايتاتٌ حقيقيةٌ تدخُلُ دورةَ فتحِها، لا تتبخَّر.
+        /// </summary>
+        public async Task<long?> GetPeriodBytesAsync(string username, DateTime from, DateTime to)
+        {
+            if (!HasDatabase || string.IsNullOrWhiteSpace(username)) return null;
+            if (to <= from) return 0;
+
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+
+                // شرطُ الهويةِ الواحدةِ لا قائمةُ أسماءٍ: روميْنُ رادأكْتُ قد يحملُ صيغةً
+                // لم تكتبْها البطاقةُ في radcheck قطّ — فمَن عدَّ ما تعرفُهُ البطاقةُ وحدهُ
+                // قرأَ صفرَ مشتركٍ يأكلُ حصَّتَهُ، والقطعُ لا يأتي لأنَّ العددَ كذب.
+                var sql = $@"SELECT IFNULL(SUM(CASE
+                                WHEN d <= 0 THEN b
+                                ELSE b * LEAST(1.0, GREATEST(0.0, ov / d)) END), 0)
+                        FROM (
+                            SELECT (COALESCE(acctinputoctets,0) + COALESCE(acctoutputoctets,0)) AS b,
+                                   TIMESTAMPDIFF(SECOND, acctstarttime, et) AS d,
+                                   TIMESTAMPDIFF(SECOND, GREATEST(acctstarttime, @from), LEAST(et, @to)) AS ov
+                            FROM (
+                                SELECT acctinputoctets, acctoutputoctets, acctstarttime,
+                                       COALESCE(acctstoptime, acctupdatetime, @to) AS et
+                                FROM radacct
+                                WHERE acctstarttime IS NOT NULL
+                                  AND {IdentityWhere}
+                                  AND acctstarttime < @to
+                                  AND COALESCE(acctstoptime, acctupdatetime, @to) >= @from
+                            ) raw
+                        ) s";
+
+                using (var cmd = new MySqlCommand(sql, conn) { CommandTimeout = 120 })
+                {
+                    AddIdentityParams(cmd, username);
+                    cmd.Parameters.AddWithValue("@from", from);
+                    cmd.Parameters.AddWithValue("@to", to);
+                    var o = await cmd.ExecuteScalarAsync();
+                    return o == null || o is DBNull ? 0L : Convert.ToInt64(Math.Round(Convert.ToDouble(o)));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "RADIUS GetPeriodBytes failed: {User}", username);
+                return null;
+            }
         }
 
         public async Task<bool> UpdateExpiration(string username, DateTime expiration)

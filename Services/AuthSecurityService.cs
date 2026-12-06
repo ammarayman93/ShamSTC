@@ -313,14 +313,21 @@ namespace ISPSystem.Services
                 .Where(s => s.ClientId == client.Id)
                 .OrderByDescending(s => s.IsActive)
                 .ThenByDescending(s => s.EndDate)
-                .Select(s => new { s.EndDate, Speed = s.Plan != null ? s.Plan.Speed : null })
+                .Select(s => new
+                {
+                    s.EndDate,
+                    Speed = s.Plan != null ? s.Plan.Speed : null,
+                    QuotaGB = s.Plan != null ? s.Plan.QuotaGB : null
+                })
                 .FirstOrDefaultAsync();
 
             if (string.IsNullOrWhiteSpace(sub?.Speed)) return false;
 
             // النصُّ كما هو في الباقةِ: المُحلِّلُ في RadiusService واحدٌ، وشرطُ «Mb/s»
             // المكرّرُ هنا كانَ يُسقطُ وحدتَها فيُختَرعُ السقفُ.
-            return await _radius.CreateUser(client.Username, password, sub.Speed, sub.EndDate);
+            // الحصةُ تُحمَلُ معَ الحدِّ: البطاقةُ تُمسحُ وتُبنى هنا، فما لا يُذكَرُ
+            // في هذهِ الرحلةِ يذهبُ من radreply ولا يعودُ إلا بدورةِ تجديدٍ كاملة.
+            return await _radius.CreateUser(client.Username, password, sub.Speed, sub.EndDate, sub.QuotaGB);
         }
 
         /// <summary>

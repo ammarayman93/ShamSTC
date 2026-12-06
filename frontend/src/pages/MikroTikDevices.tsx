@@ -4,12 +4,13 @@ import {
     TableHead, TableRow, Button, Chip, IconButton, Dialog, DialogTitle,
     DialogContent, DialogActions, TextField, Switch, FormControlLabel,
     Alert, CircularProgress, Tooltip, Stack, MenuItem, Select,
-    FormControl, InputLabel, Avatar,
+    FormControl, InputLabel, Avatar, FormHelperText,
 } from '@mui/material';
 import {
     Add as AddIcon, Refresh as RefreshIcon, Edit as EditIcon,
     Delete as DeleteIcon, Wifi as WifiIcon, WifiOff as WifiOffIcon,
     NetworkCheck as CheckIcon, Router as RouterIcon,
+    CellTower as TowerIcon,
     VpnKey as VpnIcon, Security as RadiusIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
@@ -22,6 +23,7 @@ interface MikroTikDevice {
     vpnIp?: string;
     publicIp?: string;
     connectionType?: string; // L2TP | WireGuard | Direct
+    serverMode?: string; // PPPoE | HotSpot — يقرّرُ أين تُقرأُ الجلساتُ ومن يصادقُ
     username: string;
     apiPort: number;
     hasPassword?: boolean;
@@ -33,20 +35,48 @@ interface MikroTikDevice {
     lastError?: string;
     routerIdentity?: string;
     routerOsVersion?: string;
+    radiusWarnings?: string[]; // من الفحص وحده: غائبٌ = لم يُفحص بعدُ
+    towerAdoption?: TowerAdoption | null; // من رميةِ الإضافةِ أو قراءةِ التجهيزاتِ وحدها
     location?: string;
     notes?: string;
     clientsCount?: number; // من الـ backend إن وُجد
     clients?: any[];
 }
 
-interface NasSyncRow {
-    id: number;
-    name: string;
+/** نتيجةُ رميةِ إبراجٍ واحدة — لا تُخزَّن: تظهرُ في ردِّ الإضافةِ أو زرِّ القراءة. */
+interface TowerAdoption {
+    towerSiteId: number;
+    towerName?: string;
+    towerIsNew: boolean;
+    equipmentSeen: number;
+    equipmentAdded: number;
+    equipmentRefreshed: number;
+    notes?: string[];
+    readFailure?: string | null;
+    equipmentRead: boolean;
+    sentence?: string;
+}
+
+/** سطرٌ من جدول nas بقاعدة RADIUS — السرُّ طولٌ ومصدرٌ، لا قيمة. */
+interface NasBoardRow {
+    deviceId?: number | null;
+    name?: string;
+    region?: string;
+    serverMode?: string;
     host?: string;
-    ok: boolean;
-    error?: string;
+    registered: boolean;
+    orphan: boolean;
+    type?: string;
+    description?: string;
     secretFrom?: string;
-    differsFromGlobal?: boolean;
+    secretLength: number;
+}
+
+interface NasBoard {
+    /** false = «لم تُقرأ» — لا يجوز عرضُها كفراغ. */
+    readable: boolean;
+    globalSecretConfigured: boolean;
+    rows: NasBoardRow[];
 }
 
 const emptyForm = {
@@ -56,6 +86,7 @@ const emptyForm = {
     vpnIp: '',
     publicIp: '',
     connectionType: 'WireGuard',
+    serverMode: 'PPPoE',
     username: 'admin',
     password: '',
     apiPort: 8728,
@@ -83,12 +114,35 @@ export default function MikroTikDevices() {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [submitting, setSubmitting] = useState(false);
-    const [syncingNas, setSyncingNas] = useState(false);
-    const [nasReport, setNasReport] = useState<NasSyncRow[] | null>(null);
+    const [adoption, setAdoption] = useState<TowerAdoption | null>(null);
+    const [scanningId, setScanningId] = useState<number | null>(null);
+    const [nasBoard, setNasBoard] = useState<NasBoard | null>(null);
 
     useEffect(() => {
         fetchDevices();
     }, []);
+
+    // قاعدةُ RADIUS لا سببَ لفتحِ جدولِها قبلَ أن ينظرَ إليه أحدٌ. وعمودُ RADIUS في جدولِ
+    // السيرفراتِ يسألُ «مسجَّلٌ في nas؟ ومن أينَ سرُّهُ؟» — فلا تُعرَضُ الصفحةُ قبلَ أن تُعلَم.
+    useEffect(() => {
+        fetchNas(true);
+    }, []);
+
+    const fetchNas = async (quiet = false) => {
+        try {
+            const res = await api.get('/mikrotik-devices/nas');
+            const payload = res.data?.data ?? res.data;
+            setNasBoard({
+                readable: payload?.readable === true,
+                globalSecretConfigured: payload?.globalSecretConfigured === true,
+                rows: Array.isArray(payload?.rows) ? payload.rows : [],
+            });
+        } catch (err: any) {
+            // فراغٌ هنا كذبةٌ: الجدولُ قد يكون ملياناً ونحن لم نصل إليه.
+            if (!quiet) setError(err.response?.data?.message || 'تعذّرت قراءة جدول nas من قاعدة RADIUS');
+            setNasBoard(null);
+        }
+    };
 
     const fetchDevices = async () => {
         setLoading(true);
@@ -151,26 +205,27 @@ export default function MikroTikDevices() {
     };
 
     /**
-     * تسجيل الراوترات في جدول nas بقاعدة RADIUS. لا يلمس أي جهاز: يكتب في القاعدة
-     * فقط، ويرجع سطراً لكل راوتر — فأي فشلٍ يبقى مسموعاً بدل أن يضيع في اللوغ.
+     * قراءة ما على السيرفر من تجهيزات. للراوتر الذي لم يُجب وقت الإضافة — أُضيف والنفق
+     * لم يُرفَع، أو رُفِع النفق بعدها. لا يقطع جلسة ولا يلمس إعداداً: يقرأ جيران الراوتر.
      */
-    const handleSyncNas = async () => {
-        setSyncingNas(true);
+    const handleScanTower = async (id: number) => {
         setError('');
+        setScanningId(id);
         try {
-            const res = await api.post('/mikrotik-devices/sync-nas');
-            const payload = res.data?.data ?? res.data;
-            const rows: NasSyncRow[] = payload?.rows ?? [];
-            setNasReport(rows);
-            const bad = rows.filter((r) => !r.ok).length;
-            setSuccess(bad === 0
-                ? `سُجِّلت ${rows.length} أجهزة في جدول nas`
-                : `سُجِّلت ${rows.length - bad} وفشل ${bad} — راجع التقرير`);
+            const res = await api.post(`/mikrotik-devices/${id}/scan-tower`);
+            const report: TowerAdoption | null = res.data?.data ?? null;
+            if (res.data?.success === false || !report) {
+                setError(res.data?.message || 'تعذّر إبراج السيرفر أو قراءة تجهيزاته.');
+                return;
+            }
+            setAdoption(report);
+            setSuccess(report.sentence || 'تمت القراءة');
+            setTimeout(() => setSuccess(''), 12000);
         } catch (err: any) {
-            setError(err.response?.data?.message || 'فشل تسجيل الأجهزة في جدول nas');
-            setNasReport(null);
+            console.error(err);
+            setError(err?.response?.data?.message || 'تعذّر الاتصال بالسيرفر لقراءة تجهيزاته.');
         } finally {
-            setSyncingNas(false);
+            setScanningId(null);
         }
     };
 
@@ -190,6 +245,7 @@ export default function MikroTikDevices() {
             vpnIp: device.vpnIp || '',
             publicIp: device.publicIp || '',
             connectionType: device.connectionType || 'WireGuard',
+            serverMode: device.serverMode || 'PPPoE',
             username: device.username || 'admin',
             password: '',
             apiPort: device.apiPort || 8728,
@@ -219,17 +275,30 @@ export default function MikroTikDevices() {
                 vpnIp: form.vpnIp || form.ipAddress,
                 apiPort: Number(form.apiPort),
                 connectionType: form.connectionType || 'WireGuard',
+                serverMode: form.serverMode === 'HotSpot' ? 'HotSpot' : 'PPPoE',
             };
             if (editingId) {
                 await api.put(`/mikrotik-devices/${editingId}`, body);
                 setSuccess('تم تحديث الجهاز بنجاح');
             } else {
-                await api.post('/mikrotik-devices', body);
-                setSuccess('تم إضافة الجهاز بنجاح');
+                const res = await api.post('/mikrotik-devices', body);
+                const added: TowerAdoption | null = res.data?.data?.towerAdoption ?? null;
+                // الإضافةُ تُبرِجُ السيرفرَ وتقرأُ ما عليهِ، والجملةُ تقولُ عددَ العلَبِ أو
+                // لماذا لم تُقرَأ: «تمت الإضافة» وحدها تُغوِطُ برجاً لا يُعرَفُ عتادُه.
+                setAdoption(added);
+                setSuccess(added?.sentence || res.data?.message || 'تم إضافة الجهاز بنجاح');
+                setTimeout(() => setSuccess(''), 12000);
+                setDialogOpen(false);
+                await fetchDevices();
+                // الكتابةُ في nas تحدثُ مع حفظِ الجهازِ في الخلفية، فالعمودُ الذي يقرؤُ
+                // الجدولَ يجبُ أن يُقرأَ من جديدٍ وإلا بقيَ «لا NAS» بعدَ أن سُطِّر.
+                await fetchNas(true);
+                return;
             }
             setTimeout(() => setSuccess(''), 3000);
             setDialogOpen(false);
             await fetchDevices();
+            await fetchNas(true);
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل الحفظ');
         } finally {
@@ -251,6 +320,7 @@ export default function MikroTikDevices() {
             setSuccess('تم حذف الجهاز');
             setTimeout(() => setSuccess(''), 3000);
             await fetchDevices();
+            await fetchNas(true);
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل الحذف');
             setDeleteDialogOpen(false);
@@ -261,6 +331,58 @@ export default function MikroTikDevices() {
 
     const getClientCount = (d: MikroTikDevice) =>
         d.clientsCount ?? d.clients?.length ?? '—';
+
+    /**
+     * عمودُ RADIUS كما يُلفَظُ في الميدان: «OK» لا تقولُ للمشغّلِ شيئًا إن كانَ السرُّ
+     * مكتوبًا في البطاقةِ أو مستعارًا من الإعدادِ العام، ولا إنَّ الراوترَ غيرَ موجودٍ
+     * في جدولِ nas أصلًا فيُرفَضُ اتصالُهُ ولا يُدرى السبب.
+     */
+    const radiusChip = (d: MikroTikDevice) => {
+        if (!nasBoard || !nasBoard.readable) {
+            // لم تُقرَأْ جدولُ nas: الشهادةُ على الجاهزيّةِ ليستْ من عندنا.
+            return (
+                <Tooltip title="لم تُقرَأْ جدولُ nas من قاعدة RADIUS">
+                    <Chip
+                        label={d.hasRadiusSecret ? 'سرٌّ؟' : 'لم تُقرأ'}
+                        size="small"
+                        variant="outlined"
+                        color="default"
+                    />
+                </Tooltip>
+            );
+        }
+        const row = nasBoard.rows.find((r) => r.deviceId === d.id);
+        if (!row || !row.registered) {
+            return (
+                <Tooltip title="لا سطر لهذا السيرفر في جدول nas — سجّله من صفحة «جدول NAS» وإلا رُفضت طلبات الراوتر">
+                    <Chip label="لا NAS" size="small" variant="outlined" color="warning" />
+                </Tooltip>
+            );
+        }
+        if (row.secretFrom === 'بلا سرّ') {
+            return (
+                <Tooltip title="السطر موجود في nas بلا سر — المصادقة سترفض">
+                    <Chip label="بلا سرّ" size="small" variant="outlined" color="error" />
+                </Tooltip>
+            );
+        }
+        const individual = row.secretFrom === 'جهاز';
+        return (
+            <Tooltip
+                title={individual
+                    ? `سرٌّ فرديّ بطول ${row.secretLength} حرفًا — يجب أن يطابق ما في الراوتر`
+                    : 'السرّ هو السرّ العام المضبوط في اللوحة'}
+            >
+                <Chip
+                    icon={<RadiusIcon sx={{ fontSize: 16 }} />}
+                    label={individual ? 'فردي' : 'عام'}
+                    color="success"
+                    size="small"
+                    variant="outlined"
+                />
+            </Tooltip>
+        );
+    };
 
     const statusChip = (d: MikroTikDevice) => {
         const online = d.isOnline || d.status === 'Online';
@@ -283,6 +405,17 @@ export default function MikroTikDevices() {
                 />
             );
     };
+
+    // نمطُ الخدمةِ ليس زينةً: به تُقرأُ الجلساتُ من `/ppp/active` أو `/ip/hotspot/active`،
+    // وبه يحكمُ الفحصُ على جاهزيّةِ الراديوسِ — فراوترٌ يصادقُ محلياً يبدو «متصلاً» بلا دليلٍ.
+    const modeChip = (mode?: string) => (
+        <Chip
+            label={mode === 'HotSpot' ? 'HotSpot' : 'PPPoE'}
+            color={mode === 'HotSpot' ? 'info' : 'default'}
+            size="small"
+            variant="outlined"
+        />
+    );
 
     const vpnChip = (type?: string) => {
         const t = type || 'L2TP';
@@ -333,19 +466,6 @@ export default function MikroTikDevices() {
                     <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchDevices}>
                         تحديث
           </Button>
-                    <Tooltip title="يكتب كل الراوترات في جدول nas بقاعدة RADIUS بالسرّ الفردي — لتسمّي لوحة الجلسات الراوتر، ولتصبح القاعدة مصدر العملاء عند تفعيل read_clients">
-                        {/* الزر المعطّل ما بيلقّف أحداث الماوس، فالـ Tooltip بلا مغلّف span ما بيطلع */}
-                        <span>
-                            <Button
-                                variant="outlined"
-                                startIcon={syncingNas ? <CircularProgress size={18} /> : <RadiusIcon />}
-                                onClick={handleSyncNas}
-                                disabled={syncingNas || devices.length === 0}
-                            >
-                                تسجيل في nas
-                            </Button>
-                        </span>
-                    </Tooltip>
                     <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>
                         إضافة جهاز
           </Button>
@@ -362,30 +482,22 @@ export default function MikroTikDevices() {
                     {success}
                 </Alert>
             )}
-            {nasReport && (
+            {adoption && (
                 <Alert
-                    severity={nasReport.some((r) => !r.ok)
-                        ? 'error'
-                        : nasReport.some((r) => r.differsFromGlobal) ? 'warning' : 'success'}
+                    severity={adoption.readFailure ? 'warning' : 'success'}
                     sx={{ mb: 2 }}
-                    onClose={() => setNasReport(null)}
+                    onClose={() => setAdoption(null)}
                 >
-                    <Typography variant="body2" fontWeight={700} sx={{ mb: 0.5 }}>
-                        تقرير جدول nas في قاعدة RADIUS
-                    </Typography>
-                    {nasReport.map((r) => (
-                        <Typography key={r.id} variant="caption" display="block">
-                            {r.name}
-                            {r.host ? ` — ${r.host}` : ''}:{' '}
-                            {r.ok
-                                ? `سُجِّل بسرّ ${r.secretFrom === 'جهاز' ? 'الجهاز' : 'الإعدادات العامة'}`
-                                    + (r.differsFromGlobal ? ' (يختلف عن السرّ العام في clients.conf)' : '')
-                                : `فشل: ${r.error}`}
-                        </Typography>
-                    ))}
+                    {adoption.readFailure
+                        ? `بُرِّجَ السيرفر إلى «${adoption.towerName}» ولم تُقرَأ تجهيزاته: ${adoption.readFailure}`
+                        : `برج «${adoption.towerName}» — ${adoption.equipmentSeen} تجهيزاً قُرِئ عليه، الجديد منها ${adoption.equipmentAdded}`}
+                    {(adoption.notes?.length ?? 0) > 0 && (
+                        <ul style={{ margin: '6px 0 0', paddingRight: '18px' }}>
+                            {adoption.notes!.map((note, i) => <li key={i}>{note}</li>)}
+                        </ul>
+                    )}
                 </Alert>
             )}
-
             <TableContainer component={Paper} sx={{ borderRadius: 3, boxShadow: 2 }}>
                 <Table size="medium">
                     <TableHead>
@@ -439,8 +551,20 @@ export default function MikroTikDevices() {
                                                         {d.routerOsVersion ? ` · RouterOS ${d.routerOsVersion}` : ''}
                                                     </Typography>
                                                 )}
+                                                {/* «متصل» لا تعني «يسأل الراديوس»: أسبابُ التعطيل تُذكر هنا
+                                                    في صفّ الجهاز، لا في سجلٍّ لا يفتحه أحدٌ وقتَ التجربةِ. */}
+                                                {d.radiusWarnings?.map((w) => (
+                                                    <Typography key={w} variant="caption" color="warning.main" display="block">
+                                                        {w}
+                                                    </Typography>
+                                                ))}
                                             </TableCell>
-                                            <TableCell>{vpnChip(d.connectionType)}</TableCell>
+                                            <TableCell>
+                                                <Stack direction="row" spacing={0.5} flexWrap="wrap" useFlexGap>
+                                                    {vpnChip(d.connectionType)}
+                                                    {modeChip(d.serverMode)}
+                                                </Stack>
+                                            </TableCell>
                                             <TableCell>
                                                 <Typography variant="body2" fontFamily="monospace">
                                                     {d.vpnIp || d.ipAddress}
@@ -455,17 +579,7 @@ export default function MikroTikDevices() {
                                                 <Chip label={d.apiPort || 8728} size="small" variant="outlined" />
                                             </TableCell>
                                             <TableCell>
-                                                {d.hasRadiusSecret ? (
-                                                    <Chip
-                                                        icon={<RadiusIcon sx={{ fontSize: 16 }} />}
-                                                        label="OK"
-                                                        color="success"
-                                                        size="small"
-                                                        variant="outlined"
-                                                    />
-                                                ) : (
-                                                        <Chip label="—" size="small" variant="outlined" color="default" />
-                                                    )}
+                                                {radiusChip(d)}
                                             </TableCell>
                                             <TableCell align="center">
                                                 <Typography fontWeight={600}>{getClientCount(d)}</Typography>
@@ -492,6 +606,14 @@ export default function MikroTikDevices() {
                                                 )}
                                             </TableCell>
                                             <TableCell align="center">
+                                                <Tooltip title="قراءة التجهيزات الموصولة عليه">
+                                                    <IconButton size="small" disabled={scanningId === d.id}
+                                                        onClick={() => handleScanTower(d.id)}>
+                                                        {scanningId === d.id
+                                                            ? <CircularProgress size={18} />
+                                                            : <TowerIcon fontSize="small" />}
+                                                    </IconButton>
+                                                </Tooltip>
                                                 <Tooltip title="فحص الاتصال">
                                                     <IconButton size="small" onClick={() => handleCheckOne(d.id)}>
                                                         <CheckIcon fontSize="small" />
@@ -546,6 +668,20 @@ export default function MikroTikDevices() {
                                 <MenuItem value="L2TP">L2TP / IPsec</MenuItem>
                                 <MenuItem value="Direct">Direct (بدون VPN)</MenuItem>
                             </Select>
+                        </FormControl>
+                        <FormControl fullWidth>
+                            <InputLabel>نمط الخدمة</InputLabel>
+                            <Select
+                                value={form.serverMode}
+                                label="نمط الخدمة"
+                                onChange={(e) => setForm({ ...form, serverMode: e.target.value })}
+                            >
+                                <MenuItem value="PPPoE">PPPoE</MenuItem>
+                                <MenuItem value="HotSpot">HotSpot</MenuItem>
+                            </Select>
+                            <FormHelperText sx={{ mt: 0.5 }}>
+                                يقرّرُ أين تُقرأُ جلساتُ المشتركين: /ppp/active أو /ip/hotspot/active.
+                            </FormHelperText>
                         </FormControl>
                         <TextField
                             label="IP للاتصال (داخل النفق)"

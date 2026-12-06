@@ -13,6 +13,11 @@ namespace ISPSystem.Models
         public bool IsActive { get; set; } = true;
         public int SortOrder { get; set; }
 
+        // الحصةُ بالغيغابايت، والفارغةُ تعني غيرَ محدودةٍ: صفرٌ يحملُ المعنيينِ
+        // معاً (لا حصةَ ولا ممنوعٌ) فيقرؤه أحدهما مَن لا يعرفُ أيَّهما كُتب.
+        // عددٌ صحيحٌ لأن الشاشةَ تسألُ بالـ GB، والتحويلُ إلى بايتٍ عندَ الرقابةِ.
+        public int? QuotaGB { get; set; }
+
         public ICollection<Subscription> Subscriptions { get; set; }
     }
 }

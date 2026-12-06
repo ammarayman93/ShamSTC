@@ -263,8 +263,11 @@ namespace ISPSystem.Services
             row.Model = Coalesce(probe.BoardName, row.Model);
             await _db.SaveChangesAsync();
 
+            var readiness = MikroTikService.DescribeRadiusReadiness(probe.RadiusWarnings);
             await _audit.Log("MikroTikProbeAddress", "MikroTikDiscovery", row.Id,
-                $"فحصُ العنوان {address}:{port} — هويّة {probe.Identity ?? "غير معروفة"}");
+                $"فحصُ العنوان {address}:{port} — هويّة {probe.Identity ?? "غير معروفة"}"
+                + (readiness == null ? "" : $" — {readiness}"),
+                readiness == null ? "Success" : "Warning");
             return probe;
         }
 

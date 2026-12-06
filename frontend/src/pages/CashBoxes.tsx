@@ -157,26 +157,33 @@ export default function CashBoxes() {
   const [fxMenu, setFxMenu] = useState<{ el: HTMLElement; row: FxEntry } | null>(null);
 
   const loadFx = async () => {
-    try {
-      const res = await api.get('/accounting/exchange-rates?take=60');
-      const data = res.data?.data ?? {};
-      setRates(Array.isArray(data.rows) ? data.rows : []);
-      setCurrent(data.current ?? {});
-      noteRead('سجل أسعار الصرف');
-    } catch (err) {
-      noteUnread('سجل أسعار الصرف', err);
-      setRates([]);
-      setCurrent({});
-    }
-    try {
-      const res = await api.get('/accounting/cash-box-entries?take=40');
-      const data = res.data?.data ?? res.data ?? [];
-      setFxEntries(Array.isArray(data) ? data : []);
-      noteRead('قيود الصناديق');
-    } catch (err) {
-      noteUnread('قيود الصناديق', err);
-      setFxEntries([]);
-    }
+    // سجلّ الأسعار وقيود الصناديق جوابان لا ينتظر أحدهما الآخر؛ تراتبهما كان يضيف
+    // زمن رحلةٍ كاملاً إلى فتحة الشاشة.
+    const rates = api.get('/accounting/exchange-rates?take=60')
+      .then((res) => {
+        const data = res.data?.data ?? {};
+        setRates(Array.isArray(data.rows) ? data.rows : []);
+        setCurrent(data.current ?? {});
+        noteRead('سجل أسعار الصرف');
+      })
+      .catch((err) => {
+        noteUnread('سجل أسعار الصرف', err);
+        setRates([]);
+        setCurrent({});
+      });
+
+    const entries = api.get('/accounting/cash-box-entries?take=40')
+      .then((res) => {
+        const data = res.data?.data ?? res.data ?? [];
+        setFxEntries(Array.isArray(data) ? data : []);
+        noteRead('قيود الصناديق');
+      })
+      .catch((err) => {
+        noteUnread('قيود الصناديق', err);
+        setFxEntries([]);
+      });
+
+    await Promise.all([rates, entries]);
   };
 
   const load = async () => {

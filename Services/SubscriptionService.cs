@@ -129,6 +129,12 @@ namespace ISPSystem.Services
             sub.IsActive = true;
             sub.Status = "Active";
             sub.RenewedAt = DateTime.Now;
+            // دورةٌ تُفتَحُ من جديد: العدُّ يبدأُ من هنا لا من أولِ اشتراك، والبابُ الذي
+            // أغلقَتْهُ الحصةُ السابقةُ يعودُ مفتوحاً حين يُمحى الرفضُ من radcheck في
+            // مسارِ التجديدِ بعدَ هذهِ الحفظَةِ.
+            sub.QuotaCutAt = null;
+            sub.QuotaUsedBytes = null;
+            sub.QuotaCheckedAt = null;
             if (sub.Plan != null)
                 sub.PaidAmount = sub.Plan.Price;
 
@@ -157,6 +163,10 @@ namespace ISPSystem.Services
             sub.StartDate = DateTime.Now;
             sub.EndDate = EndAtNoon(DateTime.Now, dto.Days > 0 ? dto.Days : 30);
             sub.IsActive = true;
+            // دورةٌ جديدةٌ كالتجديدِ تماماً: عدٌّ من الصفرِ وحصةٌ لا تُحصَى مرتين.
+            sub.QuotaCutAt = null;
+            sub.QuotaUsedBytes = null;
+            sub.QuotaCheckedAt = null;
 
             await _context.SaveChangesAsync();
             return sub;

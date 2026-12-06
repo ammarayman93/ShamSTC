@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Box, Skeleton } from '@mui/material';
 import { ImageNotSupportedOutlined } from '@mui/icons-material';
 import api from '../services/api';
@@ -7,6 +7,8 @@ import api from '../services/api';
 // كيلوبايت تعني ثمانية ميغابايت في كل تصفّح. الصورة تُطلب لكل صفّ وحده، والنتيجة
 // تبقى في هذه الخريطة حتى لا تتكرر الطلبات عند الرجوع من صفحة إلى أخرى أو عند
 // إعادة الرسم؛ والصفحة نفسها محدودة بعشرين صفاً فالحدّ الأعلى للطلبات معروف.
+// العشرون مع ذلك أبطأ من الشاشة: الاتصال يحمل نحو أربعمئة كيلوبايت في الثانية،
+// فصورُ الصفوف تحت المطوية تُنتظر حتى يقترب منها النظر لا أن تُسحب كلها عند الرسم.
 const hrefs = new Map<number, string>();
 const inflight = new Map<number, Promise<string | null>>();
 // نقطة البيع تبقى مفتوحة النهار كلّه: بلا حدّ للخريطة تُثبت كل صورة مُصفَّحة ذاكرتها
@@ -64,6 +66,8 @@ interface Props {
 export default function ImageThumbnail({ id, hasImage = true, size = 46, width, height, onClick, title }: Props) {
   const [href, setHref] = useState(() => hrefs.get(id) ?? '');
   const [gone, setGone] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
 
   useEffect(() => {
     mounted.set(id, (mounted.get(id) ?? 0) + 1);
@@ -74,8 +78,37 @@ export default function ImageThumbnail({ id, hasImage = true, size = 46, width, 
     };
   }, [id]);
 
+  // العتبة هي الشاشة نفسها لا هذا العنصر: ما حُمِّل مرّة لا يُعاد رصده، والإطار
+  // المختصر (بطاقة مطوية، صفّ خلف نافذة) يصل إليه الموظف بالتمرير فيُحمَّل حينها.
   useEffect(() => {
-    if (!hasImage || href) return undefined;
+    if (hrefs.has(id)) {
+      setNear(true);
+      return undefined;
+    }
+    const el = frameRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setNear(true);
+      return undefined;
+    }
+    const watcher = new IntersectionObserver(
+      (rows) => {
+        if (rows.some((r) => r.isIntersecting)) {
+          setNear(true);
+          watcher.disconnect();
+        }
+      },
+      { rootMargin: '240px' },
+    );
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, [id]);
+
+  useEffect(() => {
+    const cached = hrefs.get(id);
+    // ما في الخريطة يُعرضُ لا يُنتظر: بطاقةٌ كبَّرت صورةً من مكانٍ آخر قد وصلت
+    // بايتاتها قبل أن يصلَ هذا الصفُّ إلى الشاشة.
+    if (cached && cached !== href) setHref(cached);
+    if (!hasImage || cached || href || !near) return undefined;
     let alive = true;
     fetchImage(id).then((url) => {
       if (!alive) return;
@@ -85,7 +118,7 @@ export default function ImageThumbnail({ id, hasImage = true, size = 46, width, 
     return () => {
       alive = false;
     };
-  }, [hasImage, href, id]);
+  }, [hasImage, href, id, near]);
 
   const frame = {
     width: width ?? size,
@@ -109,7 +142,7 @@ export default function ImageThumbnail({ id, hasImage = true, size = 46, width, 
 
   if (!href) {
     return (
-      <Box sx={frame}>
+      <Box ref={frameRef} sx={frame}>
         <Skeleton variant="rectangular" width={width ?? size} height={height ?? size} />
       </Box>
     );

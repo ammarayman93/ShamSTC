@@ -115,6 +115,10 @@ services:
       # الصورةِ اليوم حرفياً؛ يُرفَع بعد تأكيدٍ من راوترٍ حيّ، لا قبله.
       RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR: ${RADIUS_REQUIRE_MESSAGE_AUTHENTICATOR:-no}
       RADIUS_LISTEN_IP: ${RADIUS_LISTEN_IP:-*}
+      # ثوانٍ بين كل تحديثِ محاسبةٍ دوريٍ يرسله الراوتر. تُحقنُ في Access-Accept،
+      # بلاها يصمتُ الراوترُ حتى إنهاءِ الجلسةِ مهما طالت — فتبدو الجلساتُ الحيّةُ
+      # جامدةً في اللوحة. الصفرُ ليس «إيقافاً» بل نهايةُ عدٍّ، فيُرفضُ عند الإقلاع.
+      RADIUS_ACCT_INTERIM_INTERVAL: ${RADIUS_ACCT_INTERIM_INTERVAL:-60}
     volumes:
       - radius_logs:/var/log/freeradius
     restart: unless-stopped
@@ -162,6 +166,14 @@ services:
       # يبقى وحده بلا بابٍ حين تتغيّر خرائط المنافذ على السيرفر.
       RadiusServer__AcctPort: ${RADIUS_ACCT_PORT:-1813}
       RadiusServer__Secret: ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in .env}
+      # مرآةُ ما يولّدُهُ entrypoint.sh في clients.conf: نفسُ المتغيّرِ يدخلُ الحاويتينِ
+      # كي لا يتباعدَا، فالحكمُ على السطرِ بـ «مسموعٌ» أو «ممنوعٌ» يصيرُ كذباً إن قرأتِ
+      # الخلفيةُ قائمةً غيرَ التي قرأتِها الحاوية.
+      RadiusServer__AllowedClients: "${RADIUS_ALLOWED_CLIENTS:-10.50.0.0/24 127.0.0.1}"
+      # لا يقرأُ أحدٌ القائمةَ في هاتينِ الحزمتينِ إلا بـ read_clients=yes في ملفِ
+      # الراديوس؛ المتغيّرُ يُخبرُ اللوحةَ بأنَّ الجدولَ صارَ مصدرَ القرارِ لا clients.conf،
+      # فلا تُظهرُ تحذيرَ «السطرُ لا يفتحُ باباً» حينَ لا معنىَ له.
+      RadiusServer__ReadClientsFromNas: ${RADIUS_READ_CLIENTS_FROM_NAS:-no}
       # كم تنتظرُ المنصة ردَّ خادم RADIUS على فصلٍ أو CoA، وكم تكرّر. رفعُ المهلة
       # يعني أن زرّ «افصل» يبقى دورانه ثوانٍ إضافية على خادمٍ بطيء؛ خفضُها يكسر
       # أوامرَ فصلٍ صحيحة على خادمٍ مشغول. الافتراضيان هما ما في appsettings.
@@ -185,8 +197,14 @@ services:
       # افتراضيات الراوتر المركزي؛ السجلات المخزنة في قاعدة البيانات تتجاوزها.
       # false كما في التطبيق: لا تُفتح بوابة الراوتر قبل تسجيل أجهزته.
       MikroTik__Enabled: ${MIKROTIK_ENABLED:-false}
-      MikroTik__Ip: ${MIKROTIK_IP:-10.50.0.2}
+      # بلا عنوانٍ مضمونٍ هنا: رقمُ البطاقةِ هو القصدُ، والصفحةُ هي التي تعرفُ أيَّ
+      # راوترٍ بقيَ حيّاً في النفقِ. عنوانٌ مكتوبٌ في النشرِ يبقى بعد تقاعدِ نفقِهِ.
+      MikroTik__Ip: ${MIKROTIK_IP:-}
+      MikroTik__DefaultDeviceId: ${MIKROTIK_DEFAULT_DEVICE_ID:-0}
       MikroTik__ApiPort: ${MIKROTIK_API_PORT:-8728}
+      # نمطُ الراوتر الافتراضي: بطاقةٌ تحملُ نمطَها تتقدّمُ عليهِ، فلا قيمةَ هنا تُغيّرُ
+      # شيئاً في شبكةٍ لم تُسجَّل أجهزةُها بعدُ. PPPoE أو HotSpot.
+      MikroTik__ServerMode: ${MIKROTIK_SERVER_MODE:-PPPoE}
       MikroTik__User: ${MIKROTIK_USER:?Set MIKROTIK_USER in .env}
       MikroTik__Pass: ${MIKROTIK_PASS:?Set MIKROTIK_PASS in .env}
       # صبرُ المنصة على الراوتر: كم تنتظر، كم تحاول، كم وصلةً تفتح في آنٍ، ومتى
@@ -253,6 +271,11 @@ services:
       # كم راوتراً يُسأل عن جيرانه في آنٍ واحد — المسحُ ثقيلٌ على الراوتر المركزي.
       MikroTikDiscovery__MaxParallelRouters: ${MIKROTIK_DISCOVERY_MAX_PARALLEL:-3}
       Analytics__RollupsEnabled: ${ANALYTICS_ROLLUPS_ENABLED:-false}
+      # رقابةُ الحِصص: القياسُ يُعرَضُ على البطاقةِ دائماً، والقطعُ بابُهُ موصدٌ حتى
+      # تُثبَتَ الأرقامُ أولاً — فتحُهُ يُسقطُ مشتركاً حيّاً في منتصفِ تحميلِه.
+      Quota__EnforceEnabled: ${QUOTA_ENFORCE_ENABLED:-false}
+      Quota__IntervalMinutes: ${QUOTA_INTERVAL_MINUTES:-5}
+      Quota__SendCoaDisconnect: ${QUOTA_SEND_COA_DISCONNECT:-false}
       Radacct__IndexesEnabled: ${RADACCT_INDEXES_ENABLED:-true}
       Radacct__PartitioningEnabled: ${RADACCT_PARTITIONING_ENABLED:-false}
       Seed__AllowDemoAccounts: ${SEED_ALLOW_DEMO_ACCOUNTS:-false}

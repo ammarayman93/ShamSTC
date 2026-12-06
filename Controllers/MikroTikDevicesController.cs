@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
+using ISPSystem.Models;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,12 +17,14 @@ namespace ISPSystem.Controllers
     public class MikroTikDevicesController : ControllerBase
     {
         private readonly MikroTikDeviceService _service;
+        private readonly TowerAdoptionService _tower;
         private readonly ILogger<MikroTikDevicesController> _logger;
 
         public MikroTikDevicesController(MikroTikDeviceService service,
-            ILogger<MikroTikDevicesController> logger)
+            TowerAdoptionService tower, ILogger<MikroTikDevicesController> logger)
         {
             _service = service;
+            _tower = tower;
             _logger = logger;
         }
 
@@ -29,7 +32,8 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> GetAll()
         {
             var devices = await _service.GetAll();
-            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices)));
+            var counts = await _service.CountClientsByServerAsync();
+            return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices, counts)));
         }
 
         /// <summary>لوحة الفروع: تجميع حسب Region</summary>
@@ -60,7 +64,8 @@ namespace ISPSystem.Controllers
             try
             {
                 var result = await _service.Create(request.ToEntity());
-                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result), "تم إضافة السيرفر بنجاح"));
+                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.From(result),
+                    result.TowerAdoption?.Sentence ?? "تم إضافة السيرفر بنجاح"));
             }
             catch (Exception ex)
             {
@@ -128,9 +133,38 @@ namespace ISPSystem.Controllers
                 device.Status,
                 device.RouterIdentity,
                 device.RouterOsVersion,
+                device.RadiusWarnings,
                 device.LastCheckedAt,
                 device.LastError
             }));
+        }
+
+        /// <summary>
+        /// إعادةُ إبراجٍ وقراءةِ ما على السيرفر: للراوترِ الذي لم يُجبْ وقتَ الإضافةِ —
+        /// أُضيفَ والنفقُ لم يُرفَع، أو رُفِعَ النفقُ بعدَها. لا يمسُّ اتصالاً ولا يقطعُ
+        /// جلسةً؛ يقرأُ جدولَ الجيرانِ ويُدْمِجُ ما فيهِ في جردِ البرج.
+        /// </summary>
+        [HttpPost("{id}/scan-tower")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> ScanTower(int id)
+        {
+            if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
+
+            TowerAdoptionReport report;
+            try
+            {
+                report = await _tower.AdoptAsync(id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Scan tower for device {DeviceId} failed", id);
+                return BadRequest(ApiResponse<string>.Fail("تعذّر إبراجُ السيرفر أو قراءةُ تجهيزاتِه — راجع سجلَّ الخادم"));
+            }
+
+            if (report == null)
+                return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
+
+            return Ok(ApiResponse<object>.Ok(report, report.Sentence));
         }
 
         [HttpPost("check-all")]
@@ -139,13 +173,25 @@ namespace ISPSystem.Controllers
             try
             {
                 var devices = await _service.CheckAllConnections();
-                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices)));
+                var counts = await _service.CountClientsByServerAsync();
+                return Ok(ApiResponse<object>.Ok(MikroTikDeviceResponse.FromMany(devices, counts)));
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Check all MikroTik devices failed");
                 return StatusCode(502, ApiResponse<string>.Fail("تعذّر فحص أجهزة MikroTik — راجع سجل الخادم"));
             }
+        }
+
+        /// <summary>
+        /// جدول nas كما هو في قاعدة RADIUS، مع البطاقة التي يشير إليها كل سطر.
+        /// قراءةٌ فقط ولا قيمة لأي سرّ: الطولُ والمصدرُ «عام/جهاز» وحسب.
+        /// </summary>
+        [HttpGet("nas")]
+        public async Task<IActionResult> GetNasBoard()
+        {
+            var board = await _service.ListNasAsync();
+            return Ok(ApiResponse<object>.Ok(board));
         }
 
         /// <summary>
@@ -190,6 +236,13 @@ namespace ISPSystem.Controllers
             if (connectionType.Length > 0 &&
                 !new[] { "L2TP", "WireGuard", "Direct" }.Contains(connectionType, StringComparer.OrdinalIgnoreCase))
                 return "نوع الاتصال يجب أن يكون L2TP أو WireGuard أو Direct";
+
+            // نمطُ الخدمةِ يقرّرُ أين تُقرأُ الجلساتُ: قيمةٌ حرّةٌ هنا تعني راوترَ HotSpotٍ
+            // يُقاسُ بأسطرِ PPP الفارغةِ فيُعلَنُ «لا أحدَ متصلٍ» على شبكةٍ مليئةٍ بالمشتركين.
+            var serverMode = (request.ServerMode ?? string.Empty).Trim();
+            if (serverMode.Length > 0 &&
+                !new[] { "PPPoE", "HotSpot" }.Contains(serverMode, StringComparer.OrdinalIgnoreCase))
+                return "نمط الخدمة يجب أن يكون PPPoE أو HotSpot";
 
             if (request.ApiPort is < 1 or > 65535)
                 return "منفذ API يجب أن يكون بين 1 و65535";

@@ -421,10 +421,13 @@ public class RadiusPacketTests
         var request = RadiusCoaService.BuildCoaRequest(40, 7, "alice", "router-a", secret);
         var secretBytes = Encoding.UTF8.GetBytes(secret);
 
-        // NAS يقرأ الحزمة كما أُرسلت ويصفّر قيمة الـ MA وحدها؛ تصفير مصادق الطلب
-        // هنا كان يرفض كل راوتر حيّ فصلَ الجلسة بصمت.
+        // المصادق العشوائي يبقى في الحزمة، لكن HMAC الـMA يُحسب عليه مُصفَّراً.
+        // القياسُ الحيّ على RB5009/7.25: الحسابُ بالعرفِ الكاملِ مرّ إحدى عشرةَ مرةً
+        // بلا ردٍّ والجلسةُ قائمة، والحسابُ بمصادقٍ مُصفَّرٍ جاءَ منه Disconnect-ACK
+        // فقطعَ الجلسة — وهو ما يرسله radclient. فلا يُعادُ هذا إلى العرفِ الكامل.
         var zeroed = (byte[])request.Clone();
         Array.Clear(zeroed, zeroed.Length - 16, 16);
+        Array.Clear(zeroed, 4, 16);
 
         using var hmac = new HMACMD5(secretBytes);
         var expectedMac = hmac.ComputeHash(zeroed);
@@ -433,6 +436,10 @@ public class RadiusPacketTests
         Assert.Equal(expectedMac, request[^16..]);
         Assert.NotEqual(new byte[16], request[4..20]);
         Assert.NotEqual(request[4..20], RadiusCoaService.BuildCoaRequest(40, 7, "alice", "router-a", secret)[4..20]);
+
+        var fullAuthenticatorVariant = (byte[])request.Clone();
+        Array.Clear(fullAuthenticatorVariant, fullAuthenticatorVariant.Length - 16, 16);
+        Assert.NotEqual(hmac.ComputeHash(fullAuthenticatorVariant), request[^16..]);
     }
 
     [Fact]

@@ -14,8 +14,10 @@ ListenPort = 51820
 PrivateKey = {{SERVER_PRIVATE_KEY}}
 
 # السماح بالتوجيه بين النفق وبقية الشبكات (حاويات Docker، الخدمات المحلية)
-PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT
+# الماسكاريد ضروري: الخلفية تصدر من 172.18.0.0/16، والراوتر لا يعرف طريقاً لها
+# إلا النفق، فرزّها بلا ترجمة مصدر تُفقد الردود على الإنترنت العام.
+PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o wg0 ! -s 10.200.0.0/24 -j MASQUERADE
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o wg0 ! -s 10.200.0.0/24 -j MASQUERADE
 
 # ---------------------------------------------------------------------------
 # الـ peers تُضاف تلقائياً في نهاية هذا الملف بواسطة add-peer.sh بالشكل:

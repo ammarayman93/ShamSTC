@@ -25,14 +25,14 @@ namespace ISPSystem.Services
             _configuration = configuration;
         }
 
-        public Task<HealthCheckResult> CheckHealthAsync(
+        public async Task<HealthCheckResult> CheckHealthAsync(
             HealthCheckContext context, CancellationToken cancellationToken = default)
         {
             var maxAgeHours = _configuration.GetValue("Backup:HealthMaxAgeHours", 36);
 
             if (!_configuration.GetValue("Backup:CreateDaily", true))
-                return Task.FromResult(HealthCheckResult.Healthy(
-                    "النسخ المجدول مطفي (Backup:CreateDaily=false) — لا يُتوقّع ملفات جديدة."));
+                return HealthCheckResult.Healthy(
+                    "النسخ المجدول مطفي (Backup:CreateDaily=false) — لا يُتوقّع ملفات جديدة.");
 
             var newest = !Directory.Exists(_backups.BackupDirectory)
                 ? null
@@ -43,7 +43,7 @@ namespace ISPSystem.Services
                     .FirstOrDefault();
 
             if (newest == null)
-                return Task.FromResult(HealthCheckResult.Unhealthy("لا توجد أي نسخة احتياطية في مجلد النسخ."));
+                return HealthCheckResult.Unhealthy("لا توجد أي نسخة احتياطية في مجلد النسخ.");
 
             var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(newest);
             var data = new System.Collections.Generic.Dictionary<string, object>
@@ -63,29 +63,31 @@ namespace ISPSystem.Services
             }
 
             if (age > TimeSpan.FromHours(maxAgeHours))
-                return Task.FromResult(HealthCheckResult.Unhealthy(
-                    $"أحدث نسخة عمرها {Math.Round(age.TotalHours, 1)} ساعة (السقف {maxAgeHours}).", data: data));
+                return HealthCheckResult.Unhealthy(
+                    $"أحدث نسخة عمرها {Math.Round(age.TotalHours, 1)} ساعة (السقف {maxAgeHours}).", data: data);
 
             // النسخُ المحليُّ ضمن العمرِ والوجهةُ الخارجيةَ صمّاء: السقفُ الزمنيُّ لا يسأل
             // هل خرجتْ نسخةٌ فعلاً، ف بلا هذه القراءة يبدو Healthy لمن لا يجد شيئاً في Drive.
-            var offsite = _pipeline.OffsiteState;
+            // الحالةُ تُقرأُ من الدالةِ لا من خاصيةٍ: وجهةُ تبويبِ النسخِ تُخزَّنُ في القاعدةِ
+            // بعدَ الإقلاعِ، وخاصيةٌ لا تنتظرُها تقولُ «مطفأٌ» عن رفعٍ مضبوطٌ أمامَ المديرِ.
+            var offsite = await _pipeline.GetOffsiteStateAsync();
             data["offsite"] = offsite;
             if (offsite == "blocked-no-encryption")
-                return Task.FromResult(HealthCheckResult.Degraded(
-                    "طُلب الدفعُ الخارجي (Backup:Offsite:Enabled=true) لكن التشفيرَ مطفأ — لا يُرفع شيءٌ إلى الوجهة إطلاقاً.", data: data));
+                return HealthCheckResult.Degraded(
+                    "طُلب الرفعُ الخارجيُّ (من اللوحةِ أو Backup:Offsite:Enabled) لكن التشفيرَ مطفأ — لا يُرفع شيءٌ إلى الوجهة إطلاقاً.", data: data);
             if (offsite == "waiting")
-                return Task.FromResult(HealthCheckResult.Degraded(
-                    "الدفعُ الخارجي مضبوطٌ ولم يعمل خطُّ النسخ منذ هذا الإقلاع — لا دليلَ بعدُ على نسخةٍ في الوجهة.", data: data));
+                return HealthCheckResult.Degraded(
+                    "الدفعُ الخارجي مضبوطٌ ولم يعمل خطُّ النسخ منذ هذا الإقلاع — لا دليلَ بعدُ على نسخةٍ في الوجهة.", data: data);
             if (offsite == "failing")
-                return Task.FromResult(HealthCheckResult.Unhealthy(
-                    $"الدفعُ الخارجي مطلوبٌ ولا يتمّ: {last?.Error ?? "لم تُدفع أيُّ نسخةٍ إلى الوجهة في آخر تشغيل."}", data: data));
+                return HealthCheckResult.Unhealthy(
+                    $"الدفعُ الخارجي مطلوبٌ ولا يتمّ: {last?.Error ?? "لم تُدفع أيُّ نسخةٍ إلى الوجهة في آخر تشغيل."}", data: data);
 
             if (_pipeline.EncryptionEnabled && last != null && !last.Success)
-                return Task.FromResult(HealthCheckResult.Unhealthy(
-                    $"آخر تشغيل نسخ فشل: {last.Error}", data: data));
+                return HealthCheckResult.Unhealthy(
+                    $"آخر تشغيل نسخ فشل: {last.Error}", data: data);
 
             var tail = offsite == "pushing" ? " والدفعُ الخارجي مؤكَّدٌ في آخر تشغيل." : "";
-            return Task.FromResult(HealthCheckResult.Healthy("النسخ ضمن العمر المقبول." + tail, data: data));
+            return HealthCheckResult.Healthy("النسخ ضمن العمر المقبول." + tail, data: data);
         }
     }
 }

@@ -90,6 +90,7 @@ import {
     FactCheck as AuthLogIcon,
     Savings as SavingsIcon,
     Insights as AnalyticsIcon,
+    ListAlt as NasIcon,
 } from '@mui/icons-material';
 import { useAuth } from '../context/AuthContext';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
@@ -215,6 +216,9 @@ const menuStructure: MenuEntry[] = [
                 // لذلكَ حقُّها واحدٌ ولا تُجمَعُ معَ لوحةِ المرورِ في ورقةٍ واحدةٍ.
                 { path: '/analytics', label: 'لوحاتُ التحليلِ', icon: <AnalyticsIcon />, permissions: ['analytics.view'] },
                 { path: '/radius-sessions', label: 'جلسات RADIUS الحيّة', icon: <SessionsIcon />, permissions: ['radius.view', 'radius.disconnect', 'radius.boost'] },
+                // جدولُ nas هو بابُ الراديوس على الراوتر: لوحةٌ تُرى فيها السطورُ وتُكتب،
+                // لا خانةٌ مخفيّةٌ داخل صفحةِ الأجهزة، لأنّ ما فيها يقرّرُ القبولَ والرفضَ.
+                { path: '/radius-nas', label: 'جدول NAS (RADIUS)', icon: <NasIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
                 { path: '/ip-pools', label: 'مجمّعات العناوين', icon: <IpamIcon />, permissions: ['ipam.view', 'ipam.manage'] },
                 { path: '/branches', label: 'الفروع والمدن', icon: <BranchIcon />, permissions: ['clients.view', 'mikrotik.view'] },
                 { path: '/invoices', label: 'فواتير الاشتراك', icon: <DescriptionIcon />, permissions: ['invoices.view'] },

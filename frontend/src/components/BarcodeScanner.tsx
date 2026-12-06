@@ -33,6 +33,12 @@ const detectorCtor = () => (window as unknown as { BarcodeDetector?: DetectorCto
 const FRAME_MS = 240;
 const JS_FRAME_MS = 300;
 const MAX_SIDE = 900;
+// صبرٌ محسوبٌ لا دورٌ أبديّ: خمسةُ ثوانٍ بلا إطارٍ تعني أنَّ الكاميرا فُتحتْ
+// نظريّاً ولم تصلْ منها صورةٌ، والانتظارُ على شاشةٍ سوداءَ أضرُّ من بابٍ مفتوحٍ.
+const FRAME_WAIT_LIMIT = 20;
+// والمحرّكُ السريعُ يسألُ صيغةً واحدةً في كلِّ إطارٍ، فإنْ لم يقرأْ خمسةَ عشرَ
+// ثانيةً متتابعةً فالمعطَّلُ هو المحرّكُ لا الملصقةُ، فيُسلَّمُ للعملِ الأعمِّ.
+const NATIVE_MISS_LIMIT = 60;
 
 let zxingLoading: Promise<typeof import('@zxing/library')> | null = null;
 const loadZxing = () => (zxingLoading ??= import('@zxing/library'));
@@ -50,6 +56,8 @@ export default function BarcodeScanner({ open, onClose, onDetected }: Props) {
   const streamRef = useRef<MediaStream | null>(null);
   const fileUrlRef = useRef('');
   const pausedRef = useRef(false);
+  const frameWaitRef = useRef(0);
+  const missRef = useRef(0);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
@@ -144,29 +152,67 @@ export default function BarcodeScanner({ open, onClose, onDetected }: Props) {
       .catch(() => false);
   };
 
+  // تحويلٌ إلى محرّكِ JavaScript وحدهُ لا أكثر: لا يُعادُ فتحُ الكاميرا ولا يُمسُّ
+  // البثُّ، والمحرّكُ البديلُ يُحمَّلُ عندَ الحاجةِ كما كانَ.
+  const demoteToJs = () => {
+    loadZxing()
+      .then(() => {
+        if (pausedRef.current) return;
+        engineRef.current = 'js';
+        missRef.current = 0;
+        setNote('المحرّكُ السريعُ لم يقرأْ شيئاً — المتابعةُ بالمحرّكِ الأعمِّ. إنْ ارتجّتِ اليدُ فجمّدِ اللقطةَ ليقرأَ صورةً واحدةً.');
+        timerRef.current = window.setTimeout(loop, JS_FRAME_MS);
+      })
+      .catch(() => {
+        setBusy(false);
+        setError('تعذّر تحميل محرّك القراءة داخل المتصفح — جمّدِ اللقطةَ أو ارفعْ صورةَ الملصقةِ، أو اكتبِ الرقمَ.');
+      });
+  };
+
   const loop = () => {
     if (pausedRef.current) return;
     const video = videoRef.current;
-    if (!video || video.readyState < 2) {
+    if (!video || video.readyState < 2 || !video.videoWidth) {
+      if (++frameWaitRef.current > FRAME_WAIT_LIMIT) {
+        // الصمتُ هنا كذبٌ: بثٌّ بلا إطارٍ يبدو للموظّفِ «يبحثُ»، فَيُقالُ لهُ
+        // البابُ الآخرُ ويُوقَفُ الدورانُ على شاشةٍ سوداءَ.
+        stop();
+        setBusy(false);
+        setLive(false);
+        setError('الكاميرا فُتحتْ لكن لم تصلْ منها صورةٌ — صوّرِ الملصقةَ بهاتفكَ وارفعْ صورتَها بالأسفلَ، أو اكتبِ الرقمَ ومرّرِ الماسحَ الضوئيَ.');
+        return;
+      }
       timerRef.current = window.setTimeout(loop, FRAME_MS);
       return;
     }
+    frameWaitRef.current = 0;
     read(video).then((hit) => {
-      if (!hit && !pausedRef.current) {
-        timerRef.current = window.setTimeout(loop, engineRef.current === 'js' ? JS_FRAME_MS : FRAME_MS);
+      if (hit || pausedRef.current) return;
+      missRef.current += 1;
+      if (engineRef.current === 'native' && missRef.current >= NATIVE_MISS_LIMIT) {
+        demoteToJs();
+        return;
       }
+      timerRef.current = window.setTimeout(loop, engineRef.current === 'js' ? JS_FRAME_MS : FRAME_MS);
     });
   };
 
   const openCamera = () => {
     navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } } })
-      .then(async (stream) => {
+      .then((stream) => {
         streamRef.current = stream;
-        setLive(true);
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          await videoRef.current.play().catch(() => undefined);
+        // الوصلُ هنا لا بعدَ setLive: العنصرُ المخفيُّ بـ `display` يبقى مركَّباً
+        // فيشملُهُ المرجعُ، أمّا بشرطِ `{live && …}` فكانَ يُركَّبُ بعدَ هذهِ السطوره
+        // فيُقرأُ المرجعُ فارغاً وتُترَكُ الكاميرا مفتوحةً على لا شيءَ — وهوَ
+        // «قارئٌ لا يعملُ» الذي لا يُرى سببُهُ في أيِّ سجلٍّ.
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          void video.play().catch(() => undefined);
         }
+        frameWaitRef.current = 0;
+        missRef.current = 0;
+        setLive(true);
         setBusy(false);
         timerRef.current = window.setTimeout(loop, FRAME_MS);
       })
@@ -254,9 +300,10 @@ export default function BarcodeScanner({ open, onClose, onDetected }: Props) {
     setStill('');
     stillRef.current = null;
     pausedRef.current = false;
+    frameWaitRef.current = 0;
     if (!live) { setBusy(false); return; }
     setBusy(true);
-    videoRef.current?.play().catch(() => undefined);
+    void videoRef.current?.play().catch(() => undefined);
     timerRef.current = window.setTimeout(loop, FRAME_MS);
   };
 
@@ -285,9 +332,15 @@ export default function BarcodeScanner({ open, onClose, onDetected }: Props) {
       <DialogTitle>التقاط باركود بالكاميرا</DialogTitle>
       <DialogContent>
         <Box sx={{ position: 'relative', bgcolor: 'grey.900', borderRadius: 2, overflow: 'hidden', minHeight: live ? 200 : 0 }}>
-          {live && (
-            <video ref={videoRef} playsInline muted style={{ width: '100%', display: still ? 'none' : 'block' }} />
-          )}
+          {/* بلا شرطِ تركيبٍ: elementٌ لا يُركَّبُ إلا بعدَ أن يُقرَّرَ بثُّهُ كانَ
+              يصلُ متأخّراً عن يدٍ تصلُهُ، فتبقى الكاميرا مفتوحةً على عنصرٍ لا صورةَ فيهِ. */}
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            autoPlay
+            style={{ width: '100%', display: live && !still ? 'block' : 'none' }}
+          />
           {still && (
             <Box
               component="img"
