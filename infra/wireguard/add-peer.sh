@@ -41,7 +41,15 @@ chmod 700 "$WG_DIR/config" "$PEERS_DIR"
 umask 077
 
 # --- أول تشغيل: إنشاء إعدادات السيرفر ---------------------------------------
+# الحارسُ ليسَ رفاهيةً: التوليدُ من القالبِ يمحو كلَّ [Peer] قائمٍ، فيبقى كلُّ
+# راوترٍ بمفتاحٍ لا يعرفُهُ السيرفرُ — وهوَ ما أسقطَ نفقَ راوترٍ كاملٍ حينَ أُعيدَ
+# إنشاءُ config/wg0.conf بعدَ حذفِهِ (قياسٌ 2026-12-07: peerٌ واحدٌ بقيَ من ثلاثةٍ).
 if [ ! -f "$CONF" ]; then
+  if compgen -G "$PEERS_DIR/*.rsc" > /dev/null; then
+    echo "خطأ: $CONF مفقودٌ، وpeers/ فيه ملفاتُ راوتراتٍ — التوليدُ من القالبِ يتركُ كلَّ راوترٍ بلا peerٍ معتمدٍ." >&2
+    echo "أرجِعِ الملفَ من نسخةٍ احتياطيةٍ في config/backups/، أو أعدْ توليدَ كلِّ راوترٍ بـ$0 بعدَ التوليدِ الأولِ." >&2
+    exit 1
+  fi
   echo "» أول تشغيل: توليد مفتاح السيرفر..."
   SERVER_PRIV="$(wg genkey)"
   sed "s|{{SERVER_PRIVATE_KEY}}|$SERVER_PRIV|" "$WG_DIR/wg0.conf.template" > "$CONF"
@@ -85,6 +93,13 @@ for vlan in "${VLAN_LIST[@]:-}"; do
   NAT_BLOCK+="$NAT_RULE"
 done
 
+BACKUP_DIR="$WG_DIR/config/backups"
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
+cp -p "$CONF" "$BACKUP_DIR/wg0.conf.$(date +%Y%m%d-%H%M%S)"
+ls -1t "$BACKUP_DIR" | tail -n +21 | while read -r old; do rm -f "$BACKUP_DIR/$old"; done
+
+PEERS_BEFORE="$(grep -c '^\[Peer\]' "$CONF" || true)"
 {
   echo ""
   echo "[Peer]"
@@ -92,6 +107,12 @@ done
   echo "PublicKey = $ROUTER_PUB"
   echo "AllowedIPs = $ALLOWED_IPS"
 } >> "$CONF"
+PEERS_AFTER="$(grep -c '^\[Peer\]' "$CONF" || true)"
+if [ "$PEERS_AFTER" -ne "$((PEERS_BEFORE + 1))" ]; then
+  cp -p "$BACKUP_DIR/wg0.conf.$(ls -1t "$BACKUP_DIR" | head -1)" "$CONF"
+  echo "خطأ: لم تُضَفْ كتلةُ [Peer] واحدةٌ ($PEERS_BEFORE ← $PEERS_AFTER) — أُعيدَ الملفُّ من $BACKUP_DIR" >&2
+  exit 1
+fi
 
 # --- إعادة تحميل دون قطع الجلسات القائمة --------------------------------------
 if docker ps --format '{{.Names}}' | grep -q '^shamstc-wireguard$'; then
@@ -140,6 +161,7 @@ ${NAT_BLOCK}
 
 # --- التحقق -----------------------------------------------------------------
 # :put [:ping 10.200.0.1 count=3]
+# /ip address print where interface=wg-shamstc   ← يجبُ أن يطابقَ $TUNNEL_IP حرفيّاً
 # /interface wireguard peers print status
 EOF
 
