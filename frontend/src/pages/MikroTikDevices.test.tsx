@@ -36,4 +36,30 @@ describe('MikroTikDevices', () => {
             expect.objectContaining({ apiPort: 0 }),
         ));
     });
+
+    it('does not call a device nobody has probed a disconnected one', async () => {
+        // العاملُ لم يعدْ يحمرُّ من صمتِ SNMP، فبقيتْ بطاقةٌ لم يفتحْ عليها أحدٌ جلسةَ API
+        // بـ«Unknown» وبلا وقتِ فحصٍ. لو عُرضتْ «غيرَ متصل» لكانَ الصمتُ جواباً، وهربَ
+        // المشغّلُ ليُصلِحَ وصلةً لم يسألْها قطّ. أمّا التي رُفضتْ فعلاً فتبقى ساقطةً.
+        const neverProbed = {
+            id: 1, name: 'RB5009_test', region: 'درعا', ipAddress: '10.200.0.2',
+            username: 'admin', apiPort: 8728, isEnabled: true,
+            isOnline: false, status: 'Unknown', lastCheckedAt: null,
+        };
+        const refused = {
+            id: 2, name: 'Ham_vilat', region: 'دمشق', ipAddress: '10.200.0.3',
+            username: 'admin', apiPort: 8728, isEnabled: true,
+            isOnline: false, status: 'Offline', lastCheckedAt: '2026-12-07T12:50:05',
+        };
+        api.get.mockImplementation(async (url: string) => (
+            url === '/mikrotik-devices'
+                ? { data: { data: [neverProbed, refused] } }
+                : { data: { data: { readable: true, globalSecretConfigured: true, rows: [] } } }
+        ));
+
+        render(<MikroTikDevices />);
+
+        expect(await screen.findByText('لم يُفحص')).toBeInTheDocument();
+        expect(screen.getByText('غير متصل')).toBeInTheDocument();
+    });
 });

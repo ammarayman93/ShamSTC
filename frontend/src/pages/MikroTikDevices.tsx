@@ -386,24 +386,42 @@ export default function MikroTikDevices() {
 
     const statusChip = (d: MikroTikDevice) => {
         const online = d.isOnline || d.status === 'Online';
-        return online ? (
-            <Chip
-                icon={<WifiIcon />}
-                label="متصل"
-                color="success"
-                size="small"
-                sx={{ fontWeight: 600 }}
-            />
-        ) : (
+        if (online) {
+            return (
                 <Chip
-                    icon={<WifiOffIcon />}
-                    label="غير متصل"
-                    color="error"
+                    icon={<WifiIcon />}
+                    label="متصل"
+                    color="success"
                     size="small"
-                    variant="outlined"
                     sx={{ fontWeight: 600 }}
                 />
             );
+        }
+        // «غير متصل» جوابٌ أطلقهُ فحصٌ طرقَ الراوترَ على منفذِ API نفسِه؛ أمَّا بطاقةٌ لم
+        // يَسألْها أحدٌ بعدُ فلا تُعرَضُ ساقطةً، وإلا هرَبَ المشغّلُ ليُصلِحَ وصلةً سليمةً (#280).
+        if (!d.lastCheckedAt && d.status !== 'Offline') {
+            return (
+                <Tooltip title="لم يُسأل هذا الراوتر بعدُ — اضغط فحص الاتصال ليفتح عليه جلسة API">
+                    <Chip
+                        icon={<WifiOffIcon />}
+                        label="لم يُفحص"
+                        color="default"
+                        size="small"
+                        variant="outlined"
+                    />
+                </Tooltip>
+            );
+        }
+        return (
+            <Chip
+                icon={<WifiOffIcon />}
+                label="غير متصل"
+                color="error"
+                size="small"
+                variant="outlined"
+                sx={{ fontWeight: 600 }}
+            />
+        );
     };
 
     // نمطُ الخدمةِ ليس زينةً: به تُقرأُ الجلساتُ من `/ppp/active` أو `/ip/hotspot/active`،

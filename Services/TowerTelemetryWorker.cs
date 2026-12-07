@@ -37,7 +37,9 @@ namespace ISPSystem.Services
     /// عامل التلمترية: سبر SNMP كل دورة افتراضياً 45 ثانية.
     /// الراوترات: uptime + CPU + ذاكرة (OIDs خاصة بMikroTik) + عدد جلسات PPPoE عبر API.
     /// نقاط الوصول وأجهزة المشتركين: uptime → Online/Offline.
-    /// يحدّث أيضاً حالة MikroTikDevice المرتبط حتى تبقى لوحة الأجهزة متسقة.
+    /// حكمُ الحالةِ هنا محصورٌ في <c>NasRouter</c>: فالسبرُ يسألُ باباً غيرَ بابِ لوحةِ
+    /// الأجهزةِ، ولا يقرّرُ «متصل/غير متصل» لبطاقةِ MikroTikDevice — ذلكَ حُكمُ فحصِ API،
+    /// يُقالُ حينَ سُئِلَ الراوترُ فعلاً لا حينَ سكتَ بروتوكولٌ مجاورٌ (#280).
     /// </summary>
     public class TowerTelemetryWorker : BackgroundService
     {
@@ -85,7 +87,7 @@ namespace ISPSystem.Services
             }
         }
 
-        private async Task PollOnceAsync(CancellationToken ct)
+        internal async Task PollOnceAsync(CancellationToken ct)
         {
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -137,13 +139,10 @@ namespace ISPSystem.Services
 
                 if (values.Count == 0)
                 {
+                    // السكونُ على 161 ليس جواباً على 8728: فلا تُحمَرُّ بطاقةٌ لأنَّ SNMP
+                    // لم يُجبْ — قد يكونُ الراوترُ حيّاً يُقرأُ من API، وقد يكونُ العنوانُ
+                    // الذي يسبرُهُ هذا العاملُ غيرَ عنوانِ البطاقةِ أصلاً (#280).
                     router.Status = "Offline";
-                    if (router.MikroTikDevice != null)
-                    {
-                        router.MikroTikDevice.IsOnline = false;
-                        router.MikroTikDevice.Status = "Offline";
-                        router.MikroTikDevice.LastCheckedAt = DateTime.Now;
-                    }
                     offline++;
                     if (alerts != null && wasUp)
                         transitions.Add(new AlertService.TowerTransition
@@ -189,13 +188,9 @@ namespace ISPSystem.Services
                     && memTotal.ToLong() > 0)
                     router.MemoryUsedPercent = Math.Round(memUsed.ToLong() * 100.0 / memTotal.ToLong(), 1);
 
-                if (router.MikroTikDevice != null)
-                {
-                    router.MikroTikDevice.IsOnline = true;
-                    router.MikroTikDevice.Status = "Online";
-                    router.MikroTikDevice.LastCheckedAt = DateTime.Now;
-                    router.MikroTikDevice.LastError = null;
-                }
+                // ولا تُخضرُّ بطاقةٌ لأنَّ SNMP أجابَ: سطرٌ حيٌّ على 161 لا يُثبتُ أنَّ
+                // بياناتِ API صالحةٌ ولا أنَّ المنفذَ يعملُ، فالبطاقةُ تشهدُ لفحصٍ سألَ
+                // الراوترَ على بابِهِ لا لشهادةِ جوارِهِ (#280).
 
                 // عدد الجلسات النشطة عبر RouterOS API — كل كم دورات لعدم إثقال الجهاز
                 if (mikroTik != null && router.MikroTikDeviceId != null
