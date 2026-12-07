@@ -71,13 +71,20 @@ namespace ISPSystem.backend.Controllers
         /// الإيصالُ يقول أين نزل المال: «صندوقُ التفعيلات» كذبٌ على قبضٍ دخل صندوق
         /// الدولار، والدولارُ بلا عددِه لا يطمئنّ إليه المحاسب.
         /// </summary>
-        private static string ReceiptMessage(PaymentReceipt payment)
+        internal static string ReceiptMessage(PaymentReceipt payment)
         {
             var box = string.IsNullOrWhiteSpace(payment.CashBoxName) ? "الصندوق" : payment.CashBoxName;
             var cur = InvoiceCurrency.Normalize(payment.SettlementCurrency);
-            if (!InvoiceCurrency.IsForeign(cur))
-                return $"تم تسجيل الدفعة في {box}";
-            return $"تم تسجيل الدفعة في {box} — {payment.SettlementAmount:N2} {InvoiceCurrency.Label(cur)}";
+            var msg = InvoiceCurrency.IsForeign(cur)
+                ? $"تم تسجيل الدفعة في {box} — {payment.SettlementAmount:N2} {InvoiceCurrency.Label(cur)}"
+                : $"تم تسجيل الدفعة في {box}";
+
+            // المالُ نزلَ والشبكةُ لم تُعلَمْ: الإيصالُ الذي يكتفي بـ«تم» يُغلقُ الشاشةَ
+            // على مشتركٍ يدفعُ ولا يتصل. الجملةُ تُقرأُ هنا لا في السجلِّ وحدَهُ.
+            if (payment.RadiusWarnings != null && payment.RadiusWarnings.Count > 0)
+                msg += " — المالُ قُبِضَ لكنَّ الشبكةَ لم تكتمل: " + string.Join("؛ ", payment.RadiusWarnings);
+
+            return msg;
         }
 
         /// <summary>سجل التحصيل — لمراكز الطالب فقط؛ الفرع خارج نطاقه 403 لا قائمة فارغة.</summary>

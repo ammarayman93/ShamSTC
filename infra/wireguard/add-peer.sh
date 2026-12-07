@@ -45,8 +45,14 @@ umask 077
 # راوترٍ بمفتاحٍ لا يعرفُهُ السيرفرُ — وهوَ ما أسقطَ نفقَ راوترٍ كاملٍ حينَ أُعيدَ
 # إنشاءُ config/wg0.conf بعدَ حذفِهِ (قياسٌ 2026-12-07: peerٌ واحدٌ بقيَ من ثلاثةٍ).
 if [ ! -f "$CONF" ]; then
-  if compgen -G "$PEERS_DIR/*.rsc" > /dev/null; then
-    echo "خطأ: $CONF مفقودٌ، وpeers/ فيه ملفاتُ راوتراتٍ — التوليدُ من القالبِ يتركُ كلَّ راوترٍ بلا peerٍ معتمدٍ." >&2
+  # peers/*.rsc مقيدةٌ بـ .gitignore وتضيعُ مع الجهاز، فليست دليلاً على أن النفقَ فارغ.
+  # الحكمُ للسيرفرِ الحيِّ نفسه: إن كان فيه peerٌ واحدٌ فالتوليدُ من القالبِ يمحوهُ.
+  LIVE_PEERS=0
+  if docker ps --format '{{.Names}}' | grep -q '^shamstc-wireguard$'; then
+    LIVE_PEERS="$($COMPOSE exec -T wireguard wg show wg0 peers 2>/dev/null | grep -c . || true)"
+  fi
+  if compgen -G "$PEERS_DIR/*.rsc" > /dev/null || [ "${LIVE_PEERS:-0}" != "0" ]; then
+    echo "خطأ: $CONF مفقودٌ، والراوتراتُ قائمةٌ ($LIVE_PEERS peerٌ على السيرفر الحيّ، وملفاتُ peers/ موجودةٌ) — التوليدُ من القالبِ يتركُ كلَّ راوترٍ بمفتاحٍ لا يعرفُهُ السيرفرُ." >&2
     echo "أرجِعِ الملفَ من نسخةٍ احتياطيةٍ في config/backups/، أو أعدْ توليدَ كلِّ راوترٍ بـ$0 بعدَ التوليدِ الأولِ." >&2
     exit 1
   fi

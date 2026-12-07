@@ -33,6 +33,13 @@ namespace ISPSystem.Services
         public string InvoiceNumber { get; set; }
         public int? SubscriptionId { get; set; }
         public DateTime? NewEndDate { get; set; }
+
+        /// <summary>
+        /// ما لم يصلْ إلى الشبكةِ بعدَ القبضِ: قائمةٌ فارغةٌ تعني أنَّ البطاقةَ طابقتِ
+        /// اللوحةَ، وكلُّ جملةٍ فيها سطرٌ في RADIUS أو على الراوترِ لم يُكتبْ — فالمالُ
+        /// في الجيبِ والدخولُ موصدٌ، ولا يجوزُ أن يغطّيَ هذا إيصالٌ يقولُ «تمّ».
+        /// </summary>
+        public List<string> RadiusWarnings { get; set; } = new List<string>();
     }
 
     /// <summary>
@@ -61,14 +68,16 @@ namespace ISPSystem.Services
         private readonly CashBoxService _cashBoxes;
         private readonly BranchScopeService _branches;
         private readonly MessagingService _messaging;
+        private readonly SubscriptionProvisioningService _provisioning;
 
         public PaymentService(AppDbContext context, CashBoxService cashBoxes, BranchScopeService branches,
-            MessagingService messaging)
+            MessagingService messaging, SubscriptionProvisioningService provisioning)
         {
             _context = context;
             _cashBoxes = cashBoxes;
             _branches = branches;
             _messaging = messaging;
+            _provisioning = provisioning;
         }
 
         /// <summary>
@@ -274,10 +283,21 @@ namespace ISPSystem.Services
 
             tx.Commit();
 
-            // بعد الإغلاق لا قبله: رسالةُ «تم تفعيل اشتراكك» التي تسبق القيدَ المزدوج
-            // قد تعدُ بمالٍ لم يُقبَض. الطبقةُ لا ترمي، ففشلُ الرسالةِ لا يردّ الدفعة.
+            var receiptWarnings = new List<string>();
+
+            // الذرّيةُ أولاً ثمَ الشبكةُ: لا يُكتَبُ سطرُ RADIUS على مالٍ لم يُقبَض،
+            // ولا يُعلَنُ نجاحٌ كاملٌ على شبكةٍ لم تصلْها الأسطر. التحصيلُ كانَ يمدّدُ
+            // التاريخَ ويرفعُ حالةَ العميلِ ولا يلمسُ البطاقةَ — فيخرجُ الدافعُ من
+            // الشاشةِ «نشطاً» ويدخلُ RADIUS مرفوضاً، إلى أن يفتحَ موظفٌ التفعيلَ يدوياً.
             if (activeSubscription != null && extendSubscription)
+            {
+                receiptWarnings = await _provisioning.ApplyActiveAsync(
+                    client, activeSubscription.Plan, activeSubscription.EndDate, "تحصيل");
+
+                // بعد الإغلاق لا قبله: رسالةُ «تم تفعيل اشتراكك» التي تسبق القيدَ المزدوج
+                // قد تعدُ بمالٍ لم يُقبَض. الطبقةُ لا ترمي، ففشلُ الرسالةِ لا يردّ الدفعة.
                 await _messaging.EnqueueActivationAsync(activeSubscription.Id, userId);
+            }
 
             return new PaymentReceipt
             {
@@ -295,7 +315,8 @@ namespace ISPSystem.Services
                 InvoiceId = invoice?.Id,
                 InvoiceNumber = invoice?.InvoiceNumber,
                 SubscriptionId = activeSubscription?.Id,
-                NewEndDate = activeSubscription?.EndDate
+                NewEndDate = activeSubscription?.EndDate,
+                RadiusWarnings = receiptWarnings
             };
         }
 

@@ -6,6 +6,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ISPSystem.Services
 {
+    /// <summary>
+    /// رفضٌ بسببٍ واضح يصل الشاشة كما كُتب. بلا نوعٍ مستقلٍّ كانَ الالتفافُ
+    /// بـ catch (Exception) يجعل عطلَ القاعدةِ يظهرُ للموظّفِ رسالةَ «مرفوض»
+    /// عربيةً، فيعيد الطلبَ ظانّاً أنه أخطأ في الحالة.
+    /// </summary>
+    public class TicketException : Exception
+    {
+        public TicketException(string message) : base(message) { }
+    }
+
     public class TicketService : ITicketService
     {
         private static readonly string[] Statuses = { "Open", "InProgress", "Resolved", "Closed" };
@@ -48,11 +58,11 @@ namespace ISPSystem.Services
         public async Task<Ticket> Create(CreateTicketDto dto)
         {
             if (dto.ClientId <= 0)
-                throw new Exception("ClientId غير صحيح");
+                throw new TicketException("ClientId غير صحيح");
 
             var clientExists = await _context.Clients.AnyAsync(c => c.Id == dto.ClientId);
             if (!clientExists)
-                throw new Exception("العميل غير موجود");
+                throw new TicketException("العميل غير موجود");
 
             var ticket = new Ticket
             {
@@ -81,7 +91,7 @@ namespace ISPSystem.Services
             // الحالة مفرداتٌ مغلقة لا نصّ حرّ: «Inprogres» بحرف ناقص تُختزن وتختفي
             // من كل عدّاد يعتمد عليها، ولوحة المهام تبني أعمدتها عليها.
             if (dto?.Status == null || !Statuses.Contains(dto.Status))
-                throw new Exception("حالة غير معروفة — المسموح: " + string.Join(" / ", Statuses));
+                throw new TicketException("حالة غير معروفة — المسموح: " + string.Join(" / ", Statuses));
 
             ticket.Status = dto.Status;
 

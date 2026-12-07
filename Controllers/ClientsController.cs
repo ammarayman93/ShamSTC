@@ -1714,10 +1714,15 @@ namespace ISPSystem.Controllers
             var username = client.Username;
 
             using var transaction = await _context.Database.BeginTransactionAsync();
+            // بطاقةُ RADIUS تُمحى على اتصالٍ آخرَ لا في هذهِ المعاملةِ، فليسَ لكلِّ
+            // فشلٍ «إلغاءٌ» واحدٌ: إن كانت قد مَحَت قبلَ أن يسقطَ الحذفُ عادَ الصفُّ
+            // من الجدولِ وبقيتِ البطاقةُ ذاهبةً، والرسالةُ يجبُ أن تقولَ هذا لا أكثر.
+            var radiusGone = false;
             try
             {
                 // 1. حذف من RADIUS نهائياً
                 var radiusDeleted = await _radius.DeleteUser(username);
+                radiusGone = radiusDeleted;
                 // الصفُّ من Clients والسطرُ من radcheck لا يمشيانِ في معاملةٍ واحدةٍ (اتصالانِ)،
                 // فالباقُ منهما إن نجحَ الأولُ وحدهُ بطاقةٌ مفتوحةٌ بلا صاحبٍ: تدخلُ الشبكةَ،
                 // لا شاشةَ تُمسكُها ولا فاتورةَ تُحصيها، وتُعدُّها §9 يتيماءً فشلاً.
@@ -1763,8 +1768,19 @@ namespace ISPSystem.Controllers
                 await transaction.RollbackAsync();
                 // نص MySQL الخام يحمل أسماء جداول وأعمدة — لا يُعرض في اللوحةِ، ولا يُمحى
                 // في stdout: فالسجلُّ هو الشاهدُ الوحيدُ لمن يأتي بعدَ ساعاتٍ من العطلِ.
-                _logger.LogError(ex, "DeletePermanent client {Id}: أُلغيَ كلُّ ما نُفِّذَ من الحذفِ النهائيِّ.", id);
-                return BadRequest(ApiResponse<string>.Fail("تعذّر الحذف النهائي، وأُلغي كل ما نُفِّذ منه — أبلغ المدير برسمة الصفحة"));
+                _logger.LogError(ex, "DeletePermanent client {Id}: أُلغيَ الحذفُ النهائيُّ بعدَ خطواتٍ نُفِّذَت.", id);
+                if (radiusGone)
+                {
+                    await _audit.LogSecurity("DeletePermanent", "Warning",
+                        $"حذف نهائي أُرجِعت صفوفُهُ للعميل {username}، وبطاقتُهُ في RADIUS مُمحوضةٌ — إعادةُ بناءِها بتعيينِ كلمةِ مرورٍ جديدةٍ.",
+                        "Client", id);
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "تعذّر الحذف النهائي، فأُرجِعت صفوفُ العميلِ إلى النظامِ — لكنَّ بطاقةَ RADIUS تُمحى على اتصالٍ " +
+                        "آخرَ لا يلغى، وهي الآن مُمحوضةٌ. العميلُ باقٍ في اللوحةِ ولا يدخلُ الشبكةَ: عيّنْ كلمةَ مرورِهِ " +
+                        "من بطاقتِهِ لتُبنى البطاقةُ من جديدٍ، ثمَّ أعدِ الحذفَ."));
+                }
+                return BadRequest(ApiResponse<string>.Fail(
+                    "تعذّر الحذف النهائي، وأُلغي كل ما نُفِّذ منه لا غيرُ — لا شيءَ مُمحى في RADIUS. أبلغِ المديرَ برسمةِ الصفحةِ."));
             }
         }
 

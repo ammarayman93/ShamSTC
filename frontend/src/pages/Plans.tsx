@@ -175,7 +175,9 @@ export default function Plans() {
         // التعديلُ لا يُحيّي باقةً أُطفئت: كانت true المطلقةُ تُرجِعُ باقاتِ الاستيرادِ
         // المعلَّقةَ إلى البيعِ لمجرَّدِ أنَّ أحداً فتحَ بطاقتَها وأغلقَها.
         isActive: editingPlan ? editingPlan.isActive : true,
-        sortOrder: plans.length + 1,
+        // التعديلُ يحفظُ مقعدَ الباقةِ: «عددُ الباقاتِ + 1» كان يدفعُ الباقةَ المفتَّحةَ
+        // إلى آخرِ القائمةِ في كلِّ مرةٍ يُصحَّحُ فيها سعرُها.
+        sortOrder: editingPlan ? editingPlan.sortOrder : 0,
       };
 
       if (editingPlan) {

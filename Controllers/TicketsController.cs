@@ -15,11 +15,13 @@ namespace ISPSystem.backend.Controllers
     {
         private readonly ITicketService _service;
         private readonly BranchScopeService _branches;
+        private readonly ILogger<TicketsController> _logger;
 
-        public TicketsController(ITicketService service, BranchScopeService branches)
+        public TicketsController(ITicketService service, BranchScopeService branches, ILogger<TicketsController> logger)
         {
             _service = service;
             _branches = branches;
+            _logger = logger;
         }
 
         private int? UserId
@@ -74,11 +76,10 @@ namespace ISPSystem.backend.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return StatusCode(500, new
-                {
-                    message = ex.Message,
-                    inner = ex.InnerException?.Message
-                });
+                // النصُّ الخامُ يصفُ أعمدةً وجداولٍ وسلسلةَ اتصالٍ أمام شاشةٍ عامةِ
+                // الوصولِ لكل موظفٍ: السجلُّ يحفظُ التفصيلَ، والواجهةُ تسمعُ حكماً.
+                _logger.LogError(ex, "قائمةُ التذاكرِ: تعذّرَ تحميلُها.");
+                return StatusCode(500, ApiResponse<string>.Fail("تعذّر تحميل التذاكر — السببُ في سجلِّ النظامِ."));
             }
         }
 
@@ -173,9 +174,14 @@ namespace ISPSystem.backend.Controllers
                 return Ok(ApiResponse<Ticket>.Ok(ticket));
             }
             catch (BranchScopeException) { throw; }
+            catch (TicketException tex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(tex.Message));
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                _logger.LogError(ex, "فتحُ تذكرةٍ: تعذّرَ الحفظُ.");
+                return StatusCode(500, ApiResponse<string>.Fail("تعذّر فتح التذكرة — السببُ في سجلِّ النظامِ."));
             }
         }
 
@@ -200,9 +206,14 @@ namespace ISPSystem.backend.Controllers
                 return Ok(ApiResponse<Ticket>.Ok(ticket));
             }
             catch (BranchScopeException) { throw; }
+            catch (TicketException tex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(tex.Message));
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                _logger.LogError(ex, "تغييرُ حالةِ التذكرةِ {Id}: تعذّرَ الحفظُ.", id);
+                return StatusCode(500, ApiResponse<string>.Fail("تعذّر تحديث حالة التذكرة — السببُ في سجلِّ النظامِ."));
             }
         }
 
@@ -263,9 +274,14 @@ namespace ISPSystem.backend.Controllers
                 }));
             }
             catch (BranchScopeException) { throw; }
+            catch (TicketException tex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(tex.Message));
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                _logger.LogError(ex, "الردُّ داخل التذكرةِ {Id}: تعذّرَ الحفظُ.", id);
+                return StatusCode(500, ApiResponse<string>.Fail("تعذّر حفظ الرد — السببُ في سجلِّ النظامِ."));
             }
         }
     }

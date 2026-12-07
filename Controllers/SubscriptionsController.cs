@@ -21,34 +21,28 @@ namespace ISPSystem.backend.Controllers
     {
         private readonly SubscriptionService _service;
         private readonly AppDbContext _context;
-        private readonly RadiusService _radius;
-        private readonly MikroTikService _mikroTik;
+        private readonly SubscriptionProvisioningService _provisioning;
         private readonly CashBoxService _cashBoxes;
         private readonly AuditService _audit;
         private readonly BranchScopeService _branches;
         private readonly MessagingService _messaging;
-        private readonly ILogger<SubscriptionsController> _logger;
 
         public SubscriptionsController(
             SubscriptionService service,
             AppDbContext context,
-            RadiusService radius,
-            MikroTikService mikroTik,
+            SubscriptionProvisioningService provisioning,
             CashBoxService cashBoxes,
             AuditService audit,
             BranchScopeService branches,
-            MessagingService messaging,
-            ILogger<SubscriptionsController> logger)
+            MessagingService messaging)
         {
             _service = service;
             _context = context;
-            _radius = radius;
-            _mikroTik = mikroTik;
+            _provisioning = provisioning;
             _cashBoxes = cashBoxes;
             _audit = audit;
             _branches = branches;
             _messaging = messaging;
-            _logger = logger;
         }
 
         private int? ActorId
@@ -164,62 +158,26 @@ namespace ISPSystem.backend.Controllers
                 await _context.SaveChangesAsync();
                 tx.Commit();
 
-                // RADIUS بعدَ نجاحِ الماليةِ: لو فشلَ القبضُ لم يُكتَبْ سطرُ راديوٍ،
-                // ولو فشلَ RADIUS بعدَ القبضِ فالسجلُّ الماليُّ صحيحٌ ويُبلَّغُ.
-                if (!await _radius.UpdateExpiration(client.Username, sub.EndDate))
-                    _logger.LogWarning("تفعيل {User}: سطرُ Expirationِ لم يصلْ إلى RADIUS — بقِيَ تاريخُ البطاقةِ كما هو، فالتجديدُ في اللوحةِ لا في الشبكةِ.",
-                        client.Username);
-                if (!await _radius.EnableUser(client.Username))
-                    _logger.LogWarning("تفعيل {User}: لم يُمحَ Auth-Type Reject — البطاقةُ ترفضُ الدخولَ رغمَ الاشتراكِ الحيِّ.",
-                        client.Username);
-                if (string.IsNullOrWhiteSpace(plan.Speed))
-                {
-                    _logger.LogWarning("تفعيل {User}: لا سرعةَ مكتوبةٌ في الباقةِ «{Plan}» — بقِيَ الحدُّ كما هو.",
-                        client.Username, plan.Name);
-                }
-                else if (!await _radius.UpdateSpeed(client.Username, plan.Speed))
-                {
-                    _logger.LogWarning("تفعيل {User}: الحدُّ {Speed} لم يصلْ إلى RADIUS — بقِيَ على السقفِ القديمِ.",
-                        client.Username, plan.Speed);
-                }
-                // الحصةُ تُكتَبُ معَ الحدِّ: باقةٌ محدودةٌ بلا سطرٍ في radreply تعني أنَّ
-                // السقفَ في اللوحةِ وحدَها، ومن يسألُ RADIUSَ يدخلُ بلا سقفٍ حتى دورةِ الرقيب.
-                if (!await _radius.UpdateQuota(client.Username, QuotaGuardService.QuotaBytes(plan.QuotaGB)))
-                    _logger.LogWarning(
-                        "تفعيل {User}: حصةُ الباقةِ «{Plan}» ({Quota} GB) لم تصلْ إلى RADIUS — لا سقفاً لبياناتِهِ على الشبكةِ.",
-                        client.Username, plan.Name, plan.QuotaGB);
-                try
-                {
-                    var session = PppSessionState.None;
-                    if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
-                    {
-                        session = await _mikroTik.KickActiveUserByDeviceIdAndCheck(
-                            client.Username,
-                            client.MikroTikServerId.Value);
-                    }
-                    if (session != PppSessionState.Dropped &&
-                        await _mikroTik.KickActiveUserAcrossDevices(client.Username))
-                    {
-                        session = PppSessionState.Dropped;
-                    }
-                    if (session == PppSessionState.Survived)
-                        _logger.LogWarning(
-                            "تفعيل {User}: السطرُ كُتبَ في RADIUS والجلسةُ على الراوترِ قائمةٌ — بقِيَ على الحدِّ القديمِ حتى تُفصلَ من شاشةِ الجلساتِ.",
-                            client.Username);
-                }
-                catch (Exception kex)
-                {
-                    _logger.LogWarning(kex, "تفعيل {User}: لم تُقرَأْ جلساتُ الراوترِ", client.Username);
-                }
+                // RADIUS بعدَ نجاحِ الماليةِ: لو فشلَ القبضُ لم يُكتَبْ سطرُ راديوٍ.
+                // الأسطرُ الأربعةُ وفصلُ الجلسةِ كلُّها من كاتبٍ واحدٍ، والنتيجةُ ترجعُ
+                // معَ الردِّ لا إلى السجلِّ وحدَهُ — فالشاشةُ التي تقولُ «تمّ» وتتركُ
+                // البطاقةَ موصدةً تبيعُ نجاحاً لم يحدُثْ على الشبكةِ.
+                var radiusWarnings = await _provisioning.ApplyActiveAsync(client, plan, sub.EndDate, "تفعيل");
 
-                await _audit.Log("Activate/Renew", "Subscription", sub.Id);
+                await _audit.Log("Activate/Renew", "Subscription", sub.Id,
+                    radiusWarnings.Count > 0 ? string.Join("؛ ", radiusWarnings) : null,
+                    radiusWarnings.Count > 0 ? "Warning" : "Success");
                 await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
+
+                var done = amount > 0
+                    ? $"تم تفعيل/تجديد الاشتراك وقُبِض المبلغ في {receiptBox.Name}"
+                    : "تم تفعيل/تجديد الاشتراك (باقة بلا ثمن)";
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
-                    message = amount > 0
-                        ? $"تم تفعيل/تجديد الاشتراك وقُبِض المبلغ في {receiptBox.Name}"
-                        : "تم تفعيل/تجديد الاشتراك (باقة بلا ثمن)",
+                    message = radiusWarnings.Count > 0
+                        ? done + " — لكنَّ الشبكةَ لم تكتمل: " + string.Join("؛ ", radiusWarnings)
+                        : done,
                     subscription = sub,
                     newEndDate = sub.EndDate,
                     planName = plan.Name,
@@ -230,7 +188,8 @@ namespace ISPSystem.backend.Controllers
                     cashBoxCode = receiptBox?.Code,
                     settlementCurrency = payment?.SettlementCurrency,
                     settlementRate = payment?.SettlementRate,
-                    settlementAmount = payment?.SettlementAmount
+                    settlementAmount = payment?.SettlementAmount,
+                    radiusWarnings
                 }));
             }
             catch (BranchScopeException) { throw; }

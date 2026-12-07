@@ -312,7 +312,10 @@ namespace ISPSystem.Services
             if (dto.Unit != null) product.Unit = dto.Unit;
             product.Category = dto.Category;
             product.ModelNumber = dto.ModelNumber;
-            product.SerialNumber = dto.SerialNumber;
+            // بطاقةُ المادة في الواجهة لا ترسل الرقمَ التسلسليَّ: كُتِبَ كما جاءَ كانَ
+            // كلُّ حفظٍ للبطاقةِ يمسح رقمَ المصنعِ من المستودعِ ومن كفالةٍ تُطالَبُ به.
+            // الغائبُ لا يُمسُّ، والصريحُ الفراغُ هو وحدهُ طلبُ المسحِ.
+            product.SerialNumber = dto.SerialNumber ?? product.SerialNumber;
             product.Barcode = dto.Barcode;
             if (dto.CostPrice.HasValue) product.CostPrice = dto.CostPrice.Value;
             if (dto.SellPrice.HasValue) product.SellPrice = dto.SellPrice.Value;

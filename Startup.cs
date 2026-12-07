@@ -166,6 +166,9 @@ services.AddHostedService<QuotaGuardService>();
             services.AddScoped<SaleService>();
             services.AddScoped<PaymentService>();
             services.AddScoped<SubscriptionService>();
+            // كاتبُ الشبكةِ الواحدُ لدورةِ الاشتراكِ: التفعيلُ والتحصيلُ والسدادُ كلُّهم
+            // من هذهِ الدالةِ، فلا يمدّدَ مسارٌ التاريخَ في القاعدةِ ويتركْ بطاقةَ RADIUS موصدةً.
+            services.AddScoped<SubscriptionProvisioningService>();
             services.AddScoped<NotificationService>();
             services.AddScoped<ITicketService,TicketService>();
             services.AddScoped<ProductService>();

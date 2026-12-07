@@ -138,14 +138,17 @@ namespace ISPSystem.backend.Controllers
             var updateQuotaError = QuotaErrorIfBad(updatedPlan.QuotaGB);
             if (updateQuotaError != null) return BadRequest(ApiResponse<string>.Fail(updateQuotaError));
 
-            // تحديث الحقول الأساسية
+            // الحقلُ الغائبُ لا يُمسُّ: بطاقةُ الباقةِ لا ترسلُ الوصفَ أصلاً، فكتابته
+            // كما جاءَ كانت تمسحُ كلَّ شرحٍ كتبَها موظفٌ أو استيرادٌ بمجردِ فتحِ
+            // البطاقةِ وإغلاقِها. الفراغُ الصريحُ وحدهُ طلبُ مسحٍ، وصفرُ الترتيبِ
+            // ليس ترتيباً بل «لم يُرسَل» — وإلّا قفزت الباقةُ إلى آخر القائمةِ.
             plan.Name = updatedPlan.Name;
             plan.Speed = updatedPlan.Speed;
             plan.Price = updatedPlan.Price;
             plan.DurationDays = updatedPlan.DurationDays;
-            plan.Description = updatedPlan.Description;
+            if (updatedPlan.Description != null) plan.Description = updatedPlan.Description;
             plan.IsActive = updatedPlan.IsActive;
-            plan.SortOrder = updatedPlan.SortOrder;
+            if (updatedPlan.SortOrder > 0) plan.SortOrder = updatedPlan.SortOrder;
             plan.QuotaGB = NormalizeQuota(updatedPlan.QuotaGB);
 
             try

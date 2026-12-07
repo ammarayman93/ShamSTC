@@ -163,6 +163,9 @@ namespace ISPSystem.Services
             sub.StartDate = DateTime.Now;
             sub.EndDate = EndAtNoon(DateTime.Now, dto.Days > 0 ? dto.Days : 30);
             sub.IsActive = true;
+            // الحالةُ تُكتَبُ مع العلمِ لا قبلَه: اشتراكٌ IsActive=true وStatus="Expired"
+            // يحملُ حُكمينِ في صفٍّ واحدٍ — شاشةٌ تراه عامِلًا وأخرى تعدُّه منتهياً.
+            sub.Status = "Active";
             // دورةٌ جديدةٌ كالتجديدِ تماماً: عدٌّ من الصفرِ وحصةٌ لا تُحصَى مرتين.
             sub.QuotaCutAt = null;
             sub.QuotaUsedBytes = null;

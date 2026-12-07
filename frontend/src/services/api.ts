@@ -37,8 +37,24 @@ api.interceptors.response.use(
             localStorage.removeItem('user');
             window.location.href = '/login';
         }
+        // 429 لا يمرّ بغلاف ApiResponse: حدّاسُ الحِملِ يردّ جسمه الخاص، فبدون هذا
+        // السطرِ تبقى كلُّ شاشةٍ تعرض «Request failed with status code 429» أو
+        // فراغاً، والموظفُ يضغطُ الزرَّ مرةً بعد مرةٍ بلا سببٍ يُذكرُ له.
+        if (error.response?.status === 429) {
+            error.response.data = { success: false, message: rateLimitSentence(error) };
+        }
         return Promise.reject(error);
     }
 );
+
+// الجملةُ العربيةُ لردِّ الحدِّ الزائد: فُصِلَتْ لأنَّ حاجزَ axios لا يعملُ في
+// الاختبارِ إلا برحلةٍ حقيقيةٍ إلى خادمٍ، والجملةُ نفسُها حكمٌ يُقاسُ وحدهُ.
+export function rateLimitSentence(error: any): string {
+    const headers = error?.response?.headers as Record<string, unknown> | undefined;
+    const wait = Number(headers?.['Retry-After'] ?? headers?.['retry-after']);
+    return Number.isFinite(wait) && wait > 0
+        ? `كثّرتَ الطلبات إلى الخادم — انتظر ${Math.round(wait)} ثانيةً ثم أعد المحاولة`
+        : 'كثّرتَ الطلبات إلى الخادم — انتظر لحظةً ثم أعد المحاولة';
+}
 
 export default api;

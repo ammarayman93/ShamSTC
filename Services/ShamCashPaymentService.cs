@@ -449,6 +449,9 @@ namespace ISPSystem.Services
             await _context.Entry(row).ReloadAsync();
 
             string document;
+            // السدادُ الذي يمدّدُ الاشتراكَ يتركُ أسطرَ الشبكةِ إلى محرّكِها الواحد؛
+            // وما لم يصلْ منَها يجب أن يُقرَأَ على الشاشةِ لا أن يُمحى في الدفترِ.
+            var networkWarnings = new List<string>();
             try
             {
                 if (target.Type == OrderTarget)
@@ -478,6 +481,7 @@ namespace ISPSystem.Services
 
                     row.PaymentId = receipt.Id;
                     document = receipt.InvoiceNumber ?? $"دفعة #{receipt.Id}";
+                    networkWarnings = receipt.RadiusWarnings ?? new List<string>();
                 }
             }
             catch (Exception ex)
@@ -499,7 +503,14 @@ namespace ISPSystem.Services
                 throw;
             }
 
-            row.StaffNotes = Trim(dto?.Notes ?? $"أُكِّد مقابل {document}", MaxNoteLength);
+            var confirmationNote = dto?.Notes ?? $"أُكِّد مقابل {document}";
+            if (networkWarnings.Count > 0)
+            {
+                confirmationNote += " — الشبكةُ لم تكتمل: " + string.Join("؛ ", networkWarnings);
+                await _audit.Log("ShamCashConfirmRadius", "ShamCashPayment", id,
+                    string.Join("؛ ", networkWarnings), "Warning");
+            }
+            row.StaffNotes = Trim(confirmationNote, MaxNoteLength);
             try
             {
                 await _context.SaveChangesAsync();
