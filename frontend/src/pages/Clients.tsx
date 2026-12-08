@@ -54,11 +54,13 @@ import {
     Pageview as OverviewIcon,
     Link as LinkIcon,
     ContentCopy as CopyIcon,
+    History as UndoRenewIcon,
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { ReceivePointFields } from '../components/ReceivePointFields';
+import UndoRenewalDialog from '../components/UndoRenewalDialog';
 import { onlineColors, onlineLabels, onlineNote, onlineTone } from '../services/liveState';
 import { useAuth } from '../context/AuthContext';
 import { boxCurrency, currencySymbol, isForeign, lira, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
@@ -129,6 +131,9 @@ export default function Clients() {
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [permanentDeleteDialogOpen, setPermanentDeleteDialogOpen] = useState(false);
     const [renewDialogOpen, setRenewDialogOpen] = useState(false);
+    // الرجوعُ عن تجديدٍ حدثٌ نادرٌ ومالٌ ذاهبٌ آتٍ، فحوارُهُ مستقلٌّ عن حوارِ التجديدِ
+    // ولا يُفتَحُ إلا لمن لهُ clients.renew.undo.
+    const [undoRenewalsOpen, setUndoRenewalsOpen] = useState(false);
     const [plans, setPlans] = useState<Plan[]>([]);
     const [branches, setBranches] = useState<any[]>([]);
     const [seeAllBranches, setSeeAllBranches] = useState(false);
@@ -176,6 +181,7 @@ export default function Clients() {
     const canVerify = hasPermission('clients.verify');
     const canSeeDuplicates = hasPermission('clients.duplicates');
     const canLink = hasPermission('clients.password.reset');
+    const canUndoRenewals = hasPermission('clients.renew.undo');
 
     useEffect(() => {
         fetchClients();
@@ -1277,6 +1283,15 @@ const handleResetPasswordConfirm = async () => {
                     <ListItemText>تجديد الاشتراك</ListItemText>
                 </MenuItem>
 
+                {canUndoRenewals && (
+                    <MenuItem onClick={() => { setUndoRenewalsOpen(true); handleMenuClose(); }}>
+                        <ListItemIcon>
+                            <UndoRenewIcon fontSize="small" color="warning" />
+                        </ListItemIcon>
+                        <ListItemText>تراجعاتُ التجديدِ</ListItemText>
+                    </MenuItem>
+                )}
+
                 <MenuItem onClick={handleSpeedClick}>
                     <ListItemIcon>
                         <SpeedIcon fontSize="small" color="info" />
@@ -1859,6 +1874,15 @@ const handleResetPasswordConfirm = async () => {
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            {/* ========== تراجعٌ عن تجديدٍ بالخطأِ ========== */}
+            <UndoRenewalDialog
+                open={undoRenewalsOpen}
+                clientId={selectedClient?.id ?? null}
+                clientName={selectedClient?.fullName ?? selectedClient?.username}
+                onClose={() => setUndoRenewalsOpen(false)}
+                onUndone={fetchClients}
+            />
 
             {/* ========== Speed Dialog ========== */}
             <Dialog

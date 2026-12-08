@@ -75,6 +75,34 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// وجهُ الحُكمِ الآخرِ على الشبكةِ: دورةٌ رجعتْ إلى ما قبلَ وقتِها تُكتَبُ بتاريخِها
+        /// ويُغلَقُ بابُها وتُقطَعُ جلستُها. كاتبُ الشبكةِ الواحدُ يقولُ الفصلَ كما يقولُ
+        /// الوصلَ، فلا يتجمّعَ منطقُ القطعِ في شاشةٍ ثانيةٍ تخالفُ هذا.
+        /// </summary>
+        /// <returns>جملةٌ لكلِ سطرٍ لم يصلْ؛ فارغةٌ تعني أنَّ الشبكةَ طابقتِ اللوحةَ.</returns>
+        public async Task<List<string>> ApplyExpiredAsync(Client client, DateTime endDate, string label = null)
+        {
+            var warnings = new List<string>();
+            if (client == null || string.IsNullOrWhiteSpace(client.Username))
+            {
+                warnings.Add("لا اسمَ مستخدمٍ لهذا المشترك — لم يُمسَّ RADIUS إطلاقاً");
+                return warnings;
+            }
+
+            var username = client.Username;
+            var who = string.IsNullOrWhiteSpace(label) ? username : $"{username} ({label})";
+
+            if (!await _radius.UpdateExpiration(username, endDate))
+                Add(warnings, $"تاريخُ الانتهاءِ {endDate:yyyy-MM-dd} لم يصلْ إلى RADIUS لـ{who} — بقِيَ سطرُ البطاقةِ على تاريخِها القديمِ.");
+
+            if (!await _radius.DisableUser(username))
+                Add(warnings, $"لم يُكتَبْ رفضُ الدخولِ لـ{who} — البطاقةُ تفتحُ رغمَ رجوعِ الدورةِ.");
+
+            await KickAsync(client, username, who, warnings, cutting: true);
+            return warnings;
+        }
+
+        /// <summary>
         /// سطرُ التاريخِ وحدَهُ: اشتراكٌ لم يتغيّرْ منهُ غيرُ ساعةِ القطعِ لا تحتاجُ
         /// إعادةَ بناءٍ للبطاقةِ — فلا رفعَ للرفضِ ولا حدَّ ولا حصةَ، ولا فصلَ للجلسةِ،
         /// لأنَّ تحريكَ آلافِ البطاقاتِ دفعةً واحدةً كانَ قطعَ اتصالٍ على الناسِ بلا سببٍ.
@@ -97,7 +125,7 @@ namespace ISPSystem.Services
         /// الجلسةُ الحيّةُ لا تسري عليها الأسطرُ الجديدةُ: كتبتَ الحدَّ في radreply
         /// ودخلَ صاحبُها من نفسِ الجلسةِ فالسقفُ لم يتغيّرْ عنديهِ حتى يُفصلَ.
         /// </summary>
-        private async Task KickAsync(Client client, string username, string who, List<string> warnings)
+        private async Task KickAsync(Client client, string username, string who, List<string> warnings, bool cutting = false)
         {
             try
             {
@@ -112,7 +140,9 @@ namespace ISPSystem.Services
                     session = PppSessionState.Dropped;
                 }
                 if (session == PppSessionState.Survived)
-                    Add(warnings, $"الأسطرُ كُتِبَتْ لـ{who} والجلسةُ على الراوترِ قائمةٌ — بقِيَ على الحدِّ القديمِ حتى تُفصلَ من شاشةِ الجلساتِ.");
+                    Add(warnings, cutting
+                        ? $"رُجِعَتِ الدورةُ لـ{who} وجلستُهُ على الراوترِ قائمةٌ — بقِيَ متصلاً حتى تُفصلَ من شاشةِ الجلساتِ."
+                        : $"الأسطرُ كُتِبَتْ لـ{who} والجلسةُ على الراوترِ قائمةٌ — بقِيَ على الحدِّ القديمِ حتى تُفصلَ من شاشةِ الجلساتِ.");
             }
             catch (Exception ex)
             {

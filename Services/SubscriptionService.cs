@@ -111,6 +111,19 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<Subscription> Renew(int clientId, int? newPlanId = null)
         {
+            var (sub, _) = await RenewWithSnapshotAsync(clientId, newPlanId);
+            return sub;
+        }
+
+        /// <summary>
+        /// تجديدٌ يتركُ خلفَهُ خريطةَ رجوعٍ: اللقطةُ تُلتقَطُ قبلَ اللمسِ وتُحفظُ في
+        /// الحفظَةِ نفسِها التي تكتبُ التاريخَ الجديدَ، فإما صفّانِ وإما لا شيءَ — لا
+        /// بطاقةٌ مُجدَّدةٌ بلا شاهدٍ يُقالُ لهُ «ارجعْ». اللقطةُ null حين لم يكن هناك
+        /// اشتراكٌ أصلاً: ذلكَ إنشاءٌ لا تجديدٌ، وتراجعُهُ بابٌ آخرَ (حذفُ المشتركِ).
+        /// </summary>
+        public async Task<(Subscription Subscription, SubscriptionRenewal Snapshot)> RenewWithSnapshotAsync(
+            int clientId, int? newPlanId = null)
+        {
             var sub = await _context.Subscriptions
                 .Include(x => x.Plan)
                 .Where(x => x.ClientId == clientId)
@@ -123,7 +136,37 @@ namespace ISPSystem.Services
                 if (!newPlanId.HasValue || newPlanId.Value <= 0)
                     throw new Exception("لا يوجد اشتراك سابق — يجب اختيار باقة للتفعيل");
 
-                return await Subscribe(clientId, newPlanId.Value);
+                return (await Subscribe(clientId, newPlanId.Value), null);
+            }
+
+            var snapshot = new SubscriptionRenewal
+            {
+                SubscriptionId = sub.Id,
+                ClientId = sub.ClientId,
+                Status = "Applied",
+                CreatedAt = DateTime.Now,
+                OldEndDate = sub.EndDate,
+                OldPlanId = sub.PlanId,
+                OldPaidAmount = sub.PaidAmount,
+                OldIsActive = sub.IsActive,
+                OldStatus = sub.Status,
+                OldRenewedAt = sub.RenewedAt,
+                OldQuotaUsedBytes = sub.QuotaUsedBytes,
+                OldQuotaCutAt = sub.QuotaCutAt,
+                OldQuotaCheckedAt = sub.QuotaCheckedAt
+            };
+            // اسمُ صاحبِ البطاقةِ وحالتُهُ تُقرَآنِ الآنَ لا بعدَ التراجعِ: التجديدُ يقلبُ
+            // «Status» إلى Active، فالقراءةُ من الصفحةِ المحفوظةِ تُعطي حالةَ ما بعدَ القرارِ
+            // لا ما قبلَهُ، ويعودُ العميلُ «نشطاً» كانَ قبلَهُ موقوفاً.
+            var owner = await _context.Clients.AsNoTracking()
+                .Where(c => c.Id == sub.ClientId)
+                .Select(c => new { c.Username, c.Status, c.PaymentStatus })
+                .FirstOrDefaultAsync();
+            if (owner != null)
+            {
+                snapshot.Username = owner.Username;
+                snapshot.OldClientStatus = owner.Status;
+                snapshot.OldClientPaymentStatus = owner.PaymentStatus;
             }
 
             // تغيير الباقة إن طُلب
@@ -156,9 +199,19 @@ namespace ISPSystem.Services
             if (sub.Plan != null)
                 sub.PaidAmount = sub.Plan.Price;
 
+            // بصمةُ ما بعدَ اللمسِ: إن تحرّكتِ البطاقةُ بعدَ هذهِ اللحظةِ فصفٌّ لاحقٌ يملكُ
+            // الحالةَ، والتراجعُ هنا يمحو عملَ غيرِهِ — الحارسُ يقارنُ لا يخمّنُ.
+            snapshot.NewEndDate = sub.EndDate;
+            snapshot.NewPlanId = sub.PlanId;
+            snapshot.NewPaidAmount = sub.PaidAmount;
+            snapshot.NewIsActive = sub.IsActive;
+            snapshot.NewStatus = sub.Status;
+            snapshot.NewPlanName = sub.Plan?.Name;
+            _context.SubscriptionRenewals.Add(snapshot);
+
             await _context.SaveChangesAsync();
             await _context.Entry(sub).Reference(s => s.Plan).LoadAsync();
-            return sub;
+            return (sub, snapshot);
         }
 
         public async Task<Subscription> GetById(int id)

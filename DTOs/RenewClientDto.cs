@@ -19,4 +19,16 @@ namespace ISPSystem.DTOs
         /// <summary>سعرُ الصرف — بلاهُ آخرُ سعرٍ مسجَّل، وبلا ذلك يُرفض الحفظ.</summary>
         public decimal? SettlementRate { get; set; }
     }
+
+    /// <summary>
+    /// قرارُ الرجوعِ عن تجديدٍ. apply=false معاينةٌ لا تلمسُ شيئاً، وافتراضُها الإطفاءُ:
+    /// طلبٌ يُرسَلُ بلا جسمٍ يجبُ أن يعرضَ ما سيحدثَ لا أن يمحوَ مالاً وقبضاً.
+    /// السببُ لازمٌ عندَ التنفيذِ لأنَّ التراجعَ يحذفُ فاتورةً ويدفعُ قيداً في اليوميةِ.
+    /// </summary>
+    public class UndoRenewalDto
+    {
+        public bool Apply { get; set; }
+
+        public string Reason { get; set; }
+    }
 }

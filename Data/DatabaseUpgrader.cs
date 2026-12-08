@@ -1410,6 +1410,56 @@ namespace ISPSystem.Data
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 }
 
+                // ===== لقطةُ التجديدِ =====
+                // الجدولُ جديدٌ بالكامل فلا بياناتٍ تُعادُ بناؤها، والأعمدةُ كلُّها مكتوبةٌ
+                // بطولٍ لأن الفهرسَ على LONGTEXT بلا طولٍ يُفشلُ الترقيةَ (#291). بلا مفاتيحَ
+                // أجنبية عمداً: الأرقامُ خريطةُ التراجعِ، وحذفُ فاتورةٍ أو اشتراكٍ لاحقاً يجبُ
+                // ألا يُمنعَ بشاهدٍ قديمٍ ولا أن يُمحِيَ الشاهدَ بصمتٍ — الحراسةُ في الخدمةِ.
+                if (!TableExists("SubscriptionRenewals"))
+                {
+                    Exec(@"CREATE TABLE SubscriptionRenewals (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        SubscriptionId INT NOT NULL,
+                        ClientId INT NOT NULL,
+                        Username VARCHAR(120) NULL,
+                        OldEndDate datetime(6) NULL,
+                        OldPlanId INT NULL,
+                        OldPaidAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        OldIsActive TINYINT(1) NULL,
+                        OldStatus VARCHAR(32) NULL,
+                        OldRenewedAt datetime(6) NULL,
+                        OldQuotaUsedBytes BIGINT NULL,
+                        OldQuotaCutAt datetime(6) NULL,
+                        OldQuotaCheckedAt datetime(6) NULL,
+                        OldClientStatus VARCHAR(32) NULL,
+                        OldClientPaymentStatus VARCHAR(32) NULL,
+                        NewEndDate datetime(6) NOT NULL,
+                        NewPlanId INT NULL,
+                        NewPaidAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        NewIsActive TINYINT(1) NOT NULL DEFAULT 1,
+                        NewStatus VARCHAR(32) NULL,
+                        NewPlanName VARCHAR(120) NULL,
+                        InvoiceId INT NULL,
+                        PaymentId INT NULL,
+                        CashTransactionId INT NULL,
+                        CashBoxId INT NULL,
+                        Amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        Currency VARCHAR(8) NULL,
+                        PerformedBy VARCHAR(80) NULL,
+                        Status VARCHAR(16) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        UndoneAt datetime(6) NULL,
+                        UndoneBy VARCHAR(80) NULL,
+                        UndoNotes VARCHAR(600) NULL,
+                        KEY IX_SubscriptionRenewals_CreatedAt (CreatedAt),
+                        KEY IX_SubscriptionRenewals_SubscriptionId (SubscriptionId),
+                        KEY IX_SubscriptionRenewals_ClientId (ClientId),
+                        KEY IX_SubscriptionRenewals_Status (Status),
+                        KEY IX_SubscriptionRenewals_InvoiceId (InvoiceId),
+                        KEY IX_SubscriptionRenewals_CashTransactionId (CashTransactionId)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
                 // ===== ردود بوابة العميل داخل التذكرة =====
                 // العمود كان NOT NULL بمفتاح أجنبي على Users، فأي ردّ من صاحب الحساب كان
                 // يُرفض قبل أن يصل الخدمة. التغيير تخفيف قابلية التكرار فقط: لا حذف مفتاح

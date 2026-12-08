@@ -169,6 +169,9 @@ services.AddHostedService<QuotaGuardService>();
             // كاتبُ الشبكةِ الواحدُ لدورةِ الاشتراكِ: التفعيلُ والتحصيلُ والسدادُ كلُّهم
             // من هذهِ الدالةِ، فلا يمدّدَ مسارٌ التاريخَ في القاعدةِ ويتركْ بطاقةَ RADIUS موصدةً.
             services.AddScoped<SubscriptionProvisioningService>();
+            // التراجعُ عن تجديدٍ بالخطأِ لا يمشي على التخمينِ بل على لقطةِ التجديدِ
+            // نفسِها: الفاتورةُ والحركةُ والتاريخُ السابقُ كلُّها معرّفاتٌ في تلكَ اللقطةِ.
+            services.AddScoped<SubscriptionRenewalService>();
             services.AddScoped<NotificationService>();
             services.AddScoped<ITicketService,TicketService>();
             services.AddScoped<ProductService>();

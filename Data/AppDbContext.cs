@@ -114,6 +114,10 @@ namespace ISPSystem.Data
         public DbSet<ClientMerge> ClientMerges { get; set; }
         public DbSet<ClientMergeItem> ClientMergeItems { get; set; }
 
+        // لقطةُ كل تجديد: الحالة قبلَ اللمسِ وما بعده ومعرّفات المال. بلا هذا الصفّ لا
+        // طريقَ للرجوع عن تجديدٍ تمّ بالخطأ، والتراجعُ يخمّنُ فيمحو عملَ غيرِهِ.
+        public DbSet<SubscriptionRenewal> SubscriptionRenewals { get; set; }
+
         public DbSet<SubscriberImportBatch> SubscriberImportBatches { get; set; }
         public DbSet<SubscriberImportRecord> SubscriberImportRecords { get; set; }
 
@@ -1048,6 +1052,34 @@ namespace ISPSystem.Data
             modelBuilder.Entity<ClientMergeItem>()
                 .HasOne<ClientMerge>().WithMany(m => m.Items)
                 .HasForeignKey(i => i.MergeId).OnDelete(DeleteBehavior.Cascade);
+
+            // ===== لقطةُ التجديدِ =====
+            // لا تنقّلاتٍ هنا عمداً: الأرقامُ خريطةُ التراجعِ، وربطُها بمفاتيحَ أجنبية
+            // يجعلُ حذفُ فاتورةٍ أو اشتراكٍ إما ممتنعاً بشاهدٍ قديمٍ أو ماحياً للشاهدِ
+            // بصمتِ SET NULL. الحراسةُ في الخدمةِ لا في المخططِ: يُرفضُ التراجعُ مسموعاً.
+            modelBuilder.Entity<SubscriptionRenewal>(b =>
+            {
+                b.Property(x => x.Username).HasMaxLength(120);
+                b.Property(x => x.OldStatus).HasMaxLength(32);
+                b.Property(x => x.NewStatus).HasMaxLength(32);
+                b.Property(x => x.NewPlanName).HasMaxLength(120);
+                b.Property(x => x.OldClientStatus).HasMaxLength(32);
+                b.Property(x => x.OldClientPaymentStatus).HasMaxLength(32);
+                b.Property(x => x.Currency).HasMaxLength(8);
+                b.Property(x => x.PerformedBy).HasMaxLength(80);
+                b.Property(x => x.Status).HasMaxLength(16);
+                b.Property(x => x.UndoNotes).HasMaxLength(600);
+                b.Property(x => x.OldPaidAmount).HasPrecision(18, 2);
+                b.Property(x => x.NewPaidAmount).HasPrecision(18, 2);
+                b.Property(x => x.Amount).HasPrecision(18, 2);
+                // الشاشة تفتح على آخر التجديدات، والتراجعُ يسألُ «هل لهذا الاشتراكِ لقطةٌ؟»
+                b.HasIndex(x => x.CreatedAt);
+                b.HasIndex(x => x.SubscriptionId);
+                b.HasIndex(x => x.ClientId);
+                b.HasIndex(x => x.Status);
+                b.HasIndex(x => x.InvoiceId);
+                b.HasIndex(x => x.CashTransactionId);
+            });
 
             modelBuilder.Entity<SubscriberImportBatch>(b =>
             {

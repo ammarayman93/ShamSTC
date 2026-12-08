@@ -11,6 +11,7 @@ import {
 import {
     CellTower as TowerIcon, Edit as EditIcon, FlashOff as FlashOffIcon, Speed as SpeedIcon,
     Bolt as BoltIcon, Wifi as WifiIcon, AccountBalanceWallet as WalletIcon,
+    History as UndoRenewIcon,
 } from '@mui/icons-material';
 import PersonIcon from '@mui/icons-material/Person';
 import api from '../services/api';
@@ -18,6 +19,7 @@ import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
+import UndoRenewalDialog from '../components/UndoRenewalDialog';
 import { onlineColors, onlineLabels, onlineNote, onlineTone, usageText } from '../services/liveState';
 import { lira } from '../services/money';
 import InlineError from '../components/InlineError';
@@ -105,6 +107,9 @@ export default function Subscriber360() {
     const [boostActive, setBoostActive] = useState<any>(null);
     const [boostOpen, setBoostOpen] = useState(false);
     const [boostBusy, setBoostBusy] = useState(false);
+    // التراجعُ عن تجديدٍ يفتحُ من بطاقةِ المشتركِ نفسِها: الخطأُ يظهرُ حيث يُقرأُ
+    // التاريخُ، لا في قائمةٍ لا تعرفُ أيَّ تجديدٍ كانَ بالخطأِ.
+    const [renewalsOpen, setRenewalsOpen] = useState(false);
 
     const clientId = Number(id);
     const canRadius = isAdmin || hasPermission('radius.view');
@@ -272,6 +277,7 @@ export default function Subscriber360() {
     const canDevice = isAdmin;                                   // /api/device-control → Roles=Admin
     const canRenew = isAdmin || hasPermission('clients.renew');
     const canSuspend = isAdmin || hasPermission('clients.suspend') || hasPermission('clients.activate');
+    const canUndoRenewals = isAdmin || hasPermission('clients.renew.undo');
     const hasServer = !!client.mikroTikServerId;
     const days = subscription?.daysRemaining ?? null;
     const onlineState = onlineTone(live);
@@ -316,6 +322,13 @@ export default function Subscriber360() {
                         <Button size="small" startIcon={<EditIcon />} onClick={() => navigate(`/clients/edit/${client.id}`)}>
                             تعديل
                         </Button>
+                        {canUndoRenewals && (
+                            <Button size="small" variant="outlined" color="warning"
+                                startIcon={<UndoRenewIcon />}
+                                onClick={() => setRenewalsOpen(true)}>
+                                تراجعاتُ التجديدِ
+                            </Button>
+                        )}
                         {canDevice && (
                             <>
                                 <Tooltip title={hasServer ? 'فصل الجلسة عبر MikroTik' : 'المشترك غير مربوط بسيرفر'}>
@@ -872,6 +885,14 @@ export default function Subscriber360() {
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            <UndoRenewalDialog
+                open={renewalsOpen}
+                clientId={client.id}
+                clientName={client.fullName ?? client.username}
+                onClose={() => setRenewalsOpen(false)}
+                onUndone={load}
+            />
 
             <SpeedBoostDialog
                 open={boostOpen}

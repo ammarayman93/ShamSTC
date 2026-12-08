@@ -843,64 +843,7 @@ namespace ISPSystem.Services
                     .ToListAsync()).ToHashSet();
 
                 foreach (var original in candidates.Where(t => !alreadyReversed.Contains(t.Id)))
-                {
-                    var box = boxes[original.CashBoxId];
-                    box.Balance = Math.Round(box.Balance +
-                        (original.Direction == "In" ? -original.Amount : original.Amount), 2);
-
-                    var reversal = new CashBoxTransaction
-                    {
-                        CashBoxId = box.Id,
-                        Direction = original.Direction == "In" ? "Out" : "In",
-                        Amount = original.Amount,
-                        Currency = original.Currency ?? box.Currency,
-                        SourceCurrency = original.SourceCurrency,
-                        SourceAmount = original.SourceAmount,
-                        ExchangeRate = original.ExchangeRate,
-                        SettlementRate = original.SettlementRate,
-                        BaseAmount = original.BaseAmount,
-                        ReversesTransactionId = original.Id,
-                        BalanceAfter = box.Balance,
-                        AccountId = original.AccountId,
-                        ReferenceType = original.ReferenceType,
-                        ReferenceId = original.ReferenceId,
-                        Date = DateTime.Now,
-                        Notes = $"عكس — {reason}",
-                        CreatedBy = userId,
-                        CreatedAt = DateTime.Now
-                    };
-                    _context.CashBoxTransactions.Add(reversal);
-
-                    var originalReference = $"AUTO-CBT-{original.Id}";
-                    var foreignRows = await _context.CashBoxEntries
-                        .Where(e => e.Reference == originalReference)
-                        .ToListAsync();
-                    foreach (var foreign in foreignRows)
-                    {
-                        _context.CashBoxEntries.Add(new CashBoxEntry
-                        {
-                            AccountCode = foreign.AccountCode,
-                            Currency = foreign.Currency,
-                            ForeignAmount = foreign.ForeignAmount,
-                            ExchangeRate = foreign.ExchangeRate,
-                            SypAmount = foreign.SypAmount,
-                            Direction = foreign.Direction == "In" ? "Out" : "In",
-                            Source = $"{foreign.Source}-reverse",
-                            Reference = $"AUTO-REV-{originalReference}",
-                            Notes = $"عكس — {reason}",
-                            CreatedAt = DateTime.Now
-                        });
-                    }
-
-                    await _context.SaveChangesAsync();
-                    if (!await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == originalReference))
-                    {
-                        if (!await TryMirrorToLedgerAsync(original, box))
-                            throw new InvalidOperationException("لا يمكن عكس التسوية قبل إصلاح قيدها الأصلي");
-                    }
-                    await _accounting.ReverseEntryAsync(originalReference,
-                        $"عكس تسوية صندوق — {reason}", "auto:cashbox-reverse");
-                }
+                    await ReverseOneTransactionAsync(original, boxes[original.CashBoxId], userId, reason);
 
                 if (ownsTransaction) await tx.CommitAsync();
                 return true;
@@ -910,6 +853,112 @@ namespace ISPSystem.Services
                 if (ownsTransaction) await tx.RollbackAsync();
                 throw;
             }
+        }
+
+        /// <summary>
+        /// عكسُ حركةٍ واحدةٍ بمعرّفِها. العكسُ بالمرجعِ يجمعُ كلَّ ما وُسِمَ باسمِ الوثيقةِ،
+        /// وهو للاشتراكِ الواحدِ قبوضَ سنواتٍ: «Renewal, 42» لا يفرّقُ بينِ التجديدِ الذي
+        /// تمّ بالخطأِ والذي دفعَهُ صاحبُهُ قبلَ عامٍ. الطلبُ الثاني على الحركةِ نفسِها
+        /// لاغٍ لأنَّ العكسَ مربوطٌ بها، والفهرسُ على Linkِها فريدٌ فلا يتكرّرُ حتى لو
+        /// تقاطعتْ يدانِ.
+        /// </summary>
+        public async Task<bool> ReverseTransactionAsync(int transactionId, int? userId, string reason)
+        {
+            var original = await _context.CashBoxTransactions.AsNoTracking()
+                .FirstOrDefaultAsync(t => t.Id == transactionId);
+            if (original == null) return false;
+            if (original.ReversesTransactionId != null)
+                throw new Exception("هذهِ حركةُ عكسٍ لا قبضٌ — لا يُعكسُ العكسُ");
+            if (original.ReferenceType == "Transfer" || original.ReferenceType == "Settlement")
+                throw new Exception("تراجعُ التحويلِ والتصفيةِ من شاشتهما: نصفُ الحركةِ المعكوسِ يتركُ صندوقاً بلا مقابلٍ");
+            if (await _context.CashBoxTransactions.AnyAsync(t => t.ReversesTransactionId == transactionId))
+                return false;
+
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction
+                ? await _context.Database.BeginTransactionAsync()
+                : null;
+            try
+            {
+                var box = await LockBoxAsync(original.CashBoxId);
+                if (box == null) throw new Exception("صندوق الحركة غير موجود");
+
+                await ReverseOneTransactionAsync(original, box, userId, reason);
+
+                if (ownsTransaction) await tx.CommitAsync();
+                return true;
+            }
+            catch
+            {
+                if (ownsTransaction) await tx.RollbackAsync();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// جسدُ العكسِ لحركةٍ واحدةٍ: الرصيدُ، ومرآةُ الدفترِ، وعكسُ قيدِها بالسعرِ
+        /// المحفوظِ عليها لا بسعرِ اليومِ. استدعتهُ كنسةُ التسوياتِ والتراجعُ عن تجديدٍ،
+        /// ونسخةٌ ثانيةٌ من هذا الجسمِ تعني أن يصلحَ أحدُهما ويبقى الآخرُ مكسوراً.
+        /// المعاملةُ ملكُ المستدعي.
+        /// </summary>
+        private async Task ReverseOneTransactionAsync(
+            CashBoxTransaction original, CashBox box, int? userId, string reason)
+        {
+            box.Balance = Math.Round(box.Balance +
+                (original.Direction == "In" ? -original.Amount : original.Amount), 2);
+
+            var reversal = new CashBoxTransaction
+            {
+                CashBoxId = box.Id,
+                Direction = original.Direction == "In" ? "Out" : "In",
+                Amount = original.Amount,
+                Currency = original.Currency ?? box.Currency,
+                SourceCurrency = original.SourceCurrency,
+                SourceAmount = original.SourceAmount,
+                ExchangeRate = original.ExchangeRate,
+                SettlementRate = original.SettlementRate,
+                BaseAmount = original.BaseAmount,
+                ReversesTransactionId = original.Id,
+                BalanceAfter = box.Balance,
+                AccountId = original.AccountId,
+                ReferenceType = original.ReferenceType,
+                ReferenceId = original.ReferenceId,
+                Date = DateTime.Now,
+                Notes = $"عكس — {reason}",
+                CreatedBy = userId,
+                CreatedAt = DateTime.Now
+            };
+            _context.CashBoxTransactions.Add(reversal);
+
+            var originalReference = $"AUTO-CBT-{original.Id}";
+            var foreignRows = await _context.CashBoxEntries
+                .Where(e => e.Reference == originalReference)
+                .ToListAsync();
+            foreach (var foreign in foreignRows)
+            {
+                _context.CashBoxEntries.Add(new CashBoxEntry
+                {
+                    AccountCode = foreign.AccountCode,
+                    Currency = foreign.Currency,
+                    ForeignAmount = foreign.ForeignAmount,
+                    ExchangeRate = foreign.ExchangeRate,
+                    SypAmount = foreign.SypAmount,
+                    Direction = foreign.Direction == "In" ? "Out" : "In",
+                    Source = $"{foreign.Source}-reverse",
+                    Reference = $"AUTO-REV-{originalReference}",
+                    Notes = $"عكس — {reason}",
+                    CreatedAt = DateTime.Now
+                });
+            }
+
+            await _context.SaveChangesAsync();
+            if (!await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == originalReference))
+            {
+                if (!await TryMirrorToLedgerAsync(original, box))
+                    throw new InvalidOperationException("لا يمكن عكس الحركة قبل إصلاح قيدِها الأصلي");
+            }
+            await _accounting.ReverseEntryAsync(originalReference,
+                $"عكس تسوية صندوق — {reason}", "auto:cashbox-reverse");
         }
 
         /// <summary>

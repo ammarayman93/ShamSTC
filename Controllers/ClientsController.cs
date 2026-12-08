@@ -32,6 +32,9 @@ namespace ISPSystem.Controllers
         private readonly AuthSecurityService _auth;
         private readonly BranchScopeService _branches;
         private readonly MessagingService _messaging;
+        // التراجعُ عن تجديدٍ بالخطأِ لا يُمحو شيئاً بخمّنٍ: كلُّ رجوعٍ يمشي على لقطةِ
+        // ذلكِ التجديدِ — فاتورتُهُ ودفعَتُهُ وحركَتُهُ وتاريخُهُ السابقُ.
+        private readonly SubscriptionRenewalService _renewals;
         private readonly ILogger<ClientsController> _logger;
 
         public ClientsController(
@@ -46,6 +49,7 @@ namespace ISPSystem.Controllers
             AuthSecurityService auth,
             BranchScopeService branches,
             MessagingService messaging,
+            SubscriptionRenewalService renewals,
             ILogger<ClientsController> logger)
         {
             _userService = userService;
@@ -59,6 +63,7 @@ namespace ISPSystem.Controllers
             _auth = auth;
             _branches = branches;
             _messaging = messaging;
+            _renewals = renewals;
             _logger = logger;
         }
 
@@ -969,7 +974,11 @@ namespace ISPSystem.Controllers
             try
             {
                 int? planId = dto?.PlanId;
-                var sub = await _subscriptionService.Renew(id, planId);
+                // اللقطةُ تُلتقَطُ داخلَ حفظَةِ التجديدِ نفسِها: لا بطاقةٌ مُجدَّدةٌ بلا
+                // خريطةِ رجوعٍ، ولا خريطةٌ تشيرُ إلى تجديدٍ لم يقعْ.
+                var (sub, renewalSnapshot) = await _subscriptionService.RenewWithSnapshotAsync(id, planId);
+                if (renewalSnapshot != null)
+                    renewalSnapshot.PerformedBy = ActorName;
 
                 // تحديث تاريخ الانتهاء في RADIUS + تفعيل المستخدم
                 // الصمتُ هنا مالٌ يذهبُ: الحدُّ يُعلَنُ فشلُهُ أسفَلَ، والتاريخُ والتفعيلُ
@@ -1079,6 +1088,19 @@ namespace ISPSystem.Controllers
                     payment.SettlementCurrency = settled.Currency;
                     payment.SettlementRate = settled.SettlementRate;
                     payment.SettlementAmount = settled.Amount;
+
+                    // معرّفاتُ هذا التجديدِ وحدَهُ تُربطُ باللّقطةِ: عكسٌ بمرجعِ
+                    // ("Renewal", subId) يعكسُ كلَّ تجديدٍ سبقَ لهذا الاشتراكِ فيمسحُ
+                    // قبوضَ سنواتٍ بيدٍ واحدة. التراجعُ يمشي على هذهِ الثلاثةِ لا على اسمٍ.
+                    if (renewalSnapshot != null)
+                    {
+                        renewalSnapshot.InvoiceId = invoice.Id;
+                        renewalSnapshot.PaymentId = payment.Id;
+                        renewalSnapshot.CashTransactionId = settled.Id;
+                        renewalSnapshot.CashBoxId = receiptBox.Id;
+                        renewalSnapshot.Amount = settled.Amount;
+                        renewalSnapshot.Currency = settled.Currency;
+                    }
                 }
 
                 client.Status = "Active";
@@ -1119,6 +1141,85 @@ namespace ISPSystem.Controllers
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        // ==================== التراجعُ عن تجديدٍ بالخطأِ ====================
+
+        /// <summary>
+        /// لقطاتُ تجديداتِ هذا العميلِ وحكمُ الرجوعِ في كلٍّ منها: التاريخُ الذي يرجعُ
+        /// إليهِ، والباقةُ، والفاتورةُ والدفعَةُ وحركةُ الصندوقِ، وما يمنعُ الرجوعَ ولماذا.
+        /// القراءةُ بحقِّ التجديدِ نفسِهِ — من يجدّدُ يحتاجُ أن يرى ما فعلَ قبلَ أن يُصارحَ
+        /// صاحبَ المالِ بخطأٍ.
+        /// </summary>
+        [HttpGet("{id:int}/renewals")]
+        [HasPermission("clients.renew")]
+        public async Task<IActionResult> RenewalSnapshots(int id, [FromQuery] int take = 20)
+        {
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
+            var rows = await _renewals.ListForClientAsync(client.Id, take);
+            return Ok(ApiResponse<object>.Ok(new { items = rows, total = rows.Count },
+                rows.Count == 0
+                    ? "لا لقطةَ تجديدٍ محفوظةً لهذا العميلِ: التراجعُ يمشي على اللقطةِ، فبلاهُ يبقى تخمينَ تاريخٍ."
+                    : "لقطاتُ التجديدِ"));
+        }
+
+        /// <summary>
+        /// رجوعٌ عن تجديدٍ واحدٍ بعينِهِ. apply=false وهو الافتراضُ: معاينةٌ لا تلمسُ شيئاً.
+        /// التنفيذُ يحتاجُ سبباً مكتوباً لأنّ فيهِ محوَ فاتورةٍ وردَّ قبضٍ في الصندوقِ،
+        /// والحواجزُ تُقرأُ في الخادمِ قبلَ أيِّ كتابةٍ — نقرَةُ زرٍّ لا تحكي صدقاً عن مالٍ.
+        /// </summary>
+        [HttpPost("renewals/{renewalId:int}/undo")]
+        [HasPermission("clients.renew.undo")]
+        public async Task<IActionResult> UndoRenewal(int renewalId, [FromBody] UndoRenewalDto dto)
+        {
+            dto ??= new UndoRenewalDto();
+
+            SubscriptionRenewalRow preview;
+            try
+            {
+                preview = await _renewals.PreviewAsync(renewalId);
+            }
+            catch (RenewalUndoException ex)
+            {
+                return NotFound(ApiResponse<string>.Fail(ex.Message));
+            }
+
+            // الحارسُ على صاحبِ اللقطةِ لا على رقمِها: مركزٌ لا يرى هذا المشتركَ لا
+            // يراجعُ مالَهُ ولو عرَفَ الرقمَ.
+            var (client, outsideScope) = await ScopedClientAsync(preview.ClientId);
+            if (outsideScope != null) return outsideScope;
+
+            if (!dto.Apply)
+                return Ok(ApiResponse<SubscriptionRenewalRow>.Ok(preview,
+                    preview.CanUndo
+                        ? "معاينةٌ بلا تنفيذٍ: أعدِ الطلبَ بـ apply=true وسببٍ مكتوبٍ ليرجعَ ما كسرَهُ التجديدُ."
+                        : "لا يمكنُ الرجوعُ عن هذا التجديدِ."));
+
+            if (string.IsNullOrWhiteSpace(dto.Reason))
+                return BadRequest(ApiResponse<string>.Fail(
+                    "التراجعُ عن تجديدٍ يحذفُ فاتورةً ويردُّ قبضاً في الصندوقِ — اكتبْ سبباً يُقرأُ في السجلِّ."));
+
+            try
+            {
+                var row = await _renewals.UndoAsync(renewalId, ActorId, ActorName, dto.Reason);
+                return Ok(ApiResponse<SubscriptionRenewalRow>.Ok(row,
+                    row.Warnings.Count > 0
+                        ? "رَجَعَ التجديدُ في الدفاترِ، لكنِ الشبكةَ لم تكتملْ: " + string.Join("؛ ", row.Warnings)
+                        : "رَجَعَ التجديدُ: البطاقةُ بتاريخِها القديمِ والباقةُ والفاتورةُ والقبضُ وأسطرُ الراديوس."));
+            }
+            catch (RenewalUndoException ex)
+            {
+                // المحاولةُ المرفوضةُ أثرٌ إداريٌ: من حاولَ محوَ مالٍ بحاجزٍ يحتاجُ شاهداً.
+                await _audit.Log("UndoRenewal", "Client", client.Id,
+                    $"رُفضَ الطلبُ ({ActorName}) على لقطةِ التجديدِ #{renewalId}: {ex.Message}", "Failure");
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ApiResponse<string>.Fail("تعذّر التراجعُ ورجعتِ المعاملةُ كلُّها: " + ex.Message));
             }
         }
 

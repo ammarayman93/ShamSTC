@@ -305,6 +305,7 @@ public sealed class ClientFilterTruthTests : IAsyncLifetime
             null!,
             new BranchScopeService(context, cache, new HttpContextAccessor()),
             null!,
+            null!,
             NullLogger<ClientsController>.Instance);
     }
 

@@ -78,13 +78,18 @@ namespace ISPSystem.backend.Controllers
                 if (plan == null)
                     return BadRequest(ApiResponse<string>.Fail("الباقة غير موجودة"));
 
-                // تجديد أو إنشاء مع الباقة المختارة
-                var sub = await _service.Renew(dto.UserId, dto.PlanId);
+                // تجديد أو إنشاء مع الباقة المختارة — واللقطةُ تُحفظُ مع الحفظَةِ نفسِها
+                var (sub, renewalSnapshot) = await _service.RenewWithSnapshotAsync(dto.UserId, dto.PlanId);
+                if (renewalSnapshot != null)
+                    renewalSnapshot.PerformedBy = User?.Identity?.Name ?? "موظف";
 
                 // إن طُلبت أيام مخصصة
                 if (dto.Days.HasValue && dto.Days.Value > 0)
                 {
                     sub.EndDate = SubscriptionService.EndAtNoon(DateTime.Now, dto.Days.Value);
+                    // البصمةُ تُواكبُ آخرَ كتابةٍ: لقطةٌ بغيرِ ما على البطاقةِ ترفضُ
+                    // تراجعاً صحيحاً بحجّةٍ كاذبة.
+                    if (renewalSnapshot != null) renewalSnapshot.NewEndDate = sub.EndDate;
                     await _context.SaveChangesAsync();
                 }
 
@@ -151,6 +156,18 @@ namespace ISPSystem.backend.Controllers
                     payment.SettlementCurrency = settled.Currency;
                     payment.SettlementRate = settled.SettlementRate;
                     payment.SettlementAmount = settled.Amount;
+
+                    // معرّفاتُ هذهِ الخطوةِ وحدَها تُربطُ باللّقطةِ: الرجوعُ يمشي عليها،
+                    // لا على مرجعٍ عامٍّ يجمعُ كلَّ ما وُسِمَ باسمِ الاشتراكِ منذُ وُجِدَ.
+                    if (renewalSnapshot != null)
+                    {
+                        renewalSnapshot.InvoiceId = invoice.Id;
+                        renewalSnapshot.PaymentId = payment.Id;
+                        renewalSnapshot.CashTransactionId = settled.Id;
+                        renewalSnapshot.CashBoxId = receiptBox.Id;
+                        renewalSnapshot.Amount = settled.Amount;
+                        renewalSnapshot.Currency = settled.Currency;
+                    }
                 }
 
                 client.Status = "Active";

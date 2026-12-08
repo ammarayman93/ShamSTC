@@ -146,6 +146,9 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("clients.verify", "توثيق هوية المشترك", "clients"),
                 P("clients.duplicates", "كشف العملاء المكرّرين", "clients"),
                 P("clients.merge", "دمج عميلين وتراجع عن الدمج", "clients"),
+                // الرجوعُ عن تجديدٍ يمحو فاتورةً ويردَّ قبضاً: لا يُمنحُ لأيِّ دورٍ في
+                // هذهِ القائمةِ، فيبقى بيدِ Admin وحدهِ حتى يُسنَدَ صراحةً من شاشةِ الصلاحياتِ.
+                P("clients.renew.undo", "تراجع عن تجديد اشتراك", "clients"),
 
                 P("plans.view", "عرض الباقات", "plans"),
                 P("plans.manage", "إدارة الباقات", "plans"),
