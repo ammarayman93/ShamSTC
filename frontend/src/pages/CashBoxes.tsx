@@ -9,9 +9,10 @@ import {
 
 import {
   AccountBalanceWallet, Refresh as RefreshIcon, SwapHoriz, Add,
-  CurrencyExchange, Delete as DeleteIcon, Print as PrintIcon,
+  CurrencyExchange, Delete as DeleteIcon, Print as PrintIcon, Verified,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { noteRead, noteUnread } from '../services/readState';
 import { printHtml, printNode, receiptHtml, money, type PaperWidth } from '../services/printing';
 import { boxCurrency, currencyLabel, currencySymbol, lira, priced } from '../services/money';
@@ -128,7 +129,22 @@ const noteChannel = (notes?: string) => {
   return m ? m[1].trim() : '';
 };
 
+/** صفٌّ في تدقيقِ الأرصدةِ: رقمٌ محفوظٌ، ومجموعُ الحركاتِ، وحالٌ لا يخلطُ «لم تُحسَبْ» بـ«سليم». */
+interface AuditRow {
+  boxId: number;
+  code: string;
+  name: string;
+  currency?: string | null;
+  stored: number;
+  computed: number | null;
+  delta: number | null;
+  movements: number;
+  state: string;
+  note?: string | null;
+}
+
 export default function CashBoxes() {
+  const { isAdmin } = useAuth();
   const [boxes, setBoxes] = useState<CashBox[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -137,6 +153,10 @@ export default function CashBoxes() {
   const [txs, setTxs] = useState<Tx[]>([]);
   const [moveOpen, setMoveOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+  const [auditRows, setAuditRows] = useState<AuditRow[]>([]);
+  const [auditMessage, setAuditMessage] = useState('');
+  const [auditBusy, setAuditBusy] = useState(false);
 
   const [moveForm, setMoveForm] = useState({ cashBoxId: '', direction: 'In', amount: '', notes: '' });
   const [transferForm, setTransferForm] = useState({ fromCashBoxId: '', toCashBoxId: '', amount: '', notes: '' });
@@ -279,6 +299,31 @@ export default function CashBoxes() {
     }
   };
 
+  // الرصيدُ المحفوظُ عددٌ متراكمٌ لا شاهدَ عليه: التدقيقُ يسألُ الحركاتِ نفسَها،
+  // والمعاينةُ قراءةٌ قبلَ أن تكونَ الكتابةُ قراراً.
+  const runAudit = async (apply: boolean) => {
+    setAuditBusy(true);
+    try {
+      const res = await api.post('/cash-boxes/audit-balances', null, { params: { apply } });
+      const data = res.data?.data ?? {};
+      setAuditRows(Array.isArray(data.rows) ? data.rows : []);
+      setAuditMessage(data.message || '');
+      if (apply) {
+        load();
+        if (selected) loadTx(selected.id);
+      }
+      noteRead('تدقيق الأرصدة');
+    } catch (err: any) {
+      noteUnread('تدقيق الأرصدة', err);
+      setAuditRows([]);
+      setAuditMessage(err?.response?.data?.message || 'لم تُقرأْ أرصدةُ الصناديق');
+    } finally {
+      setAuditBusy(false);
+    }
+  };
+
+  const auditDrift = auditRows.filter((r) => r.state === 'منحرف').length;
+
   const openFx = () => {
     const cur = fxForm.currency || 'USD';
     setFxForm({ ...fxForm, rate: String(current[cur] ?? '') });
@@ -417,6 +462,10 @@ export default function CashBoxes() {
         <Typography variant="h4" fontWeight={700}>الصناديق</Typography>
         <Box display="flex" gap={1}>
           <IconButton onClick={() => { load(); loadFx(); }}><RefreshIcon /></IconButton>
+          {isAdmin && (
+            <Button variant="outlined" startIcon={<Verified />}
+              onClick={() => { setAuditOpen(true); runAudit(false); }}>تدقيق الأرصدة</Button>
+          )}
           <Button variant="outlined" startIcon={<SwapHoriz />} onClick={() => setTransferOpen(true)}>تحويل</Button>
           <Button variant="contained" startIcon={<Add />} onClick={() => setMoveOpen(true)}>حركة يدوية</Button>
         </Box>
@@ -818,6 +867,57 @@ export default function CashBoxes() {
         <DialogActions>
           <Button onClick={() => setTransferOpen(false)}>إلغاء</Button>
           <Button variant="contained" onClick={submitTransfer} disabled={transferClash}>تحويل</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={auditOpen} onClose={() => setAuditOpen(false)} maxWidth="md" fullWidth>
+        <DialogTitle>أرصدةُ الصناديقِ مقابلَ حركاتِها</DialogTitle>
+        <DialogContent>
+          {auditMessage && (
+            <Alert severity={auditDrift > 0 ? 'warning' : 'info'} sx={{ mb: 2 }}>{auditMessage}</Alert>
+          )}
+          {auditBusy ? (
+            <Box textAlign="center" p={3}><CircularProgress /></Box>
+          ) : (
+            <Table size="small">
+              <TableHead>
+                <TableRow>
+                  <TableCell>الصندوق</TableCell>
+                  <TableCell align="right">المحفوظ</TableCell>
+                  <TableCell align="right">مجموعُ الحركاتِ</TableCell>
+                  <TableCell align="right">الفرق</TableCell>
+                  <TableCell>الحالُ</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {auditRows.map((r) => (
+                  <TableRow key={r.boxId}>
+                    <TableCell>{r.name} <Typography component="span" variant="caption">({r.code})</Typography></TableCell>
+                    <TableCell align="right">{Number(r.stored || 0).toLocaleString()} {currencySymbol(r.currency)}</TableCell>
+                    <TableCell align="right">
+                      {r.computed === null || r.computed === undefined
+                        ? 'لم تُحسَبْ'
+                        : `${Number(r.computed).toLocaleString()} ${currencySymbol(r.currency)}`}
+                    </TableCell>
+                    <TableCell align="right">{r.delta ? Number(r.delta).toLocaleString() : '—'}</TableCell>
+                    <TableCell>
+                      <Chip size="small" color={r.state === 'سليم' ? 'success' : r.state === 'منحرف' ? 'error' : 'default'}
+                        label={r.state} />
+                      {r.note && <Typography variant="caption" display="block">{r.note}</Typography>}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAuditOpen(false)}>إغلاق</Button>
+          <Button onClick={() => runAudit(false)} disabled={auditBusy}>إعادةُ القراءةِ</Button>
+          <Button variant="contained" color="warning" disabled={auditBusy || auditDrift === 0}
+            onClick={() => runAudit(true)}>
+            تصحيحُ الأرصدةِ المحفوظةِ
+          </Button>
         </DialogActions>
       </Dialog>
     </Box>

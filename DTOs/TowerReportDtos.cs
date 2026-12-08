@@ -284,6 +284,8 @@ namespace ISPSystem.DTOs
         public int OpenTickets { get; set; }
         public bool HasCoords { get; set; }
         public bool StaleTelemetry { get; set; }
+        /// <summary>هل أعطى قياسٌ واحدٌ حكماً صريحاً (حيّ/منقطع)؟ لا = لم تُقرأ بعدُ.</summary>
+        public bool TelemetryEverRead { get; set; }
         public string Status { get; set; }
     }
 }

@@ -65,6 +65,10 @@ namespace ISPSystem.backend.Controllers
         {
             var plans = await _context.Plans
                 .OrderBy(p => p.SortOrder)
+                // رقمٌ متساوٍ عند باقاتٍ استُوردت ولم يُكتب لها مقعدٌ كان يتركُ
+                // الشاشةَ تعرضُ القائمةَ بوجهٍ مختلفٍ في كلِّ رحلةٍ، فمَن يضغطُ
+                // «انزلْ» لا يعرفُ على أيِّ جارٍ يضغطُ.
+                .ThenBy(p => p.Id)
                 .ToListAsync();
 
             return Ok(ApiResponse<List<Plan>>.Ok(plans));
@@ -140,15 +144,15 @@ namespace ISPSystem.backend.Controllers
 
             // الحقلُ الغائبُ لا يُمسُّ: بطاقةُ الباقةِ لا ترسلُ الوصفَ أصلاً، فكتابته
             // كما جاءَ كانت تمسحُ كلَّ شرحٍ كتبَها موظفٌ أو استيرادٌ بمجردِ فتحِ
-            // البطاقةِ وإغلاقِها. الفراغُ الصريحُ وحدهُ طلبُ مسحٍ، وصفرُ الترتيبِ
-            // ليس ترتيباً بل «لم يُرسَل» — وإلّا قفزت الباقةُ إلى آخر القائمةِ.
+            // البطاقةِ وإغلاقِها. الفراغُ الصريحُ وحدهُ طلبُ مسحٍ.
+            // المقعدُ والحالةُ لهما كاتبٌ مستقلٌّ في /move و/active: بطاقةٌ حُمِلَت ثمَّ
+            // أعادَ زميلٌ ترتيبَها أو أطفأَها لا تملكُ أن تكتبَ ما رأتهُ قديماً، وإلّا
+            // نُكِسَ قرارُ مَن قرَّرَ بعدها لمجرَّدِ أنَّ أحداً صحَّحَ سعراً.
             plan.Name = updatedPlan.Name;
             plan.Speed = updatedPlan.Speed;
             plan.Price = updatedPlan.Price;
             plan.DurationDays = updatedPlan.DurationDays;
             if (updatedPlan.Description != null) plan.Description = updatedPlan.Description;
-            plan.IsActive = updatedPlan.IsActive;
-            if (updatedPlan.SortOrder > 0) plan.SortOrder = updatedPlan.SortOrder;
             plan.QuotaGB = NormalizeQuota(updatedPlan.QuotaGB);
 
             try
@@ -162,6 +166,108 @@ namespace ISPSystem.backend.Controllers
             {
                 return StatusCode(500, ApiResponse<string>.Fail($"حدث خطأ أثناء حفظ التعديلات: {ex.Message}"));
             }
+        }
+
+        // 🧭 الترتيبُ يُرى ثم يُحرَّكُ: كانت الشاشةُ تعرضُ رقمَ السطرِ بعدَ العرضِ
+        // لا مقعدَ الباقةِ في القاعدةِ، فلا يدَ لمَن يريدُ باقةً في أعلى القائمةِ.
+        // الحركةُ مقايضةٌ بين جارينِ في قائمةٍ واحدةٍ مرتّبةٍ، والمقعدُ يُعادُ رقمُهُ
+        // 1..ن بعدَها: باقاتٌ استُوردت بلا أرقامٍ كانت تتساوى على الصفرِ فيختلطُ
+        // مَن فوقَ مَن. لا شيءَ يُكتبُ في السطورِ التي بقيتْ في مقعدِها.
+        [HttpPost("{id}/move")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> Move(int id, [FromQuery] string direction = "up")
+        {
+            if (direction != "up" && direction != "down")
+                return BadRequest(ApiResponse<string>.Fail("الاتجاهُ إما «up» نزولاً للصدرِ أو «down»"));
+
+            var plans = await _context.Plans
+                .OrderBy(p => p.SortOrder)
+                .ThenBy(p => p.Id)
+                .ToListAsync();
+
+            var index = plans.FindIndex(p => p.Id == id);
+            if (index < 0)
+                return NotFound(ApiResponse<string>.Fail("الباقة المطلوبة غير موجودة"));
+
+            var name = plans[index].Name;
+            var target = direction == "up" ? index - 1 : index + 1;
+
+            if (target < 0 || target >= plans.Count)
+            {
+                var edge = direction == "up"
+                    ? $"«{name}» في رأسِ القائمةِ فلا شيءَ فوقَها تنزلُ إليهِ"
+                    : $"«{name}» في ذيلِ القائمةِ فلا شيءَ تحتَها تصعدُ إليهِ";
+                await _audit.Log("Move/Refused", "Plan", id, edge, "Warning");
+                return Ok(ApiResponse<object>.Ok(new { moved = false, rank = index + 1, total = plans.Count, message = edge }));
+            }
+
+            (plans[index], plans[target]) = (plans[target], plans[index]);
+            for (var i = 0; i < plans.Count; i++)
+                plans[i].SortOrder = i + 1;
+
+            try
+            {
+                using var tx = await _context.Database.BeginTransactionAsync();
+                await _context.SaveChangesAsync();
+                tx.Commit();
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, ApiResponse<string>.Fail($"لم يتغيّرِ الترتيبُ: {ex.Message}"));
+            }
+
+            var movedTo = target + 1;
+            await _audit.Log("Move", "Plan", id, $"«{name}» من مقعدِ {index + 1} إلى {movedTo} من {plans.Count}");
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                moved = true,
+                rank = movedTo,
+                total = plans.Count,
+                message = $"انتقلت «{name}» من مقعدِ {index + 1} إلى {movedTo} — والقائمةُ الآنَ 1 إلى {plans.Count}."
+            }));
+        }
+
+        // 💡 الحالةُ تُقلَّبُ وحدها: إعادةُ كتابةِ الباقةِ كلِّها من سطرٍ قديمٍ في
+        // الشاشةِ كانت تدهسُ ما عدّلَهُ غيرُهُ بعدَ التحميلِ، وهذا كاتبٌ واحدٌ للحقلِ الواحدِ.
+        [HttpPost("{id}/active")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> SetActive(int id, [FromQuery] bool value)
+        {
+            var plan = await _context.Plans.FindAsync(id);
+            if (plan == null)
+                return NotFound(ApiResponse<string>.Fail("الباقة المطلوبة غير موجودة"));
+
+            if (plan.IsActive == value)
+            {
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    changed = false,
+                    isActive = value,
+                    message = value
+                        ? $"«{plan.Name}» كانت نشطةً، فلا كتابةَ ولا رسالةَ تغييرٍ."
+                        : $"«{plan.Name}» كانت مطفأةً، فلا كتابةَ ولا رسالةَ تغييرٍ."
+                }));
+            }
+
+            plan.IsActive = value;
+            await _context.SaveChangesAsync();
+            await _audit.Log(value ? "Activate" : "Deactivate", "Plan", id, $"باقةُ «{plan.Name}»");
+
+            if (value)
+                return Ok(ApiResponse<object>.Ok(new { changed = true, isActive = true, liveSubscriptions = (int?)null, message = $"أُعيدت «{plan.Name}» إلى البيعِ." }));
+
+            // الإطفاءُ لا يقطعُ أحداً: الاشتراكاتُ الحيّةُ على هذهِ الباقةِ تبقى وتُتمُّ
+            // وقتَها، فالقاطعُ هو ExpirationService لا حالةُ الباقةِ، والشاشةُ تقولُ كم.
+            var live = await _context.Subscriptions.CountAsync(s => s.PlanId == id && s.IsActive && s.EndDate > DateTime.Now);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                changed = true,
+                isActive = false,
+                liveSubscriptions = (int?)live,
+                message = $"أُطفئت «{plan.Name}»: لا تُباعُ ولا تُجدَّدُ بها بطاقةٌ جديدةٌ، و" +
+                    (live > 0 ? $"{live} اشتراكاً حيّاً بقيَ على حالِهِ حتى ينتهيَ وقتُهُ." : "لا اشتراكاً حيّاً عليها اليومَ.")
+            }));
         }
 
         // ❌ حذف باقة من النظام مع التحقق من الارتباطات

@@ -129,13 +129,23 @@ namespace ISPSystem.Services
                     continue;
                 }
 
-                var values = await snmp.GetAsync(target, _options.SnmpCommunity, new[]
+                var probe = await ProbeAsync(snmp, target, "راوتر", router.Name, new[]
                 {
                     SnmpClient.OidSysUpTime,
                     SnmpClient.OidMikrotikCpuLoad,
                     SnmpClient.OidMikrotikMemUsed,
                     SnmpClient.OidMikrotikMemTotal
-                });
+                }, ct);
+
+                // لم يُسألِ الراوترُ — عنوانُهُ لا يُرسَلُ إليهِ من مقبسِنا أو اسمُهُ لم يُحلَّ:
+                // فلا «حيةٌ» ولا «ساقطةٌ»، بل بطاقةٌ لم تُقرأْ، لا جرسَ لها ولا قرارٌ.
+                if (!probe.Asked)
+                {
+                    router.Status = "Unknown";
+                    continue;
+                }
+
+                var values = probe.Values;
 
                 if (values.Count == 0)
                 {
@@ -222,10 +232,18 @@ namespace ISPSystem.Services
                 var wasUp = ap.Status == "Online";
                 var wasDown = ap.Status == "Offline";
 
-                var values = await snmp.GetAsync(ap.ManagementIp.Trim(), _options.SnmpCommunity,
-                    new[] { SnmpClient.OidSysUpTime });
+                var apProbe = await ProbeAsync(snmp, ap.ManagementIp, "نقطة وصول", ap.Name,
+                    new[] { SnmpClient.OidSysUpTime }, ct);
 
-                if (values.Count > 0)
+                // سطرٌ بعنوانٍ لا يُسألُ كانَ يرمي الدورةَ كلَّها في الهواءِ — فالحالُ
+                // هنا «لم تُقرأْ» لا «سقطتْ»، ولا جرسَ على سؤالٍ لم يُطرَحْ.
+                if (!apProbe.Asked)
+                {
+                    ap.Status = "Unknown";
+                    continue;
+                }
+
+                if (apProbe.Values.Count > 0)
                 {
                     ap.Status = "Online";
                     ap.LastSeenAt = DateTime.Now;
@@ -269,10 +287,17 @@ namespace ISPSystem.Services
                 foreach (var cpe in cpes)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var values = await snmp.GetAsync(cpe.ManagementIp.Trim(), _options.SnmpCommunity,
-                        new[] { SnmpClient.OidSysUpTime });
+                    var cpeProbe = await ProbeAsync(snmp, cpe.ManagementIp, "جهاز مشترك",
+                        cpe.SerialNumber ?? cpe.Model ?? $"#{cpe.Id}",
+                        new[] { SnmpClient.OidSysUpTime }, ct);
 
-                    if (values.Count > 0)
+                    if (!cpeProbe.Asked)
+                    {
+                        cpe.Status = "Unknown";
+                        continue;
+                    }
+
+                    if (cpeProbe.Values.Count > 0)
                     {
                         cpe.Status = "Online";
                         cpe.LastSeenAt = DateTime.Now;
@@ -303,6 +328,52 @@ namespace ISPSystem.Services
                 _logger.LogInformation("تلمترية دورة {Cycle}: راوترات {Online}/{Total} حية، AP {ApOnline}/{ApTotal}{Cpe}",
                     _cycle, online, routers.Count, apOnline, aps.Count,
                     cpeTotal > 0 ? $", CPE {cpeOnline}/{cpeTotal}" : "");
+        }
+
+        /// <summary>
+        /// نتيجةُ سبرٍ واحدٍ بثلاثِ حالاتٍ لا حالتينِ: <c>Asked=false</c> يعني «لم يُسألِ الجهازُ»
+        /// — عنوانٌ لا يُرسَلُ إليهِ أو اسمٌ لا يُحلَّ أو مقبسٌ مات قبلَ السؤالِ — وذاك
+        /// ليس «سقطَ»: سطرٌ لا يُسألُ كانَ يرمي الاستثناءَ في منتصفِ الدورةِ فيُمحو حالاتِ
+        /// كلِّ ما قُرِئَ قبلَهُ ولا يبلُغُ الحفظَ. و<c>Asked=true</c> بقيمٍ خاليةٍ يعني
+        /// سُئِلَ فسكتَ، وذاك سقوطٌ يُحكَمُ بهِ.
+        /// </summary>
+        private sealed class SnmpProbe
+        {
+            public bool Asked { get; set; }
+            public Dictionary<string, SnmpValue> Values { get; set; } = new Dictionary<string, SnmpValue>();
+        }
+
+        /// <summary>سبرٌ محروسٌ لسطرٍ واحدٍ: لا استثناءَ من جهازٍ يُسقط دورةَ التلمتريةِ.</summary>
+        private async Task<SnmpProbe> ProbeAsync(SnmpClient snmp, string host, string kind,
+            string device, string[] oids, CancellationToken ct)
+        {
+            var probe = new SnmpProbe();
+            if (!SnmpClient.CanAddress(host))
+            {
+                // ليس خطأً يقعُ كلَّ دورةٍ بل عنواناً كُتبَ كذلكَ، فالإنذارُ في السجلِّ
+                // صمْتٌ والشاشةُ تقرأُ «لم تُقرأْ» من حالةِ السطرِ لا من زحمةِ الكتابةِ.
+                _logger.LogDebug("{Kind} {Device}: عنوانٌ لا يُسألُ من مقبسِ IPv4 ({Host}) — لم تُقرأْ",
+                    kind, device, host);
+                return probe;
+            }
+
+            try
+            {
+                probe.Values = await snmp.GetAsync(host.Trim(), _options.SnmpCommunity, oids)
+                               ?? new Dictionary<string, SnmpValue>();
+                probe.Asked = true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "{Kind} {Device}: لم يُسألِ الجهازُ على 161 — اسمٌ لا يُحلُّ أو مقبسٌ رفضَ",
+                    kind, device);
+            }
+
+            return probe;
         }
 
         private static string ResolveHost(params string[] candidates)

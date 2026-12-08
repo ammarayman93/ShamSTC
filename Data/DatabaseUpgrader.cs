@@ -61,6 +61,45 @@ namespace ISPSystem.Data
                 : sql;
         }
 
+        /// <summary>
+        /// إضافةُ طولٍ إلى أعمدة النص الطويل داخل قائمة أعمدة فهرس.
+        /// لماذا؟ لأن MySQL يرفض المفتوحَ بلا طول على TEXT/LONGTEXT بالخطإ 1170، والعبارة
+        /// المرفوضة هنا تُسجَّل وتُتجاوَز — فتغيب الفهارس عن قاعدةٍ قديمةٍ بصمتٍ.
+        /// لا تُمَسُّ الرموزُ التي تحملُ طولاً أصلاً (`Key`(64)) ولا التي بينَها تعبيرٌ دالّيٌّ،
+        /// ويُبقي الرمزُ ترتيبَهُ ASC/DESC بعدَ القوسينِ.
+        /// </summary>
+        internal static string PrefixTextColumns(string cols, Func<string, bool> isLongText, int prefix = 64)
+        {
+            if (string.IsNullOrWhiteSpace(cols) || isLongText == null) return cols;
+
+            var text = cols.Trim();
+            bool wrapped = text.StartsWith("(") && text.EndsWith(")");
+            var parts = (wrapped ? text.Substring(1, text.Length - 2) : text).Split(',');
+
+            for (int i = 0; i < parts.Length; i++)
+            {
+                var part = parts[i].Trim();
+                parts[i] = part;
+                if (part.Length == 0) continue;
+
+                int space = part.IndexOf(' ');
+                var head = space < 0 ? part : part.Substring(0, space);
+                // رمزٌ مركّب (طولٌ موجود أو تعبيرٌ دالّي) — لا يُلمَس.
+                if (head.Contains("(")) continue;
+
+                var name = head.Trim('`');
+                if (name.Length == 0 || !isLongText(name)) continue;
+
+                var tail = space < 0 ? string.Empty : part.Substring(space);
+                // الاسمُ يعودُ كما كُتِبَ: مَن أحاطَهُ بالعلاماتِ أبقاها، ومَن لم يُحطْهُ
+                // لا تتغيّرُ عبارتُهُ عمّا كانَ المرقّعُ يكتبُها قبلَ القياسِ.
+                parts[i] = $"{head}({prefix}){tail}";
+            }
+
+            var joined = string.Join(", ", parts);
+            return wrapped ? $"({joined})" : joined;
+        }
+
         internal static bool IsCreateIndex(string sql)
         {
             if (string.IsNullOrWhiteSpace(sql)) return false;
@@ -203,7 +242,11 @@ namespace ISPSystem.Data
                 {
                     if (!TableExists(table)) return;
                     if (IndexExists(table, index)) return;
-                    Exec($"CREATE INDEX `{index}` ON `{table}` {cols}");
+                    // القائمةُ تُقاسُ لا تُفترَضُ: القاعدةُ القديمةُ قد يكونُ العمودُ فيها
+                    // نصًّا طويلاً، فيرفضُ MySQL المفتوحَ بلا طولٍ (1170) وتُسجَّلُ العبارةُ
+                    // في قائمةِ الإخفاقِ، ويغيبُ الفهرسُ بلا جرسٍ في الشاشةِ.
+                    Exec($"CREATE INDEX `{index}` ON `{table}` " +
+                         $"{PrefixTextColumns(cols, column => IsLongText(table, column))}");
                 }
 
                 bool IsTrueConfig(string key)
@@ -365,7 +408,10 @@ namespace ISPSystem.Data
                     {
                         if (IndexExists("JournalEntries", refIndex))
                             Exec($"DROP INDEX `{refIndex}` ON JournalEntries");
-                        Exec($"CREATE UNIQUE INDEX `{refIndex}` ON JournalEntries (ReferenceNumber)");
+                        // الطولُ للنص الطويل وحده؛ المرجعُ في النموذج محدود بـ 40 حرفاً،
+                        // فإن كان العمودُ في القاعدة القديمة longtext فالفهرس بلا طولٍ يُرفض 1170.
+                        Exec($"CREATE UNIQUE INDEX `{refIndex}` ON JournalEntries " +
+                             $"({Indexed("JournalEntries", "ReferenceNumber", 64)})");
                     }
                 }
 
@@ -1640,7 +1686,8 @@ namespace ISPSystem.Data
                         SET t.Currency = b.Currency");
                     Exec("UPDATE CashBoxTransactions SET BaseAmount = Amount WHERE BaseAmount = 0");
                     if (!IndexExists("CashBoxTransactions", "UX_CashBoxTransactions_Reversal"))
-                        Exec("CREATE UNIQUE INDEX UX_CashBoxTransactions_Reversal ON CashBoxTransactions (ReversesTransactionId)");
+                        Exec("CREATE UNIQUE INDEX UX_CashBoxTransactions_Reversal ON CashBoxTransactions " +
+                             $"({Indexed("CashBoxTransactions", "ReversesTransactionId")})");
                 }
 
                 void LinkBranchDoc(string table)

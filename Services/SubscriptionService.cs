@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
@@ -34,6 +35,23 @@ namespace ISPSystem.Services
             var baseDate = currentEnd > DateTime.Now ? currentEnd.Date : DateTime.Now.Date;
             return baseDate.AddDays(days).AddHours(12);
         }
+
+        /// <summary>
+        /// لحظةُ القطعِ ظهراً لا فجراً: يومُ الانتهاءِ نفسه، لكنْ على 12:00 لا على 00:00.
+        /// مُنتقيُ التاريخِ في الشاشةِ يعطي يوماً بلا ساعةٍ، فيصلُ الصفرُ وتُغلقُ البوابةُ
+        /// قبل أن يستيقظَ صاحبُ البيتِ بساعةِ قطعٍ كاملة. ساعةٌ كُتبت عمداً لا تُمَسُّ:
+        /// صفرُ الساعةِ والدقيقةِ والثانيةِ وحدَهُ علامةُ «يومٌ بلا ساعةٍ».
+        /// </summary>
+        public static DateTime AtNoon(DateTime when) =>
+            when.TimeOfDay == TimeSpan.Zero ? when.Date.AddHours(12) : when;
+
+        /// <summary>
+        /// مرشّحُ السطورِ المرقّمةِ عند الفجرِ في رحلةٍ واحدةٍ إلى القاعدة، ويُترجمُ إلى
+        /// SQL فلا يُسحبُ جدولُ الاشتراكاتِ كلُّه إلى الذاكرة. تعريفُهُ حرفيّاً تعريفُ
+        /// <see cref="AtNoon"/>: صفرُ ساعةٍ وصفرُ دقيقةٍ وصفرُ ثانيةٍ.
+        /// </summary>
+        public static Expression<Func<Subscription, bool>> EndsAtExactMidnight =>
+            s => s.EndDate.Hour == 0 && s.EndDate.Minute == 0 && s.EndDate.Second == 0;
 
         // إنشاء اشتراك جديد
         public async Task<Subscription> Subscribe(int clientId, int planId, int? customDays = null)

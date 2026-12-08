@@ -73,6 +73,8 @@ namespace ISPSystem.Services
                 {
                     r.TowerSiteId,
                     Online = r.Status == "Online",
+                    Offline = r.Status == "Offline",
+                    ReadAtLeastOnce = r.LastSeenAt != null,
                     Stale = r.LastSeenAt == null || r.LastSeenAt < now - StaleAfter,
                     r.ActiveSessions
                 })
@@ -153,6 +155,10 @@ namespace ISPSystem.Services
                 row.RoutersOnline = trs.Count(r => r.Online);
                 row.ActiveSessions = trs.Sum(r => r.ActiveSessions ?? 0);
                 row.StaleTelemetry = trs.Any(r => r.Stale);
+                // «قُرِئَ مرّةً» غيرُ «الآنَ منقطعٌ»: بطاقةٌ لم يفتحْها العاملُ بعدُ، أو
+                // فتحَها فلم يُميِّزْها (Unknown)، لا تملكُ أن تُنطقَ «أوفلاين» — الاسمُ
+                // هنا حكمٌ يقرأُه موظفٌ فيرسلُ مَن يُصلحُ سلكاً لا قِطَعَ فيهِ.
+                row.TelemetryEverRead = trs.Any(r => r.ReadAtLeastOnce && (r.Online || r.Offline));
 
                 var tas = apStats.Where(a => a.TowerId == id).ToList();
                 row.ApCount = tas.Count;
@@ -176,8 +182,8 @@ namespace ISPSystem.Services
 
                 row.Status = !row.Tower.IsActive ? "Disabled"
                     : row.LinksDown > 0 ? "Critical"
-                    : row.RoutersOnline == 0 && row.RouterCount > 0 ? "Offline"
-                    : row.RouterCount == 0 ? "Unknown"
+                    : row.RouterCount == 0 || !row.TelemetryEverRead ? "Unknown"
+                    : row.RoutersOnline == 0 ? "Offline"
                     : "Online";
             }
 

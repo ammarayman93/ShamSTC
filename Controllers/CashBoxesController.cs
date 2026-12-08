@@ -75,6 +75,26 @@ namespace ISPSystem.Controllers
             }
         }
 
+        /// <summary>
+        /// قراءةُ أرصدةِ الصناديقِ من حركاتِها لا من تراكمِها. افتراضياً قراءةٌ فقط:
+        /// تصحيحُ رصيدٍ كتابةٌ في المالِ، فلا يكونُ أثَرَ طلبٍ عابرٍ.
+        /// </summary>
+        [HttpPost("audit-balances")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> AuditBalances([FromQuery] bool apply = false)
+        {
+            try
+            {
+                var result = await _service.AuditBalancesAsync(apply);
+                return Ok(ApiResponse<object>.Ok(result));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> Create([FromBody] CreateCashBoxDto dto)

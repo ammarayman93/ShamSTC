@@ -52,14 +52,21 @@ const CHURN_MODEL = {
     warnings: ['نموذجٌ واحدٌ لا يُقالُ لهُ يقينٌ'],
 };
 
-/** كلُّ رحلةٍ تُجابُ من هنا: لا مسارٌ في الاختبارِ يقرأُ الشبكةَ حقّاً. */
+/**
+ * كلُّ رحلةٍ تُجابُ من هنا: لا مسارٌ في الاختبارِ يقرأُ الشبكةَ حقّاً.
+ * والموهومُ يحملُ غلافَ الجسرِ كما يحملُهُ الردُّ الحيّ — «available» ثمَّ «data» ثمَّ
+ * «meta»: اختبارٌ يموّهُ الغلافَ يتركُ الشاشةَ تقرأُ صفحَتَهُ ولا يمسكُ خطأً واحداً
+ * في اللوحةِ كلِّها، وهوَ وجهُ «معطّلة» الذي رآهُ صاحبُ الشاشةِ.
+ */
 function routes(map: Record<string, { data?: unknown; reject?: unknown; headers?: Record<string, string> }>) {
     api.get.mockImplementation((url: string) => {
         const hit = map[url];
         if (!hit) throw new Error(`unexpected GET ${url}`);
-        return hit.reject !== undefined
-            ? Promise.reject(hit.reject)
-            : Promise.resolve({ data: { data: hit.data }, headers: hit.headers ?? {} });
+        if (hit.reject !== undefined) return Promise.reject(hit.reject);
+        const body = url.startsWith('/analytics/service')
+            ? { available: true, unrestricted: true, branches: [], data: hit.data, meta: { readOnly: true } }
+            : hit.data;
+        return Promise.resolve({ data: { data: body }, headers: hit.headers ?? {} });
     });
 }
 
@@ -242,5 +249,38 @@ describe('Analytics', () => {
 
         await screen.findByText('إجماليُ الاستهلاكِ');
         expect(screen.queryByRole('button', { name: /تصديرُ Excel/ })).not.toBeInTheDocument();
+    });
+
+    it('reads the health the sidecar answers, field by field', async () => {
+        const user = userEvent.setup();
+        routes({
+            '/branches/options': { data: [] },
+            '/analytics/service/daily': { data: DAILY },
+            '/analytics/service': {
+                data: {
+                    service: 'shamstc-analytics',
+                    version: '1.4.0',
+                    readOnly: true,
+                    uptimeSeconds: 900,
+                    warnings: [],
+                    db: {
+                        reachable: true,
+                        serverVersion: '8.0.42',
+                        UsageHourly: { rows: 120, firstAt: '2026-11-01 00:00:00', lastAt: '2026-12-01 05:00:00' },
+                        UsageDaily: { rows: 0, error: 'الجدولُ غيرُ جاهزٍ عندَ الخدمةِ' },
+                    },
+                },
+            },
+        });
+        renderPage();
+
+        await user.click(await screen.findByRole('tab', { name: 'الخدمة' }));
+
+        // «reachable» يسكنُ تحتَ db: لوحةٌ تسألُ عنهُ في الأعلى تقولُ «لا» لخدمةٍ حيّةٍ،
+        // وعمرُ البياناتِ آخرُ سطرٍ في التلخيصِ لا عدّادٌ لا يردُ في الردِّ أصلاً.
+        expect(await screen.findByText('إصدارُ القاعدةِ')).toBeInTheDocument();
+        expect(screen.getByText('8.0.42')).toBeInTheDocument();
+        expect(screen.getAllByText('نعم').length).toBeGreaterThan(0);
+        expect(screen.getByText('الجدولُ غيرُ جاهزٍ عندَ الخدمةِ')).toBeInTheDocument();
     });
 });

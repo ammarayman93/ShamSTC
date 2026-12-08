@@ -160,12 +160,96 @@ namespace ISPSystem.Controllers
                 clientsQuery = clientsQuery.Where(c => c.City != null && c.City.Trim() == wantCity);
             }
 
-            var total = await clientsQuery.CountAsync();
+            // ===== فلترةُ الاشتراكِ والباقةِ: في القاعدةِ قبلَ الترقيمِ =====
+            // العدّادُ الذي يفلترُ بعدَ سحبِ الصفحةِ يقولُ «3 من 500» لعشرةِ أسماءَ،
+            // والموظفُ الذي يظنُّ أنَّ نصفَ مركزِهِ منتهيٌ لأنَّ صفحتَهُ الأولى كذلكَ
+            // يرفعُ تقريراً لا يصدّقُهُ أحدٌ.
+            var subscriptionState = (query.Subscription ?? "").Trim().ToLowerInvariant();
+            if (subscriptionState.Length > 0)
+            {
+                var now = DateTime.Now;
+                switch (subscriptionState)
+                {
+                    case "active":
+                        clientsQuery = clientsQuery.Where(c => c.Subscriptions.Any(s => s.IsActive && s.EndDate >= now));
+                        break;
+                    case "expired":
+                        // منتهٍ عندنا مَن لَهُ بطاقةٌ ولا بطاقةَ ساريةَ لهُ: الموقوفُ يدويّاً
+                        // وانتهاءُ التاريخِ سواءٌ على الشاشةِ، والفصلُ بينهما كذبٌ على الموظفِ.
+                        clientsQuery = clientsQuery.Where(c => c.Subscriptions.Any()
+                            && !c.Subscriptions.Any(s => s.IsActive && s.EndDate >= now));
+                        break;
+                    case "none":
+                        clientsQuery = clientsQuery.Where(c => !c.Subscriptions.Any());
+                        break;
+                    default:
+                        return BadRequest(ApiResponse<string>.Fail(
+                            "فلتر الاشتراك أحد ثلاثة: Active أو Expired أو None"));
+                }
+            }
+
+            if (query.PlanId.HasValue && query.PlanId.Value > 0)
+            {
+                var wantedPlan = query.PlanId.Value;
+                // باقةٌ لا في الدفترِ سؤالٌ لا يُجابُ بجدولٍ فارغٍ: «لا عملاءَ على الباقةِ 97»
+                // تقنعُ الموظفَ أنَّ باقتَهُ خلتْ من الناسِ، وهي لم تكنْ باقةً قطَّ.
+                var planExists = await _context.Plans.AsNoTracking().AnyAsync(p => p.Id == wantedPlan);
+                if (!planExists)
+                    return BadRequest(ApiResponse<string>.Fail($"الباقة {wantedPlan} غير موجودة في الدفتر"));
+
+                // الاشتراكُ الحاكمُ هو ما في العمودِ الذي يراهُ الموظفُ: النشطةُ أبعدُ
+                // تاريخاً، فلا تُعدُّ بطاقةٌ قديمةٌ صاحبَها ضمنَ أهلِ باقةٍ غادرَها.
+                clientsQuery = clientsQuery.Where(c =>
+                    c.Subscriptions.OrderByDescending(s => s.IsActive)
+                        .ThenByDescending(s => s.EndDate)
+                        .Select(s => s.PlanId)
+                        .FirstOrDefault() == wantedPlan);
+            }
+
+            // القراءتانِ الحيّتانِ تُسحبانِ هنا لا بعدَ الصفحةِ: فلترُ الاتصالِ يحتاجُ
+            // الجلساتِ كلَّها، والجدولُ نفسُهُ كانَ يدفعُ ثمنَهُما في كلِّ طلبٍ من قبلُ.
+            var radiusRead = await _radius.GetOnlineUsersWithReadFlagAsync();
+            var onlineUsers = radiusRead.Sessions;
+            var mikroTikSnapshot = await _mikroTik.GetCachedActiveUsersSnapshotAsync();
+
+            var connectionState = (query.Connection ?? "").Trim().ToLowerInvariant();
+            List<int> connectionPageIds = null;
+            int? connectionTotal = null;
+            if (connectionState.Length > 0)
+            {
+                if (connectionState != "online" && connectionState != "offline" && connectionState != "unread")
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "فلتر الاتصال أحد ثلاثة: Online أو Offline أو Unread"));
+
+                // الاتصالُ لا عمودَ في الجدولِ يُفلترُ به، فالحصرُ يكونُ على أسماءِ
+                // الدفترِ كلِّهِ لا على صفحتِهِ: ثلاثةُ أعمدةٍ خفيفةٍ بألفَي صفٍّ أهونُ
+                // من عدٍّ كاذبٍ وصفحةٍ تنقصُها الأسماءُ المتصلةُ.
+                var lightRows = await clientsQuery
+                    .OrderByDescending(c => c.CreatedAt)
+                    .ThenByDescending(c => c.Id)
+                    .Select(c => new { c.Id, c.Username, c.MikroTikServerId })
+                    .ToListAsync();
+
+                var matched = lightRows
+                    .Where(r => ConnectionVerdict(r.Username, r.MikroTikServerId, onlineUsers,
+                        mikroTikSnapshot, radiusRead.WasRead).State == connectionState)
+                    .Select(r => r.Id)
+                    .ToList();
+
+                connectionTotal = matched.Count;
+                connectionPageIds = matched
+                    .Skip((query.Page - 1) * query.PageSize)
+                    .Take(query.PageSize)
+                    .ToList();
+                clientsQuery = clientsQuery.Where(c => connectionPageIds.Contains(c.Id));
+            }
+
+            var total = connectionTotal ?? await clientsQuery.CountAsync();
 
             // إسقاط الأعمدة داخل الاستعلام، لا بعد ToListAsync: أعمدة الصور أربع
             // LONGTEXT تحمل base64 (نصف إلى ثلاث ميغابايت للصورة) كانت تُسحب مع كل
             // صف رغم أن الجدول لا يعرض منها شيئاً.
-            var clients = await clientsQuery
+            var projected = clientsQuery
                 .OrderByDescending(c => c.CreatedAt)
                 .ThenByDescending(c => c.Id)
                 .Select(c => new
@@ -196,10 +280,13 @@ namespace ISPSystem.Controllers
                     c.VerifiedById,
                     c.VerificationNote,
                     c.MergedIntoId
-                })
-                .Skip((query.Page - 1) * query.PageSize)
-                .Take(query.PageSize)
-                .ToListAsync();
+                });
+
+            // حصرُ المعرّفاتِ ترقيمٌ بنفسِهِ: Skip فوقَهُ يُسقطُ نصفَ أسماءِ الصفحةِ
+            // الثانيةِ لأنَّ القائمةَ صارتْ عشرةً لا ألفاً.
+            var clients = connectionPageIds != null
+                ? await projected.ToListAsync()
+                : await projected.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync();
 
             var clientIds = clients.Select(c => c.Id).ToList();
 
@@ -226,34 +313,18 @@ namespace ISPSystem.Controllers
                 .Where(s => s != null)
                 .ToDictionary(s => s.ClientId);
 
-            // حالة PPP الفعلية هي المصدر الأساسي. تُخزَّن اللقطة لخمس ثوانٍ
-            // كي لا تفتح كل صفحة اتصال API جديداً إلى كل راوتر.
-            var onlineUsers = await _radius.GetOnlineUsers();
-            var mikroTikSnapshot = await _mikroTik.GetCachedActiveUsersSnapshotAsync();
+            // حالة PPP الفعلية هي المصدر الأساسي. اللقطة قُرئتْ أعلى، قبل الترقيم،
+            // لأن فلتر الاتصال يحتاجها لكل الدفتر لا لصفحة واحدة.
 
             var data = clients.Select(c =>
             {
                 subDict.TryGetValue(c.Id, out var sub);
-                OnlineSessionInfo radiusSession = null;
-                if (!string.IsNullOrWhiteSpace(c.Username))
-                    _radius.TryFindOnlineSession(onlineUsers, c.Username, out radiusSession);
-
-                // يقيّد العميل المرتبط بجهاز معيّن إلى ذلك الجهاز فقط. أما
-                // العملاء القدامى بلا تعيين فيُبحث عنهم في كل الأجهزة المفعّلة.
-                var mikroTikSession = _mikroTik.FindActiveUser(
-                    mikroTikSnapshot.Users,
-                    c.Username,
-                    c.MikroTikServerId)
-                    ?? _mikroTik.FindActiveUser(mikroTikSnapshot.Users, c.Username);
-                var routerWasChecked = mikroTikSession != null
-                    || mikroTikSnapshot.WasRouterChecked(c.MikroTikServerId);
-
-                // لا نعرض radacct كـ "متصل" عندما استجاب الراوتر ولم تعد له
-                // جلسة PPP، لأن سجل المحاسبة قد يكون عالقاً بعد قطع مفاجئ.
-                var isOnline = mikroTikSession != null || (!routerWasChecked && radiusSession != null);
-                var onlineSource = mikroTikSession != null
-                    ? "mikrotik"
-                    : (!routerWasChecked && radiusSession != null ? "radius-unverified" : null);
+                var connection = ConnectionVerdict(c.Username, c.MikroTikServerId,
+                    onlineUsers, mikroTikSnapshot, radiusRead.WasRead);
+                var mikroTikSession = connection.MikroTikSession;
+                var radiusSession = connection.RadiusSession;
+                var isOnline = connection.Online;
+                var onlineSource = connection.Source;
 
                 string verifierName = null;
                 if (c.VerifiedById.HasValue)
@@ -287,6 +358,7 @@ namespace ISPSystem.Controllers
                     VerifiedByName = verifierName,
                     c.MergedIntoId,
                     IsOnline = isOnline,
+                    ConnectionState = connection.State,
                     OnlineIp = mikroTikSession?.Address ?? radiusSession?.FramedIp,
                     OnlineMac = radiusSession?.MacAddress ?? mikroTikSession?.CallerId,
                     OnlineSince = radiusSession?.StartTime,
@@ -315,6 +387,47 @@ namespace ISPSystem.Controllers
                 pageSize = query.PageSize,
                 data
             }));
+        }
+
+        /// <summary>
+        /// حكمُ الاتصالِ في مكانٍ واحدٍ، تقرأُ منهُ الصفحةُ والفلاترُ معاً: لو بنى
+        /// كلٌّ منهُما نفسَهُ لقالَ الفلترُ «متصلون أحدَ عشرَ» وعَدَّ العمودُ اثنيَ عشرَ.
+        ///
+        /// الجلسةُ الحيّةُ في الراوترِ تُقدَّمُ على بطاقةِ radacct المفتوحةِ، لأنَّ
+        /// السجلَّ قد يبقى مفتوحاً بعدَ قطعٍ مفاجئٍ. ومتى لم يستجبِ الراوترُ ولم تُقرأْ
+        /// radacct نفسُها فالحكمُ «لم تُقرأ» لا «غيرُ متصلٍ»: الصفرُ ادّعاءٌ والجهلُ
+        /// اعترافٌ، وأولُ ما يضيءُ على شاشةِ المركزِ أنَّ أحداً لم يسألْ أحداً.
+        /// </summary>
+        private (bool Online, string Source, string State,
+            OnlineSessionInfo RadiusSession, ActiveUser MikroTikSession) ConnectionVerdict(
+                string username, int? deviceId,
+                Dictionary<string, OnlineSessionInfo> onlineUsers,
+                MikroTikActiveUsersSnapshot snapshot, bool radiusWasRead)
+        {
+            OnlineSessionInfo radiusSession = null;
+            if (!string.IsNullOrWhiteSpace(username))
+                _radius.TryFindOnlineSession(onlineUsers, username, out radiusSession);
+
+            // يقيّد العميل المرتبط بجهاز معيّن إلى ذلك الجهاز فقط. أما
+            // العملاء القدامى بلا تعيين فيُبحث عنهم في كل الأجهزة المفعّلة.
+            var mikroTikSession = _mikroTik.FindActiveUser(snapshot.Users, username, deviceId)
+                ?? _mikroTik.FindActiveUser(snapshot.Users, username);
+            var routerWasChecked = mikroTikSession != null || snapshot.WasRouterChecked(deviceId);
+
+            var isOnline = mikroTikSession != null || (!routerWasChecked && radiusSession != null);
+            var source = mikroTikSession != null
+                ? "mikrotik"
+                : (!routerWasChecked && radiusSession != null ? "radius-unverified" : null);
+
+            string state;
+            if (isOnline)
+                state = "online";
+            else if (routerWasChecked || radiusWasRead)
+                state = "offline";
+            else
+                state = "unread";
+
+            return (isOnline, source, state, radiusSession, mikroTikSession);
         }
 
         /// <summary>
@@ -375,17 +488,15 @@ namespace ISPSystem.Controllers
 
             // استخدم نفس القاعدة المعتمدة في القائمة: جلسة PPP الفعلية أولاً،
             // ولا نلجأ إلى radacct إلا عند تعذر فحص الراوتر المعني.
-            var onlineMap = await _radius.GetOnlineUsers();
-            _radius.TryFindOnlineSession(onlineMap, client.Username, out var radiusSession);
+            // الحكْمُ نفسه لا مثيلٌ لهُ هنا، وإلا قالتِ النافذةُ «غيرُ متصلٍ» لما
+            // قالَ الجدولُ «لم تُقرأ»، والاسمُ الواحدُ لا يحتملُ حكماً في مكانينِ.
+            var radiusRead = await _radius.GetOnlineUsersWithReadFlagAsync();
             var mikroTikSnapshot = await _mikroTik.GetCachedActiveUsersSnapshotAsync();
-            var mikroTikSession = _mikroTik.FindActiveUser(
-                mikroTikSnapshot.Users,
-                client.Username,
-                client.MikroTikServerId)
-                ?? _mikroTik.FindActiveUser(mikroTikSnapshot.Users, client.Username);
-            var routerWasChecked = mikroTikSession != null
-                || mikroTikSnapshot.WasRouterChecked(client.MikroTikServerId);
-            var isOnline = mikroTikSession != null || (!routerWasChecked && radiusSession != null);
+            var connection = ConnectionVerdict(client.Username, client.MikroTikServerId,
+                radiusRead.Sessions, mikroTikSnapshot, radiusRead.WasRead);
+            var mikroTikSession = connection.MikroTikSession;
+            var radiusSession = connection.RadiusSession;
+            var isOnline = connection.Online;
             var onlineIp = mikroTikSession?.Address ?? radiusSession?.FramedIp;
 
             string verifiedByName = null;
@@ -464,10 +575,9 @@ namespace ISPSystem.Controllers
                 client.MergedIntoId,
                 MergedIntoName = mergedIntoName,
                 IsOnline = isOnline,
+                ConnectionState = connection.State,
                 OnlineIp = onlineIp,
-                OnlineSource = mikroTikSession != null
-                    ? "mikrotik"
-                    : (!routerWasChecked && radiusSession != null ? "radius-unverified" : null),
+                OnlineSource = connection.Source,
                 OnlineRouterId = mikroTikSession?.MikroTikDeviceId,
                 OnlineRouterName = mikroTikSession?.MikroTikDeviceName,
                 sessionLimit,
@@ -1351,7 +1461,9 @@ namespace ISPSystem.Controllers
             if (dto.StartDate.HasValue)
                 sub.StartDate = dto.StartDate.Value;
             if (dto.EndDate.HasValue)
-                sub.EndDate = dto.EndDate.Value;
+                // مُنتقيُ التاريخِ يعطي يوماً بلا ساعةٍ، فيكونُ الصفرُ منتصفَ الليلِ
+                // وتقطعُ الحلقةُ المشتركَ قبلَ يومِهِ بيومٍ كاملٍ — القطعُ على الظهرِ.
+                sub.EndDate = SubscriptionService.AtNoon(dto.EndDate.Value);
 
             if (sub.EndDate < sub.StartDate)
                 return BadRequest(ApiResponse<string>.Fail("تاريخ الانتهاء يجب أن يكون بعد تاريخ البداية"));

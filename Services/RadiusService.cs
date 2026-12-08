@@ -1127,6 +1127,15 @@ namespace ISPSystem.Services
 
         // ========== جلب كل المستخدمين المتصلين حالياً ==========
         public async Task<Dictionary<string, OnlineSessionInfo>> GetOnlineUsers()
+            => (await GetOnlineUsersWithReadFlagAsync()).Sessions;
+
+        /// <summary>
+        /// القوائمُ الحيّةُ بلا راوترَ يستجيب تُقرأُ من radacct، فلا يُبنىَ حكمٌ على
+        /// اسمٍ لا يظهرُ هنا قبلَ أن يُقالَ هل قرأنا الجدولَ أصلاً. الاستثناءُ في
+        /// الأسفلِ يبتلعُ نفسَهُ ليُبقيَ الصفحَةَ عاملةً، ورايةُ القراءةِ هي التي
+        /// تفرقُ «لا أحدَ متصلٌ» عن «لم نستطعْ أن نعرفَ».
+        /// </summary>
+        public async Task<(Dictionary<string, OnlineSessionInfo> Sessions, bool WasRead)> GetOnlineUsersWithReadFlagAsync()
         {
             var result = new Dictionary<string, OnlineSessionInfo>(StringComparer.OrdinalIgnoreCase);
             try
@@ -1159,12 +1168,13 @@ namespace ISPSystem.Services
                         };
                     }
                 }
+                return (result, true);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "GetOnlineUsers failed");
             }
-            return result;
+            return (result, false);
         }
 
         // ========== فصل الجلسة (إغلاق محاسبي + Reject) ==========

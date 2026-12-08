@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.backend.Controllers;
@@ -220,6 +223,95 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
         }
     }
 
+    // 🧭 المقعدُ نفسُهُ: الباقاتُ تُعرضُ مرتّبةً منذُ أعوامٍ لكنْ لا رقمَ في الشاشةِ
+    // ولا يدَ عليهِ، فتصحيحُ «رتّبِ الباقاتِ» كان يعملُ في القاعدةِ وحدها. الحركةُ
+    // هنا مقايضةٌ بين جارينِ تُعادُ بعدها الأرقامُ 1..ن — فباقاتُ الاستيرادِ كلُّها
+    // على صفرٍ واحدٍ، ولو تُرِكتْ كذلكَ لبدَا أنَّ مَن فوقَ مَن ليس معلوماً.
+    [MySqlFact]
+    public async Task PlanListWithNoSeats_StillEndsUpNumberedOneToNAfterAMove()
+    {
+        var first = await AddPlanAsync("أُولى", null, sortOrder: 0);
+        var second = await AddPlanAsync("ثانيةٌ", null, sortOrder: 0);
+        var third = await AddPlanAsync("ثالثةٌ", null, sortOrder: 0);
+
+        var body = Payload(await Plans().Move(second, "up"));
+        Assert.True(body.GetProperty("moved").GetBoolean());
+        Assert.Equal(1, body.GetProperty("rank").GetInt32());
+
+        var rows = await SeatsAsync();
+        Assert.Equal(new[] { second, first, third }, rows.Select(r => r.Id).ToArray());
+        Assert.Equal(new[] { 1, 2, 3 }, rows.Select(r => r.SortOrder).ToArray());
+    }
+
+    [MySqlFact]
+    public async Task MovingTheHeadOfTheList_SaysThereIsNothingAboveAndWritesNothing()
+    {
+        var head = await AddPlanAsync("في رأسِ القائمةِ", null, sortOrder: 1);
+        var next = await AddPlanAsync("تحتَها", null, sortOrder: 2);
+
+        var body = Payload(await Plans().Move(head, "up"));
+        Assert.False(body.GetProperty("moved").GetBoolean());
+        Assert.Contains("رأسِ القائمةِ", body.GetProperty("message").GetString());
+
+        var rows = await SeatsAsync();
+        Assert.Equal(new[] { head, next }, rows.Select(r => r.Id).ToArray());
+        Assert.Equal(new[] { 1, 2 }, rows.Select(r => r.SortOrder).ToArray());
+    }
+
+    // 💡 الحالةُ وحدها تُقلَّبُ: إعادةُ كتابةِ الباقةِ كلِّها من سطرٍ قديمٍ تدهسُ ما
+    // عدّلَهُ غيرُهُ، وهنا لا يمسُّ الطلبُ اسماً ولا سعراً ولا مقعداً ولا شرحاً.
+    [MySqlFact]
+    public async Task TurningAPlanOff_TouchesNoOtherColumn()
+    {
+        var id = await AddPlanAsync("باقَةٌ للنزولِ", "شرحٌ لا يمسُّهُ الإطفاءُ", sortOrder: 4);
+
+        var body = Payload(await Plans().SetActive(id, value: false));
+        Assert.True(body.GetProperty("changed").GetBoolean());
+
+        var after = await ReadPlanAsync(id);
+        Assert.False(after.IsActive);
+        Assert.Equal("باقَةٌ للنزولِ", after.Name);
+        Assert.Equal("شرحٌ لا يمسُّهُ الإطفاءُ", after.Description);
+        Assert.Equal(4, after.SortOrder);
+        Assert.Equal(80_000m, after.Price);
+    }
+
+    [MySqlFact]
+    public async Task TogglingToTheStateAlreadyWritten_IsNotSoldAsAChange()
+    {
+        var id = await AddPlanAsync("باقَةٌ نشطةٌ", null, sortOrder: 1);
+
+        var body = Payload(await Plans().SetActive(id, value: true));
+        Assert.False(body.GetProperty("changed").GetBoolean());
+        Assert.Contains("كانت نشطةً", body.GetProperty("message").GetString());
+    }
+
+    // 🧊 بطاقةٌ قديمةٌ لا تنكسُ قراراً: السعرُ والاسمُ لبطاقةِ التعديلِ، أمّا المقعدُ
+    // والحالةُ فلكلِّهما كاتبٌ مستقلٌّ — فلو سُرِّبَا مع الحفظِ لأطفأَ موظفٌ باقةً
+    // أعادَ زميلُهُ ترتيبَها أو نشَّطَها قبلَ لحظةٍ، بلا كلمةٍ ولا سجلٍّ.
+    [MySqlFact]
+    public async Task SavingAPlanCard_LeavesSeatAndStateToTheirOwnAuthors()
+    {
+        var id = await AddPlanAsync("باقَةٌ في رأسِ القائمةِ", "شرحٌ محفوظٌ", sortOrder: 1);
+
+        await Plans().Update(id, new Plan
+        {
+            Name = "باقَةٌ بسعرٍ جديدٍ",
+            Speed = "20M",
+            Price = 95_000m,
+            DurationDays = 30,
+            IsActive = false,
+            SortOrder = 99
+        });
+
+        var after = await ReadPlanAsync(id);
+        Assert.True(after.IsActive);
+        Assert.Equal(1, after.SortOrder);
+        Assert.Equal("باقَةٌ بسعرٍ جديدٍ", after.Name);
+        Assert.Equal(95_000m, after.Price);
+        Assert.Equal("شرحٌ محفوظٌ", after.Description);
+    }
+
     private AppDbContext Context() => new(_options!, _secrets!);
 
     private PlansController Plans()
@@ -235,7 +327,7 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
                 new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())),
             new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()));
 
-    private async Task<int> AddPlanAsync(string name, string description, int sortOrder)
+    private async Task<int> AddPlanAsync(string name, string? description, int sortOrder)
     {
         await using var context = Context();
         var plan = new Plan
@@ -257,6 +349,24 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
     {
         await using var context = Context();
         return await context.Plans.AsNoTracking().SingleAsync(p => p.Id == id);
+    }
+
+    private async Task<List<Plan>> SeatsAsync()
+    {
+        await using var context = Context();
+        return await context.Plans.AsNoTracking()
+            .OrderBy(p => p.SortOrder).ThenBy(p => p.Id)
+            .ToListAsync();
+    }
+
+    // الجسمُ مجهولُ الشكلِ (new { … })، فيُقَرَأُ كما يقرؤُهُ المتصفّحُ من JSON:
+    // بلا هذا يصبحُ الاختبارُ امتحاناً لأسماءِ الحقولِ لا لسلوكِ الشاشةِ.
+    private static JsonElement Payload(IActionResult result)
+    {
+        var ok = Assert.IsType<OkObjectResult>(result);
+        var envelope = Assert.IsType<ApiResponse<object>>(ok.Value);
+        Assert.True(envelope.Success);
+        return JsonSerializer.SerializeToElement(envelope.Data);
     }
 
     private async Task<(AppDbContext Context, int ProductId)> AddProductAsync(string name, string serial)

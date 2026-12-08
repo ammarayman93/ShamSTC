@@ -46,6 +46,21 @@ namespace ISPSystem.Services
             _retries = retries;
         }
 
+        /// <summary>
+        /// هل يستطيعُ هذا العميلُ أن يبعثَ سؤالاً إلى هذا العنوانِ أصلاً؟
+        /// مقبسُ UDP هنا IPv4ٌ فقط، فبعثتُ عنوانِ IPv6 رابطٍ محلٍّ (fe80::…) أو عنوانٍ
+        /// لا يُحلُّ ترمي ArgumentException من UdpClient.GetEndpoint في منتصفِ دورةِ
+        /// التلمتريةِ، فتُمحى حالاتُ كلِّ ما قُرِئَ قبلَها ولا يُكتبُ شيءٌ في القاعدةِ.
+        /// الاسمُ ليس عنواناً: يُتركُ للجذرِ أن يحلَّهُ، وإن تعذّرَ فالسائلُ يحرسُهُ.
+        /// </summary>
+        public static bool CanAddress(string host)
+        {
+            if (string.IsNullOrWhiteSpace(host)) return false;
+            if (System.Net.IPAddress.TryParse(host.Trim(), out var ip))
+                return ip.AddressFamily == AddressFamily.InterNetwork;
+            return true;
+        }
+
         /// <summary>GET واحد لعدة OIDs — يرجع قاموس oid → قيمة (الموجود فقط)</summary>
         public async Task<Dictionary<string, SnmpValue>> GetAsync(
             string host, string community, string[] oids, int port = 161, int? requestId = null)

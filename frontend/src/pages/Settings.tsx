@@ -9,6 +9,7 @@ import {
   Backup as BackupIcon, Speed as SpeedIcon, Save as SaveIcon, Undo as UndoIcon,
   Refresh as RefreshIcon, Download as DownloadIcon, VerifiedUser as VerifyIcon,
   UploadFile as UploadIcon, WarningAmber as WarnIcon, CloudSync as DriveIcon,
+  Schedule as ScheduleIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
@@ -107,6 +108,19 @@ interface RuntimeInfo {
   sections: RuntimeSection[];
 }
 
+// معاينةُ لحظةِ القطعِ لا تُساوي تطبيقَها: عددٌ قبلَ الكتابةِ خبرٌ، وعددُ ما تحرّكَ
+// بعدَها خبرٌ آخر، وسطورٌ ماضيةٌ بقيتْ كما هي خبرٌ ثالثٌ — فلا تُقرأ واحدةٌ مكانَ الأخرى.
+interface ExpiryRepair {
+  applied: boolean;
+  midnightAhead: number;
+  leftPast: number;
+  moved: number;
+  shown: number;
+  radiusFailures: string[];
+  sample: { id: number; username: string; from: string; to: string }[];
+  message: string;
+}
+
 const GROUP_ICONS: Record<string, JSX.Element> = {
   brand: <BusinessIcon />,
   print: <PrintIcon />,
@@ -178,6 +192,7 @@ export default function Settings() {
   });
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreAck, setRestoreAck] = useState(false);
+  const [expiry, setExpiry] = useState<ExpiryRepair | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -256,6 +271,38 @@ export default function Settings() {
     }
   }, []);
 
+  // العدُّ من الخادمِ لا من الشاشةِ: سؤالُ «كم سطراً ينتهي فجراً؟» عن القاعدةِ كلِّها،
+  // فلو عدّتْ ما حمّلتهِ الصفحةُ لَجازَ أن يظهرَ الصفرُ جواباً وهو لم يُسألْ.
+  const readExpiry = useCallback(async () => {
+    setBusy('expiry');
+    try {
+      const res = await api.post('/subscriptions/normalize-expiry-time', null, { params: { apply: false } });
+      setExpiry(res.data?.data ?? null);
+      noteRead('لحظة قطع الاشتراك');
+    } catch (err) {
+      noteUnread('لحظة قطع الاشتراك', err);
+      setError(messageOf(err, 'لم تُقرأ سطورُ الاشتراكاتِ، فلا عددَ عندنا ولا صفرَ.'));
+    } finally {
+      setBusy('');
+    }
+  }, []);
+
+  const repairExpiry = async () => {
+    setBusy('expiry-apply');
+    try {
+      const res = await api.post('/subscriptions/normalize-expiry-time', null, { params: { apply: true } });
+      const data = (res.data?.data ?? {}) as ExpiryRepair;
+      setExpiry(data);
+      if (data.radiusFailures?.length) noteUnread('لحظة قطع الاشتراك');
+      else noteRead('لحظة قطع الاشتراك');
+      flash(data.message ?? 'لم يرجعِ الخادمُ جواباً، فلا يُقالُ نُقلتِ السطورُ ولا يُقالُ بقيتْ.');
+    } catch (e) {
+      setError(messageOf(e, 'لم تُكتبْ سطورٌ: تعذّر الطلبُ قبلَ أن يصلَ الخادمَ.'));
+    } finally {
+      setBusy('');
+    }
+  };
+
   useEffect(() => {
     loadCatalog();
     loadBackups();
@@ -265,6 +312,7 @@ export default function Settings() {
   }, [loadCatalog, loadBackups, loadStatus, loadRuntime, loadDrive]);
 
   const valueOf = (item: CatalogItem) =>
+
     Object.prototype.hasOwnProperty.call(draft, item.key) ? draft[item.key] : item.value;
 
   const setValue = (item: CatalogItem, next: string) => {
@@ -908,6 +956,101 @@ export default function Settings() {
                 </TableContainer>
               </Box>
             ))}
+
+            <Divider sx={{ my: 3 }} />
+
+            <Paper variant="outlined" sx={{ p: 2, borderRadius: 2 }}>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+                <ScheduleIcon color="action" fontSize="small" />
+                <Typography variant="subtitle2" sx={{ fontWeight: 700 }}>لحظةُ قطعِ الاشتراك</Typography>
+              </Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 1.5 }}>
+                القطعُ الآليُّ ينظرُ إلى ساعةِ السطرِ لا إلى يومِهِ وحدَهُ: سطرٌ ينتهي عند صفرِ
+                الدقيقةِ يُقطعُ منتصفَ الليلِ، والسياسةُ أن يكونَ القطعُ ظهراً. هنا تُعَدُّ
+                السطورُ المنتهيةُ فجراً، ثم تُوحَّدُ لحظتُها على 12:00 ويصلُ التاريخُ الجديدُ إلى RADIUS.
+              </Typography>
+              <Alert severity="info" sx={{ mb: 1.5 }}>
+                الجداولُ أعلاه قراءةٌ فقط، وهذهِ البطاقةُ تكتبُ: معاينةٌ لا تمسُّ سطراً، ثم تطبيقٌ
+                ينقلُ ما لم يحنْ وقتَهُ. أما ما مضى وقتُهُ فقد قُطعَ فعلاً، فيُترَكُ كما وقعَ
+                ويُعدُّ شاهداً لا مهمّةً معلّقةً — تحريكُهُ كان يفتحُ شهادةَ مَن انقطعَ.
+              </Alert>
+
+              <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
+                <Button variant="outlined" startIcon={<RefreshIcon />} disabled={busy === 'expiry'} onClick={readExpiry}>
+                  {busy === 'expiry' ? 'جارٍ العدُّ…' : 'كم سطراً ينتهي فجراً؟'}
+                </Button>
+                <Button
+                  variant="contained"
+                  startIcon={<ScheduleIcon />}
+                  disabled={
+                    !expiry
+                    || expiry.applied
+                    || (expiry.midnightAhead ?? 0) === 0
+                    || busy === 'expiry-apply'
+                    || busy === 'expiry'
+                  }
+                  onClick={repairExpiry}
+                >
+                  {busy === 'expiry-apply' ? 'جارٍ التوحيدُ…' : 'وحّدِ اللحظةَ على الظهرِ'}
+                </Button>
+                {!expiry && busy !== 'expiry' && (
+                  <Chip size="small" label="لم تُعَدَّ السطورُ بعدُ" />
+                )}
+              </Box>
+
+              {expiry && (
+                <Box sx={{ mt: 2 }}>
+                  <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 1 }}>
+                    <Chip
+                      size="small"
+                      color={expiry.applied ? 'success' : 'default'}
+                      label={expiry.applied
+                        ? `تطبيقٌ: وُحِّدتْ لحظةُ ${expiry.moved} اشتراكاً على 12:00`
+                        : (expiry.midnightAhead ?? 0) === 0
+                          ? 'معاينةٌ: لا سطرَ ينتهي فجراً'
+                          : `معاينةٌ: ${expiry.midnightAhead} سطراً ينتهي فجراً ولم يحنْ بعدُ`}
+                    />
+                    <Chip size="small" label={`مضى وقتُها فبقيتْ كما هي: ${expiry.leftPast ?? 0}`} />
+                    {(expiry.midnightAhead ?? 0) > (expiry.shown ?? 0) && (
+                      <Chip size="small" color="warning" label={`أُحصيَ الكلُّ وعُرِضَ ${expiry.shown} فقط`} />
+                    )}
+                  </Box>
+
+                  {(expiry.radiusFailures?.length ?? 0) > 0 && (
+                    <Alert severity="warning" sx={{ mb: 1 }}>
+                      السطورُ في القاعدةِ صارتْ ظهراً، لكنَّ سطرَ الانتهاءِ لم يصلْ إلى RADIUS
+                      لـ{expiry.radiusFailures.length} — الشبكةُ تقطعُ هؤلاءِ على الفجرِ حتى يُعادَ الطلبُ:
+                      {' '}{expiry.radiusFailures.join('، ')}
+                    </Alert>
+                  )}
+
+                  {(expiry.sample?.length ?? 0) > 0 && (
+                    <TableContainer component={Paper} variant="outlined" sx={{ borderRadius: 2, maxHeight: 260, overflowX: 'auto' }}>
+                      <Table size="small" sx={{ minWidth: 520 }}>
+                        <TableHead>
+                          <TableRow>
+                            <TableCell sx={{ width: 90 }}>المعرّف</TableCell>
+                            <TableCell>اسمُ المستخدم</TableCell>
+                            <TableCell>من</TableCell>
+                            <TableCell>إلى</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {expiry.sample.map((s) => (
+                            <TableRow key={s.id}>
+                              <TableCell>{s.id}</TableCell>
+                              <TableCell sx={{ fontFamily: 'monospace', fontSize: 12.5 }}>{s.username ?? '—'}</TableCell>
+                              <TableCell>{stamp(s.from)}</TableCell>
+                              <TableCell sx={{ fontWeight: 600 }}>{stamp(s.to)}</TableCell>
+                            </TableRow>
+                          ))}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                  )}
+                </Box>
+              )}
+            </Paper>
           </Box>
         )}
       </Paper>

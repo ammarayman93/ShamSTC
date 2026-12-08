@@ -136,3 +136,110 @@ describe('Settings — وجهة Google Drive في تبويب النسخ', () => 
         expect(within(card).getByText(/دفعٌ خارجي مضبوط والتشفير مطفأ/)).toBeInTheDocument();
     });
 });
+
+// لحظةُ القطعِ: الشاشةُ لا تعرفُ كم سطراً ينتهي فجراً حتى تسألَ الخادمَ، ولا تملكُ أن
+// تعرضَ زراً «يُوحدُّ» قبلَ أن يُجابَ السؤالُ — فعدٌّ لم يُعمَلْ ليس صفرًا، وصفرٌ حقيقيٌّ لا عملَ له.
+const EXPIRY_URL = '/subscriptions/normalize-expiry-time';
+
+function expiryBody(over: Record<string, unknown> = {}) {
+    return {
+        applied: false,
+        midnightAhead: 0,
+        leftPast: 0,
+        moved: 0,
+        shown: 0,
+        radiusFailures: [] as string[],
+        sample: [] as { id: number; username: string; from: string; to: string }[],
+        message: 'معاينةٌ: لم يُكتبْ شيءٌ.',
+        ...over,
+    };
+}
+
+async function mountRuntimeTab(post: (apply: boolean) => unknown) {
+    mountBackupTab();
+    api.post.mockImplementation((url: string, _body: unknown, config?: { params?: { apply?: boolean } }) => (
+        url === EXPIRY_URL
+            ? Promise.resolve({ data: { success: true, data: post(config?.params?.apply === true) } })
+            : Promise.resolve({ data: { success: true, data: {} } })
+    ));
+    const user = userEvent.setup();
+    await screen.findByLabelText('الوجهة');
+    await user.click(await screen.findByRole('tab', { name: /قيم التشغيل/ }));
+    return user;
+}
+
+describe('Settings — لحظةُ قطعِ الاشتراكِ في تبويب التشغيل', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it('keeps the rewrite shut until the count is read, and shut on a true zero', async () => {
+        const user = await mountRuntimeTab(() => expiryBody());
+        const apply = screen.getByRole('button', { name: /وحّدِ اللحظةَ على الظهرِ/ });
+
+        expect(screen.getByText(/لم تُعَدَّ السطورُ بعدُ/)).toBeInTheDocument();
+        expect(apply).toBeDisabled();
+
+        await user.click(screen.getByRole('button', { name: /كم سطراً ينتهي فجراً/ }));
+        await waitFor(() => expect(api.post).toHaveBeenCalledWith(EXPIRY_URL, null, { params: { apply: false } }));
+
+        expect(await screen.findByText(/معاينةٌ: لا سطرَ ينتهي فجراً/)).toBeInTheDocument();
+        expect(apply).toBeDisabled();
+        expect(api.post).not.toHaveBeenCalledWith(EXPIRY_URL, null, { params: { apply: true } });
+    });
+
+    it('counts from the server, offers the rewrite once rows wait, and moves only the future ones', async () => {
+        const user = await mountRuntimeTab((apply) => expiryBody(apply
+            ? { applied: true, moved: 14, shown: 14, midnightAhead: 14, message: 'وُحِّدَ وقتُ قطعِ 14 اشتراكاً على 12:00 ظهراً.' }
+            : { midnightAhead: 14, leftPast: 7, shown: 14, message: 'معاينةٌ: 14 لم يحنْ وقتُها، و7 سطورٌ ماضيةٌ بقيتْ — لم يُكتبْ شيءٌ.' }));
+
+        await user.click(screen.getByRole('button', { name: /كم سطراً ينتهي فجراً/ }));
+        const apply = await screen.findByRole('button', { name: /وحّدِ اللحظةَ على الظهرِ/ });
+        await waitFor(() => expect(apply).toBeEnabled());
+
+        // ما مضى وقتُهُ شاهدٌ لا مهمّةٌ: تُعرَضُ العدّةُ ولا تُحرَّكُ السطورُ الماضيةُ.
+        expect(screen.getByText(/مضى وقتُها فبقيتْ كما هي: 7/)).toBeInTheDocument();
+
+        await user.click(apply);
+        await waitFor(() => expect(api.post).toHaveBeenCalledWith(EXPIRY_URL, null, { params: { apply: true } }));
+
+        expect(await screen.findByText(/وُحِّدَ وقتُ قطعِ 14 اشتراكاً/)).toBeInTheDocument();
+        expect(screen.getByText(/تطبيقٌ: وُحِّدتْ لحظةُ 14 اشتراكاً على 12:00/)).toBeInTheDocument();
+        // لا إعادةَ تطبيقٍ بلا عدٍّ جديدٍ: الشاشةُ بعدَ الكتابةِ تنتظرُ سؤالاً ثانياً.
+        expect(apply).toBeDisabled();
+    });
+
+    it('says the network was not told when RADIUS refused, instead of a clean success', async () => {
+        const user = await mountRuntimeTab((apply) => expiryBody(apply
+            ? {
+                applied: true, moved: 2, shown: 2, midnightAhead: 2,
+                radiusFailures: ['ahmad-1', 'ahmad-2'],
+                message: 'وُحِّدَ وقتُ قطعِ 2 اشتراكاً، لكنَّ السطرَ لم يصلْ إلى RADIUS لـ2.',
+            }
+            : { midnightAhead: 2, shown: 2 }));
+
+        await user.click(screen.getByRole('button', { name: /كم سطراً ينتهي فجراً/ }));
+        await user.click(await screen.findByRole('button', { name: /وحّدِ اللحظةَ على الظهرِ/ }));
+
+        expect(await screen.findByText(/حتى يُعادَ الطلبُ/)).toBeInTheDocument();
+        expect(screen.getByText(/ahmad-1، ahmad-2/)).toBeInTheDocument();
+        expect(screen.queryByText(/وأُبلِغَ RADIUSُ تاريخَهُ الجديدَ/)).not.toBeInTheDocument();
+    });
+
+    it('names the read failure as unread rather than as zero rows', async () => {
+        mountBackupTab();
+        api.post.mockImplementation((url: string) => (
+            url === EXPIRY_URL
+                ? Promise.reject({ response: { status: 500, data: { message: 'تعذّر العدُّ.' } } })
+                : Promise.resolve({ data: { success: true, data: {} } })
+        ));
+        const user = userEvent.setup();
+        await screen.findByLabelText('الوجهة');
+        await user.click(await screen.findByRole('tab', { name: /قيم التشغيل/ }));
+        await user.click(screen.getByRole('button', { name: /كم سطراً ينتهي فجراً/ }));
+
+        expect(await screen.findByText('تعذّر العدُّ.')).toBeInTheDocument();
+        expect(screen.queryByText(/لا سطرَ ينتهي فجراً/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /وحّدِ اللحظةَ على الظهرِ/ })).toBeDisabled();
+    });
+});

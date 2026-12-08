@@ -19,16 +19,21 @@ import {
   Chip,
   Alert,
   CircularProgress,
+  Switch,
+  Tooltip,
 } from '@mui/material';
 import {
   Add as AddIcon,
   Edit as EditIcon,
   Delete as DeleteIcon,
   Refresh as RefreshIcon,
+  ArrowUpward as UpIcon,
+  ArrowDownward as DownIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { currencySymbol } from '../services/money';
 import { useConfirm } from '../components/Confirm';
+import { useAuth } from '../context/AuthContext';
 
 interface Plan {
   id: number;
@@ -41,7 +46,7 @@ interface Plan {
   quotaGB: number | null;
 }
 
-// سقفٌ منطقيٌّ للعرض: ما فوقَهُ رقمٌ كُتِبَ سهواً لا باقة، وال_backendُ يرفضُهُ أيضاً.
+// سقفٌ منطقيٌّ للعرض: ما فوقَهُ رقمٌ كُتِبَ سهواً لا باقة، والخادمُ يرفضُهُ أيضاً.
 const MAX_QUOTA_GB = 102400;
 
 function quotaLabel(quotaGB?: number | null) {
@@ -50,6 +55,7 @@ function quotaLabel(quotaGB?: number | null) {
 
 export default function Plans() {
   const ask = useConfirm();
+  const { isAdmin } = useAuth();
   const [plans, setPlans] = useState<Plan[]>([]);
   const [loading, setLoading] = useState(true);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -57,6 +63,9 @@ export default function Plans() {
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // سطرٌ واحدٌ تحت الطلبِ: مقعدٌ يُحرَّكُ أو مصباحٌ يُقلَّبُ — فلو سُمِحَ لنقرتينِ
+  // على سطرينِ معاً عادَ الأخيرُ بترتيبٍ قرأَهُ قبلَ أن ينتهيَ الأولُ.
+  const [busyRow, setBusyRow] = useState<number | null>(null);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -70,8 +79,10 @@ export default function Plans() {
     fetchPlans();
   }, []);
 
-    const fetchPlans = async () => {
-        setLoading(true);
+    // الهدوءُ للقراءَةِ التي تلي طلباً: إعادةُ ترتيبٍ لا تعني صفحةً بيضاءَ نصفَ ثانيةٍ،
+    // بل قائمةٌ تعودُ بأرقامِها كما رآها الخادمُ.
+    const fetchPlans = async (quiet = false) => {
+        if (!quiet) setLoading(true);
 
         try {
             const response = await api.get('/plans');
@@ -87,9 +98,57 @@ export default function Plans() {
             setError('فشل في تحميل الباقات');
             setPlans([]);
         } finally {
-            setLoading(false);
+            if (!quiet) setLoading(false);
         }
     };
+
+  // 🧭 المقعدُ يُقرأُ من الجوابِ لا من الشاشةِ: الطلبُ يُجيبُ «مقعدُها الآنَ كذا من ن»،
+  // والقائمةُ تُعادُ هادئةً حتى لا يبقى رقمٌ على الشاشةِ لا يوافقُ ما في القاعدةِ.
+  const movePlan = async (plan: Plan, direction: 'up' | 'down') => {
+    setBusyRow(plan.id);
+    setError('');
+    try {
+      const response = await api.post(`/plans/${plan.id}/move`, null, { params: { direction } });
+      const data = response.data?.data;
+      if (data?.message) {
+        setSuccess(data.message);
+      } else {
+        setError('لم يُجبِ الخادمُ بمقعدٍ جديدٍ — حدِّثِ القائمةَ قبلَ أن تعيدَ المحاولةَ.');
+      }
+      await fetchPlans(true);
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'لم يتغيّرِ الترتيبُ: لم يصلِ الطلبُ إلى الخادمِ.');
+      // الفشلُ يعني أنَّ أرقامَ الشاشةِ قد تكونُ من زمنٍ آخرَ: تُعادُ القراءةُ هادئةً
+      // حتى لا يبقى مقعدٌ معروضٌ لم يكتبْهُ أحدٌ.
+      await fetchPlans(true);
+    } finally {
+      setBusyRow(null);
+    }
+  };
+
+  // 💡 الحالةُ كاتبُها هذا الزرُّ وحدَهُ: لا تُرسَلُ مع البطاقةِ ولا تُقلَّبُ محليّاً،
+  // فمَن أطفأَ باقةً يريدُ أن يرى كم اشتراكاً حيّاً بقيَ عليها لا أن يقرأَ «تمَّ» فقط.
+  const setPlanActive = async (plan: Plan, value: boolean) => {
+    setBusyRow(plan.id);
+    setError('');
+    try {
+      const response = await api.post(`/plans/${plan.id}/active`, null, { params: { value } });
+      const data = response.data?.data;
+      if (data && typeof data.changed === 'boolean') {
+        setSuccess(data.message ?? 'لم يتركِ الخادمُ كلمةً، فحدِّثِ القائمةَ لتقرأَ الحقيقةَ.');
+      } else {
+        setError('لم يُجبِ الخادمُ عن الحالةِ — حدِّثِ القائمةَ قبلَ أيِّ محاولةٍ أخرى.');
+      }
+      await fetchPlans(true);
+      setTimeout(() => setSuccess(''), 4000);
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'لم تُكتبِ الحالةُ: لم يصلِ الطلبُ إلى الخادمِ.');
+      await fetchPlans(true);
+    } finally {
+      setBusyRow(null);
+    }
+  };
 
   const handleOpenDialog = (plan?: Plan) => {
     if (plan) {
@@ -172,12 +231,9 @@ export default function Plans() {
         price: parseFloat(formData.price),
         durationDays: parseInt(formData.durationDays),
         quotaGB: quotaText === '' ? null : parseInt(quotaText, 10),
-        // التعديلُ لا يُحيّي باقةً أُطفئت: كانت true المطلقةُ تُرجِعُ باقاتِ الاستيرادِ
-        // المعلَّقةَ إلى البيعِ لمجرَّدِ أنَّ أحداً فتحَ بطاقتَها وأغلقَها.
-        isActive: editingPlan ? editingPlan.isActive : true,
-        // التعديلُ يحفظُ مقعدَ الباقةِ: «عددُ الباقاتِ + 1» كان يدفعُ الباقةَ المفتَّحةَ
-        // إلى آخرِ القائمةِ في كلِّ مرةٍ يُصحَّحُ فيها سعرُها.
-        sortOrder: editingPlan ? editingPlan.sortOrder : 0,
+        // لا مقعدَ ولا حالةَ في هذهِ الرسالةِ: البطاقةُ تكتبُ السعرَ والسرعةَ والمدةَ
+        // والحصةَ، أمّا الرتبةُ فزرُّها والاشتعالُ زرُّه — فبطاقةٌ حُمِلَت قبلَ أن
+        // يُعيدَ زميلٌ الترتيبَ لا تنكسُ قرارَهُ حينَ تُحفظُ.
       };
 
       if (editingPlan) {
@@ -223,17 +279,22 @@ export default function Plans() {
     );
   }
 
+  // القائمةُ كما أعادَها الخادمُ مرتَّبةً هي المرجعُ: الرقمانِ في رأسِ كلِّ سطرٍ
+  // ومقعدُها في القاعدةِ شيءٌ واحدٌ بعدَ أولِ حركةٍ، لأنَّ /move يُعيدُ ترقيمَ الكلِّ 1..ن.
+  const ordered = Array.isArray(plans) ? plans : [];
+
   return (
     <Box>
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
         <Box>
           <Typography variant="h4" sx={{ fontWeight: 700 }}>الباقات والاشتراكات</Typography>
           <Typography variant="body2" color="text.secondary">
-            السعر والسعة اللذان تُبنى عليهما كل فاتورة وكل جلسة راديوس.
+            السعر والسعة اللذان تُبنى عليهما كل فاتورة وكل جلسة راديوس. الرقمُ مقعدُ الباقةِ
+            في كلِّ قائمةِ بيعٍ، والزرُّ يبيعُها أو يُطفئُها دونَ أن يمسَّ سعراً ولا شرحاً.
           </Typography>
         </Box>
         <Box>
-          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={fetchPlans} sx={{ mr: 1 }}>
+          <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => fetchPlans()} sx={{ mr: 1 }}>
             تحديث
           </Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => handleOpenDialog()}>
@@ -258,7 +319,7 @@ export default function Plans() {
         <Table>
           <TableHead>
             <TableRow>
-              <TableCell>#</TableCell>
+              <TableCell>الترتيب</TableCell>
               <TableCell>اسم الباقة</TableCell>
               <TableCell>السرعة</TableCell>
               <TableCell>السعر ({currencySymbol('SYP')})</TableCell>
@@ -269,9 +330,45 @@ export default function Plans() {
             </TableRow>
           </TableHead>
           <TableBody>
-                      {(Array.isArray(plans) ? plans : []).map((plan, idx) => (
+            {ordered.map((plan, idx) => (
               <TableRow key={plan.id} hover>
-                <TableCell>{idx + 1}</TableCell>
+                <TableCell>
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Chip size="small" variant="outlined" label={idx + 1} />
+                    {isAdmin && (
+                      busyRow === plan.id ? (
+                        <CircularProgress size={16} />
+                      ) : (
+                        <>
+                          <Tooltip title="تصعيدٌ إلى صدرِ القائمةِ">
+                            <span>
+                              <IconButton
+                                size="small"
+                                disabled={idx === 0 || busyRow !== null}
+                                onClick={() => movePlan(plan, 'up')}
+                                aria-label={`تصعيدُ ${plan.name}`}
+                              >
+                                <UpIcon fontSize="small" />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
+                          <Tooltip title="إنزالٌ مقعداً واحداً">
+                            <span>
+                              <IconButton
+                                size="small"
+                                disabled={idx === ordered.length - 1 || busyRow !== null}
+                                onClick={() => movePlan(plan, 'down')}
+                                aria-label={`إنزالُ ${plan.name}`}
+                              >
+                                <DownIcon fontSize="small" />
+                              </IconButton>
+                            </span>
+                          </Tooltip>
+                        </>
+                      )
+                    )}
+                  </Box>
+                </TableCell>
                 <TableCell>{plan.name}</TableCell>
                 <TableCell>{plan.speed}</TableCell>
                 <TableCell>{plan.price.toLocaleString()}</TableCell>
@@ -285,11 +382,26 @@ export default function Plans() {
                   />
                 </TableCell>
                 <TableCell>
-                  <Chip
-                    label={plan.isActive ? 'نشطة' : 'غير نشطة'}
-                    color={plan.isActive ? 'success' : 'default'}
-                    size="small"
-                  />
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
+                    <Chip
+                      label={plan.isActive ? 'نشطة' : 'مطفأة'}
+                      color={plan.isActive ? 'success' : 'default'}
+                      size="small"
+                    />
+                    {isAdmin && (
+                      <Tooltip title={plan.isActive ? 'أطفئِ الباقةَ: لا تُباعُ ولا تُجدَّدُ' : 'أعِدِ الباقةَ إلى البيعِ'}>
+                        <span>
+                          <Switch
+                            size="small"
+                            checked={plan.isActive}
+                            disabled={busyRow !== null}
+                            onChange={() => setPlanActive(plan, !plan.isActive)}
+                            inputProps={{ 'aria-label': `حالةُ ${plan.name}` }}
+                          />
+                        </span>
+                      </Tooltip>
+                    )}
+                  </Box>
                 </TableCell>
                 <TableCell>
                   <IconButton size="small" onClick={() => handleOpenDialog(plan)} title="تعديل">
@@ -301,7 +413,7 @@ export default function Plans() {
                 </TableCell>
               </TableRow>
             ))}
-            {(Array.isArray(plans) ? plans : []).length === 0 && (
+            {ordered.length === 0 && (
               <TableRow>
                 <TableCell colSpan={8} align="center" sx={{ py: 5, color: 'text.secondary' }}>
                   {error ? 'لا باقات معروضة لأن التحميل لم ينجح.' : 'لا باقات بعد — أول باقة تُضاف تظهر في الفوترة والاشتراكات.'}

@@ -292,4 +292,75 @@ describe('Clients edit', () => {
         expect(await screen.findByText(survived)).toBeInTheDocument();
         expect(screen.queryByText('تم حفظ السرعة؛ لا توجد جلسة PPP نشطة لفصلها')).toBeNull();
     });
+
+    // الفلاترُ الجديدةُ تُمسَكُ من بطاقتِها العربيةِ لا من ترتيبِها في الشريطِ: لو
+    // سبقَها صندوقٌ أو تأخّرَ بقِيَ الاختبارُ يضغطُ على نفسِ السؤالِ الخطأِ ويخبرُنا أنَّ
+    // الشاشةَ سليمةٌ وهي كاذبةٌ.
+    const selectNextTo = (label: string) => {
+        const box = screen.getByText(label).nextElementSibling?.querySelector('[role=combobox]');
+        if (!box) throw new Error(`لا صندوقَ اختيارٍ بجانبَ «${label}»`);
+        return box as HTMLElement;
+    };
+
+    it('asks the server for the connection, subscription and plan it filtered by', async () => {
+        api.get.mockImplementation(async (url: string) => {
+            if (url === '/clients') {
+                return { data: { success: true, data: { data: [{ ...client, connectionState: 'offline' }], total: 1 } } };
+            }
+            if (url === '/plans') {
+                return { data: { data: [{ id: 12, name: 'باقة الكابل', speed: '8M/8M', price: 1000, durationDays: 30 }] } };
+            }
+            if (url === '/branches/scope') {
+                return { data: { data: { options: [], unrestricted: true } } };
+            }
+            return { data: { data: [] } };
+        });
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await screen.findByText('client7');
+        const pick = async (label: string, option: string) => {
+            await user.click(selectNextTo(label));
+            await user.click(await screen.findByRole('option', { name: option }));
+        };
+        await pick('الاتصال:', 'غير متصلين');
+        await pick('الاشتراك:', 'منتهٍ أو موقوف');
+        await pick('الباقة:', 'باقة الكابل');
+
+        // العدُّ من الخادمِ: لو قصّتِ الصفحةُ نفسُها النتائجَ لقالَت «1 من 500» لعشرةٍ
+        // منتهيةٍ، وظنَّ الموظفُ أنَّ باقتَهُ خلتْ من الناسِ.
+        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/clients',
+            expect.objectContaining({
+                params: expect.objectContaining({
+                    connection: 'offline', subscription: 'expired', planId: 12,
+                }),
+            })));
+    });
+
+    it('calls an unread connection unread instead of offline', async () => {
+        // «لم تستجبْ بطاقةُ الراوترِ» و«لا جلسةَ لهُ» جملتانِ مختلفتانِ: الثانيةُ
+        // توجبُ قطعَ التذكرةِ على الفنيِّ، والأولى توجبُ أن يُسألَ الراوترُ.
+        api.get.mockImplementation(async (url: string) => {
+            if (url === '/clients') {
+                return { data: { success: true, data: { data: [{ ...client, connectionState: 'unread' }], total: 1 } } };
+            }
+            if (url === '/branches/scope') {
+                return { data: { data: { options: [], unrestricted: true } } };
+            }
+            return { data: { data: [] } };
+        });
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        expect(await screen.findByText('لم تُقرأ حالته')).toBeInTheDocument();
+        expect(screen.queryByText('غير متصل')).toBeNull();
+        expect(screen.queryByText('متصل')).toBeNull();
+    });
 });

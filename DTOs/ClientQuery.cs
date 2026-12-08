@@ -30,5 +30,20 @@ namespace ISPSystem.DTOs
         /// ويظهر فقط عند فلترة صريحة بحالة Merged أو برفع هذا الحصر.
         /// </summary>
         public bool IncludeMerged { get; set; }
+
+        /// <summary>
+        /// Online | Offline | Unread — الاتصالُ ليس عموداً في الجدول بل جوابٌ من الراوتر
+        /// لحظةَ الطلب، ومن لا راوترَ له لم تُقرأ حالتهُ فلا يُقالُ غيرُ متصل.
+        /// </summary>
+        public string Connection { get; set; } = "";
+
+        /// <summary>Active | Expired | None — يُفلترُ في القاعدةِ قبلَ الترقيمِ لا بعدَ سحبِ الصفحة</summary>
+        public string Subscription { get; set; } = "";
+
+        /// <summary>
+        /// باقةُ الاشتراكِ الجاريِ، لا أيُّ بطاقةٍ مرَّت على هذا الاسم: عدَّ عميلاً غادرَ
+        /// الباقةَ قبلَ عامٍ ضمنَ أهلِها يُفسدُ قائمةَ رفعِ السرعةِ أو تنبيهَ التجديدِ.
+        /// </summary>
+        public int? PlanId { get; set; }
     }
 }

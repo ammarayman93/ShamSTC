@@ -160,6 +160,53 @@ public class TowerRadioReportTests
     }
 
     [MySqlFact]
+    public async Task Board_ARouterNobodyProbed_IsNotSoldAsOffline()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var tower = await db.AddTowerAsync("برجٌ لم يأتِهِ قياسٌ");
+        await db.AddRouterAsync(tower, status: "Unknown", lastSeenAt: null);
+
+        var row = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
+
+        // «أوفلاين» خبرٌ يرسلُ فنّيّاً إلى طريقٍ مقطوعٍ؛ بطاقةٌ لم تُفتَحْ مرّةً
+        // لا تملكُ هذا الخبرَ، فالصادقُ وحدَهُ أنَّ الحكمَ لم يُقرأْ بعدُ.
+        Assert.Equal("Unknown", row.Status);
+        Assert.False(row.TelemetryEverRead);
+        Assert.Equal(1, row.RouterCount);
+        Assert.Equal(0, row.RoutersOnline);
+    }
+
+    [MySqlFact]
+    public async Task Board_AReadThatSaidOffline_IsHeardAsOffline()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var tower = await db.AddTowerAsync("برجٌ قُرِئَ فوُجِدَ صامتاً");
+        await db.AddRouterAsync(tower, status: "Offline", lastSeenAt: DateTime.Now);
+
+        var row = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
+
+        // لا تُطفأُ الكلمةُ بلا سببٍ: قياسٌ قالَ «منقطعٌ» صراحةً يُقالُ على الشاشةِ.
+        Assert.Equal("Offline", row.Status);
+        Assert.True(row.TelemetryEverRead);
+    }
+
+    [MySqlFact]
+    public async Task Board_AReadThatRanButCouldNotTell_IsStillUnread()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var tower = await db.AddTowerAsync("برجٌ فُحصَ ولم يُدرَكْ");
+        await db.AddRouterAsync(tower, status: "Unknown", lastSeenAt: DateTime.Now.AddMinutes(-3));
+
+        var row = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
+
+        // زمنٌ حديثٌ لا يصنعُ حكماً: الجولةُ جرى بها الزمنُ لا الجهازُ، فاللوحةُ
+        // تقولُ «لم تُقرأَ» ولا تجعلُ الفحصَ الذي لم يُنتجْ خبراً خبراً.
+        Assert.Equal("Unknown", row.Status);
+        Assert.False(row.TelemetryEverRead);
+        Assert.False(row.StaleTelemetry);
+    }
+
+    [MySqlFact]
     public async Task Report_CarriesNoDoorKeyFromTheRadioRegister()
     {
         await using var db = await TowerDb.CreateAsync();
@@ -295,6 +342,22 @@ public class TowerRadioReportTests
             context.AccessPoints.Add(ap);
             await context.SaveChangesAsync();
             return ap.Id;
+        }
+
+        public async Task<int> AddRouterAsync(int towerId, string status, DateTime? lastSeenAt)
+        {
+            await using var context = CreateContext();
+            var router = new NasRouter
+            {
+                Name = "راوتر البرج",
+                TowerSiteId = towerId,
+                Status = status,
+                LastSeenAt = lastSeenAt,
+                CreatedAt = DateTime.Now
+            };
+            context.NasRouters.Add(router);
+            await context.SaveChangesAsync();
+            return router.Id;
         }
 
         public async Task<int> AddDeviceAsync(string name)

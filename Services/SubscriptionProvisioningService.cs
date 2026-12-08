@@ -75,6 +75,25 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// سطرُ التاريخِ وحدَهُ: اشتراكٌ لم يتغيّرْ منهُ غيرُ ساعةِ القطعِ لا تحتاجُ
+        /// إعادةَ بناءٍ للبطاقةِ — فلا رفعَ للرفضِ ولا حدَّ ولا حصةَ، ولا فصلَ للجلسةِ،
+        /// لأنَّ تحريكَ آلافِ البطاقاتِ دفعةً واحدةً كانَ قطعَ اتصالٍ على الناسِ بلا سببٍ.
+        /// </summary>
+        /// <returns>باطلٌ حينَ لم يصلِ السطرُ إلى الشبكةِ؛ صاحبُ الطلبِ يسمّي مَن فشلَ.</returns>
+        public async Task<bool> ApplyExpirationAsync(string username, DateTime endDate)
+        {
+            if (string.IsNullOrWhiteSpace(username))
+                return false;
+
+            if (await _radius.UpdateExpiration(username, endDate))
+                return true;
+
+            _logger.LogWarning("تزويدُ الاشتراكِ: تاريخُ الانتهاءِ {EndDate:yyyy-MM-dd HH:mm} لم يصلْ إلى RADIUS لـ{Username} — بقِيَ سطرُ البطاقةِ على ساعتِها القديمةِ.",
+                endDate, username);
+            return false;
+        }
+
+        /// <summary>
         /// الجلسةُ الحيّةُ لا تسري عليها الأسطرُ الجديدةُ: كتبتَ الحدَّ في radreply
         /// ودخلَ صاحبُها من نفسِ الجلسةِ فالسقفُ لم يتغيّرْ عنديهِ حتى يُفصلَ.
         /// </summary>

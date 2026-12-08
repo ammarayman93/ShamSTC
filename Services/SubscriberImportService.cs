@@ -675,7 +675,9 @@ namespace ISPSystem.Services
                             PlanId = plans[row.NormalizedSpeed].Id,
                             PaidAmount = 0,
                             StartDate = row.ExpireDate.Value.AddDays(-29),
-                            EndDate = row.ExpireDate.Value,
+                            // تاريخُ الملفِ يومٌ بلا ساعةٍ، فالمباشرةُ صفرٌ والقطعُ يقعُ
+                            // فجراً قبلَ يومِ الانتهاءِ المرسومِ على البطاقةِ بيومٍ.
+                            EndDate = SubscriptionService.AtNoon(row.ExpireDate.Value),
                             IsActive = row.AccessAllowed,
                             Status = row.Status
                         };

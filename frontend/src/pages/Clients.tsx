@@ -100,6 +100,7 @@ interface Client {
     dataUsed?: string;
     createdAt?: string;
     isOnline?: boolean;
+    connectionState?: 'online' | 'offline' | 'unread';
     onlineIp?: string;
     onlineMac?: string;
     onlineSince?: string;
@@ -134,6 +135,11 @@ export default function Clients() {
     const [branchFilter, setBranchFilter] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
     const [verificationFilter, setVerificationFilter] = useState('');
+    // فلاترُ الاتصالِ والاشتراكِ والباقةِ تُرسلُ للخادمِ لا للصفحةِ: موظفٌ يرسمُ
+    // قائمةَ «المنتهيِّ على باقةِ الكابلِ» من الذاكرةِ يُعيدُ تسجيلَ من لا يراهُ.
+    const [connectionFilter, setConnectionFilter] = useState('');
+    const [subscriptionFilter, setSubscriptionFilter] = useState('');
+    const [planFilter, setPlanFilter] = useState('');
     const [verifyDialogOpen, setVerifyDialogOpen] = useState(false);
     const [verifyForm, setVerifyForm] = useState({ status: 'verified', note: '' });
     const [renewPlanId, setRenewPlanId] = useState<number | ''>('');
@@ -174,7 +180,8 @@ export default function Clients() {
     useEffect(() => {
         fetchClients();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, rowsPerPage, search, branchFilter, statusFilter, verificationFilter]);
+    }, [page, rowsPerPage, search, branchFilter, statusFilter, verificationFilter,
+        connectionFilter, subscriptionFilter, planFilter]);
 
     useEffect(() => {
         fetchPlans();
@@ -220,6 +227,9 @@ export default function Clients() {
                     branchId: branchFilter || undefined,
                     status: statusFilter || undefined,
                     verification: verificationFilter || undefined,
+                    connection: connectionFilter || undefined,
+                    subscription: subscriptionFilter || undefined,
+                    planId: planFilter ? Number(planFilter) : undefined,
                 },
             });
 
@@ -235,6 +245,7 @@ export default function Clients() {
                 const normalized = (Array.isArray(list) ? list : []).map((c: any) => ({
                     ...c,
                     isOnline: c.isOnline === true || c.IsOnline === true,
+                    connectionState: c.connectionState ?? c.ConnectionState,
                     onlineIp: c.onlineIp ?? c.OnlineIp ?? null,
                     onlineMac: c.onlineMac ?? c.OnlineMac ?? null,
                     onlineSince: c.onlineSince ?? c.OnlineSince ?? null,
@@ -989,6 +1000,59 @@ const handleResetPasswordConfirm = async () => {
                         <MenuItem value="unverified">لم يُوثَّق</MenuItem>
                     </Select>
 
+                    <Typography variant="body2" color="text.secondary">الاتصال:</Typography>
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={connectionFilter}
+                        onChange={(e) => { setConnectionFilter(e.target.value); setPage(0); }}
+                        renderValue={(v) => ({
+                            online: 'متصلون الآن', offline: 'غير متصلين', unread: 'لم تُقرأ حالتهم',
+                        }[v as string] ?? 'الكل') as string}
+                        sx={{ minWidth: 150 }}
+                        title="يُقرأُ من الراوترِ ولوحةِ راديوسَ لحظةَ الطلبِ، لا من عمودٍ في البطاقةِ"
+                    >
+                        <MenuItem value="">الكل</MenuItem>
+                        <MenuItem value="online">متصلون الآن</MenuItem>
+                        <MenuItem value="offline">غير متصلين</MenuItem>
+                        <MenuItem value="unread">لم تُقرأ حالتهم</MenuItem>
+                    </Select>
+
+                    <Typography variant="body2" color="text.secondary">الاشتراك:</Typography>
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={subscriptionFilter}
+                        onChange={(e) => { setSubscriptionFilter(e.target.value); setPage(0); }}
+                        renderValue={(v) => ({
+                            active: 'سارٍ', expired: 'منتهٍ أو موقوف', none: 'بلا اشتراك',
+                        }[v as string] ?? 'الكل') as string}
+                        sx={{ minWidth: 150 }}
+                        title="سارٍ: بطاقةٌ نشطةٌ لم يحنْ قطعُها. منتهٍ أو موقوف: له بطاقةٌ ولا ساريةَ له"
+                    >
+                        <MenuItem value="">الكل</MenuItem>
+                        <MenuItem value="active">سارٍ</MenuItem>
+                        <MenuItem value="expired">منتهٍ أو موقوف</MenuItem>
+                        <MenuItem value="none">بلا اشتراك</MenuItem>
+                    </Select>
+
+                    <Typography variant="body2" color="text.secondary">الباقة:</Typography>
+                    <Select
+                        size="small"
+                        displayEmpty
+                        value={planFilter}
+                        onChange={(e) => { setPlanFilter(e.target.value); setPage(0); }}
+                        renderValue={(v) => (v === '' ? 'كل الباقات'
+                            : (plans.find((p) => String(p.id) === String(v))?.name ?? 'كل الباقات')) as string}
+                        sx={{ minWidth: 160 }}
+                        title="باقةُ الاشتراكِ الجاريِ لا كلُّ من مرَّ على الباقةِ: من غادرَها لا يُعدُّ ضمنَ أهلِها"
+                    >
+                        <MenuItem value="">كل الباقات</MenuItem>
+                        {plans.map((p) => (
+                            <MenuItem key={p.id} value={String(p.id)}>{p.name}</MenuItem>
+                        ))}
+                    </Select>
+
                     {canSeeDuplicates && (
                         <Button size="small" variant="outlined" startIcon={<VerifyIcon />}
                             onClick={() => navigate('/clients/duplicates')}>
@@ -1061,8 +1125,11 @@ const handleResetPasswordConfirm = async () => {
                                                 <TableCell>
                                                     <Box display="flex" gap={0.5} flexWrap="wrap">
                                                         {getStatusChip(client.status)}
-                                                        {client.isOnline ? (
+                                                        {client.connectionState === 'online' ? (
                                                             <Chip label="متصل" color="success" size="small" title={client.onlineIp || ''} />
+                                                        ) : client.connectionState === 'unread' ? (
+                                                            <Chip label="لم تُقرأ حالته" color="default" size="small" variant="outlined"
+                                                                title="لا راوترٌ استجابَ ولا سجلُّ راديوسَ قُرِئَ: الجهلُ هنا ليس انقطاعاً، فلا تُغلقَ بطاقةً على هذا" />
                                                         ) : (
                                                             <Chip label="غير متصل" size="small" variant="outlined" />
                                                         )}

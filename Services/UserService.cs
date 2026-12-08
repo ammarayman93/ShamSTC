@@ -417,9 +417,9 @@ namespace ISPSystem.Services{
                 : RandomPasswordService.GenerateClientPassword();
             var hashedPassword = _password.Hash(plainPassword);
 
-            // نهاية الاشتراك دائماً الساعة 12:00 ظهراً
-            // عميل جديد: يوم واحد (حتى ظهر الغد) حتى يتم التجديد
-            var endDate = DateTime.Now.Date.AddDays(Math.Max(1, durationDays)).AddHours(12);
+            // عميلٌ جديدٌ: يومٌ واحدٌ حتى ظهرِ الغدِ، والحسابُ في صاحبتِهِ الوحيدةِ
+            // لا في نسخةٍ ثانيةٍ منه هنا — وإلا تحرّكَتِ اللحظةُ في ملفٍ ولم تتحرّكْ في الآخرِ.
+            var endDate = SubscriptionService.EndAtNoon(DateTime.Now, Math.Max(1, durationDays));
 
             if (string.IsNullOrWhiteSpace(dto.NationalId) || dto.NationalId.Length != 11 || !dto.NationalId.All(char.IsDigit))
                 throw new Exception("الرقم الوطني يجب أن يكون 11 خانة رقمية");

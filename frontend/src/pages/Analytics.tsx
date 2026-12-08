@@ -86,6 +86,16 @@ const num = (v?: number | null, digits = 2) =>
 
 const seconds = (v?: number | null) => (v == null ? '—' : `${(v / 3600).toLocaleString('ar-SY', { maximumFractionDigits: 1 })} س`);
 
+/**
+ * الجسرُ يغلّفُ أرقامَ الخدمةِ داخل غلافٍ لهُ شكلٌ واحدٌ: «available» ثمّ «data» ثمّ
+ * «meta». اللوحةُ تقرأُ ما داخلَ الغلافِ، أمَّا الغلافُ نفسُهُ فليسَ أرقاماً: من
+ * عدَّهُ صفحةً رأى صفرَ مقاطعَ وقالَ «لا استهلاكَ» وهوَ يقرأُ اسمَ الصندوقِ لا جوفَهُ.
+ */
+function payload(res: any) {
+    const envelope = res?.data?.data;
+    return envelope && envelope.data != null ? envelope.data : null;
+}
+
 export default function Analytics() {
     const navigate = useNavigate();
     const { isAdmin, hasPermission } = useAuth();
@@ -147,25 +157,25 @@ export default function Analytics() {
                             branchId: branch, clientId: client,
                         },
                     });
-                setUsage(res?.data?.data ?? null);
+                setUsage(payload(res));
             } else if (tab === 1) {
                 const res = await api.get('/analytics/service/anomalies/usage',
                     { params: { days: usageDays, branchId: branch, clientId: client } });
-                setAnomalies(res?.data?.data ?? null);
+                setAnomalies(payload(res));
             } else if (tab === 2) {
                 const res = await api.get('/analytics/service/anomalies/sessions',
                     { params: { hours: sessionHours, branchId: branch, clientId: client } });
-                setSessions(res?.data?.data ?? null);
+                setSessions(payload(res));
             } else if (tab === 3) {
                 const [s, m] = await Promise.all([
                     api.get('/analytics/service/churn/scores', { params: { days: churnDays, branchId: branch, clientId: client } }),
                     api.get('/analytics/service/churn/model', { params: { days: churnDays, branchId: branch } }),
                 ]);
-                setChurn(s?.data?.data ?? null);
-                setChurnModel(m?.data?.data ?? null);
+                setChurn(payload(s));
+                setChurnModel(payload(m));
             } else {
                 const res = await api.get('/analytics/service');
-                setHealth(res?.data?.data ?? null);
+                setHealth(payload(res));
             }
         } catch (e: any) {
             fail(e, 'تعذّرتِ القراءةُ من طبقةِ التحليل');
@@ -724,22 +734,38 @@ function ChurnPanel({ scores, model, days, setDays, navigate }: any) {
 
 function ServicePanel({ data }: any) {
     if (!data) return null;
-    const d = data.data ?? data;
+    // الأسماءُ من /health في الخدمةِ المصاحبة: «reachable» يسكنُ تحتَ db لا فوقَهُ،
+    // وعمرُ البياناتِ آخرُ سطرٍ في جدولِ التلخيصِ لا عدّادُ ثوانٍ في الردّ.
+    const db = data.db ?? {};
+    const rollups: any[] = [db.UsageHourly, db.UsageDaily].filter(Boolean);
+    const reasons: string[] = [...(data.warnings ?? []), ...rollups.map((t) => t.error)].filter(Boolean);
     return (
         <Box display="grid" gridTemplateColumns={{ xs: '1fr', md: '1fr 1fr' }} gap={2}>
             <Paper sx={{ p: 2, borderRadius: 3 }}>
                 <Typography variant="subtitle2" fontWeight={700} gutterBottom>خدمةُ التحليلات المصاحبة</Typography>
                 <Rows items={{
-                    'قابلةٌ للوصولِ': truth(d.reachable ?? d.ok),
-                    'إصدارُ الخدمةِ': d.version ?? d.service?.version ?? '—',
-                    'عُمُرُ البياناتِ': d.ageSeconds != null ? `${num(d.ageSeconds, 0)} ث` : (d.dataAge ?? '—'),
-                    'أسلوبُ القراءةِ': d.readOnly === false ? 'غيرُ معلَنٍ' : 'قراءةٌ فقط',
+                    'قابلةٌ للوصولِ': truth(db.reachable ?? data.reachable ?? data.ok),
+                    'إصدارُ الخدمةِ': data.version ?? '—',
+                    'إصدارُ القاعدةِ': db.serverVersion ?? '—',
+                    'آخرُ تلخيصٍ ساعيٍّ': clock(db.UsageHourly?.lastAt),
+                    'آخرُ تلخيصٍ يوميٍّ': clock(db.UsageDaily?.lastAt),
+                    'منذُ إقلاعِها': data.uptimeSeconds != null ? `${num(data.uptimeSeconds, 0)} ث` : '—',
+                    'أسلوبُ القراءةِ': data.readOnly === false ? 'غيرُ معلَنٍ' : 'قراءةٌ فقط',
                 }} />
             </Paper>
-            <Alert severity="info">
-                الجسرُ لا يمرّرُ عنوانَ قاعدةِ البياناتِ إلى اللوحةِ ولا إلى ملفِ Excel: ما تحتاجهُ الشاشةُ هو
-                «هل تصلُ وكم عمرُ ما قرأتْ»، لا أينَ تعيشُ الجداولُ.
-            </Alert>
+            <Box display="grid" gap={2} alignContent="start">
+                {reasons.length > 0 && (
+                    // اللوحةُ التي تُخفي عطلاً قرّتْهُ الخدمةَ نفسُها تُرَى ميتةً ولا تُقرأُ
+                    // موصوفةً: «الجدولُ غيرُ جاهزٍ» سببٌ يمشي إلى الإعداداتِ، لا صفرٌ على رسمٍ.
+                    <Alert severity="warning" sx={{ mb: 0 }}>
+                        {reasons.join(' — ')}
+                    </Alert>
+                )}
+                <Alert severity="info">
+                    الجسرُ لا يمرّرُ عنوانَ قاعدةِ البياناتِ إلى اللوحةِ ولا إلى ملفِ Excel: ما تحتاجهُ الشاشةُ هو
+                    «هل تصلُ وكم عمرُ ما قرأتْ»، لا أينَ تعيشُ الجداولُ.
+                </Alert>
+            </Box>
         </Box>
     );
 }

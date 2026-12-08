@@ -21,6 +21,13 @@ const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' |
   Disabled: 'default', Unknown: 'info',
 };
 
+// الشاشةُ تقولُ ما في القاعدةِ لا ما تُشبيهُهُ: «Unknown» لم تُقرأ، لا «أوفلاين»،
+// فمَن يقرأُ «منقطعٌ» يرسلُ فنّيّاً إلى برجٍ سليمٍ لم يَصِلْهُ قياسٌ بعدُ.
+const STATUS_LABEL: Record<string, string> = {
+  Online: 'حيّ', Offline: 'منقطع', Critical: 'حرج', Degraded: 'متدهور',
+  Disabled: 'موقوف', Unknown: 'لم تُقرأ',
+};
+
 const ROLE_LABEL: Record<string, string> = {
   Backbone: 'عمود فقري', Distribution: 'توزيع', LastMile: 'وصلة نهائية',
 };
@@ -219,7 +226,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                       : <Chip size="small" color="warning" label="غير مربوط بسجل"/>}
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status} />
+                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} />
                     {r.isStale && <Typography variant="caption" color="text.secondary" display="block">قياس قديم</Typography>}
                   </TableCell>
                   <TableCell align="right">{pct(r.cpuLoadPercent)}</TableCell>
@@ -251,7 +258,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                   <TableCell>{a.model || '—'}</TableCell>
                   <TableCell>{a.ssid || '—'}</TableCell>
                   <TableCell>{a.managementIp || '—'}</TableCell>
-                  <TableCell><Chip size="small" color={STATUS_COLOR[a.status] || 'default'} label={a.status} /></TableCell>
+                  <TableCell><Chip size="small" color={STATUS_COLOR[a.status] || 'default'} label={STATUS_LABEL[a.status] ?? a.status} /></TableCell>
                   <TableCell align="right">{a.cpeCount}</TableCell>
                   <TableCell align="right">{a.cpeOnline}</TableCell>
                   <TableCell align="right">{a.avgSignal == null ? '—' : `${Math.round(a.avgSignal)} dBm`}</TableCell>
@@ -299,7 +306,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                   <TableCell align="right">{r.signalDbm == null ? '—' : `${r.signalDbm} dBm`}</TableCell>
                   <TableCell align="right">{r.connectedClients ?? '—'}</TableCell>
                   <TableCell>
-                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status} />
+                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} />
                     {r.isStale && <Typography variant="caption" color="text.secondary" display="block">بقايا قراءة</Typography>}
                     {r.lastError && (
                       <Tooltip title={r.lastError}>
@@ -344,7 +351,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                     <TableCell>{l.modulation || '—'}</TableCell>
                     <TableCell align="right">{l.distanceKm ? `${l.distanceKm} كم` : '—'}</TableCell>
                     <TableCell align="right">{l.capacityMbps ? `${l.capacityMbps} Mbps` : '—'}</TableCell>
-                    <TableCell><Chip size="small" color={STATUS_COLOR[l.status] || 'default'} label={l.status} /></TableCell>
+                    <TableCell><Chip size="small" color={STATUS_COLOR[l.status] || 'default'} label={STATUS_LABEL[l.status] ?? l.status} /></TableCell>
                     <TableCell>{shortDate(l.lastDownAt)}</TableCell>
                   </TableRow>
                 );
@@ -424,7 +431,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                         {c.signalLevel == null ? '—' : `${c.signalLevel} dBm`}
                       </Typography>
                     </TableCell>
-                    <TableCell><Chip size="small" color={STATUS_COLOR[c.status] || 'default'} label={c.status} /></TableCell>
+                    <TableCell><Chip size="small" color={STATUS_COLOR[c.status] || 'default'} label={STATUS_LABEL[c.status] ?? c.status} /></TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -497,7 +504,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                   <TableCell>{c.serialNumber || '—'}</TableCell>
                   <TableCell>{c.managementIp || '—'}</TableCell>
                   <TableCell align="right">{c.signalLevel == null ? '—' : `${c.signalLevel} dBm`}</TableCell>
-                  <TableCell><Chip size="small" color={STATUS_COLOR[c.status] || 'default'} label={c.status} /></TableCell>
+                  <TableCell><Chip size="small" color={STATUS_COLOR[c.status] || 'default'} label={STATUS_LABEL[c.status] ?? c.status} /></TableCell>
                   {isAdmin && (
                     <TableCell align="right">
                       {c.clientUsername ? (
@@ -833,7 +840,7 @@ export default function Towers() {
                         {[t.code, t.region, t.location].filter(Boolean).join(' · ') || 'بلا تفاصيل'}
                       </Typography>
                     </Box>
-                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status} />
+                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} />
                   </Box>
 
                   <Box display="flex" gap={0.5} flexWrap="wrap" sx={{ my: 1.5 }}>
@@ -853,6 +860,9 @@ export default function Towers() {
                     {!!r.openTickets && <Chip size="small" color="info" label={`تذاكر ${r.openTickets}`} />}
                     {!r.hasCoords && <Chip size="small" label="بلا إحداثيات" />}
                     {r.staleTelemetry && r.routerCount > 0 && <Chip size="small" color="warning" label="تلمترية قديمة" />}
+                    {r.routerCount > 0 && !r.telemetryEverRead && (
+                      <Chip size="small" color="info" label="لم يقيسها العاملُ بعدُ" />
+                    )}
                   </Box>
 
                   <Box display="flex" justifyContent="space-between">

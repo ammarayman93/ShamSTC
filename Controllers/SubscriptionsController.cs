@@ -199,6 +199,96 @@ namespace ISPSystem.backend.Controllers
             }
         }
 
+        /// <summary>
+        /// توحيدُ لحظةِ القطعِ على 12:00 ظهراً في السطورِ التي كُتبت بتاريخٍ بلا ساعةٍ:
+        /// مُنتقيُ التاريخِ في الشاشةِ وملفُ الاستيرادِ يعطيان صفرَ الساعةِ، أي الفجرَ،
+        /// فتقطعُ الحلقةُ المشتركَ قبلَ يومِهِ المرسومِ على البطاقةِ. معاينةٌ افتراضياً:
+        /// تحريكُ نهايةٍ لم يحنْ وقتُها مدٌّ للخدمةِ اثنتا عشرةَ ساعةٍ، فلا يكونُ أثَرَ
+        /// طلبٍ عابرٍ. ومن مضى وقتُ قطعِهِ لا يُحرَّكُ تاريخُهُ — الشهادةُ على متى قُطعَ
+        /// تبقى كما وقعتْ، وإعادةُ الاتصالِ عملٌ صريحٌ بالتجديدِ لا بتحريكِ رقمٍ.
+        /// </summary>
+        [HttpPost("normalize-expiry-time")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> NormalizeExpiryTime([FromQuery] bool apply = false, [FromQuery] int take = 2000)
+        {
+            if (take < 1 || take > 5000) take = 2000;
+
+            var now = DateTime.Now;
+            var midnight = SubscriptionService.EndsAtExactMidnight;
+
+            // «لم يحنْ وقتُهُ» شرطٌ على اللحظةِ نفسها لا على الحالةِ: سطرٌ منتصفُ
+            // ليلتِهِ مضى وقتهُ قُطعَ فعلاً، فتجديدهُ رقمٌ في شهادةِ مَن انقطعَ.
+            var ahead = _context.Subscriptions.Where(midnight).Where(s => s.EndDate > now);
+            var aheadTotal = await ahead.CountAsync();
+            var pastTotal = await _context.Subscriptions.Where(midnight).Where(s => s.EndDate <= now).CountAsync();
+
+            var page = await ahead
+                .OrderBy(s => s.EndDate)
+                .Take(take)
+                .Select(s => new { s.Id, s.EndDate, Username = s.Client.Username })
+                .ToListAsync();
+
+            var moved = 0;
+            var radiusFailures = new List<string>();
+
+            if (apply && page.Count > 0)
+            {
+                var ids = page.Select(p => p.Id).ToList();
+                var rows = await _context.Subscriptions.Where(s => ids.Contains(s.Id)).ToListAsync();
+
+                using var tx = await _context.Database.BeginTransactionAsync();
+                foreach (var row in rows)
+                    row.EndDate = SubscriptionService.AtNoon(row.EndDate);
+                await _context.SaveChangesAsync();
+                tx.Commit();
+                moved = rows.Count;
+
+                // البابُ الثاني بعدَ الحفظِ: اللوحةُ تقولُ ظهراً والراديوسُ يردُّ فجراً،
+                // فالسطرُ يُعادُ كتابتُهُ لكلِّ اسمٍ، والفشلُ يُسمّى لا يُمحى في السجلِ.
+                foreach (var p in page)
+                {
+                    if (string.IsNullOrWhiteSpace(p.Username))
+                    {
+                        radiusFailures.Add($"اشتراكٌ بلا اسمِ مستخدمٍ (معرّف {p.Id})");
+                        continue;
+                    }
+                    if (!await _provisioning.ApplyExpirationAsync(p.Username, SubscriptionService.AtNoon(p.EndDate)))
+                        radiusFailures.Add(p.Username);
+                }
+
+                await _audit.Log("NormalizeExpiryNoon", "Subscription", 0,
+                    $"{moved} اشتراكاً إلى 12:00 ظهراً — بقِيَ {pastTotal} سطراً ماضياً بلا تحريك" +
+                    (radiusFailures.Count > 0 ? $" — RADIUS لم يصلْ لـ{radiusFailures.Count}" : ""),
+                    radiusFailures.Count > 0 ? "Warning" : "Success");
+            }
+
+            var outcome = apply
+                ? moved == 0
+                    ? "لم يكنْ سطرٌ قابلاً للتحريكِ، فلا كتابةَ ولا رسالةَ نجاحٍ."
+                    : radiusFailures.Count > 0
+                        ? $"وُحِّدَ وقتُ قطعِ {moved} اشتراكاً على 12:00 ظهراً، لكنَّ سطرَ Expirationِ لم يصلْ إلى RADIUS لـ{radiusFailures.Count}: {string.Join("، ", radiusFailures)} — الشبكةُ تقطعُ هؤلاءِ على الفجرِ حتى يُعادَ الطلبُ."
+                        : $"وُحِّدَ وقتُ قطعِ {moved} اشتراكاً على 12:00 ظهراً وأُبلِغَ RADIUSُ تاريخَهُ الجديدَ."
+                : $"معاينةٌ: {aheadTotal} اشتراكاً ينتهي وقتُها فجراً ولم يحنْ بعدُ، و{pastTotal} سطراً مضى وقتُهُ فبقيَ شاهداً كما وقعَ — لم يُكتبْ شيءٌ.";
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                applied = apply,
+                midnightAhead = aheadTotal,
+                leftPast = pastTotal,
+                moved,
+                shown = page.Count,
+                radiusFailures,
+                sample = page.Take(10).Select(p => new
+                {
+                    p.Id,
+                    p.Username,
+                    from = p.EndDate,
+                    to = SubscriptionService.AtNoon(p.EndDate)
+                }),
+                message = outcome
+            }));
+        }
+
         [HttpGet]
         [Authorize(Roles = "Admin,Support,Accountant")]
         public async Task<IActionResult> GetAll()

@@ -1138,5 +1138,214 @@ namespace ISPSystem.Services
                     : "قراءة فقط — أعد الطلب بـ apply=true للترحيل"
             };
         }
+
+        /// <summary>صفُّ تدقيقِ رصيدٍ: المحفوظُ في الصندوقِ مقابلَ مجموعِ حركاتِهِ.</summary>
+        private sealed class CashBoxBalanceRow
+        {
+            public int BoxId { get; set; }
+            public string Code { get; set; }
+            public string Name { get; set; }
+            public string Currency { get; set; }
+            public decimal Stored { get; set; }
+            public decimal? Computed { get; set; }
+            public decimal? Delta { get; set; }
+            public int Movements { get; set; }
+            public string State { get; set; }
+            public string Note { get; set; }
+        }
+
+        /// <summary>حاصلُ قراءةِ حركاتِ صندوقٍ واحدٍ: مجموعٌ إن لم يختلط، وسببٌ إن اختلط.</summary>
+        private sealed class BalanceReading
+        {
+            public decimal? Computed { get; set; }
+            public int Movements { get; set; }
+            public string Blocker { get; set; }
+        }
+
+        /// <summary>
+        /// الرصيدُ المحفوظُ عددٌ متراكمٌ: كلُّ حركةٍ تزيدُهُ أو تُنقصُهُ لحظةَ كتابتِها، ولا سائلَ
+        /// بعدَها يسألُ الحركاتِ. فحركةٌ حُذِفَت من مسارٍ جانبيٍّ، أو مالٌ خرجَ من الصندوقِ وبقيَ
+        /// سطرُهُ، يتركانِ الشاشةَ تعرضُ رقماً لا يشهدُ عليهِ سطرٌ — والفرقُ صامتٌ لا جرسَ لهُ.
+        /// هنا يُقرأُ الرصيدُ من الحركاتِ نفسِها: واردٌ ناقصُ صادرٍ.
+        /// ولا يجمعُ هذا ما اختلطتْ عملتُهُ: الليرةُ والدولارُ في عددٍ واحدٍ كذبٌ مُنسَّقٌ،
+        /// فيُقالُ «لم تُحسَبْ» معَ سببِها ويُترَكُ القرارُ لمشغّلٍ لا لجمعٍ خفيّ.
+        /// الطلبُ قراءةٌ فقط افتراضياً، والتصحيحُ قرارُ إدارةٍ يتركُ في السجلِّ سطراً لكلِّ صندوقٍ.
+        /// </summary>
+        public async Task<object> AuditBalancesAsync(bool apply = false)
+        {
+            var boxes = await _context.CashBoxes.AsNoTracking()
+                .OrderBy(b => b.Id)
+                .Select(b => new { b.Id, b.Code, b.Name, b.Currency, b.Balance })
+                .ToListAsync();
+
+            var grouped = (await _context.CashBoxTransactions.AsNoTracking()
+                    .GroupBy(t => new { t.CashBoxId, t.Currency })
+                    .Select(g => new
+                    {
+                        g.Key.CashBoxId,
+                        g.Key.Currency,
+                        Signed = g.Sum(t => t.Direction == "In" ? t.Amount : -t.Amount),
+                        Count = g.Count()
+                    })
+                    .ToListAsync())
+                .GroupBy(x => x.CashBoxId)
+                .ToDictionary(g => g.Key,
+                    g => g.Select(x => (x.Currency, x.Signed, x.Count)).ToList());
+
+            var rows = new List<CashBoxBalanceRow>();
+            foreach (var box in boxes)
+            {
+                var parts = grouped.GetValueOrDefault(box.Id);
+                var reading = Summarize(box.Currency, parts);
+                var row = new CashBoxBalanceRow
+                {
+                    BoxId = box.Id,
+                    Code = box.Code,
+                    Name = box.Name,
+                    Currency = CurrencyOf(box.Currency),
+                    Stored = Math.Round(box.Balance, 2),
+                    Computed = reading.Computed,
+                    Movements = reading.Movements,
+                    State = reading.Blocker != null ? "لم تُحسَبْ"
+                          : reading.Computed.Value == Math.Round(box.Balance, 2) ? "سليم" : "منحرف"
+                };
+                if (row.State == "منحرف") row.Delta = Math.Round(row.Stored - row.Computed.Value, 2);
+                row.Note = reading.Blocker;
+                rows.Add(row);
+            }
+
+            var drifting = rows.Where(r => r.State == "منحرف").ToList();
+            var repaired = 0;
+
+            if (apply && drifting.Count > 0)
+            {
+                using var tx = await _context.Database.BeginTransactionAsync();
+                foreach (var row in drifting)
+                {
+                    // القفلُ ثمَّ إعادةُ القراءةِ: ما رآهُ المعاينةُ قد يكونُ مالاً دخلَ في
+                    // لمحِ البصرِ بينَ الطلبِ والتصحيحِ، فكتابةُ رقمٍ قديمٍ تُصلِحُ كذباً بكذبٍ.
+                    var box = await LockBoxAsync(row.BoxId);
+                    if (box == null) continue;
+
+                    var parts = await BucketsOfAsync(box.Id);
+                    var reading = Summarize(box.Currency, parts);
+                    if (reading.Blocker != null)
+                    {
+                        row.State = "لم تُحسَبْ";
+                        row.Note = reading.Blocker;
+                        continue;
+                    }
+
+                    var computed = Math.Round(reading.Computed.Value, 2);
+                    if (computed == Math.Round(box.Balance, 2)) continue;
+
+                    await _audit.Log("RecomputeCashBoxBalance", "CashBox", box.Id,
+                        $"محفوظ: {box.Balance:0.##} ← محسوب من {reading.Movements} حركة: {computed:0.##} " +
+                        $"({box.Currency})");
+                    box.Balance = computed;
+                    row.Stored = computed;
+                    row.Delta = 0m;
+                    row.State = "سليم";
+                    repaired++;
+                }
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+
+            var unresolved = rows.Count(r => r.State == "لم تُحسَبْ");
+            return new
+            {
+                boxes = rows.Count,
+                drifting = rows.Count(r => r.State == "منحرف"),
+                unresolved,
+                repaired,
+                applied = apply,
+                rows,
+                message = apply
+                    ? (repaired > 0
+                        ? $"صُحِّحَ رصيدُ {repaired} من الصناديقِ إلى مجموعِ حركاتِها"
+                        : "لم يُصحَّحْ شيءٌ — الأرصدةُ توازيُ الحركاتِ أو لا يُجمعُ ما اختلطتْ عملتُهُ")
+                    : drifting.Count > 0
+                        ? $"{drifting.Count} من الصناديقِ رصيدُها المحفوظُ لا يساوي مجموعَ حركاتِها — " +
+                          "أعدِ الطلبَ بـ apply=true للتصحيح"
+                        : unresolved > 0
+                            ? "الأرصدةُ تطابقُ حركاتِها فيما قُدِّرَ جمعُهُ، وبقيَ " + unresolved +
+                              " من الصناديقِ لا يُجمعُ ما فيها من عملاتٍ"
+                            : "رصيدُ كلِّ صندوقٍ يساوي مجموعَ حركاتِهِ"
+            };
+        }
+
+        /// <summary>دلاءُ الحركاتِ لصندوقٍ واحدٍ — نفسُ سؤالِ المعاينةِ ولكنْ بسطرِ القفلِ لا بكلِّ الصندوقِ.</summary>
+        private async Task<List<(string Currency, decimal Signed, int Count)>> BucketsOfAsync(int boxId)
+            => (await _context.CashBoxTransactions.AsNoTracking()
+                    .Where(t => t.CashBoxId == boxId)
+                    .GroupBy(t => t.Currency)
+                    .Select(g => new
+                    {
+                        g.Key,
+                        Signed = g.Sum(t => t.Direction == "In" ? t.Amount : -t.Amount),
+                        Count = g.Count()
+                    })
+                    .ToListAsync())
+                .Select(x => (x.Key, x.Signed, x.Count))
+                .ToList();
+
+        /// <summary>
+        /// قاعدةُ الجمعِ الواحدةُ: لا يجمعُ المقيسُ مرتينِ بقاعدتينِ — فأيُّ تصحيحٍ في إحداها
+        /// يتركُ المعاينةَ تعدُ بشيءٍ والتصحيحَ يفي بغيرِهِ.
+        /// </summary>
+        private static BalanceReading Summarize(string boxCurrency,
+            IEnumerable<(string Currency, decimal Signed, int Count)> parts)
+        {
+            var reading = new BalanceReading();
+            if (parts == null)
+            {
+                reading.Computed = 0m;
+                return reading;
+            }
+
+            string currency = null;
+            var sum = 0m;
+            foreach (var part in parts)
+            {
+                reading.Movements += part.Count;
+                var cur = CurrencyOf(part.Currency);
+                if (cur == null)
+                {
+                    reading.Blocker = $"عملةٌ غيرُ معروفةٍ في الحركاتِ: «{part.Currency}»";
+                    return reading;
+                }
+                if (currency == null) currency = cur;
+                else if (currency != cur)
+                {
+                    reading.Blocker = $"حركاتُ الصندوقِ بينَ {currency} و{cur} — لا يجمعُهما عددٌ واحدٌ";
+                    return reading;
+                }
+                sum += part.Signed;
+            }
+
+            var declared = CurrencyOf(boxCurrency);
+            if (currency != null && declared != null && currency != declared)
+            {
+                reading.Blocker = $"حركاتٌ بـ{currency} في صندوقٍ عملتُهُ {declared}";
+                return reading;
+            }
+
+            reading.Computed = Math.Round(sum, 2);
+            return reading;
+        }
+
+        /// <summary>العملةُ إن كانَ اسمُها معروفاً، وإلا لا شيءَ — فالجهلُ هنا حالٌ لا صفرٌ.</summary>
+        private static string CurrencyOf(string currency)
+        {
+            try
+            {
+                return InvoiceCurrency.Normalize(currency);
+            }
+            catch (ArgumentException)
+            {
+                return null;
+            }
+        }
     }
 }
