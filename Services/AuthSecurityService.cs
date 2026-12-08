@@ -338,13 +338,28 @@ namespace ISPSystem.Services
         /// وهي تُمحى معها عدّادات القفل: إعادةُ التعيين هي ما يُلجأ إليه حين يُقفل
         /// الزبون بابَه، فلو بقي مقفلاً لبقيت شكواه قائمةً بعد أن «أصلحه» الموظف.
         /// </summary>
-        public async Task<ClientResetResult> ResetClientPasswordAsync(int clientId, string via)
+        public Task<ClientResetResult> ResetClientPasswordAsync(int clientId, string via)
+            => ApplyClientPasswordAsync(clientId, RandomPasswordService.GenerateClientPassword(), via, "ResetPassword", true);
+
+        /// <summary>
+        /// الكلمةُ كما يُسمّيها الطالبُ، لا كما يُولِّدهُ المولِّدُ العشوائيُّ: مزامنةُ سرٍّ
+        /// من مصدرٍ خارجيِّ (دفترِ المشتركين مثلاً) تحتاجُ أن تكتبَ قيمةً بعينِها، والتفافُها
+        /// على «إعادةِ تعيينٍ» عشوائيَّةٍ يُبدِّلُ السرَّ إلى شيءٍ لا يعرفُهُ أحدٌ ويُبقيَ
+        /// شكوى المشتركِ كما هي. الكتابةُ هي الكتابةُ الواحدةُ نفسها: بصمةٌ في القاعدةِ
+        /// وسطرُ Cleartextَ في radcheck باسمِ الفاعلِ، لا نسخةٌ ثانيةٌ تنسى واحداً منها.
+        /// والجوابُ لا يحملُ الكلمةَ لأنَّ صاحبَ الطلبِ كتبَها — فلا تسريبَ من منفذٍ
+        /// يردُّ ما أُرسِلَ إليهِ، ولا قيمةَ في سجلٍّ لأنَّ السجلَ يعدُّ المحارفَ لا يجمعُها.
+        /// </summary>
+        public Task<ClientResetResult> SetClientPasswordAsync(int clientId, string password, string via)
+            => ApplyClientPasswordAsync(clientId, password, via, "SetPassword", false);
+
+        private async Task<ClientResetResult> ApplyClientPasswordAsync(
+            int clientId, string newPassword, string via, string auditAction, bool reveal)
         {
             var client = await _db.Clients.FirstOrDefaultAsync(c => c.Id == clientId);
 
             if (client == null) return null;
 
-            var newPassword = RandomPasswordService.GenerateClientPassword();
             client.Password = _password.Hash(newPassword);
             await _db.SaveChangesAsync();
 
@@ -355,8 +370,9 @@ namespace ISPSystem.Services
                 ? await UnlockAsync("client", client.Username)
                 : 0;
 
-            await _audit.Log("ResetPassword", "Client", client.Id,
-                $"إعادة تعيين كلمة مرور عبر {via}: {client.Username} — " +
+            await _audit.Log(auditAction, "Client", client.Id,
+                $"{(reveal ? "إعادة تعيين" : "ضبط")} كلمة مرور عبر {via}: {client.Username} — " +
+                $"{newPassword.Length} محرفاً، " +
                 (radiusOk ? "وامتدّت إلى RADIUS" : "تعذّرت مزامنة RADIUS، كلمة الإنترنت بقيت القديمة") +
                 (cleared > 0
                     ? (gate.Locked ? $"، وفُكّ قفلُه بعد {gate.Attempts} محاولة فاشلة"
@@ -366,7 +382,7 @@ namespace ISPSystem.Services
             return new ClientResetResult
             {
                 Username = client.Username,
-                NewPassword = newPassword,
+                NewPassword = reveal ? newPassword : null,
                 RadiusSynced = radiusOk,
                 WasLocked = cleared > 0 && gate.Locked,
                 ClearedAttempts = cleared > 0 ? gate.Attempts : 0

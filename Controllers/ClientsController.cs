@@ -1696,6 +1696,50 @@ namespace ISPSystem.Controllers
                 : "تم إعادة تعيين كلمة المرور — وهي كلمة البوابة والإنترنت معاً"));
         }
 
+        /// <summary>
+        /// ضبطُ كلمةِ مرورِ مشتركٍ بالقيمةِ المكتوبةِ في الطلبِ — لا بمولَّدةٍ عشوائيّةٍ.
+        /// منفذُ إعادةِ التعيينِ لا يصلحُ للمزامنةِ من مصدرٍ خارجيٍّ لأنَّهُ يخترعُ كلمةً
+        /// جديدةً كلَّ مرةٍ فيبدّلُ السرَّ ولا يردُّهُ إلى ما في دفترِ المشتركِ، والمشتركُ
+        /// يبقى على شكواهِ ويُحسَبُ تعديلاً لم يطلبْهُ أحد. الكتابةُ تمرُّ بالكاتبِ الواحدِ
+        /// (بصمةٌ في القاعدةِ + سطرُ Cleartextَ في radcheck) ولا ترجعُ القيمةَ في الجوابِ ولا في السجلِ.
+        /// </summary>
+        [HttpPut("{id}/password")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> SetPassword(int id, [FromBody] SetClientPasswordDto dto)
+        {
+            // الجوابُ لا يحملُ السرَّ، والطلبُ هو وحدَهُ موضعُ كتابتِهِ: ترويسةُ منعِ
+            // التخزينِ هنا تحرسُ الوسيطَ من أثرِ هذا المسارِ لا من ردٍّ صريحٍ.
+            Response.Headers["Cache-Control"] = "no-store, max-age=0";
+            Response.Headers["Pragma"] = "no-cache";
+
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Password))
+                return BadRequest(ApiResponse<string>.Fail("كلمة المرور مطلوبة"));
+
+            var value = dto.Password.Trim();
+            if (value.Length < 4 || value.Length > 64)
+                return BadRequest(ApiResponse<string>.Fail("كلمة المرور يجب أن تكون بين 4 و64 محرفاً"));
+
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
+            var set = await _auth.SetClientPasswordAsync(id, value, "ضبط يدوي/مزامنة");
+            if (set == null)
+                return NotFound(ApiResponse<string>.Fail("العميل غير موجود"));
+
+            // لا «تمَّ» بلا بلوغِ RADIUS: كلمةٌ في البوابةِ لا تفتحُ إنترنتَ صاحبِها،
+            // ومن قالَ للموظفِ «نُجِحَ الطلبُ» فقد قالَ نصفَ الحقيقةِ وأطفأَ النصفَ.
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                clientId = id,
+                username = set.Username,
+                radiusUpdated = set.RadiusSynced,
+                wasLocked = set.WasLocked,
+                clearedAttempts = set.ClearedAttempts
+            }, set.RadiusSynced
+                ? "تم ضبط كلمة المرور في البوابة وفي RADIUS معاً"
+                : "تم ضبط كلمة المرور في البوابة — لكن سطر RADIUS لم يُكتَبْ، فالإنترنت ما زال على الكلمة القديمة"));
+        }
+
         // ===== روابط التفعيل (بند 14 من مخطط Sam) =====
 
         /// <summary>
