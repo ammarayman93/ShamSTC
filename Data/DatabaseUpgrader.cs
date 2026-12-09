@@ -2378,6 +2378,10 @@ namespace ISPSystem.Data
                 // دفعتين ويُغلقانها معاً. NULL يتكرر بلا حدٍّ في فهرس MySQL الفريد،
                 // فمسارُ «الدفعُ بلا فاتورة» لا يُقصى. قبل الإبدال تُفحَص التكرارات:
                 // إن وُجدت يُسجَّل العطل ويبقى الفهرسُ القديم — لا يقف الإقلاع على دفتر.
+                // الترتيبُ إنشاءٌ ثم حذفٌ لا العكس: مفتاحٌ أجنبيٌّ على InvoiceId
+                // (FK_Payments_Invoices_InvoiceId) يتطلّبُ فهرساً، فحذفُ القديم أولاً
+                // يُرفَض بـ «needed in a foreign key constraint» ويُسجَّلُ عطلٌ كلَّ
+                // إقلاعٍ. بعدَ وجودِ الفريدِ صارَ القديمُ زائداً، وحذفُهُ مسموحٌ.
                 if (TableExists("Payments") && !IndexExists("Payments", "UX_Payments_InvoiceId"))
                 {
                     cmd.CommandText = @"SELECT COUNT(*) FROM (
@@ -2387,9 +2391,9 @@ namespace ISPSystem.Data
                     var dupCount = Convert.ToInt32(cmd.ExecuteScalar());
                     if (dupCount == 0)
                     {
+                        Exec($"CREATE UNIQUE INDEX UX_Payments_InvoiceId ON Payments ({Indexed("Payments", "InvoiceId")})");
                         if (IndexExists("Payments", "IX_Payments_InvoiceId"))
                             Exec("ALTER TABLE Payments DROP INDEX IX_Payments_InvoiceId");
-                        Exec($"CREATE UNIQUE INDEX UX_Payments_InvoiceId ON Payments ({Indexed("Payments", "InvoiceId")})");
                     }
                     else
                     {
@@ -2397,6 +2401,15 @@ namespace ISPSystem.Data
                             new InvalidOperationException(
                                 $"{dupCount} فاتورةٌ لها أكثرُ من دفعةٍ في Payments — الفهرسُ الفريدُ مؤجَّلٌ حتى تُصحَّحَ الدفاتر"));
                     }
+                }
+
+                // بقاياُ قاعدةٍ رُمِّمتْ بحذفٍ سبقَ إنشاءً: الفهرسُ الفريدُ قائمٌ والقديمُ
+                // لا يزالُ على العمودِ نفسِهِ — فهرسٌ زائدٌ يُعادُ ترتيبُهُ مع كلِّ دفعةٍ
+                // تُكتَبُ، وحذفُهُ الآنَ مسموحٌ لأنَّ الفريدَ يسدُّ حاجةَ المفتاحِ الأجنبيّ.
+                if (TableExists("Payments") && IndexExists("Payments", "UX_Payments_InvoiceId")
+                    && IndexExists("Payments", "IX_Payments_InvoiceId"))
+                {
+                    Exec("ALTER TABLE Payments DROP INDEX IX_Payments_InvoiceId");
                 }
 
                 // ===== دقة أعمدة المال =====

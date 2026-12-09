@@ -6,6 +6,7 @@
 #   bash infra/nftables/apply.sh            # طبّق الحواجزَ الآن
 #   bash infra/nftables/apply.sh --boot     # طبّق + وحدةُ systemd تُعيدُ القيام
 #   bash infra/nftables/apply.sh --check     # تقريرٌ عمّا حيٌّ وما ناقصٌ (لا يلمسُ)
+#   bash infra/nftables/apply.sh --dry       # اطبع ما سيُطبَّقُ فقط (لا يلمسُ)
 #
 # لماذا لا nftables.service نفسُها؟ قِيستِ الحالةُ (2026-12-09):
 #   • systemctl is-enabled nftables → disabled، فالحواجزُ الموجودةُ حيّةً في
@@ -28,7 +29,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 MODE="apply"
 [ "${1:-}" = "--check" ] && MODE="check"
 [ "${1:-}" = "--boot" ] && MODE="boot"
-[ $# -gt 1 ] && { echo "؟ خيارٌ واحدٌ فقط: --check أو --boot"; exit 2; }
+[ "${1:-}" = "--dry" ] && MODE="dry"
+[ $# -gt 1 ] && { echo "؟ خيارٌ واحدٌ فقط: --check أو --boot أو --dry"; exit 2; }
 
 NET="${SHAMSTC_NETWORK:-shamstc_isp_network}"
 UNIT_NAME="shamstc-nftables"
@@ -135,31 +137,28 @@ command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && have_docker=
 # حاويةٍ أخرى على المضيفِ تقدرُ أن تقرعَ 3309 أو 5000 من جوارِها. هذا الجدولُ
 # يولّدُ من docker نفسِهِ لا من ملفٍ ثابت، فعنوانُ حاويةٍ تغيّرَ بعدَ إعادةِ
 # إنشاءٍ لا يتركُ قاعدةً يتيمةً تحكمُ على جارٍ جديدٍ بالخطأ.
-build_raw_table() {
+raw_ip_rules() {
     [ "$have_docker" = 1 ] || return 1
-    local net_id bridge line ip ports n
-    net_id="$(docker network inspect "$NET" --format '{{.Id}}' 2>/dev/null)" || return 1
-    [ -n "$net_id" ] || return 1
-    bridge="br-$(printf '%s' "$net_id" | cut -c1-12)"
-
-    printf 'table ip raw {\n'
-    printf '  chain PREROUTING {\n'
-    printf '    type filter hook prerouting priority raw; policy accept;\n'
-    printf '    # عناوينُ الحاوياتِ لا تُبلَغُ إلا من جسرها — لا من docker0 ولا من wg0.\n'
-    docker network inspect "$NET" --format '{{range .Containers}}{{.IPv4Address}} {{.Name}}{{"\n"}}{{end}}' 2>/dev/null \
-    | while read -r line n; do
-        [ -n "${line:-}" ] || continue
-        printf '    ip daddr %s iifname != "%s" counter drop comment "shamstc-internal-only"\n' \
-            "${line%%/*}" "$bridge"
-      done
-    printf '    # منافذُ مطبوعةٌ على 127.0.0.1 في compose: لا تُقرَعُ من واجهةٍ خارجَ الحلقة.\n'
+    local n net net_id bridge ip seen
+    seen=""
     for n in $(docker ps --format '{{.Names}}' 2>/dev/null); do
-        ports="$(docker port "$n" 2>/dev/null | grep -oE '127\.0\.0\.1:[0-9]+' | cut -d: -f2 | sort -un)"
-        for ip in $ports; do
-            printf '    ip daddr 127.0.0.1 iifname != "lo" tcp dport %s counter drop comment "shamstc-loopback-only"\n' "$ip"
-        done
-      done
-    printf '  }\n}\n'
+        # كلُّ شبكاتِ كلِّ حاويةٍ عاملةٍ، لا شبكةَ المركّبِ وحدَها: القواعدُ الحيّةُ
+        # اليومَ تحملُ جسورَ docker0 أيضاً، ومن يولّدْ نصفَها يفتحُ نصفَها.
+        while read -r net ip; do
+            [ -n "${net:-}" ] || continue
+            # «invalid IP» نصٌّ يطبعُهُ docker نفسه للحاويةِ بلا عنوانٍ على هذه الشبكةِ
+            # (host-network مثلاً)، فتمريرُهُ يبني قاعدةً ترفضُها nft — والقائمةُ كلُّها
+            # عمليةٌ واحدةٌ، أي سطرٌ ميتٌ يُبطِلُ الحارسَ كلَّهُ.
+            [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || continue
+            case "$seen" in *"|$net $ip|"*) continue ;; esac
+            seen="$seen|$net $ip|"
+            net_id="$(docker network inspect "$net" --format '{{.Id}}' 2>/dev/null)" || continue
+            [ -n "$net_id" ] || continue
+            bridge="$(docker network inspect "$net" --format '{{index .Options "com.docker.network.bridge.name"}}' 2>/dev/null)"
+            [ -n "${bridge:-}" ] && [ "$bridge" != "<no value>" ] || bridge="br-$(printf '%s' "$net_id" | cut -c1-12)"
+            printf '    ip daddr %s iifname != "%s" counter drop comment "shamstc-internal-only"\n' "$ip" "$bridge"
+        done < <(docker inspect "$n" --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{.IPAddress}}{{"\n"}}{{end}}' 2>/dev/null)
+    done
 }
 
 # الملفُّ كلُّهُ عمليةٌ واحدةٌ عندَ nft -f: حذفُ جداولِنا ثمَّ إنشاؤها ثمَّ حقنُ
@@ -179,7 +178,23 @@ combined() {
     guard_file
     printf '\n'
     if [ "$raw_ok" = 1 ]; then
-        build_raw_table || printf '# لا docker مقروءٌ الآن: جُدولُ raw لم تُولَّدْ، والحواجزُ الأُخرى تعمل.\n' >&2
+        local raw
+        raw="$(raw_ip_rules)"
+        if [ -n "$raw" ]; then
+            printf 'table ip raw {\n  chain PREROUTING {\n    type filter hook prerouting priority raw; policy accept;\n'
+            printf '    # عناوينُ الحاوياتِ لا تُبلَغُ إلا من جسرها — لا من docker0 ولا من wg0.\n'
+            printf '%s\n' "$raw"
+            printf '    # منافذُ مطبوعةٌ على 127.0.0.1 في compose: لا تُقرَعُ من واجهةٍ خارجَ الحلقة.\n'
+            for n in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+                ports="$(docker port "$n" 2>/dev/null | grep -oE '127\.0\.0\.1:[0-9]+' | cut -d: -f2 | sort -un)"
+                for ip in $ports; do
+                    printf '    ip daddr 127.0.0.1 iifname != "lo" tcp dport %s counter drop comment "shamstc-loopback-only"\n' "$ip"
+                done
+            done
+            printf '  }\n}\n'
+        else
+            printf '# لا docker مقروءٌ الآن: جدولُ raw لم يُولَّدْ، والحواجزُ الأُخرى تعملُ.\n' >&2
+        fi
     fi
 }
 
@@ -272,6 +287,7 @@ EOF
 
 case "$MODE" in
     check) check_only; exit 0 ;;
+    dry)   combined; exit 0 ;;
     apply) apply_now || exit 1 ;;
     boot)  apply_now || exit 1; install_unit || exit 1 ;;
 esac
