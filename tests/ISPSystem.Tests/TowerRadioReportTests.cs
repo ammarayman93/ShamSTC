@@ -174,10 +174,15 @@ public class TowerRadioReportTests
         Assert.False(row.TelemetryEverRead);
         Assert.Equal(1, row.RouterCount);
         Assert.Equal(0, row.RoutersOnline);
+        var router = Assert.Single((await ReportAsync(db, tower)).Routers);
+        Assert.Equal("Unknown", router.Status);
+        Assert.Null(router.LastSeenAt);
+        Assert.Null(router.DeviceOnline);
+        Assert.True(router.IsStale);
     }
 
     [MySqlFact]
-    public async Task Board_AReadThatSaidOffline_IsHeardAsOffline()
+    public async Task Board_LegacyOfflineIsUnreachableNotProofOfPhysicalOutage()
     {
         await using var db = await TowerDb.CreateAsync();
         var tower = await db.AddTowerAsync("برجٌ قُرِئَ فوُجِدَ صامتاً");
@@ -185,8 +190,8 @@ public class TowerRadioReportTests
 
         var row = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
 
-        // لا تُطفأُ الكلمةُ بلا سببٍ: قياسٌ قالَ «منقطعٌ» صراحةً يُقالُ على الشاشةِ.
-        Assert.Equal("Offline", row.Status);
+        // الحكم القديم لا يثبت انقطاعاً فعلياً لمجرد صمت SNMP.
+        Assert.Equal("Unreachable", row.Status);
         Assert.True(row.TelemetryEverRead);
     }
 
@@ -203,7 +208,108 @@ public class TowerRadioReportTests
         // تقولُ «لم تُقرأَ» ولا تجعلُ الفحصَ الذي لم يُنتجْ خبراً خبراً.
         Assert.Equal("Unknown", row.Status);
         Assert.False(row.TelemetryEverRead);
-        Assert.False(row.StaleTelemetry);
+        Assert.True(row.StaleTelemetry);
+    }
+
+    [MySqlFact]
+    public async Task BoardAndReport_UseFreshApiSuccessAndKeepSnmpMetricsStale()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var tower = await db.AddTowerAsync("برج له وصول API");
+        var checkedAt = DateTime.Now.AddMinutes(-1);
+        await AddReadingAsync(db, tower, "Offline", DateTime.Now.AddHours(-1), true, checkedAt);
+
+        var board = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
+        var report = await ReportAsync(db, tower);
+        var router = Assert.Single(report.Routers);
+
+        Assert.Equal("Online", board.Status);
+        Assert.Equal(1, board.RoutersOnline);
+        Assert.True(board.StaleTelemetry);
+        Assert.True(board.TelemetryEverRead);
+        Assert.Equal(1, report.Summary.RoutersOnline);
+        Assert.Equal("Online", router.Status);
+        Assert.Equal("API", router.StatusSource);
+        Assert.True(router.IsStale);
+        Assert.False(router.ReachabilityIsStale);
+        Assert.True(router.DeviceOnline);
+        Assert.False(router.DeviceIsStale);
+        Assert.Equal(router.DeviceLastCheckedAt, router.LastSeenAt);
+        Assert.Equal(96d, router.CpuLoadPercent);
+        Assert.Equal(92d, router.MemoryUsedPercent);
+        Assert.Equal(12, router.ActiveSessions);
+        Assert.Contains(report.Health.Issues, i => i.Message.Contains("مقاييس SNMP"));
+        Assert.DoesNotContain(report.Health.Issues, i => i.Severity == "error"
+            || i.Message.Contains("قرب التشبّع") || i.Message.Contains("ذاكرة"));
+    }
+
+    [MySqlFact]
+    public async Task BoardAndReport_ExpireBothPositiveAndNegativeReadings()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        foreach (var status in new[] { "Online", "Offline", "Unreachable", "ApiOnline" })
+        {
+            var tower = await db.AddTowerAsync("برج بقياس قديم " + status);
+            await AddReadingAsync(db, tower, status, DateTime.Now.AddHours(-1),
+                status != "Offline", DateTime.Now.AddHours(-2));
+
+            var board = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
+            var report = await ReportAsync(db, tower);
+            var router = Assert.Single(report.Routers);
+
+            Assert.Equal("Unknown", board.Status);
+            Assert.Equal(0, board.RoutersOnline);
+            Assert.True(board.StaleTelemetry);
+            Assert.Equal("Unknown", router.Status);
+            Assert.Equal(0, report.Summary.RoutersOnline);
+            Assert.True(router.ReachabilityIsStale);
+            Assert.True(router.IsStale);
+            Assert.True(router.DeviceIsStale);
+            Assert.Null(router.DeviceOnline);
+            Assert.Equal(96d, router.CpuLoadPercent);
+            Assert.DoesNotContain(report.Health.Issues, i => i.Severity == "error"
+                || i.Message.Contains("قرب التشبّع"));
+        }
+    }
+
+    [MySqlFact]
+    public async Task BoardAndReport_DoNotCountDisabledDevicesAsOnline()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var tower = await db.AddTowerAsync("برج جهازه معطّل");
+        await AddReadingAsync(db, tower, "Online", DateTime.Now.AddMinutes(-1),
+            true, DateTime.Now.AddMinutes(-1), enabled: false);
+
+        var board = Assert.Single(await BoardAsync(db), r => r.Tower.Id == tower);
+        var report = await ReportAsync(db, tower);
+        var router = Assert.Single(report.Routers);
+
+        Assert.Equal("Disabled", board.Status);
+        Assert.Equal(0, board.RoutersOnline);
+        Assert.Equal("Disabled", router.Status);
+        Assert.Equal(0, report.Summary.RoutersOnline);
+        Assert.False(router.DeviceEnabled);
+        Assert.Null(router.DeviceOnline);
+        Assert.True(router.IsStale);
+    }
+
+    private static async Task AddReadingAsync(TowerDb db, int tower, string status,
+        DateTime seenAt, bool apiOnline, DateTime checkedAt, bool enabled = true)
+    {
+        var deviceId = await db.AddDeviceAsync("جهاز اختبار الوصول");
+        var routerId = await db.AddRouterAsync(tower, status, seenAt);
+        await using var context = db.CreateContext();
+        var device = await context.MikroTikDevices.SingleAsync(d => d.Id == deviceId);
+        device.IsOnline = apiOnline;
+        device.LastCheckedAt = checkedAt;
+        device.IsEnabled = enabled;
+        var router = await context.NasRouters.SingleAsync(r => r.Id == routerId);
+        router.MikroTikDeviceId = deviceId;
+        router.CpuLoadPercent = 96;
+        router.MemoryUsedPercent = 92;
+        router.UptimeSeconds = 500;
+        router.ActiveSessions = 12;
+        await context.SaveChangesAsync();
     }
 
     [MySqlFact]

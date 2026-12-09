@@ -11,9 +11,8 @@ import {
 import {
     CellTower as TowerIcon, Edit as EditIcon, FlashOff as FlashOffIcon, Speed as SpeedIcon,
     Bolt as BoltIcon, Wifi as WifiIcon, AccountBalanceWallet as WalletIcon,
-    History as UndoRenewIcon,
+    History as UndoRenewIcon, Person as PersonIcon,
 } from '@mui/icons-material';
-import PersonIcon from '@mui/icons-material/Person';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';

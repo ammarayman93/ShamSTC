@@ -22,10 +22,11 @@ services:
       - ./vpn-data:/etc/ipsec.d
       - /lib/modules:/lib/modules:ro
     environment:
-      # يُفضّل تعريفها في .env
-      VPN_IPSEC_PSK: ${VPN_IPSEC_PSK:-ChangeMeStrongPsk2026}
-      VPN_USER: ${VPN_USER:-mikrotik1}
-      VPN_PASSWORD: ${VPN_PASSWORD:-ChangeMeUserPass}
+      # بلا قيمةٍ افتراضيةٍ أبداً: يتوقّفُ compose بشرحٍ حينَ تنقُصُ، أمّا السقوطُ
+      # إلى «ChangeMe» فمعناهُ نفقٌ بسرٍّ يعرفُهُ كلُّ من قرأَ المستودعَ يوماً.
+      VPN_IPSEC_PSK: ${VPN_IPSEC_PSK:?VPN_IPSEC_PSK مطلوبٌ في l2tp/.env — بلا سرٍّ لا نفق}
+      VPN_USER: ${VPN_USER:?VPN_USER مطلوبٌ في l2tp/.env}
+      VPN_PASSWORD: ${VPN_PASSWORD:?VPN_PASSWORD مطلوبٌ في l2tp/.env}
       # مستخدمون إضافيون: user1 pass1 user2 pass2 ...
       VPN_ADDL_USERS: ${VPN_ADDL_USERS:-}
       # شبكة النفق (الـ VPS سيكون 192.168.42.1 افتراضياً في هذه الصورة)

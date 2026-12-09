@@ -104,6 +104,49 @@ else
 fi
 [ -f .env ] && warn "لن يُرسلَ .env المحليّ: الأسرارُ تُولَّدُ على السيرفرِ بـ Scripts/new-env.sh (§2 في vps-setup.sh)"
 
+# ---------------------------------------------------------------------------
+# بوابةٌ قبلَ الإرسال: ما يُكسَرُ هنا يصلُ مكسوراً إلى السيرفرِ لأنَّ النقلَ
+# شجرةٌ عاملةٌ لا commit، ولا شيءَ على الجهةِ الأخرى يفحصُهُ قبلَ الإقلاع.
+#   • bash -n على كلِّ سكربت: سطرٌ ناقصٌ في vps-setup.sh كان سيُنفَّذُ على
+#     الإنتاجِ لا على جهازِك، ونصّفُ أمرٍ مكسورٍ أخطرُ من أمرٍ لا يعمل.
+#   • كلُّ include في nginx.conf يجبُ أن يكونَ ملفاً موجوداً ومنسوخاً في
+#     الصورة: nginx لا يبدأُ أصلاً حينَ يفتقدُ include، فالحاويةُ تبقى
+#     «restarting» بلا صفحةِ خطأٍ تقولُ السببّ — قِيست على security-headers.conf.
+# ---------------------------------------------------------------------------
+SH_BAD=0
+while IFS= read -r f; do
+  [ -n "$f" ] || continue
+  if ! bash -n "$f" >/dev/null 2>&1; then
+    bad "بناءُ السكربتِ مكسورٌ: $f  (bash -n: $(bash -n "$f" 2>&1 | head -n1 | cut -c1-120))"
+    SH_BAD=$((SH_BAD + 1))
+  fi
+done < <(find Scripts infra -name '*.sh' -type f 2>/dev/null)
+[ "$SH_BAD" = 0 ] && ok "بُنيَ فحصُ الصيغةِ لكلِّ سكربتاتِ Scripts وinfra ($(find Scripts infra -name '*.sh' -type f 2>/dev/null | wc -l | tr -d ' ') ملفّاً)"
+
+if [ -f frontend/nginx.conf ]; then
+  MISSES=""
+  while IFS= read -r inc; do
+    base="$(basename "$inc")"
+    [ -f "frontend/$base" ] || MISSES="$MISSES $base"
+    grep -q "COPY .*$base" frontend/Dockerfile || MISSES="$MISSES $base(غيرُ منسوخٍ في الصورة)"
+  done < <(grep -oE 'include[[:space:]]+/etc/nginx/[a-zA-Z0-9._-]+\.conf' frontend/nginx.conf | awk '{print $2}')
+  if [ -n "$MISSES" ]; then
+    bad "include في nginx.conf بلا ملفٍ أو بلا COPY في frontend/Dockerfile:$MISSES — nginx سيرفضُ الإقلاعَ وستبقى الحاويةُ restarting"
+  else
+    ok "كلُّ include في nginx.conf موجودٌ ومنسوخٌ في الصورةِ"
+  fi
+fi
+
+if [ -f docker-compose.yml ]; then
+  # المرسيُّ القديمُ يقبلُ x-* ويتجاهلُها؛ التكرارُ في المراجعِ لا في التعريفِ هو
+  # ما كان سيُبطئُ الإقلاعَ برسالةٍ لاتينيةٍ لا يفهمُها أحدٌ على الشاشةِ البعيدة.
+  if grep -q '^\*default-logging\|&default-logging' docker-compose.yml; then
+    ok "مرساةُ السجلِّ مشتركةٌ بينَ الخدماتِ (x-logging)"
+  else
+    warn "لا مرساةَ x-logging في compose: السجلُّ بلا سقفٍ فيمتلئُ القرصُ بعدَ أسابيع"
+  fi
+fi
+
 head2 "2) الأمرُ"
 CMD="tar czf - $EXCLUDES -C . . | ssh $TARGET \"mkdir -p $DIR && tar xzf - -C $DIR && echo نقلٌ تمّ\""
 if [ "$APPLY" = 1 ]; then

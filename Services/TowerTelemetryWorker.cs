@@ -48,6 +48,7 @@ namespace ISPSystem.Services
         private readonly TelemetryOptions _options;
 
         private int _cycle;
+        private readonly Dictionary<int, DateTime> _apiSuccesses = new Dictionary<int, DateTime>();
 
         public TowerTelemetryWorker(IServiceScopeFactory scopeFactory,
             IOptions<TelemetryOptions> options, ILogger<TowerTelemetryWorker> logger)
@@ -110,113 +111,45 @@ namespace ISPSystem.Services
                 .Include(n => n.MikroTikDevice)
                 .ToListAsync(ct);
 
-            int online = 0, offline = 0;
+            var deviceIds = routers.Where(r => r.MikroTikDeviceId.HasValue)
+                .Select(r => r.MikroTikDeviceId.Value).ToHashSet();
+            foreach (var id in _apiSuccesses.Keys.Where(id => !deviceIds.Contains(id)
+                || !TowerRouterStatus.IsFresh(_apiSuccesses[id], DateTime.Now)).ToList())
+                _apiSuccesses.Remove(id);
+
+            int online = 0;
 
             foreach (var router in routers)
             {
                 ct.ThrowIfCancellationRequested();
-
-                // الحالةُ قبل اللمس هي التي تُعرِّف «تغيّر»: لا جرسَ إلا لما ينتقل،
-                // فالساقطُ منذ الأمس ساقطٌ في كل دورةٍ ولا يُقرع له كل خمسٍ وأربعين ثانية.
-                var wasUp = router.Status == "Online";
-                var wasDown = router.Status == "Offline";
-
                 var target = ResolveHost(router.ManagementIp, router.VpnIp,
                     router.MikroTikDevice?.VpnIp, router.MikroTikDevice?.IpAddress);
-                if (target == null)
+
+                Func<Task<int?>> sessions = null;
+                if (mikroTik != null && router.MikroTikDeviceId != null
+                    && _options.PollSessionsEveryCycles > 0
+                    && _cycle % _options.PollSessionsEveryCycles == 0)
                 {
-                    router.Status = "Unknown";
-                    continue;
+                    sessions = async () =>
+                    {
+                        var users = await mikroTik.GetActiveUsersByDeviceId(router.MikroTikDeviceId.Value);
+                        return users?.Count;
+                    };
                 }
 
-                var probe = await ProbeAsync(snmp, target, "راوتر", router.Name, new[]
+                await PollRouterAsync(router, () => ProbeAsync(snmp, target, "راوتر", router.Name, new[]
                 {
                     SnmpClient.OidSysUpTime,
                     SnmpClient.OidMikrotikCpuLoad,
                     SnmpClient.OidMikrotikMemUsed,
                     SnmpClient.OidMikrotikMemTotal
-                }, ct);
+                }, ct), sessions, ct);
 
-                // لم يُسألِ الراوترُ — عنوانُهُ لا يُرسَلُ إليهِ من مقبسِنا أو اسمُهُ لم يُحلَّ:
-                // فلا «حيةٌ» ولا «ساقطةٌ»، بل بطاقةٌ لم تُقرأْ، لا جرسَ لها ولا قرارٌ.
-                if (!probe.Asked)
-                {
-                    router.Status = "Unknown";
-                    continue;
-                }
-
-                var values = probe.Values;
-
-                if (values.Count == 0)
-                {
-                    // السكونُ على 161 ليس جواباً على 8728: فلا تُحمَرُّ بطاقةٌ لأنَّ SNMP
-                    // لم يُجبْ — قد يكونُ الراوترُ حيّاً يُقرأُ من API، وقد يكونُ العنوانُ
-                    // الذي يسبرُهُ هذا العاملُ غيرَ عنوانِ البطاقةِ أصلاً (#280).
-                    router.Status = "Offline";
-                    offline++;
-                    if (alerts != null && wasUp)
-                        transitions.Add(new AlertService.TowerTransition
-                        {
-                            DeviceType = "NasRouter",
-                            DeviceId = router.Id,
-                            DeviceName = router.Name,
-                            TowerSiteId = router.TowerSiteId,
-                            TowerName = router.TowerSiteId.HasValue
-                                ? towerNames.GetValueOrDefault(router.TowerSiteId.Value) : null,
-                            IsDown = true
-                        });
-                    continue;
-                }
-
-                online++;
-                router.Status = "Online";
-                router.LastSeenAt = DateTime.Now;
-
-                // العودةُ خبرٌ مثل السقوط: من هُرِع للبرج ساعةَ انقطاعه الأحقُ أن يُقال
-                // له «رجع» فلا يعود أدراجه. ولم تبدأ الدورةُ من «Unknown» حتى لا يكون
-                // أولُ فحصٍ بعد الإقلاع عودةً من انقطاعٍ لم يره أحد.
-                if (alerts != null && wasDown)
-                    transitions.Add(new AlertService.TowerTransition
-                    {
-                        DeviceType = "NasRouter",
-                        DeviceId = router.Id,
-                        DeviceName = router.Name,
-                        TowerSiteId = router.TowerSiteId,
-                        TowerName = router.TowerSiteId.HasValue
-                            ? towerNames.GetValueOrDefault(router.TowerSiteId.Value) : null,
-                        IsDown = false
-                    });
-
-                if (values.TryGetValue(SnmpClient.OidSysUpTime, out var up))
-                    router.UptimeSeconds = up.ToLong() / 100;
-
-                if (values.TryGetValue(SnmpClient.OidMikrotikCpuLoad, out var cpu))
-                    router.CpuLoadPercent = cpu.ToLong();
-
-                if (values.TryGetValue(SnmpClient.OidMikrotikMemUsed, out var memUsed)
-                    && values.TryGetValue(SnmpClient.OidMikrotikMemTotal, out var memTotal)
-                    && memTotal.ToLong() > 0)
-                    router.MemoryUsedPercent = Math.Round(memUsed.ToLong() * 100.0 / memTotal.ToLong(), 1);
-
-                // ولا تُخضرُّ بطاقةٌ لأنَّ SNMP أجابَ: سطرٌ حيٌّ على 161 لا يُثبتُ أنَّ
-                // بياناتِ API صالحةٌ ولا أنَّ المنفذَ يعملُ، فالبطاقةُ تشهدُ لفحصٍ سألَ
-                // الراوترَ على بابِهِ لا لشهادةِ جوارِهِ (#280).
-
-                // عدد الجلسات النشطة عبر RouterOS API — كل كم دورات لعدم إثقال الجهاز
-                if (mikroTik != null && router.MikroTikDeviceId != null
-                    && _options.PollSessionsEveryCycles > 0
-                    && _cycle % _options.PollSessionsEveryCycles == 0)
-                {
-                    try
-                    {
-                        var users = await mikroTik.GetActiveUsersByDeviceId(router.MikroTikDeviceId.Value);
-                        router.ActiveSessions = users?.Count ?? 0;
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "فشل جلب الجلسات النشطة من {Router}", router.Name);
-                    }
-                }
+                // صمت بروتوكول الإدارة لا يثبت انقطاع الخدمة، فلا يُرسل تنبيه سقوط NAS.
+                if (TowerRouterStatus.Resolve(router.Status, router.LastSeenAt,
+                    router.MikroTikDevice?.IsOnline, router.MikroTikDevice?.LastCheckedAt,
+                    router.MikroTikDevice?.IsEnabled, DateTime.Now).Status == "Online")
+                    online++;
             }
 
             // ---- نقاط الوصول ----
@@ -330,14 +263,101 @@ namespace ISPSystem.Services
                     cpeTotal > 0 ? $", CPE {cpeOnline}/{cpeTotal}" : "");
         }
 
-        /// <summary>
-        /// نتيجةُ سبرٍ واحدٍ بثلاثِ حالاتٍ لا حالتينِ: <c>Asked=false</c> يعني «لم يُسألِ الجهازُ»
-        /// — عنوانٌ لا يُرسَلُ إليهِ أو اسمٌ لا يُحلَّ أو مقبسٌ مات قبلَ السؤالِ — وذاك
-        /// ليس «سقطَ»: سطرٌ لا يُسألُ كانَ يرمي الاستثناءَ في منتصفِ الدورةِ فيُمحو حالاتِ
-        /// كلِّ ما قُرِئَ قبلَهُ ولا يبلُغُ الحفظَ. و<c>Asked=true</c> بقيمٍ خاليةٍ يعني
-        /// سُئِلَ فسكتَ، وذاك سقوطٌ يُحكَمُ بهِ.
-        /// </summary>
-        private sealed class SnmpProbe
+        internal async Task PollRouterAsync(NasRouter router, Func<Task<SnmpProbe>> pollSnmp,
+            Func<Task<int?>> pollSessions, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (router.MikroTikDevice?.IsEnabled == false)
+            {
+                router.Status = "Disabled";
+                if (router.MikroTikDeviceId.HasValue) _apiSuccesses.Remove(router.MikroTikDeviceId.Value);
+                return;
+            }
+
+            var now = DateTime.Now;
+            var apiSeen = router.Status == TowerRouterStatus.ApiOnline
+                && TowerRouterStatus.IsFresh(router.LastSeenAt, now) ? router.LastSeenAt : null;
+            // نجاح SNMP بين جولتي API لا يمحو شاهد API الحديث في هذه الدورة التشغيلية.
+            if (router.MikroTikDeviceId.HasValue
+                && _apiSuccesses.TryGetValue(router.MikroTikDeviceId.Value, out var cachedApi)
+                && TowerRouterStatus.IsFresh(cachedApi, now) && (apiSeen == null || cachedApi > apiSeen))
+                apiSeen = cachedApi;
+            var device = router.MikroTikDevice;
+            if (device?.IsOnline == false && device.LastCheckedAt >= apiSeen)
+                apiSeen = null;
+            if (device?.IsOnline == true && TowerRouterStatus.IsFresh(device.LastCheckedAt, now)
+                && (apiSeen == null || device.LastCheckedAt > apiSeen))
+                apiSeen = device.LastCheckedAt;
+
+            var probe = await pollSnmp();
+            ct.ThrowIfCancellationRequested();
+            var values = probe.Values;
+            var snmpSucceeded = probe.Asked && values.Count > 0;
+            if (snmpSucceeded)
+            {
+                bool HasNumber(string oid, out SnmpValue value)
+                    => values.TryGetValue(oid, out value) && value != null
+                        && value.Type is SnmpValueType.Integer or SnmpValueType.Counter32
+                            or SnmpValueType.Gauge32 or SnmpValueType.TimeTicks or SnmpValueType.Counter64;
+                var hasUp = HasNumber(SnmpClient.OidSysUpTime, out var up);
+                var hasCpu = HasNumber(SnmpClient.OidMikrotikCpuLoad, out var cpu);
+                var hasMemory = HasNumber(SnmpClient.OidMikrotikMemUsed, out var memUsed)
+                    && HasNumber(SnmpClient.OidMikrotikMemTotal, out var memTotal)
+                    && memTotal.ToLong() > 0;
+
+                if (hasUp) router.UptimeSeconds = up.ToLong() / 100;
+                if (hasCpu) router.CpuLoadPercent = cpu.ToLong();
+                if (hasMemory)
+                    router.MemoryUsedPercent = Math.Round(memUsed.ToLong() * 100.0
+                        / values[SnmpClient.OidMikrotikMemTotal].ToLong(), 1);
+
+                // القراءة الجزئية لا تجدّد صلاحية المقاييس المحتفظ بها.
+                router.Status = hasUp && hasCpu && hasMemory ? "Online" : TowerRouterStatus.SnmpOnline;
+                router.LastSeenAt = DateTime.Now;
+            }
+            else
+            {
+                router.Status = probe.Asked ? "Unreachable" : "Unknown";
+            }
+
+            // سؤال الجلسات مستقل عن صمت SNMP أو تعذّر توجيه سؤاله.
+            if (pollSessions != null && router.MikroTikDeviceId != null)
+            {
+                try
+                {
+                    var count = await pollSessions();
+                    ct.ThrowIfCancellationRequested();
+                    if (count.HasValue)
+                    {
+                        router.ActiveSessions = count.Value;
+                        apiSeen = DateTime.Now;
+                    }
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "فشل جلب الجلسات النشطة من {Router}", router.Name);
+                }
+            }
+
+            var apiFresh = TowerRouterStatus.IsFresh(apiSeen, DateTime.Now);
+            if (router.MikroTikDeviceId.HasValue)
+            {
+                if (apiFresh) _apiSuccesses[router.MikroTikDeviceId.Value] = apiSeen.Value;
+                else _apiSuccesses.Remove(router.MikroTikDeviceId.Value);
+            }
+            if (!snmpSucceeded && apiFresh)
+            {
+                router.Status = TowerRouterStatus.ApiOnline;
+                router.LastSeenAt = apiSeen;
+            }
+        }
+
+        /// <summary>تعذّر السؤال غير الصمت، والصمت لا يثبت انقطاع الجهاز.</summary>
+        internal sealed class SnmpProbe
         {
             public bool Asked { get; set; }
             public Dictionary<string, SnmpValue> Values { get; set; } = new Dictionary<string, SnmpValue>();

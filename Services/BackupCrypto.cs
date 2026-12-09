@@ -27,6 +27,12 @@ namespace ISPSystem.Services
         private const byte Version = 1;
         private const byte FlagGzip = 1;
         private const int Iterations = 310_000;
+        // عددُ التكرارات يُقرَأ من ترويسةِ الملف، ومن يَملِك الملفَ يَملِك الترويسة:
+        // بلا سقفٍ وأرضيةٍ يخفضُ ملفٌ مُزوَّرٌ الكلفةَ إلى تكرارٍ واحدٍ ليسهلَ ما بعده،
+        // أو يرفعُها إلى أربعةِ ملياراتٍ فتقفُ المعاملةُ عند فكِّ التشفير. الملفاتُ
+        // الحقيقيةُ كلُّها على 310 ألفاً، فلا يمسّ هذا الحصرُ نسخةً كُتبتْ قط.
+        private const int MinIterations = 100_000;
+        private const int MaxIterations = 1_000_000;
         private const int SaltSize = 16;
         private const int NonceSize = 12;
         private const int TagSize = 16;
@@ -77,7 +83,8 @@ namespace ISPSystem.Services
             using var fs = new FileStream(sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read);
             var header = ReadHeader(fs);
             var salt = header[(Magic.Length + 6)..];
-            var iterations = BitConverter.ToUInt32(header, Magic.Length + 2);
+            var iterations = (int)Math.Clamp(BitConverter.ToUInt32(header, Magic.Length + 2),
+                MinIterations, MaxIterations);
             var flags = header[Magic.Length + 1];
             var isGzip = (flags & FlagGzip) != 0;
 
@@ -85,7 +92,7 @@ namespace ISPSystem.Services
                 ? BackupTempFiles.Create("crypto", ".gz")
                 : destPath;
 
-            var key = DeriveKey(passphrase, salt, (int)iterations);
+            var key = DeriveKey(passphrase, salt, iterations);
             try
             {
                 await using (var outFs = new FileStream(plainTarget, FileMode.Create, FileAccess.Write, FileShare.None))

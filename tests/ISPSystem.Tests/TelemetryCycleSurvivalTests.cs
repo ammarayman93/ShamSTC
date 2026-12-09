@@ -114,10 +114,10 @@ public sealed class TelemetryCycleSurvivalTests : IAsyncLifetime
     [Fact]
     public void EachLoopKeepsItsOwnNotAskedBranch()
     {
-        // ثلاثُ حلقاتٍ تسألُ (راوتراتٌ/نقاطٌ/أجهزةُ مشتركينَ): حارسُ واحدةٍ لا يحرسُ البقيّةَ،
-        // ولا جرسَ على سؤالٍ لم يُطرَحْ — فالانتقالُ إلى Unknown بلا إشعارٍ هوَ الصدقُ.
+        // سؤال NAS غير الموجّه لا يمنع سؤال API المستقل.
         var body = StripCommentLines(Source("Services", "TowerTelemetryWorker.cs"));
-        foreach (var name in new[] { "probe", "apProbe", "cpeProbe" })
+        Assert.Contains("router.Status = probe.Asked ? \"Unreachable\" : \"Unknown\";", body);
+        foreach (var name in new[] { "apProbe", "cpeProbe" })
         {
             var at = body.IndexOf($"if (!{name}.Asked)", StringComparison.Ordinal);
             Assert.True(at > 0, $"حلقةٌ بلا فرعِ «لم يُسألْ»: {name}");

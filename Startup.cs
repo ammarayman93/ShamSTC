@@ -16,6 +16,7 @@ using MySql.Data.MySqlClient;
 using ISPSystem.Data;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ISPSystem.Helpers;
 using Microsoft.IdentityModel.Tokens;
@@ -409,6 +410,14 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                 // و/api/users/{id} و/api/mikrotik-devices. سياسة Staff تشترط نوع الموظف في
                 // التوكن نفسه، فلا تنفع لعبة الأدوار ولا تتأثر بإضافة أدوار جديدة لاحقاً.
                 options.AddPolicy("Staff", policy => policy.RequireClaim("Type", "employee"));
+
+                // لا نقطةَ مفتوحةَ بالسَّهو: كانت كلُّ نهايةٍ بلا صفةٍ تُخدَم للعالم،
+                // فأيُّ controllerٍ جديدٍ يُنسى بلا [Authorize] بابٌ خلفَ عنوانٍ معروف.
+                // المفتوحةُ عمداً تُعلَن بنفسها: [AllowAnonymous] على الدخول والتسجيل
+                // وصحةِ الحاوية، لا على غيابه.
+                options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                    .RequireAuthenticatedUser()
+                    .Build();
             });
 
             // Rate Limiting
@@ -454,7 +463,10 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                     new RateLimitRule { Endpoint = "*/api/client-portal/change-password", Limit = 5, Period = "5m" },
                     // رابط التفعيل مفتوح بلا دخول: توكنه 48 حرفاً عشوائياً فلا يُخمَن،
                     // والحدّ بهذا السقف لا يُبطئ صاحب الرابط وهو يخطئ في كلمة مروره.
-                    new RateLimitRule { Endpoint = "*/api/client-portal/activation", Limit = 20, Period = "5m" }
+                    new RateLimitRule { Endpoint = "*/api/client-portal/activation", Limit = 20, Period = "5m" },
+                    // فحصُ الرابط صار POSTً في مسارٍ فرعي، وقاعدةُ المسارِ Above لا تشمل
+                    // ما تحتَه: بلا هذه القاعدة يرجع الفحصُ إلى الحدّ العام 600/دقيقة.
+                    new RateLimitRule { Endpoint = "*/api/client-portal/activation/check", Limit = 20, Period = "5m" }
                 };
             });
             services.AddInMemoryRateLimiting();
@@ -583,14 +595,17 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
 
             app.UseEndpoints(endpoints =>
             {
+                // الصحةُ تُعلَن مفتوحةً صراحةً: سياسةُ الافتراضِ تطلب دخولا، وفحصُ
+                // الحاوية (docker-compose healthcheck) لا يحمل توكناً — لو أُغلق
+                // لصارت الحاوية «غير صحيحة» بلا عطلٍ حقيقيّ.
                 endpoints.MapHealthChecks("/health", new HealthCheckOptions
                 {
                     Predicate = r => r.Tags?.Contains("live") == true
-                });
+                }).AllowAnonymous();
                 endpoints.MapHealthChecks("/health/backup", new HealthCheckOptions
                 {
                     Predicate = r => r.Tags?.Contains("backup") == true
-                });
+                }).AllowAnonymous();
                 endpoints.MapControllers();
                 // كان المسار "/notificationHub" بينما خدمة SignalR في الواجهة تتصل بـ
                 // "/hubs/notifications": لو وُصّلت الجرس اليوم فكل اتصال يرفضه السيرفر 404.

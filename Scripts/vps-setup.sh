@@ -111,6 +111,25 @@ sed -nE 's/^PasswordAuthentication[[:space:]]+//p' /etc/ssh/sshd_config 2>/dev/n
   && warn "PasswordAuthentication yes: سيرفرٌ على الإنترنتِ يُقذفُ بكلماتِ مرورٍ حتى يسقط (§9 بند 2 في DEPLOY-AR.md)" \
   || ok "الدخولُ بكلمةِ مرورٍ وحدَهُ غيرُ مفتوح"
 
+# حواجزُ nftables الخاصّةُ بالمشروعِ (RADIUS على 1812/1813 + المنافذُ المطبوعةُ
+# على الحلقةِ المحليّةِ). لا تُترَكُ للأمرِ اليدويّ: قِيستِ الحالةُ على سيرفرٍ حيٍّ
+# (2026-12-09) أنّ الجدولَ قائمٌ في الذاكرةِ وnftables.service معطّلةٌ — فإعادةُ
+# تشغيلٍ واحدةٍ للـVPS تُغلِقُ الحارسَ وتُبقي اللوحةَ تقولُ إنَّ كلَّ شيءٍ بخير.
+if command -v nft >/dev/null 2>&1; then
+  if [ -f infra/nftables/apply.sh ]; then
+    run bash infra/nftables/apply.sh --check
+    if [ "$APPLY" = 1 ]; then
+      bash infra/nftables/apply.sh --boot \
+        && ok "حواجزُ RADIUS مطبّقةٌ ومُثبتةٌ معَ الإقلاعِ (systemctl status shamstc-nftables)" \
+        || bad "لم يُثبَّتِ الحاجزُ — انظرْ ما طبعَ apply.sh أعلاه؛ المنافذُ 1812/1813 قد تكونُ مكشوفةً الآن"
+    fi
+  else
+    warn "لا infra/nftables/apply.sh في الشجرةِ — الحارسُ يُطبَّقُ يدوياً ولا يقومُ بعدَ إعادةِ التشغيل"
+  fi
+else
+  warn "أمرُ nft غيرُ مثبتٍ — جدارُ Hostinger هو الحاجزُ الوحيدُ لـ 1812/1813 عندئذٍ"
+fi
+
 # ============================================================================
 head2 "5) الإقلاعُ"
 # ============================================================================
@@ -139,6 +158,19 @@ if [ "$APPLY" = 1 ] && command -v docker >/dev/null 2>&1; then
   if curl -fsS http://127.0.0.1:5000/health >/dev/null 2>&1; then
     ok "/health على الباكند يستجيب"
     curl -fsS http://127.0.0.1:5000/health 2>/dev/null | head -c 400; printf '\n'
+    # الواجهةُ الآنَ تمرّرُ /health إلى الباكندِ لا تُجيبُ عنهُ بنفسِها: خضرتُها
+    # من 8080 هي الدليلُ على أنَّ الوكيلَ والرؤوسَ معاً يعملانِ على الإنتاجِ.
+    if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then
+      ok "/health عبرَ الواجهةِ (8080) يمرُّ إلى الباكندِ"
+    else
+      bad "/health على 8080 لا يمرُّ — وكالتُ nginx معطّلةٌ وإن كانَ الباكندُ حيّاً (docker compose logs --tail=40 frontend)"
+    fi
+    hdrs="$(curl -sI http://127.0.0.1:8080/ 2>/dev/null | tr -d '\r')"
+    printf '%s' "$hdrs" | grep -qi '^content-security-policy:' \
+      && ok "رؤوسُ الأمانِ تُخدَّمُ معَ الصفحةِ (CSP حاضرة)" \
+      || bad "لا Content-Security-Policy في الردِّ — security-headers.conf لم يُضمَّنْ أو لم يُنسَخْ في الصورة"
+    printf '%s' "$hdrs" | grep -qi '^server: nginx/' \
+      && warn "ترويسةُ server ما تزالُ تكشفُ إصدارَ nginx (server_tokens off لم يسرِ بعدَ)"
     warns="$(docker compose logs --tail=200 backend 2>/dev/null | grep -iE 'warn|⛔|DatabaseUpgrader' | tail -n 12)"
     if [ -n "$warns" ]; then
       printf '%s\n' "$warns" | sed 's/^/      /'

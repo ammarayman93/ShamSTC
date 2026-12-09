@@ -19,6 +19,12 @@ namespace ISPSystem.Models
         public int EquipmentSeen { get; set; }
         public int EquipmentAdded { get; set; }
         public int EquipmentRefreshed { get; set; }
+        public int RadiosAdded { get; set; }
+        public int RadiosRefreshed { get; set; }
+        public int PtpDraftsAdded { get; set; }
+        public int PtpDraftsRefreshed { get; set; }
+        public int Skipped { get; set; }
+        public int Suppressed { get; set; }
 
         public List<string> Notes { get; set; } = new List<string>();
 
@@ -36,8 +42,8 @@ namespace ISPSystem.Models
                     ? $"السيرفرُ صارَ برجاً «{TowerName}»"
                     : $"البرجُ «{TowerName}» قائمٌ من قبلُ";
                 if (!EquipmentRead) return head + " — ولم تُقرَأْ تجهيزاتُهُ: " + ReadFailure;
-                if (EquipmentSeen == 0) return head + " — لم يُبدِ الراوترُ جاراً يعرّفُ نفسَهُ";
-                return head + $" — عليه {EquipmentSeen} تجهيزاً، جديدُها {EquipmentAdded}";
+                if (EquipmentSeen == 0 && Skipped == 0) return head + " — لم يُبدِ الراوترُ جاراً يعرّفُ نفسَهُ";
+                return head + $" — شوهد {EquipmentSeen} تجهيزاً؛ أضيف {EquipmentAdded} تجهيز عام و{RadiosAdded} راديو و{PtpDraftsAdded} مسودة PTP غير مكتملة؛ تُرك {Skipped} (منها {Suppressed} محذوفة سابقاً)";
             }
         }
     }

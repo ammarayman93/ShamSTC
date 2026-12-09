@@ -43,9 +43,22 @@ api.interceptors.response.use(
         if (error.response?.status === 429) {
             error.response.data = { success: false, message: rateLimitSentence(error) };
         }
+        // لا تُسلَّمُ تفاصيلُ الطلبِ إلى الشاشةِ: config.headers تحملُ توكنَ الموظفِ
+        // نصّاً، وأيُّ console.error(err) في صفحةٍ كان ينسخُهُ كاملٌ في سجلِّ
+        // المتصفحِ وفي صورةِ الدعمِ التي يرسلُها صاحبُ الجوال. المسارُ وحدَهُ يبقى.
+        stripRequestDetails(error);
         return Promise.reject(error);
     }
 );
+
+/// يتركُ ما يصلحُ سبباً ويُطيلُ ما كان دليلاً على الحساب.
+export function stripRequestDetails(error: any): any {
+    if (!error || typeof error !== 'object') return error;
+    const slim = { url: error.config?.url, method: error.config?.method };
+    error.config = slim;
+    if (error.response && typeof error.response === 'object') error.response.config = slim;
+    return error;
+}
 
 // الجملةُ العربيةُ لردِّ الحدِّ الزائد: فُصِلَتْ لأنَّ حاجزَ axios لا يعملُ في
 // الاختبارِ إلا برحلةٍ حقيقيةٍ إلى خادمٍ، والجملةُ نفسُها حكمٌ يُقاسُ وحدهُ.

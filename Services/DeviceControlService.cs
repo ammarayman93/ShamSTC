@@ -42,9 +42,9 @@ namespace ISPSystem.Services
             if (string.IsNullOrWhiteSpace(username))
                 throw new Exception("اسم المستخدم مطلوب");
 
-            var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId);
+            var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId, username);
             if (targets.Count == 0)
-                throw new Exception("لا يوجد NAS مسجل بعنوان وصول — سجّل الراوترات في جرد الشبكة أو فعّل جهاز MikroTik");
+                throw new Exception("لا يوجد NAS مسجل بعنوانٍ ولا جلسةٌ مفتوحةٌ لهذا الحساب — سجّل الراوترات في جرد الشبكة أو حدّد الجهاز");
 
             var results = await _coa.SendDisconnectToManyAsync(
                 targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
@@ -100,7 +100,7 @@ namespace ISPSystem.Services
             var results = new List<CoaResult>();
             if (applyNow)
             {
-                var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId);
+                var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId, username);
                 if (targets.Count > 0)
                     results = await _coa.SendDisconnectToManyAsync(
                         targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
@@ -252,11 +252,15 @@ namespace ISPSystem.Services
         /// <summary>
         /// أهداف CoA: راوترات NAS المسجلة والمرتبطة بجهاز MikroTik.
         /// mikrotikDeviceId يقلّص الأهداف لجهاز واحد؛ بدونها = كل الأجهزة الفعالة.
-        /// fallback: لو ما في راوترات مسجلة، استخدم جهاز MikroTik مباشرة.
+        /// fallbackٌ بلا بثّ: كان السجلُّ الفارغُ يرسلُ النبضةَ إلى كل جهازٍ فعّال،
+        /// أي اسمُ مشتركٍ وأسراؤهُ يسافرانِ إلى تجهيزاتٍ لا تخصُّه، والنتيجةُ
+        /// «نجح من أحدهم» تخفي الجهلَ لا تعرفُ المصدر. الآن الهدفَ من جلسةِ
+        /// المستخدمِ نفسِها في radacct، أو من الجهازِ المحدَّدِ صراحةً — ولا شيءَ إن جهلنا.
         /// السرّ يسافر مع الهدف: الراوتر يوقّع ردّه بالسرّ المكتوب في صفحته،
         /// فالسرّ العام وحده يفصل كل جهاز إلا صاحب ذلك السرّ.
         /// </summary>
-        private async Task<List<(string Host, string NasIdentifier, string Secret)>> ResolveCoaTargetsAsync(int? mikrotikDeviceId)
+        private async Task<List<(string Host, string NasIdentifier, string Secret)>> ResolveCoaTargetsAsync(
+            int? mikrotikDeviceId, string username = null)
         {
             var targets = new List<(string, string, string)>();
 
@@ -280,8 +284,21 @@ namespace ISPSystem.Services
                 var devices = await _context.MikroTikDevices
                     .Where(d => d.IsEnabled)
                     .ToListAsync();
+
                 if (mikrotikDeviceId != null)
                     devices = devices.Where(d => d.Id == mikrotikDeviceId).ToList();
+                else
+                {
+                    var sessionIps = await SessionNasIpsAsync(username);
+                    if (sessionIps.Count == 0)
+                    {
+                        _logger.LogWarning(
+                            "CoA لـ {User}: لا راوتر NAS في الجردِ ولا جلسةٌ مفتوحةٌ في radacct — لم تُبعثْ نبضةٌ لكل الأجهزة",
+                            username ?? "(بلا اسم)");
+                        return targets;
+                    }
+                    devices = devices.Where(d => OnIp(sessionIps, d.VpnIp) || OnIp(sessionIps, d.IpAddress)).ToList();
+                }
 
                 foreach (var d in devices)
                 {
@@ -292,6 +309,28 @@ namespace ISPSystem.Services
             }
 
             return targets.Distinct().ToList();
+        }
+
+        private static bool OnIp(List<string> ips, string candidate)
+            => !string.IsNullOrWhiteSpace(candidate)
+               && ips.Any(i => string.Equals(i.Trim(), candidate.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        /// <summary>عنوانُ NASِ الجلسةِ المفتوحةِ لهذا المستخدم — radacct هو مصدرُ الحقيقةِ الوحيدة.</summary>
+        private async Task<List<string>> SessionNasIpsAsync(string username)
+        {
+            var ips = new List<string>();
+            if (string.IsNullOrWhiteSpace(username)) return ips;
+            try
+            {
+                var (sessions, wasRead) = await _radius.GetOnlineUsersWithReadFlagAsync();
+                if (wasRead && sessions.TryGetValue(username, out var s) && !string.IsNullOrWhiteSpace(s.NasIp))
+                    ips.Add(s.NasIp);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "CoA: لم تُقرأ جلسة {User} من radacct", username);
+            }
+            return ips;
         }
     }
 }

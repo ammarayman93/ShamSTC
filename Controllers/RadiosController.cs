@@ -117,6 +117,8 @@ namespace ISPSystem.Controllers
             try
             {
                 var device = await _service.Read(id, ct);
+                if (device.Status == "NeedsConfig")
+                    return BadRequest(ApiResponse<object>.Fail(RadioControlService.ConfigurationMessage));
                 return Ok(ApiResponse<object>.Ok(await _service.Shape(device), "قُرئت إعدادات الجهاز"));
             }
             catch (Exception ex)

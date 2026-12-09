@@ -59,6 +59,7 @@ namespace ISPSystem.backend.Controllers
         }
 
         [HttpGet("{id}")]
+        [Authorize(Roles = "Admin,Accountant,Support,Employee,Client")]
         public async Task<IActionResult> GetInvoiceById(int id)
         {
             var invoice = await _invoiceService.GetById(id);
@@ -94,6 +95,7 @@ namespace ISPSystem.backend.Controllers
         }
 
         [HttpGet("{id}/pdf")]
+        [Authorize(Roles = "Admin,Accountant,Support,Employee,Client")]
         public async Task<IActionResult> GetInvoicePdf(int id)
         {
             var invoice = await _context.Invoices

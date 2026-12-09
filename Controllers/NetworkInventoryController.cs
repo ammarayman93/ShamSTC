@@ -111,16 +111,23 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> GetRouters([FromQuery] int? towerId)
         {
             var routers = await _service.GetRouters(towerId);
-            return Ok(ApiResponse<object>.Ok(routers.Select(r => new
+            var now = DateTime.Now;
+            return Ok(ApiResponse<object>.Ok(routers.Select(r =>
             {
-                r.Id, r.Name,
-                towerId = r.TowerSiteId,
-                towerName = r.TowerSite?.Name,
-                mikrotikDeviceId = r.MikroTikDeviceId,
-                deviceName = r.MikroTikDevice?.Name,
-                r.NasIdentifier, r.ManagementIp, r.VpnIp, r.RouterOsVersion,
-                r.Status, r.LastSeenAt, r.CpuLoadPercent, r.MemoryUsedPercent,
-                r.UptimeSeconds, r.ActiveSessions, r.Notes
+                var reading = TowerRouterStatus.Resolve(r.Status, r.LastSeenAt, r.MikroTikDevice?.IsOnline,
+                    r.MikroTikDevice?.LastCheckedAt, r.MikroTikDevice?.IsEnabled, now,
+                    r.CpuLoadPercent != null && r.MemoryUsedPercent != null && r.UptimeSeconds != null);
+                return new
+                {
+                    r.Id, r.Name,
+                    towerId = r.TowerSiteId,
+                    towerName = r.TowerSite?.Name,
+                    mikrotikDeviceId = r.MikroTikDeviceId,
+                    deviceName = r.MikroTikDevice?.Name,
+                    r.NasIdentifier, r.ManagementIp, r.VpnIp, r.RouterOsVersion,
+                    reading.Status, reading.LastSeenAt, r.CpuLoadPercent, r.MemoryUsedPercent,
+                    r.UptimeSeconds, r.ActiveSessions, r.Notes
+                };
             })));
         }
 

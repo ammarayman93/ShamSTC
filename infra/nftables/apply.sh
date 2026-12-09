@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# ============================================================================
+# تثبيتُ حواجزِ ShamSTC على nftables — وإيقاظُها عندَ كلِّ إقلاعٍ لا مرةً واحدة.
+#
+# الاستخدامُ على السيرفر، من جذرِ المستودع:
+#   bash infra/nftables/apply.sh            # طبّق الحواجزَ الآن
+#   bash infra/nftables/apply.sh --boot     # طبّق + وحدةُ systemd تُعيدُ القيام
+#   bash infra/nftables/apply.sh --check     # تقريرٌ عمّا حيٌّ وما ناقصٌ (لا يلمسُ)
+#
+# لماذا لا nftables.service نفسُها؟ قِيستِ الحالةُ (2026-12-09):
+#   • systemctl is-enabled nftables → disabled، فالحواجزُ الموجودةُ حيّةً في
+#     الذاكرةِ تُمسحُ كلُّها عندَ أولِ إعادةِ تشغيلٍ للسيرفرِ — وتنفتحُ 1812/1813
+#     على الإنترنتِ في اليومِ الذي يُفترَضُ فيه أن تكونَ الجلسةُ محاولةَ دخولٍ لا باباً.
+#   • /etc/nftables.conf على Debian هو الملفُ الافتراضيُّ ويبدأُ بـ «flush ruleset».
+#     تفعيلُ خدمتِها كما هي كان سيمسحُ سلاسلَ دوكر عندَ كلِ إقلاعٍ (ومرّةٍ عندَ
+#     reload) فتتوقّفُ الشبكةُ عن الحاوياتِ كلِّها. لا يُمسُّ ما لا نملكُه: جدولُ
+#     nat وجدولُ filter يكتبُهما دوكرُ نفسُه، ولا flush هنا إطلاقاً.
+#
+# لماذا تُعادُ المحاولةُ عندَ الفشل؟ لأنَّ قاعدةَ «iif "wg0"» ترفضُها nft نفسُها
+# إن لم تكنِ الواجهةُ موجودةً بعدُ (قِيست: Error: Interface does not exist).
+# النفقَ ترفعُهُ حاويةٌ، فترتيبُ الإقلاعِ يسبقُها أحياناً — والمُخرجُ أن تفشلَ
+# الوحدةُ وتعيدَ كلَّ عشرِ ثوانٍ حتى يقومَ النفقُ، لا أن يقومَ حاجزٌ أنقصُ
+# ممّا كُتبَ في الملفِ ويصمت.
+# ============================================================================
+set -u
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+MODE="apply"
+[ "${1:-}" = "--check" ] && MODE="check"
+[ "${1:-}" = "--boot" ] && MODE="boot"
+[ $# -gt 1 ] && { echo "؟ خيارٌ واحدٌ فقط: --check أو --boot"; exit 2; }
+
+NET="${SHAMSTC_NETWORK:-shamstc_isp_network}"
+UNIT_NAME="shamstc-nftables"
+UNIT_PATH="/etc/systemd/system/${UNIT_NAME}.service"
+
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
+bad()  { printf '  \033[31m✗\033[0m %s\n' "$1"; }
+
+ENV_FILE="${ENV_FILE:-$(dirname "$HERE")/../.env}"
+
+# قراءةُ مفتاحٍ من .env دونَ تنفيذِ الملفِ (قد يحملُ أوامرَ): awk يفصلُ القيمةَ عن
+# التعليقِ ويفكُّ الاقتباسَ — لا source ولا eval، فسرٌّ في الجوارِ لا يُنفَّذُ ليُقرأَ.
+env_get() {
+    [ -f "$ENV_FILE" ] || return 1
+    awk -v key="$1" '
+        BEGIN { sq = sprintf("%c", 39); found = 0; value = "" }
+        {
+            line = $0
+            sub(/^[[:space:]]+/, "", line)
+            if (line !~ ("^" key "=")) next
+            sub("^" key "=", "", line)
+            sub(/[[:space:]]+$/, "", line)
+            if (substr(line, 1, 1) == "\"") { sub(/^"/, "", line); sub(/".*$/, "", line) }
+            else if (substr(line, 1, 1) == sq) { sub("^" sq, "", line); sub(sq ".*$", "", line) }
+            else { sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line) }
+            value = line; found = 1
+        }
+        END { if (found) print value }
+    ' "$ENV_FILE"
+}
+
+# عناوينُ apply.sh المسموحُ لها بالوصولِ إلى 1812 من الإنترنتِ: أسماءُ قائمةٍ
+# فارغةِ في radius_guard.nft يملؤها apply.sh من هنا. الرموزُ ذاتُها تُقَبَلُ مفصولةً
+# بمسافةٍ أو فاصلةٍ، ولا يُقبَلُ منها مدىً (سلاش) لأنَّ مجموعةَ ipv4_addr بلا
+# flags interval لا تحمِلُهُ — فمن كتبَ 203.0.113.0/24 هنا يريدُ شيئاً لا يقرؤُهُ الحارس.
+wan_clients() {
+    local raw tok o good
+    raw="$(env_get RADIUS_WAN_CLIENTS 2>/dev/null)" || return 0
+    [ -n "${raw:-}" ] || return 0
+    for tok in ${raw//,/ }; do
+        [ "$tok" != "#" ] || break
+        case "$tok" in
+            */*) warn "RADIUS_WAN_CLIENTS: «$tok» مدىً لا عنواناً — تخطّيتُهُ (الحارسُ يقبلُ عناوينَ مفردةً فقط)"; continue ;;
+            *:*) warn "RADIUS_WAN_CLIENTS: «$tok» عنوانٌ سادسٌ — تخطّيتُهُ (جدولُ ipv6 منفصلٌ بسياسةِ إسكاتٍ)"; continue ;;
+        esac
+        good=1
+        if [[ ! "$tok" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]; then
+            good=0
+        else
+            for o in ${tok//./ }; do
+                [ "$o" -le 255 ] 2>/dev/null || good=0
+            done
+        fi
+        if [ "$good" = 1 ]; then
+            printf '%s\n' "$tok"
+        else
+            warn "RADIUS_WAN_CLIENTS: «$tok» ليس عنواناً رباعياً صحيحاً — تخطّيتُهُ"
+        fi
+    done
+}
+
+# إضافةُ العناصرِ إلى المجموعةِ بعدَ قيامِ الجدولِ — لا قيمةَ ولا عنوانَ في المستودع.
+load_wan_clients() {
+    local toks joined
+    toks="$(wan_clients)"
+    if [ -z "$toks" ]; then
+        ok 'radius_wan_clients فارغةٌ: النفقُ والعناوينُ الخاصةُ وحدَها تُسمَعُ (لا RADIUS_WAN_CLIENTS في .env)'
+        return 0
+    fi
+    joined="$(printf '%s,' $toks)"; joined="${joined%,}"
+    if nft add element ip radius_guard radius_wan_clients "{ $joined }" 2>/dev/null; then
+        ok "أُضيفَ إلى الحارسِ: $joined"
+    else
+        bad 'تعذّرَتْ إضافةُ عناصرِ RADIUS_WAN_CLIENTS — الجدولُ قائمٌ لكنَ القائمةَ العامّةَ فارغة'
+        return 1
+    fi
+}
+
+have_docker=0
+command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 && have_docker=1
+
+# ── جدولُ المنافذِ المطبوعةِ على الحلقةِ المحليّة ─────────────────────────────
+# دوكرُ يتجاوزُ سلسلةَ INPUT عندَ المنافذِ المنشورةِ (يقفزُ من PREROUTING إلى
+# الحاويةِ مباشرةً)، فعبارةُ «127.0.0.1» في compose وحدها لا تكفي حاجزاً: أيُّ
+# حاويةٍ أخرى على المضيفِ تقدرُ أن تقرعَ 3309 أو 5000 من جوارِها. هذا الجدولُ
+# يولّدُ من docker نفسِهِ لا من ملفٍ ثابت، فعنوانُ حاويةٍ تغيّرَ بعدَ إعادةِ
+# إنشاءٍ لا يتركُ قاعدةً يتيمةً تحكمُ على جارٍ جديدٍ بالخطأ.
+build_raw_table() {
+    [ "$have_docker" = 1 ] || return 1
+    local net_id bridge line ip ports n
+    net_id="$(docker network inspect "$NET" --format '{{.Id}}' 2>/dev/null)" || return 1
+    [ -n "$net_id" ] || return 1
+    bridge="br-$(printf '%s' "$net_id" | cut -c1-12)"
+
+    printf 'table ip raw {\n'
+    printf '  chain PREROUTING {\n'
+    printf '    type filter hook prerouting priority raw; policy accept;\n'
+    printf '    # عناوينُ الحاوياتِ لا تُبلَغُ إلا من جسرها — لا من docker0 ولا من wg0.\n'
+    docker network inspect "$NET" --format '{{range .Containers}}{{.IPv4Address}} {{.Name}}{{"\n"}}{{end}}' 2>/dev/null \
+    | while read -r line n; do
+        [ -n "${line:-}" ] || continue
+        printf '    ip daddr %s iifname != "%s" counter drop comment "shamstc-internal-only"\n' \
+            "${line%%/*}" "$bridge"
+      done
+    printf '    # منافذُ مطبوعةٌ على 127.0.0.1 في compose: لا تُقرَعُ من واجهةٍ خارجَ الحلقة.\n'
+    for n in $(docker ps --format '{{.Names}}' 2>/dev/null); do
+        ports="$(docker port "$n" 2>/dev/null | grep -oE '127\.0\.0\.1:[0-9]+' | cut -d: -f2 | sort -un)"
+        for ip in $ports; do
+            printf '    ip daddr 127.0.0.1 iifname != "lo" tcp dport %s counter drop comment "shamstc-loopback-only"\n' "$ip"
+        done
+      done
+    printf '  }\n}\n'
+}
+
+combined() {
+    cat "$HERE/radius_guard.nft"
+    printf '\n'
+    build_raw_table || { printf '# لا docker مقروءٌ الآن: جُدولُ raw لم تُولَّدْ، والحواجزُ الأُخرى تعمل.\n' >&2; }
+}
+
+check_only() {
+    printf 'الحالةُ الحيّةُ:\n'
+    if nft list table ip radius_guard >/dev/null 2>&1; then
+        ok 'جدولُ ip radius_guard قائم'
+        nft list table ip radius_guard | sed 's/^/    /'
+    else
+        bad 'جدولُ ip radius_guard مفقودٌ — RADIUS مكشوفٌ على الإنترنتِ العامِّ الآن'
+    fi
+    if nft list table ip6 radius_guard >/dev/null 2>&1; then
+        ok 'جدولُ ip6 radius_guard قائم'
+    else
+        bad 'جدولُ ip6 radius_guard مفقودٌ'
+    fi
+    if nft list table ip raw >/dev/null 2>&1; then
+        ok 'جدولُ ip raw قائم'
+    else
+        warn 'جدولُ ip raw غيرُ قائم — المنافذُ المطبوعةُ محليّاً بلا حاجزٍ داخليّ'
+    fi
+    printf '\nالقائمةُ العامّةُ (من .env لا من المستودعِ):\n'
+    local want live
+    want="$(wan_clients | tr '\n' ' ')"
+    live="$(nft list set ip radius_guard radius_wan_clients 2>/dev/null | tr -d '\n{} ' )"
+    if [ -z "${want// /}" ] && [ -z "${live// /}" ]; then
+        ok 'لا راوترَ عاماً مسموحاً لهُ — النفقُ وحدَهُ بابُ 1812 (حالةٌ صحيحةٌ إن كانت كلُّ الراوتراتِ معتمِدةً)'
+    elif [ -z "$live" ]; then
+        bad "في .env: ${want} — وفي الجدولِ الحيِّ لا شيء: الحارسُ يردُّ هذا الراوترَ الآن"
+    else
+        ok "حيٌّ: $(printf '%s' "$live" | tr -d 'elements=')"
+        [ -z "${want// /}" ] && warn 'RADIUS_WAN_CLIENTS فارغةٌ مع أنَّ عناصرَ حيّةً موجودة — أُضيفتْ يدوياً أو من .env قديم'
+    fi
+
+    printf '\nالإقلاعُ:\n'
+    if command -v systemctl >/dev/null 2>&1 && [ "$(systemctl is-enabled "$UNIT_NAME" 2>/dev/null)" = "enabled" ]; then
+        ok "وحدةُ $UNIT_NAME مثبّتةٌ وتقومُ معَ الإقلاع"
+    else
+        bad "لا وحدةَ $UNIT_NAME — كلُّ ما فوقَهُ يُمسحُ عندَ أولِ إعادةِ تشغيل"
+    fi
+    if [ -f /etc/nftables.conf ]; then
+        grep -q 'flush ruleset' /etc/nftables.conf \
+            && warn '/etc/nftables.conf ما يزالُ يبدأُ بـ flush ruleset — لا تُفعّلْ nftables.service كما هي' \
+            || ok '/etc/nftables.conf لا يمسحُ قواعدَ دوكر'
+    fi
+}
+
+apply_now() {
+    local tmp
+    tmp="$(mktemp /tmp/shamstc-nft.XXXXXX)"
+    combined > "$tmp"
+    if ! nft -c -f "$tmp" 2>/dev/null; then
+        bad 'الملفُ المجمّعُ مرفوضٌ من nft نفسِها — لم يُمسَّ شيء:'
+        nft -c -f "$tmp" 2>&1 | sed 's/^/    /'
+        rm -f "$tmp"; return 1
+    fi
+    # نسخةٌ قبلَ اللمسِ: حذفُ جدولٍ سهواً يُستردُّ منها، ولا شيءَ يُعادُ تشغيلُه.
+    nft list ruleset > "/root/nftables-before-$(date +%Y%m%d_%H%M%S).nft" 2>/dev/null \
+        && ok 'نُسختِ القاعدةُ الحيّةُ إلى /root قبلَ التغيير'
+    # الحذفُ لجدولياتِنا وحدَها، ثمَّ إعادةُ الخَلقِ من الملفِ — لا flush عامَّ.
+    nft delete table ip radius_guard 2>/dev/null
+    nft delete table ip6 radius_guard 2>/dev/null
+    if nft list table ip raw 2>/dev/null | grep -q 'chain DOCKER'; then
+        warn 'جدولُ ip raw فيه سلاسلُ دوكر: لن يُمسَّ — طُبِّقَ حارسُ RADIUS وحدَهُ'
+        nft -f "$HERE/radius_guard.nft" || { bad 'فشلَ تطبيقُ radius_guard'; rm -f "$tmp"; return 1; }
+    else
+        nft delete table ip raw 2>/dev/null
+        nft -f "$tmp" || { bad 'فشلَ التطبيق'; rm -f "$tmp"; return 1; }
+    fi
+    rm -f "$tmp"
+    ok 'radius_guard (v4+v6) قائم'
+    load_wan_clients || return 1
+    nft list table ip radius_guard | grep -c 'counter' | xargs printf '    قواعدُ الحارسِ: %s\n'
+    nft list table ip raw >/dev/null 2>&1 && ok 'جدولُ raw وُلّدَ من حاوياتِ دوكر الحيّة'
+    return 0
+}
+
+install_unit() {
+    command -v systemctl >/dev/null 2>&1 || { bad 'لا systemctl — التثبيتُ وحدَهُ بلا فائدةٍ عندَ الإقلاع'; return 1; }
+    cat > "$UNIT_PATH" <<EOF
+[Unit]
+Description=ShamSTC nftables guards (RADIUS + published ports)
+Documentation=file:${HERE}/radius_guard.nft
+After=network-online.target docker.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=$(dirname "$HERE")
+ExecStart=/usr/bin/env bash ${HERE}/apply.sh
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable "$UNIT_NAME" >/dev/null 2>&1 || { bad 'تعذّرَ التفعيل'; return 1; }
+    ok "وحدةُ $UNIT_NAME مثبّتةٌ ومُفعّلةٌ معَ الإقلاع"
+}
+
+case "$MODE" in
+    check) check_only; exit 0 ;;
+    apply) apply_now || exit 1 ;;
+    boot)  apply_now || exit 1; install_unit || exit 1 ;;
+esac
+
+printf '\nللتحقّقِ بعدَ إعادةِ تشغيلٍ مفترضة:  bash infra/nftables/apply.sh --check\n'
+exit 0

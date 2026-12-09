@@ -116,6 +116,27 @@ namespace ISPSystem.Controllers
             }
         }
 
+        [HttpGet("{id}/configuration")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> Configuration(int id, [FromServices] MikroTikService mikroTik)
+        {
+            Response.Headers["Cache-Control"] = "no-store";
+            if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
+            var device = await _service.GetById(id);
+            if (device == null) return NotFound(ApiResponse<string>.Fail("الجهاز غير موجود"));
+            if (!device.IsEnabled) return BadRequest(ApiResponse<string>.Fail("السيرفر معطّل في اللوحة"));
+            try
+            {
+                var configuration = await mikroTik.GetConfigurationAsync(device, HttpContext.RequestAborted);
+                return Ok(ApiResponse<RouterConfiguration>.Ok(configuration));
+            }
+            catch (Exception ex) when (!HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                _logger.LogWarning("تعذّرت قراءة إعدادات السيرفر {DeviceId}: {ErrorType}", id, ex.GetType().Name);
+                return StatusCode(502, ApiResponse<string>.Fail("تعذّرت قراءة إعدادات السيرفر؛ تحقق من اتصال النفق وصلاحية القراءة"));
+            }
+        }
+
         [HttpPost("{id}/check")]
         public async Task<IActionResult> CheckConnection(int id)
         {

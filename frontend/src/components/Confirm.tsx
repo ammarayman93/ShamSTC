@@ -44,8 +44,10 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
                     <DialogContentText sx={{ whiteSpace: 'pre-line', lineHeight: 1.8 }}>{question?.text}</DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => answer(false)} color="inherit">تراجع</Button>
-                    <Button onClick={() => answer(true)} variant="contained" color={question?.danger ? 'error' : 'primary'} autoFocus>
+                    {/* التركيزُ على «تراجع»: Enter على لوحةِ تحكمٍ مفتوحةٍ من جوالٍ لا يجب
+                        أن يُنفّذَ الفصلَ أو الحذفَ — الضغطُ السريعُ يُقصَدُ به الرجوع. */}
+                    <Button onClick={() => answer(false)} color="inherit" autoFocus>تراجع</Button>
+                    <Button onClick={() => answer(true)} variant="contained" color={question?.danger ? 'error' : 'primary'}>
                         {question?.confirmText || 'تأكيد'}
                     </Button>
                 </DialogActions>

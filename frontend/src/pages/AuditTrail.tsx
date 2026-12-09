@@ -9,6 +9,8 @@ import {
     Security as SecurityIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useDebouncedValue } from '../services/debounce';
+import { localDay, localDayOffset } from '../services/localDate';
 import { noteRead, noteUnread } from '../services/readState';
 
 interface AuditRow {
@@ -53,7 +55,6 @@ const fmtDateTime = (v?: string) => {
     return Number.isNaN(d.getTime()) ? v : d.toLocaleString('ar-SY', { dateStyle: 'short', timeStyle: 'medium' });
 };
 
-const toInputDate = (d: Date) => d.toISOString().slice(0, 10);
 
 export default function AuditTrail() {
     const theme = useTheme();
@@ -68,13 +69,15 @@ export default function AuditTrail() {
     const [actions, setActions] = useState<string[]>([]);
     const [entities, setEntities] = useState<string[]>([]);
 
-    const [from, setFrom] = useState(() => toInputDate(new Date(Date.now() - 7 * 864e5)));
-    const [to, setTo] = useState(() => toInputDate(new Date()));
+    const [from, setFrom] = useState(() => localDayOffset(-7));
+    const [to, setTo] = useState(() => localDay());
     const [username, setUsername] = useState('');
     const [action, setAction] = useState('');
     const [entity, setEntity] = useState('');
     const [outcome, setOutcome] = useState('');
     const [q, setQ] = useState('');
+    // حرفٌ واحدٌ في سجلٍّ يعدُّ الملايينَ لا يُسألُ عنهُ الخادمُ كلَّ مرة.
+    const settledQ = useDebouncedValue(q);
 
     const [security, setSecurity] = useState<SecuritySummary | null>(null);
     const [securityLoading, setSecurityLoading] = useState(false);
@@ -87,8 +90,8 @@ export default function AuditTrail() {
         action: action || undefined,
         entity: entity || undefined,
         outcome: outcome || undefined,
-        q: q || undefined,
-    }), [from, to, username, action, entity, outcome, q]);
+        q: settledQ || undefined,
+    }), [from, to, username, action, entity, outcome, settledQ]);
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -137,8 +140,8 @@ export default function AuditTrail() {
         .reduce((sum, b) => sum + (b.count || 0), 0);
 
     const reset = () => {
-        setFrom(toInputDate(new Date(Date.now() - 7 * 864e5)));
-        setTo(toInputDate(new Date()));
+        setFrom(localDayOffset(-7));
+        setTo(localDay());
         setUsername(''); setAction(''); setEntity(''); setOutcome(''); setQ('');
     };
 

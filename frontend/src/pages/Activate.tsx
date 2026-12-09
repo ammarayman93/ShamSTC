@@ -4,7 +4,7 @@ import {
   Paper, Stack, TextField, Typography,
 } from '@mui/material';
 import { CheckCircle as CheckIcon, Visibility, VisibilityOff, HourglassBottom as HourIcon } from '@mui/icons-material';
-import { useSearchParams } from 'react-router-dom';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import api from '../services/api';
 import { BrandMark, BrandTagline } from '../components/Brand';
 import { brandRibbon } from '../theme/charts';
@@ -38,7 +38,15 @@ const fmtDate = (v?: string | null) => {
 
 export default function Activate() {
   const [params] = useSearchParams();
-  const token = params.get('token') || '';
+  const location = useLocation();
+
+  // التوكنُ في المُقسَّمِ لا في الاستعلامِ منذ صيغةِ الرابطِ الجديدة: ما بعدَ ‎# لا
+  // يسافرُ إلى سجلِّ كادي ولا إلى أيِّ وسيطٍ بينَ الزبونِ واللوحة. والاستعلامُ يبقى
+  // مقروءاً لأنَّ روابطَ صدرتْ قبلَ التغييرِ في يدِ الزبائنِ الآن.
+  const token = useMemo(() => {
+    const fromHash = new URLSearchParams(location.hash.replace(/^#\/?/, '')).get('token');
+    return fromHash || params.get('token') || '';
+  }, [location.hash, params]);
 
   const [info, setInfo] = useState<LinkInfo | null>(null);
   const [checking, setChecking] = useState(true);
@@ -61,7 +69,7 @@ export default function Activate() {
         return;
       }
       try {
-        const res = await api.get('/client-portal/activation', { params: { token } });
+        const res = await api.post('/client-portal/activation/check', { token });
         if (!alive) return;
         const d = res?.data?.data ?? {};
         setInfo(d);

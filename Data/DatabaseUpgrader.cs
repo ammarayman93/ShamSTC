@@ -1717,7 +1717,12 @@ namespace ISPSystem.Data
 
                 if (TableExists("CashBoxTransactions"))
                 {
-                    if (!ColumnExists("CashBoxTransactions", "Currency"))
+                    // الحشو التاريخي يجري مرةً واحدةً فقط: حين أُضيف عمودُ العملة في
+                    // هذا الإقلاع تحديداً. كان يجري في كل إقلاع، فمن غيّر عملةَ صندوقٍ
+                    // وجد كل حركاته القديمة أُعيد وسمُها بعملة الصندوق الجديدة، وكل
+                    // سندٍ أساسُه صفرٌ حقيقيٌّ أُعيد كتابتُه بمبلغه.
+                    var currencyAddedNow = !ColumnExists("CashBoxTransactions", "Currency");
+                    if (currencyAddedNow)
                         Exec("ALTER TABLE CashBoxTransactions ADD COLUMN Currency VARCHAR(8) NOT NULL DEFAULT 'SYP'");
                     if (!ColumnExists("CashBoxTransactions", "SourceCurrency"))
                         Exec("ALTER TABLE CashBoxTransactions ADD COLUMN SourceCurrency VARCHAR(8) NULL");
@@ -1731,10 +1736,13 @@ namespace ISPSystem.Data
                         Exec("ALTER TABLE CashBoxTransactions ADD COLUMN BaseAmount DECIMAL(18,2) NOT NULL DEFAULT 0");
                     if (!ColumnExists("CashBoxTransactions", "ReversesTransactionId"))
                         Exec("ALTER TABLE CashBoxTransactions ADD COLUMN ReversesTransactionId INT NULL");
-                    Exec(@"UPDATE CashBoxTransactions t
-                        JOIN CashBoxes b ON b.Id = t.CashBoxId
-                        SET t.Currency = b.Currency");
-                    Exec("UPDATE CashBoxTransactions SET BaseAmount = Amount WHERE BaseAmount = 0");
+                    if (currencyAddedNow)
+                    {
+                        Exec(@"UPDATE CashBoxTransactions t
+                            JOIN CashBoxes b ON b.Id = t.CashBoxId
+                            SET t.Currency = b.Currency");
+                        Exec("UPDATE CashBoxTransactions SET BaseAmount = Amount WHERE BaseAmount = 0");
+                    }
                     if (!IndexExists("CashBoxTransactions", "UX_CashBoxTransactions_Reversal"))
                         Exec("CREATE UNIQUE INDEX UX_CashBoxTransactions_Reversal ON CashBoxTransactions " +
                              $"({Indexed("CashBoxTransactions", "ReversesTransactionId")})");
@@ -2117,6 +2125,24 @@ namespace ISPSystem.Data
                 // تُدمج رؤيتين للجهاز نفسه في سطرٍ واحدٍ يتقدّم عدّادُه بدل أن
                 // تتضخّم القائمة بكل دورة. الفراغُ لا null في أعمدة البصمة لأن
                 // المفتاح الفريد على null يسمح بتكرار السطر للرجل نفسه.
+                if (!TableExists("DiscoveryOwnerships"))
+                {
+                    Exec(@"CREATE TABLE IF NOT EXISTS DiscoveryOwnerships (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        Kind VARCHAR(16) NOT NULL,
+                        Identity VARCHAR(96) NOT NULL,
+                        TargetId INT NULL,
+                        TargetIsTo TINYINT(1) NOT NULL DEFAULT 0,
+                        TowerSiteId INT NULL,
+                        MacAddress VARCHAR(17) NULL,
+                        ObservedIp VARCHAR(45) NULL,
+                        IsManual TINYINT(1) NOT NULL DEFAULT 0,
+                        IsSuppressed TINYINT(1) NOT NULL DEFAULT 0,
+                        UNIQUE KEY IX_DiscoveryOwnership_Identity (Kind, Identity),
+                        KEY IX_DiscoveryOwnership_Target (Kind, TargetId)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;");
+                }
+
                 if (!TableExists("MikroTikDiscoveredDevices"))
                 {
                     Exec(@"CREATE TABLE MikroTikDiscoveredDevices (
@@ -2345,6 +2371,32 @@ namespace ISPSystem.Data
                     CreateIndex("Payments", "IX_Payments_Date_Status", $"({Indexed("Payments", "Date")}, {Indexed("Payments", "Status", 32)})");
                     CreateIndex("CashBoxTransactions", "IX_CashBoxTransactions_ReferenceType_ReferenceId",
                         $"({Indexed("CashBoxTransactions", "ReferenceType", 64)}, {Indexed("CashBoxTransactions", "ReferenceId")})");
+                }
+
+                // دفعةٌ واحدة للفاتورةِ الواحدة: بلا الفهرسِ الفريد يمرُّ طلبان متزامنان
+                // للتحصيلِ على فاتورةٍ واحدة (نقرةٌ مزدوجةٌ على جوالٍ بطيء) فيسجّلان
+                // دفعتين ويُغلقانها معاً. NULL يتكرر بلا حدٍّ في فهرس MySQL الفريد،
+                // فمسارُ «الدفعُ بلا فاتورة» لا يُقصى. قبل الإبدال تُفحَص التكرارات:
+                // إن وُجدت يُسجَّل العطل ويبقى الفهرسُ القديم — لا يقف الإقلاع على دفتر.
+                if (TableExists("Payments") && !IndexExists("Payments", "UX_Payments_InvoiceId"))
+                {
+                    cmd.CommandText = @"SELECT COUNT(*) FROM (
+                        SELECT InvoiceId FROM Payments WHERE InvoiceId IS NOT NULL
+                        GROUP BY InvoiceId HAVING COUNT(*) > 1) AS dups";
+                    cmd.Parameters.Clear();
+                    var dupCount = Convert.ToInt32(cmd.ExecuteScalar());
+                    if (dupCount == 0)
+                    {
+                        if (IndexExists("Payments", "IX_Payments_InvoiceId"))
+                            Exec("ALTER TABLE Payments DROP INDEX IX_Payments_InvoiceId");
+                        Exec($"CREATE UNIQUE INDEX UX_Payments_InvoiceId ON Payments ({Indexed("Payments", "InvoiceId")})");
+                    }
+                    else
+                    {
+                        Fail("CREATE UNIQUE INDEX UX_Payments_InvoiceId skipped",
+                            new InvalidOperationException(
+                                $"{dupCount} فاتورةٌ لها أكثرُ من دفعةٍ في Payments — الفهرسُ الفريدُ مؤجَّلٌ حتى تُصحَّحَ الدفاتر"));
+                    }
                 }
 
                 // ===== دقة أعمدة المال =====

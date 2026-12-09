@@ -67,18 +67,23 @@ namespace ISPSystem.Services
                 })
                 .ToListAsync();
 
-            var routerStats = await _context.NasRouters.AsNoTracking()
+            var routerReadings = await _context.NasRouters.AsNoTracking()
                 .Where(r => r.TowerSiteId != null)
                 .Select(r => new
                 {
-                    r.TowerSiteId,
-                    Online = r.Status == "Online",
-                    Offline = r.Status == "Offline",
-                    ReadAtLeastOnce = r.LastSeenAt != null,
-                    Stale = r.LastSeenAt == null || r.LastSeenAt < now - StaleAfter,
-                    r.ActiveSessions
+                    r.TowerSiteId, r.Status, r.LastSeenAt, r.ActiveSessions,
+                    HasMetrics = r.CpuLoadPercent != null && r.MemoryUsedPercent != null && r.UptimeSeconds != null,
+                    DeviceOnline = r.MikroTikDevice != null ? (bool?)r.MikroTikDevice.IsOnline : null,
+                    DeviceLastCheckedAt = r.MikroTikDevice != null ? r.MikroTikDevice.LastCheckedAt : null,
+                    DeviceEnabled = r.MikroTikDevice != null ? (bool?)r.MikroTikDevice.IsEnabled : null
                 })
                 .ToListAsync();
+            var routerStats = routerReadings.Select(r => new
+            {
+                r.TowerSiteId, r.ActiveSessions,
+                Reading = TowerRouterStatus.Resolve(r.Status, r.LastSeenAt, r.DeviceOnline,
+                    r.DeviceLastCheckedAt, r.DeviceEnabled, now, r.HasMetrics)
+            }).ToList();
 
             var linkStats = await _context.PtpLinks.AsNoTracking()
                 .Select(l => new { l.FromTowerSiteId, l.ToTowerSiteId, l.Status })
@@ -152,13 +157,10 @@ namespace ISPSystem.Services
 
                 var trs = routerStats.Where(r => r.TowerSiteId == id).ToList();
                 row.RouterCount = trs.Count;
-                row.RoutersOnline = trs.Count(r => r.Online);
+                row.RoutersOnline = trs.Count(r => r.Reading.Status == "Online");
                 row.ActiveSessions = trs.Sum(r => r.ActiveSessions ?? 0);
-                row.StaleTelemetry = trs.Any(r => r.Stale);
-                // «قُرِئَ مرّةً» غيرُ «الآنَ منقطعٌ»: بطاقةٌ لم يفتحْها العاملُ بعدُ، أو
-                // فتحَها فلم يُميِّزْها (Unknown)، لا تملكُ أن تُنطقَ «أوفلاين» — الاسمُ
-                // هنا حكمٌ يقرأُه موظفٌ فيرسلُ مَن يُصلحُ سلكاً لا قِطَعَ فيهِ.
-                row.TelemetryEverRead = trs.Any(r => r.ReadAtLeastOnce && (r.Online || r.Offline));
+                row.StaleTelemetry = trs.Any(r => r.Reading.IsStale);
+                row.TelemetryEverRead = trs.Any(r => r.Reading.TelemetryEverRead);
 
                 var tas = apStats.Where(a => a.TowerId == id).ToList();
                 row.ApCount = tas.Count;
@@ -182,9 +184,10 @@ namespace ISPSystem.Services
 
                 row.Status = !row.Tower.IsActive ? "Disabled"
                     : row.LinksDown > 0 ? "Critical"
-                    : row.RouterCount == 0 || !row.TelemetryEverRead ? "Unknown"
-                    : row.RoutersOnline == 0 ? "Offline"
-                    : "Online";
+                    : row.RoutersOnline > 0 ? "Online"
+                    : trs.Count > 0 && trs.All(r => r.Reading.Status == "Disabled") ? "Disabled"
+                    : trs.Any(r => r.Reading.Status == "Unreachable") ? "Unreachable"
+                    : "Unknown";
             }
 
             return result;
@@ -222,9 +225,24 @@ namespace ISPSystem.Services
                     DeviceId = r.MikroTikDeviceId,
                     DeviceName = r.MikroTikDevice.Name,
                     DeviceOnline = r.MikroTikDevice != null ? r.MikroTikDevice.IsOnline : (bool?)null,
-                    IsStale = r.LastSeenAt == null || r.LastSeenAt < now - StaleAfter
+                    DeviceLastCheckedAt = r.MikroTikDevice != null ? r.MikroTikDevice.LastCheckedAt : null,
+                    DeviceEnabled = r.MikroTikDevice != null ? (bool?)r.MikroTikDevice.IsEnabled : null
                 })
                 .ToListAsync();
+
+            foreach (var router in routers)
+            {
+                var reading = TowerRouterStatus.Resolve(router.Status, router.LastSeenAt, router.DeviceOnline,
+                    router.DeviceLastCheckedAt, router.DeviceEnabled, now,
+                    router.CpuLoadPercent != null && router.MemoryUsedPercent != null && router.UptimeSeconds != null);
+                router.Status = reading.Status;
+                router.StatusSource = reading.Source;
+                router.LastSeenAt = reading.LastSeenAt;
+                router.IsStale = reading.IsStale;
+                router.ReachabilityIsStale = reading.ReachabilityIsStale;
+                router.DeviceIsStale = reading.DeviceIsStale;
+                router.DeviceOnline = reading.DeviceOnline;
+            }
 
             var accessPoints = await _context.AccessPoints.AsNoTracking()
                 .Where(a => a.TowerSiteId == towerId)
@@ -526,13 +544,13 @@ namespace ISPSystem.Services
                     Add("info", $"«{r.Name}» غير مربوط بسجل جهاز MikroTik — لا يمكن التحكم به من المنصة");
                 if (string.IsNullOrWhiteSpace(r.NasIdentifier))
                     Add("info", $"«{r.Name}» بلا NAS-Identifier — لن يُنسب إليه شيء في RADIUS");
-                if (r.Status == "Offline")
-                    Add("error", $"راوتر «{r.Name}» offline آخر قياس له");
-                else if (r.IsStale)
-                    Add("warning", $"تلمترية «{r.Name}» قديمة ({(r.LastSeenAt == null ? "لم تُسجَّل بعد" : "آخرها " + r.LastSeenAt.Value.ToString("g"))})");
-                if (r.CpuLoadPercent >= 85)
+                if (r.Status == "Unreachable")
+                    Add("warning", $"تعذّر الوصول إلى راوتر «{r.Name}» عبر فحص الإدارة — لا يثبت ذلك انقطاع الخدمة");
+                if (r.IsStale)
+                    Add("warning", $"مقاييس SNMP لراوتر «{r.Name}» قديمة أو غير مكتملة — القيم المحفوظة ليست قياساً حياً");
+                if (!r.IsStale && r.CpuLoadPercent >= 85)
                     Add("warning", $"معالج «{r.Name}» عند {r.CpuLoadPercent:0}% — قرب التشبّع");
-                if (r.MemoryUsedPercent >= 90)
+                if (!r.IsStale && r.MemoryUsedPercent >= 90)
                     Add("warning", $"ذاكرة «{r.Name}» عند {r.MemoryUsedPercent:0}%");
             }
 
@@ -605,6 +623,85 @@ namespace ISPSystem.Services
                 Add("warning", $"{urgent} تذكرة عاجلة مفتوحة على مشتركين هذا البرج");
 
             return issues;
+        }
+    }
+
+    internal sealed class TowerRouterStatus
+    {
+        // تمييز نجاح API والقراءة الجزئية داخل عمود الحالة يمنع تجديد المقاييس بلا سبر كامل.
+        internal const string ApiOnline = "ApiOnline";
+        internal const string SnmpOnline = "SnmpOnline";
+        private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(15);
+
+        public string Status { get; private set; }
+        public string Source { get; private set; } = "None";
+        public DateTime? LastSeenAt { get; private set; }
+        public bool IsStale { get; private set; }
+        public bool ReachabilityIsStale { get; private set; }
+        public bool DeviceIsStale { get; private set; }
+        public bool? DeviceOnline { get; private set; }
+        public bool TelemetryEverRead { get; private set; }
+
+        internal static bool IsFresh(DateTime? at, DateTime now)
+            => at.HasValue && at.Value <= now && at.Value >= now - FreshFor;
+
+        internal static TowerRouterStatus Resolve(string nasStatus, DateTime? nasSeen,
+            bool? apiOnline, DateTime? apiChecked, bool? deviceEnabled, DateTime now, bool hasMetrics = true)
+        {
+            var nasFresh = IsFresh(nasSeen, now);
+            var apiFresh = deviceEnabled != false && IsFresh(apiChecked, now);
+            var nasUp = nasStatus == "Online" || nasStatus == SnmpOnline
+                || (nasStatus == ApiOnline && !(apiOnline == false && apiChecked >= nasSeen));
+            var result = new TowerRouterStatus
+            {
+                Status = "Unknown",
+                LastSeenAt = nasSeen,
+                IsStale = deviceEnabled == false || nasStatus != "Online" || !nasFresh || !hasMetrics,
+                DeviceIsStale = !apiFresh,
+                DeviceOnline = apiFresh ? apiOnline : null,
+                TelemetryEverRead = (nasSeen != null && nasStatus != "Unknown") || apiChecked != null,
+                ReachabilityIsStale = true
+            };
+
+            // وقت محاولة فاشلة ليس وقت رؤية الجهاز، ولو كان أحدث من كل القياسات.
+            if (apiOnline == true && apiChecked.HasValue && apiChecked <= now
+                && (result.LastSeenAt == null || apiChecked > result.LastSeenAt))
+                result.LastSeenAt = apiChecked;
+
+            if (deviceEnabled == false)
+            {
+                result.Status = "Disabled";
+                return result;
+            }
+
+            if (nasUp && nasFresh)
+            {
+                result.Status = "Online";
+                result.Source = nasStatus == ApiOnline ? "API"
+                    : nasStatus == SnmpOnline || hasMetrics ? "SNMP" : "NAS";
+                result.ReachabilityIsStale = false;
+            }
+            if (apiOnline == true && apiFresh)
+            {
+                result.Status = "Online";
+                if (!nasUp || !nasFresh || apiChecked >= nasSeen) result.Source = "API";
+                result.ReachabilityIsStale = false;
+            }
+            if (result.Status == "Online") return result;
+
+            if (apiOnline == false && apiFresh)
+            {
+                result.Status = "Unreachable";
+                result.Source = "API";
+                result.ReachabilityIsStale = false;
+            }
+            else if ((nasStatus == "Offline" || nasStatus == "Unreachable") && nasFresh)
+            {
+                result.Status = "Unreachable";
+                result.Source = "NAS";
+                result.ReachabilityIsStale = false;
+            }
+            return result;
         }
     }
 }

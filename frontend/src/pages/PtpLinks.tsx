@@ -17,7 +17,12 @@ const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' |
   Online: 'success', Offline: 'error', Degraded: 'warning', Unknown: 'info',
 };
 
+const STATUS_LABEL: Record<string, string> = {
+  Online: 'حيّ', Offline: 'منقطع', Degraded: 'متدهور', Unknown: 'لم تُقرأ',
+};
+
 const ROLES = [
+  { value: 'Unknown', label: 'لم يُحدّد' },
   { value: 'Backbone', label: 'عمود فقري — بين الأبراج' },
   { value: 'Distribution', label: 'توزيع — يغذي نقطة وصول' },
   { value: 'LastMile', label: 'وصلة نهائية — حتى المشترك' },
@@ -264,7 +269,7 @@ export default function PtpLinks() {
         <Chip label={`الكل ${links.length}`} variant={status === '' ? 'filled' : 'outlined'} color="primary"
           onClick={() => setStatus('')} />
         {STATUSES.map((s) => (
-          <Chip key={s} color={STATUS_COLOR[s]} label={`${s} ${counts[s] || 0}`}
+          <Chip key={s} color={STATUS_COLOR[s]} label={`${STATUS_LABEL[s]} ${counts[s] || 0}`}
             variant={status === s ? 'filled' : 'outlined'} onClick={() => setStatus(s)} />
         ))}
       </Box>
@@ -300,6 +305,7 @@ export default function PtpLinks() {
                           {l.isBackup && <Chip size="small" variant="outlined" label="احتياطي" />}
                           {l.isExternalTower && <Chip size="small" color="warning" label="برج الغير" />}
                           {l.stale && <Chip size="small" label="بلا قياس" />}
+                          {(!l.fromTowerName || !l.toTowerName) && <Chip size="small" color="warning" label="طرف غير مؤكّد" />}
                         </Box>
                       </Box>
                     </Box>
@@ -323,7 +329,7 @@ export default function PtpLinks() {
                       </Tooltip>
                     )}
                   </TableCell>
-                  <TableCell><Chip size="small" color={STATUS_COLOR[l.status] || 'default'} label={l.status} /></TableCell>
+                  <TableCell><Chip size="small" color={STATUS_COLOR[l.status] || 'default'} label={STATUS_LABEL[l.status] || l.status} /></TableCell>
                   <TableCell>{shortDate(l.lastDownAt)}</TableCell>
                   <TableCell align="center">
                     <IconButton size="small" onClick={() => openEdit(l)}><EditIcon fontSize="small" /></IconButton>
@@ -354,7 +360,7 @@ export default function PtpLinks() {
             <Grid item xs={6} md={3}>
               <TextField select fullWidth label="الحالة" value={form.status}
                 onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                {STATUSES.map((s) => <MenuItem key={s} value={s}>{s}</MenuItem>)}
+                {STATUSES.map((s) => <MenuItem key={s} value={s}>{STATUS_LABEL[s]}</MenuItem>)}
               </TextField>
             </Grid>
 

@@ -1775,7 +1775,7 @@ namespace ISPSystem.Controllers
             return Ok(ApiResponse<object>.Ok(new
             {
                 id = link.Id,
-                path = $"/activate?token={token}",
+                path = $"/activate#token={token}",
                 username = client.Username,
                 fullName = client.FullName,
                 expiresAt = link.ExpiresAt,

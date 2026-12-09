@@ -273,11 +273,14 @@ namespace ISPSystem.backend.Controllers
         /// <summary>
         /// سؤال الرابط قبل أن يُفتح له نموذج: هل ما زال حيّاً ولمن؟ لا دخول هنا —
         /// الرابط نفسه هو الدليل، ومن يملكه هو الزبون الذي أُرسل إليه.
+        /// الجسمُ لا الاستعلامُ: التوكنُ سِرٌّ مرةً واحدة، ومسارُ الطلبِ الحاملُ له
+        /// يُحفَظ في سجلّ كادي ونسخُها الوسيطة.
         /// </summary>
-        [HttpGet("activation")]
+        [HttpPost("activation/check")]
         [AllowAnonymous]
-        public async Task<IActionResult> CheckActivationLink([FromQuery] string token)
+        public async Task<IActionResult> CheckActivationLink([FromBody] ActivationCheckDto dto)
         {
+            var token = dto?.Token;
             var link = await _auth.FindLinkAsync(token);
             var status = AuthSecurityService.StatusOf(link);
 

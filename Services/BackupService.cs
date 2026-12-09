@@ -215,19 +215,37 @@ namespace ISPSystem.Services
             return null;
         }
 
-        public Task CleanOldBackupsAsync(int? daysToKeep = null)
+        /// <summary>
+        /// احتفاظُ النسخ: يُرجِع عددَ ما حُذف. النمطُ السابقُ كان "backup_*.sql" وحده
+        /// بينما الملفاتُ الفعليةُ .sql و.sql.gz و.sql.gz.enc — فكان العدّادُ يسألُ عن
+        /// أسماءٍ لا توجد، وتمضي المدّةُ بلا حذفٍ ولا تبليغ. والأقدميةُ تُقاسُ بوقتِ
+        /// الكتابةِ بـUTC: وقتُ الحاوية محليٌّ (دمشق) وتاريخُcreationِ على لينكس تقدير.
+        /// </summary>
+        public Task<int> CleanOldBackupsAsync(int? daysToKeep = null)
         {
             var days = daysToKeep ?? _retentionDays;
-            var cutoffDate = DateTime.Now.AddDays(-days);
+            var cutoff = DateTime.UtcNow.AddDays(-days);
             if (!Directory.Exists(_backupPath))
-                return Task.CompletedTask;
+                return Task.FromResult(0);
 
-            foreach (var file in Directory.GetFiles(_backupPath, "backup_*.sql"))
+            var removed = 0;
+            foreach (var pattern in new[] { "backup_*.sql", "backup_*.sql.gz", "backup_*.sql.gz.enc" })
             {
-                if (File.GetCreationTime(file) < cutoffDate)
-                    File.Delete(file);
+                foreach (var file in Directory.GetFiles(_backupPath, pattern))
+                {
+                    if (File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+                    try
+                    {
+                        File.Delete(file);
+                        removed++;
+                    }
+                    catch
+                    {
+                        // ملفٌ مقفلٌ أو قرصٌ يرفض: لا تُسقط الدورةُ بأكملها لأجلِ سطرٍ واحد
+                    }
+                }
             }
-            return Task.CompletedTask;
+            return Task.FromResult(removed);
         }
 
         private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> GtidFlagCache =

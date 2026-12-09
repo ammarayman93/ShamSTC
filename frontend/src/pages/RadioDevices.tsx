@@ -16,10 +16,13 @@ import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 
 const VENDORS = ['MikroTik', 'Ubiquiti', 'Mimosa', 'Cambium', 'TaRdya', 'Generic'];
-const ROLES = [{ value: 'Transmitter', label: 'مرسِل' }, { value: 'Receiver', label: 'مستقبِل' }];
-const KINDS = ['PtP', 'Sector', 'Omni', 'CPE', 'Dish'];
+const ROLES = [{ value: 'Unknown', label: 'لم يُحدّد' }, { value: 'Transmitter', label: 'مرسِل' }, { value: 'Receiver', label: 'مستقبِل' }];
+const KINDS = ['Unknown', 'PtP', 'Sector', 'Omni', 'CPE', 'Dish'];
 const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
-  Online: 'success', Unreachable: 'error', Rejected: 'warning', Unknown: 'info',
+  Online: 'success', Unreachable: 'error', Rejected: 'warning', Unknown: 'info', NeedsConfig: 'warning',
+};
+const STATUS_LABEL: Record<string, string> = {
+  Online: 'حيّ', Unreachable: 'تعذّر الوصول', Rejected: 'رُفض الدخول', Unknown: 'لم تُقرأ', NeedsConfig: 'يلزم إعداد الوصول',
 };
 
 const emptyCard: any = {
@@ -352,7 +355,7 @@ export default function RadioDevices() {
 
       <Box display="flex" gap={1} mb={2} flexWrap="wrap">
         {['', ...Object.keys(STATUS_COLOR)].map((s) => (
-          <Chip key={s || 'all'} label={s ? `${s} ${counts[s] || 0}` : `الكل ${radios.length}`}
+          <Chip key={s || 'all'} label={s ? `${STATUS_LABEL[s] ?? s} ${counts[s] || 0}` : `الكل ${radios.length}`}
             color={STATUS_COLOR[s] || 'primary'}
             variant={statusFilter === s ? 'filled' : 'outlined'} onClick={() => setStatusFilter(s)} />
         ))}
@@ -414,7 +417,7 @@ export default function RadioDevices() {
                       <Chip size="small" variant="outlined" label={r.vendor} />
                       <Chip size="small" variant="outlined"
                         label={ROLES.find((x) => x.value === r.role)?.label || r.role} />
-                      {r.kind && <Chip size="small" variant="outlined" label={r.kind} />}
+                      {r.kind && <Chip size="small" variant="outlined" label={r.kind === 'Unknown' ? 'نوع غير محدّد' : r.kind} />}
                       {r.towerSiteName && <Chip size="small" label={r.towerSiteName} color="info" />}
                       {r.clientName && <Chip size="small" label={r.clientName} />}
                     </Box>
@@ -445,7 +448,7 @@ export default function RadioDevices() {
                   </TableCell>
                   <TableCell>
                     <Tooltip title={r.lastError || 'بلا أخطاء'}>
-                      <span><Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status} /></span>
+                      <span><Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} /></span>
                     </Tooltip>
                     {r.radioEnabled === false && <Chip size="small" color="warning" label="مفصول" sx={{ ml: 0.5 }} />}
                   </TableCell>
@@ -544,7 +547,7 @@ export default function RadioDevices() {
             <Grid item xs={6} md={3}>
               <TextField select fullWidth label="النوع" value={form.kind}
                 onChange={(e) => setForm({ ...form, kind: e.target.value })}>
-                {KINDS.map((k) => <MenuItem key={k} value={k}>{k}</MenuItem>)}
+                {KINDS.map((k) => <MenuItem key={k} value={k}>{k === 'Unknown' ? 'لم يُحدّد' : k}</MenuItem>)}
               </TextField>
             </Grid>
             <Grid item xs={6} md={3}>

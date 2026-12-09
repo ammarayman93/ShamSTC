@@ -45,10 +45,11 @@ namespace ISPSystem.Services
         private readonly MikroTikProvisionService _provision;
         private readonly AuditService _audit;
         private readonly ILogger<MikroTikDiscoveryService> _logger;
+        private readonly TowerAdoptionService _adoption;
 
         public MikroTikDiscoveryService(AppDbContext db, MikroTikService mikroTik,
             MikroTikDeviceService devices, MikroTikProvisionService provision,
-            AuditService audit, ILogger<MikroTikDiscoveryService> logger)
+            AuditService audit, ILogger<MikroTikDiscoveryService> logger, TowerAdoptionService adoption)
         {
             _db = db;
             _mikroTik = mikroTik;
@@ -56,6 +57,7 @@ namespace ISPSystem.Services
             _provision = provision;
             _audit = audit;
             _logger = logger;
+            _adoption = adoption;
         }
 
         public async Task<List<DiscoveredDeviceResponse>> ListAsync(string status)
@@ -114,14 +116,17 @@ namespace ISPSystem.Services
                 finally { gate.Release(); }
             }));
 
+            await using (var inventoryGate = await DiscoveryInventory.EnterAsync(_db))
+            {
             var rows = await _db.MikroTikDiscoveredDevices.ToListAsync();
             var liveCards = new HashSet<int>(await _db.MikroTikDevices.Select(d => d.Id).ToListAsync());
             var byMac = new Dictionary<string, MikroTikDiscoveredDevice>(StringComparer.OrdinalIgnoreCase);
             var byAddr = new Dictionary<string, MikroTikDiscoveredDevice>(StringComparer.OrdinalIgnoreCase);
             foreach (var r in rows)
             {
-                if (!string.IsNullOrEmpty(r.MacAddress)) byMac[r.MacAddress] = r;
-                if (!string.IsNullOrEmpty(r.Address)) byAddr[r.Address] = r;
+                var normalizedMac = DiscoveryInventory.Mac(r.MacAddress);
+                if (normalizedMac != null) byMac[normalizedMac] = r;
+                if (!string.IsNullOrEmpty(r.Address)) byAddr[$"{r.ViaDeviceId}:{r.Address}"] = r;
             }
 
             // عنوانٌ يساوي عنوان بطاقةٍ مسجّلة = الجهازُ معروفٌ سلفاً، وسطرُه ليس
@@ -149,17 +154,22 @@ namespace ISPSystem.Services
 
                 foreach (var n in batch.Neighbors ?? new List<RouterNeighbor>())
                 {
-                    var address = (n.Address ?? "").Trim();
-                    var mac = (n.MacAddress ?? "").Trim();
+                    var address = DiscoveryInventory.Ip(n.Address) ?? "";
+                    var mac = DiscoveryInventory.Mac(n.MacAddress) ?? "";
                     if (address.Length == 0 && mac.Length == 0) continue;
 
-                    var key = mac.Length > 0 ? "mac:" + mac : "ip:" + address;
+                    var addressKey = $"{batch.Router.Id}:{address}";
+                    var key = mac.Length > 0 ? "mac:" + mac : "ip:" + addressKey;
                     if (!counted.Add(key)) continue;
                     result.Seen++;
 
-                    var row = mac.Length > 0 && byMac.TryGetValue(mac, out var byM) ? byM
-                        : byAddr.TryGetValue(address, out var byA) ? byA
-                        : null;
+                    var row = mac.Length > 0 && byMac.TryGetValue(mac, out var byM) ? byM : null;
+                    if (row == null && byAddr.TryGetValue(addressKey, out var byA)
+                        && (mac.Length == 0 || DiscoveryInventory.Mac(byA.MacAddress) == null || DiscoveryInventory.Mac(byA.MacAddress) == mac))
+                        row = byA;
+                    // السجل القديم مفتاحه عنوان/منفذ/MAC؛ لا ننشئ نسخة تخالف فهرسه.
+                    row ??= rows.FirstOrDefault(r => r.Address == address && r.ApiPort == 8728
+                        && (DiscoveryInventory.Mac(r.MacAddress) ?? "") == mac);
 
                     // حذفُ بطاقةٍ يُخلي سطرَها فيعود مرشّحاً للتسجيل لا «مسجّلاً بلا بطاقة»،
                     // وعنوانٌ مطابقٌ لبطاقةٍ مسجّلة يُرمَّم الرابطُ إليه.
@@ -185,7 +195,7 @@ namespace ISPSystem.Services
                         _db.MikroTikDiscoveredDevices.Add(row);
                         rows.Add(row);
                         if (mac.Length > 0) byMac[mac] = row;
-                        if (address.Length > 0) byAddr[address] = row;
+                        if (address.Length > 0) byAddr[addressKey] = row;
                     }
                     else if (row.Status == "New" && card != null)
                     {
@@ -196,8 +206,11 @@ namespace ISPSystem.Services
                         row.DeviceId = card.Id;
                     }
 
+                    var oldAddressKey = $"{row.ViaDeviceId}:{row.Address}";
+                    if (byAddr.TryGetValue(oldAddressKey, out var previous) && previous == row) byAddr.Remove(oldAddressKey);
                     row.Address = address;
-                    if (mac.Length > 0) row.MacAddress = mac;
+                    if (mac.Length > 0) { row.MacAddress = mac; byMac[mac] = row; }
+                    if (address.Length > 0) byAddr[addressKey] = row;
                     row.Identity = Coalesce(n.Identity, row.Identity);
                     row.Model = Coalesce(n.Model, row.Model);
                     row.Version = Coalesce(n.Version, row.Version);
@@ -215,6 +228,13 @@ namespace ISPSystem.Services
 
             await _db.SaveChangesAsync();
             result.Fresh = freshKeys.Count;
+            }
+
+            foreach (var batch in sightings.Where(s => s.Error == null).OrderBy(s => s.Router.Id))
+            {
+                var report = await _adoption.MergeSightingsAsync(batch.Router, batch.Neighbors);
+                await _audit.Log("DiscoverTowerInventory", "TowerSite", report.TowerSiteId, report.Sentence);
+            }
 
             await _audit.Log("MikroTikDiscoverySweep", "MikroTikDiscovery", 0,
                 $"مسحٌ ({trigger}): {result.RoutersAnswered}/{result.Routers} راوتراً أجاب، "

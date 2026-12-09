@@ -15,21 +15,22 @@ import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import { lira } from '../services/money';
+import TowerRouterActions from '../components/TowerRouterActions';
 
 const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
   Online: 'success', Offline: 'error', Critical: 'error', Degraded: 'warning',
-  Disabled: 'default', Unknown: 'info',
+  Disabled: 'default', Unknown: 'info', Unreachable: 'warning', NeedsConfig: 'warning',
 };
 
 // الشاشةُ تقولُ ما في القاعدةِ لا ما تُشبيهُهُ: «Unknown» لم تُقرأ، لا «أوفلاين»،
 // فمَن يقرأُ «منقطعٌ» يرسلُ فنّيّاً إلى برجٍ سليمٍ لم يَصِلْهُ قياسٌ بعدُ.
 const STATUS_LABEL: Record<string, string> = {
   Online: 'حيّ', Offline: 'منقطع', Critical: 'حرج', Degraded: 'متدهور',
-  Disabled: 'موقوف', Unknown: 'لم تُقرأ',
+  Disabled: 'موقوف', Unknown: 'لم تُقرأ', Unreachable: 'تعذّر الوصول', NeedsConfig: 'يلزم إعداد الوصول',
 };
 
 const ROLE_LABEL: Record<string, string> = {
-  Backbone: 'عمود فقري', Distribution: 'توزيع', LastMile: 'وصلة نهائية',
+  Backbone: 'عمود فقري', Distribution: 'توزيع', LastMile: 'وصلة نهائية', Unknown: 'لم يُحدّد',
 };
 
 const SEVERITY: Record<string, 'error' | 'warning' | 'info'> = {
@@ -210,7 +211,8 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                 <TableCell>IP إدارة</TableCell><TableCell>نفق</TableCell>
                 <TableCell>جهاز مسجّل</TableCell><TableCell>الحالة</TableCell>
                 <TableCell align="right">CPU</TableCell><TableCell align="right">ذاكرة</TableCell>
-                <TableCell align="right">جلسات</TableCell><TableCell>آخر قياس</TableCell>
+                <TableCell align="right">جلسات</TableCell><TableCell>آخر وصول ناجح</TableCell>
+                {isAdmin && <TableCell>قراءة من السيرفر</TableCell>}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -222,17 +224,23 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                   <TableCell>{r.vpnIp || '—'}</TableCell>
                   <TableCell>
                     {r.deviceName
-                      ? <Chip size="small" color={r.deviceOnline ? 'success' : 'default'} label={`${r.deviceName}${r.deviceOnline ? '' : ' (غير متصل)'}`} />
+                      ? <Chip size="small" color={r.deviceOnline === true ? 'success' : 'default'} label={`${r.deviceName}${r.deviceEnabled === false ? ' (موقوف)' : !r.deviceLastCheckedAt ? ' (لم يُفحص)' : r.deviceIsStale || r.deviceOnline == null ? ' (بلا فحص حديث)' : r.deviceOnline ? '' : ' (تعذّر فحص API)'}`} />
                       : <Chip size="small" color="warning" label="غير مربوط بسجل"/>}
                   </TableCell>
                   <TableCell>
-                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} />
-                    {r.isStale && <Typography variant="caption" color="text.secondary" display="block">قياس قديم</Typography>}
+                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status === 'Unknown' && r.lastSeenAt ? 'بلا قياس حديث' : STATUS_LABEL[r.status] ?? r.status} />
+                    {r.isStale && <Typography variant="caption" color="text.secondary" display="block">مقاييس SNMP قديمة</Typography>}
                   </TableCell>
                   <TableCell align="right">{pct(r.cpuLoadPercent)}</TableCell>
                   <TableCell align="right">{pct(r.memoryUsedPercent)}</TableCell>
                   <TableCell align="right">{r.activeSessions ?? '—'}</TableCell>
                   <TableCell>{shortDate(r.lastSeenAt)}</TableCell>
+                  {isAdmin && <TableCell>{r.deviceId ? <TowerRouterActions deviceId={r.deviceId} name={r.name}
+                    onChanged={(message, failed) => {
+                      setNotice(failed ? '' : message);
+                      setActionError(failed ? message : '');
+                      load(); onChanged();
+                    }} /> : 'يلزم ربط بطاقة السيرفر أولاً'}</TableCell>}
                 </TableRow>
               ))}
             </TableBody>
@@ -295,7 +303,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
                     </Typography>
                   </TableCell>
                   <TableCell>{r.vendor}{r.model ? ` · ${r.model}` : ''}</TableCell>
-                  <TableCell>{r.role === 'Receiver' ? 'مستقبِل' : 'مرسِل'} · {r.kind}</TableCell>
+                  <TableCell>{r.role === 'Receiver' ? 'مستقبِل' : r.role === 'Transmitter' ? 'مرسِل' : 'دور غير محدّد'} · {r.kind === 'Unknown' ? 'نوع غير محدّد' : r.kind}</TableCell>
                   <TableCell>{r.managementIp}:{r.port}</TableCell>
                   <TableCell>
                     {r.frequencyMHz == null ? '—' : `${r.frequencyMHz} MHz`}
@@ -528,7 +536,7 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
       )}
 
       <Box display="flex" justifyContent="flex-end" mt={3}>
-        <Button variant="outlined" onClick={onChanged}>تحديث الجرد</Button>
+        <Button variant="outlined" onClick={() => { load(); onChanged(); }}>تحديث الجرد</Button>
       </Box>
     </Box>
   );
@@ -840,7 +848,7 @@ export default function Towers() {
                         {[t.code, t.region, t.location].filter(Boolean).join(' · ') || 'بلا تفاصيل'}
                       </Typography>
                     </Box>
-                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} />
+                    <Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={r.status === 'Unknown' && r.telemetryEverRead ? 'بلا قياس حديث' : STATUS_LABEL[r.status] ?? r.status} />
                   </Box>
 
                   <Box display="flex" gap={0.5} flexWrap="wrap" sx={{ my: 1.5 }}>
@@ -860,7 +868,7 @@ export default function Towers() {
                     {!!r.openTickets && <Chip size="small" color="info" label={`تذاكر ${r.openTickets}`} />}
                     {!r.hasCoords && <Chip size="small" label="بلا إحداثيات" />}
                     {r.staleTelemetry && r.routerCount > 0 && <Chip size="small" color="warning" label="تلمترية قديمة" />}
-                    {r.routerCount > 0 && !r.telemetryEverRead && (
+                    {r.routerCount > 0 && !r.telemetryEverRead && r.status !== 'Disabled' && (
                       <Chip size="small" color="info" label="لم يقيسها العاملُ بعدُ" />
                     )}
                   </Box>
@@ -942,7 +950,7 @@ export default function Towers() {
       </Dialog>
 
       <Dialog open={reportFor != null} onClose={() => setReportFor(null)} maxWidth="lg" fullWidth scroll="body">
-        {reportFor != null && <TowerReport id={reportFor} onChanged={() => { setReportFor(null); load(); }} />}
+        {reportFor != null && <TowerReport id={reportFor} onChanged={load} />}
       </Dialog>
 
       {alertFor && (

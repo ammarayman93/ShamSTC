@@ -28,10 +28,10 @@ docker logs -f isp_l2tp
 /interface l2tp-client
 add name=to-shamstc \
     connect-to=IP_الـ_VPS_العام \
-    user=damascus-mt \
-    password=DamascusPass#2026 \
+    user=<اسم_مستخدم_النفق> \
+    password=<كلمة_المرور_من_.env> \
     use-ipsec=yes \
-    ipsec-secret=ShamSTC-Ipsec-ChangeThis-2026! \
+    ipsec-secret=<سرّ_IPsec_من_.env> \
     disabled=no \
     add-default-route=no \
     profile=default-encryption

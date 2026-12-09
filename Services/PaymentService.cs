@@ -137,6 +137,14 @@ namespace ISPSystem.Services
             // معاملة، فأي انقطاع في الوسط يترك مالاً بلا قيد أو فاتورة مغلقة بلا دفعة.
             using var tx = await _context.Database.BeginTransactionAsync();
 
+            // قفلُ صفّ العميل أوّلَ ما تبدأ المعاملة: نقرةٌ مزدوجةٌ كانت تقرأ «لا دفعة»
+            // في الطلبين ثم يكتب دفعتين ويمدّد دورةً كاملة. الترتيبُ ثابتٌ في النظام
+            // كلّه — عميلٌ ثم فاتورة — لئلا يتقاطع قفلُ التحصيل مع قفلِ رفعِ السرعة.
+            // بعد القفل تُؤخَذُ لقطةُ القراءة، فترى المعاملةُ ما كتبَهُ صاحبُها قبلها.
+            await _context.Clients
+                .FromSqlInterpolated($"SELECT * FROM `Clients` WHERE `Id` = {clientId} LIMIT 1 FOR UPDATE")
+                .FirstOrDefaultAsync();
+
             // نقرة مزدوجة على زر التحصيل كانت تسجّل دفعتين وتمدّد الاشتراك دورة كاملة إضافية.
             // بلا فاتورة ممرّرة لا يعني بلا ربط: هذا المسار يخترع فاتورة «INV-PAY» ويلصقها
             // بالدفعة، فالحارس الذي كان يسأل عن InvoiceId == null لم يرَ نقرة العميل المشترك
@@ -261,7 +269,17 @@ namespace ISPSystem.Services
             if (client.Status == "Expired" || client.Status == "Suspended")
                 client.Status = "Active";
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException dup) when (IsDuplicateInvoicePayment(dup))
+            {
+                // الفهرسُ الفريدُ هو الحاجزُ الأخير: بعد القفلِ لا يبقى مجالٌ لدفعتين،
+                // لكن إن سبقَ طلبٌ آخرُ بلحظةٍ فقد يرفضهُ المفتاح. النصُّ الخامُ يحملُ
+                // اسمَ الجدولِ والمفتاح، فلا يصل إلى شاشة.
+                throw new Exception("سبقتك دفعةٌ على هذه الفاتورة في اللحظةِ نفسها — الثانيةُ لم تُسجَّل");
+            }
 
             if (wallet != null)
                 await _cashBoxes.PostForeignAsync(
@@ -318,6 +336,22 @@ namespace ISPSystem.Services
                 NewEndDate = activeSubscription?.EndDate,
                 RadiusWarnings = receiptWarnings
             };
+        }
+
+        /// <summary>
+        /// هل رفضَ(MySQL) إدراجَ الدفعةِ هو تكرارُ فاتورةٍ مدفوعة؟ الاستثناءُ المُغلَّفُ
+        /// لا يُقرَأ منه إلا السطرُ الداخلي، والعلامةُ اسمُ الفهرسِ الفريد نفسه.
+        /// </summary>
+        internal static bool IsDuplicateInvoicePayment(Exception ex)
+        {
+            for (var e = ex; e != null; e = e.InnerException)
+            {
+                var m = e.Message;
+                if (m != null && (m.Contains("UX_Payments_InvoiceId") ||
+                                  m.Contains("Duplicate entry") && m.Contains("InvoiceId")))
+                    return true;
+            }
+            return false;
         }
 
         public async Task<object> Create(CreatePaymentDto dto, int? userId = null)

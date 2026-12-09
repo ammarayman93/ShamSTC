@@ -14,7 +14,7 @@ namespace ISPSystem.Services
     /// </summary>
     public class PtpLinkService
     {
-        private static readonly string[] LinkRoles = { "Backbone", "Distribution", "LastMile" };
+        private static readonly string[] LinkRoles = { "Backbone", "Distribution", "LastMile", "Unknown" };
         private static readonly string[] Statuses = { "Online", "Offline", "Degraded", "Unknown" };
 
         private readonly AppDbContext _context;
@@ -62,6 +62,7 @@ namespace ISPSystem.Services
 
         public async Task<PtpLink> CreateLink(PtpLinkInput input)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             Validate(input);
             await EnsureTowers(input);
 
@@ -76,13 +77,17 @@ namespace ISPSystem.Services
 
         public async Task<PtpLink> UpdateLink(int id, PtpLinkInput input)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var link = await _context.PtpLinks.FirstOrDefaultAsync(l => l.Id == id);
             if (link == null) return null;
 
-            Validate(input);
+            var discovered = await _context.DiscoveryOwnerships.AnyAsync(o => o.Kind == DiscoveryInventory.PtpKind && o.TargetId == id);
+            Validate(input, discovered);
             await EnsureTowers(input);
 
+            await MarkOwnership(link);
             Apply(link, input);
+            await MarkOwnership(link);
             link.UpdatedAt = DateTime.Now;
 
             await _context.SaveChangesAsync();
@@ -92,13 +97,23 @@ namespace ISPSystem.Services
 
         public async Task<bool> DeleteLink(int id)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var link = await _context.PtpLinks.FindAsync(id);
             if (link == null) return false;
 
+            await MarkOwnership(link, deleted: true);
             _context.PtpLinks.Remove(link);
             await _context.SaveChangesAsync();
             await _audit.Log("DeletePtpLink", "PtpLink", id, link.Name);
             return true;
+        }
+
+        private async Task MarkOwnership(PtpLink link, bool deleted = false)
+        {
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.PtpKind, link.Id,
+                link.FromTowerSiteId, link.FromMac, link.FromIp, deleted);
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.PtpKind, link.Id,
+                link.ToTowerSiteId, link.ToMac, link.ToIp, deleted, targetIsTo: true);
         }
 
         private static void Apply(PtpLink link, PtpLinkInput input)
@@ -134,20 +149,20 @@ namespace ISPSystem.Services
             link.Modulation = Trim(input.Modulation);
             link.DistanceKm = input.DistanceKm;
             link.CapacityMbps = input.CapacityMbps;
-            link.LinkRole = string.IsNullOrWhiteSpace(input.LinkRole) ? "Backbone" : input.LinkRole.Trim();
+            link.LinkRole = string.IsNullOrWhiteSpace(input.LinkRole) ? "Unknown" : input.LinkRole.Trim();
             link.IsBackup = input.IsBackup;
             if (!string.IsNullOrWhiteSpace(input.Status) && Statuses.Contains(input.Status))
                 link.Status = input.Status;
             link.Notes = input.Notes;
         }
 
-        private void Validate(PtpLinkInput input)
+        private void Validate(PtpLinkInput input, bool allowDraft = false)
         {
             if (input == null || string.IsNullOrWhiteSpace(input.Name))
                 throw new Exception("اسم الوصلة مطلوب");
-            if (input.FromTowerSiteId == null && string.IsNullOrWhiteSpace(input.FromEndpoint))
+            if (!allowDraft && input.FromTowerSiteId == null && string.IsNullOrWhiteSpace(input.FromEndpoint))
                 throw new Exception("حدّد برج أو اسم الطرف الأول");
-            if (input.ToTowerSiteId == null && string.IsNullOrWhiteSpace(input.ToEndpoint))
+            if (!allowDraft && input.ToTowerSiteId == null && string.IsNullOrWhiteSpace(input.ToEndpoint))
                 throw new Exception("حدّد برج أو اسم الطرف الثاني");
             if (input.FromTowerSiteId != null && input.ToTowerSiteId != null
                 && input.FromTowerSiteId == input.ToTowerSiteId)

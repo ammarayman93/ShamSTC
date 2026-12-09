@@ -23,6 +23,12 @@ namespace ISPSystem.Services
         public bool IndexesEnabled { get; set; } = true;
         public bool PartitioningEnabled { get; set; } = false;
         public int KeepMonths { get; set; } = 0;
+        /// <summary>
+        /// عمرُ سطورِ radpostauth بالأيام: كلُّ محاولةِ دخولٍ — ناجحةً أو مرفوضةً —
+        /// تكتبُ سطراً هنا، ولا شيءَ في النظامِ كان يمسحُها. القياسُ الحيُّ: 85,735
+        /// سطراً في ثلاثةِ أسابيع. صفرٌ = لا حذفَ إطلاقاً (السجلُّ الجنائيُّ كاملاً).
+        /// </summary>
+        public int PostauthKeepDays { get; set; } = 0;
         public int RunHour { get; set; } = 2;
         public int RunMinute { get; set; } = 0;
     }
@@ -61,8 +67,8 @@ namespace ISPSystem.Services
             }
 
             _logger.LogInformation(
-                "🛠️ RadacctMaintenanceService بدأ (Indexes={Idx}, Partitioning={Part}, KeepMonths={Keep}, التشغيل اليومي {H:00}:{M:00})",
-                _options.IndexesEnabled, _options.PartitioningEnabled, _options.KeepMonths,
+                "🛠️ RadacctMaintenanceService بدأ (Indexes={Idx}, Partitioning={Part}, KeepMonths={Keep}, PostauthKeepDays={Post}, التشغيل اليومي {H:00}:{M:00})",
+                _options.IndexesEnabled, _options.PartitioningEnabled, _options.KeepMonths, _options.PostauthKeepDays,
                 _options.RunHour, _options.RunMinute);
 
             while (!stoppingToken.IsCancellationRequested)
@@ -114,6 +120,9 @@ namespace ISPSystem.Services
                 if (options.KeepMonths > 0)
                     await DropOldPartitionsAsync(conn, options.KeepMonths, report, ct);
             }
+
+            if (options.PostauthKeepDays > 0)
+                await TrimPostauthAsync(conn, options.PostauthKeepDays, report, ct);
         }
 
         /// <summary>الفهارس المركبة على radacct — نفس أسماء database/migrations_and_indexes.sql</summary>
@@ -234,6 +243,45 @@ namespace ISPSystem.Services
 
             await ExecAsync(conn, $"ALTER TABLE `radacct` DROP PARTITION {string.Join(", ", doomed)}", ct);
             report($"حذفت أقسام أقدم من {keepMonths} شهر: {string.Join(", ", doomed)}");
+        }
+
+        /// <summary>
+        /// تقليم radpostauth. كل محاولة دخول —قبولاً أو رفضاً— تكتب سطراً، ولا شيء في
+        /// النظام كان يمسحها (القياس الحيّ: 85,735 سطراً في ثلاثة أسابيع). الحذفُ دفعاتٌ
+        /// صغيرة لأن راديوس يكتب في الجدول لحظةً بلحظة، وفهرس authdate يُبنى أولاً وإلا
+        /// صار كلُّ حذفٍ مسحاً كاملاً للجدول. ceilingٌ ثابت للّقطات حتى لا تتحوّل
+        /// صيانةُ الليل إلى معمرٍ يلتهمُ الوصلة.
+        /// </summary>
+        internal static async Task TrimPostauthAsync(MySqlConnection conn, int keepDays, Action<string> report, CancellationToken ct)
+        {
+            if (keepDays <= 0) return;
+            if (!await TableExistsAsync(conn, "radpostauth", ct)) return;
+
+            if (!await IndexExistsAsync(conn, "radpostauth", "radpostauth_authdate_idx", ct))
+            {
+                await ExecAsync(conn, "CREATE INDEX `radpostauth_authdate_idx` ON `radpostauth` (`authdate`)", ct);
+                report("أنشأت فهرس radpostauth: radpostauth_authdate_idx");
+            }
+
+            const int batchSize = 5000;
+            const int maxBatches = 400;
+            var cutoff = DateTime.Now.AddDays(-keepDays);
+            long removed = 0;
+
+            for (var i = 0; i < maxBatches; i++)
+            {
+                await using var del = new MySqlCommand(
+                    $"DELETE FROM `radpostauth` WHERE `authdate` < @cutoff LIMIT {batchSize}", conn);
+                del.CommandTimeout = 120;
+                del.Parameters.AddWithValue("@cutoff", cutoff);
+                var n = await del.ExecuteNonQueryAsync(ct);
+                removed += n;
+                if (n < batchSize) break;
+                await Task.Delay(200, ct);
+            }
+
+            if (removed > 0)
+                report($"قلّمت radpostauth: حذفت {removed:N0} سطراً أقدم من {keepDays} يوم");
         }
 
         // =========================================================

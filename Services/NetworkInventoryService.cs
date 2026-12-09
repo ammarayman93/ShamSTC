@@ -212,6 +212,7 @@ namespace ISPSystem.Services
         public async Task<AccessPoint> CreateAccessPoint(string name, int? towerSiteId,
             string model, string ssid, string managementIp, string notes)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             if (string.IsNullOrWhiteSpace(name))
                 throw new Exception("اسم نقطة الوصول مطلوب");
             if (towerSiteId == null || !await _context.TowerSites.AnyAsync(t => t.Id == towerSiteId))
@@ -238,18 +239,23 @@ namespace ISPSystem.Services
         public async Task<AccessPoint> UpdateAccessPoint(int id, string name, int? towerSiteId,
             string model, string ssid, string managementIp, string notes)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var ap = await _context.AccessPoints.FindAsync(id);
             if (ap == null) return null;
 
             if (towerSiteId != null && !await _context.TowerSites.AnyAsync(t => t.Id == towerSiteId))
                 throw new Exception("البرج غير موجود");
 
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.AccessPointKind, ap.Id,
+                ap.TowerSiteId, ap.MacAddress, ap.ManagementIp);
             ap.Name = name?.Trim() ?? ap.Name;
             if (towerSiteId != null) ap.TowerSiteId = towerSiteId.Value;
             ap.Model = model?.Trim();
             ap.Ssid = ssid?.Trim();
             ap.ManagementIp = managementIp?.Trim();
             ap.Notes = notes;
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.AccessPointKind, ap.Id,
+                ap.TowerSiteId, ap.MacAddress, ap.ManagementIp);
             await _context.SaveChangesAsync();
             await _audit.Log("UpdateAccessPoint", "AccessPoint", ap.Id, ap.Name);
             return ap;
@@ -257,12 +263,15 @@ namespace ISPSystem.Services
 
         public async Task<bool> DeleteAccessPoint(int id)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var ap = await _context.AccessPoints.FindAsync(id);
             if (ap == null) return false;
 
             if (await _context.SubscriberCpes.AnyAsync(c => c.AccessPointId == id))
                 throw new Exception("لا يمكن حذف نقطة الوصول: عليها أجهزة مشتركين — انقلهم أولاً");
 
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.AccessPointKind, ap.Id,
+                ap.TowerSiteId, ap.MacAddress, ap.ManagementIp, deleted: true);
             _context.AccessPoints.Remove(ap);
             await _context.SaveChangesAsync();
             await _audit.Log("DeleteAccessPoint", "AccessPoint", id, ap.Name);

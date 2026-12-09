@@ -22,14 +22,58 @@ namespace ISPSystem.Services
         private readonly ILogger<MikroTikProvisionService> _logger;
 
         /// <summary>
-        /// مساراتٌ لا تمرّ من قالبٍ أبداً: ما يمسح إعدادات اللوحة أو يُطفئها ليس
-        /// «ضبطاً»، وسطرٌ واحدٌ منها محفوظاً في قالبٍ مُفتَرَض يعني أن كل جهازٍ
-        /// جديدٍ في الشبكة سيُصفّر نفسَه بنفسه. إعادة التشغيل ليست هنا — بعض
-        /// الترقية تحتاجه، وهو لا يمسح شيئاً.
+        /// طبقةٌ ثانيةُ النصِّ الصريح: قائمةُ السماحِ فوقُ تحجزُ المسار، وهذه
+        /// تحجزُ الكلماتِ أينما وردتْ — فما يمسح إعدادات اللوحة أو يُطفئها أو
+        /// يقطعُ الجلسات (إعادة التشغيل) ليس «ضبطاً»، وسطرٌ واحدٌ منها في قالبٍ
+        /// مُفتَرَض يعني أن كل جهازٍ في الشبكة سيُصفّر نفسَه بنفسه.
         /// </summary>
         private static readonly string[] ForbiddenPaths =
         {
-            "reset-configuration", "factory-reset", "system shutdown"
+            "reset-configuration", "factory-reset", "system shutdown",
+            "package update", "package upgrade", "routerboard reboot"
+        };
+
+        /// <summary>
+        /// الحارسُ قائمةُ سماحٍ لا منعاً: ثلاثُ strings لا تُغلق باباً، فـ
+        /// ‎/system script run و‎/tool netwatch set command="..." و‎/file set
+        /// ينفّذون ما أردناه منعَهم بمسارٍ لم يذكره أحد. ما ليس في هذه القائمة
+        /// يُرفض عند الحفظ، فيبقى القالبُ يعمل على أجهزةٍ مختلفة إصداراتها بلا
+        /// أمرٍ مجهول ينتظر ضغطةَ تطبيقٍ على جهازٍ حيّ.
+        /// </summary>
+        private static readonly string[] AllowedPaths =
+        {
+            // هويةٌ وساعةٌ وواجهات
+            "system identity", "system note", "system clock", "system routerboard",
+            "interface", "bridge",
+            // عنوانٌ ومساراتٌ وجدارٌ للّوحة
+            "ip address", "ip arp", "ip dns", "ip pool", "ip route", "ip neighbor",
+            "ip firewall", "ip hotspot", "ip ipsec", "ip cloud", "ip dhcp-server", "ip dhcp-relay",
+            "ipv6 address", "ipv6 nd", "ipv6 firewall", "ipv6 route",
+            // مصادقةٌ وتجهيزٌ لاسلكي
+            "ppp", "mac-server", "caps-man", "wifi",
+            // جودةٌ وقياسٌ وصيانة
+            "queue", "traffic-flow", "tool", "snmp", "log", "routing",
+        };
+
+        /// <summary>
+        /// داخل «tool» المسموح ما هو أخطرُ من المسار: netwatch الأمرُ فيه يُنفَّذ،
+        /// وfetch وe-mail يخرجان من الجهاز إلى عنوانٍ خارجي، وtorch وsniffer
+        /// يقطعانِ الجهازَ قياساً. البقية (ping/traceroute/…) تشخيصٌ يلزم للقالب.
+        /// </summary>
+        private static readonly string[] ForbiddenUnderAllowed =
+        {
+            "tool netwatch", "tool fetch", "tool e-mail", "tool torch", "tool sniffer",
+            "tool mac-server", "tool mac-scan", "tool scan", "tool wol"
+        };
+
+        /// <summary>
+        /// مفاتيحُ وسائطَ تُقرأ لا تُمرَّر: source="..." في سكربتٍ يعني أن جسدَ
+        /// الأمرِ كاملٌ في الوسائط، فمسارٌ بريءٌ يحمل أمراً محظوراً. المطابقةُ على
+        /// اسمِ المفتاحِ وحدَهُ، فمفتاحٌ مثل source-address وسيطٌ عاديٌّ لا بابٌ.
+        /// </summary>
+        private static readonly string[] DangerousArgKeys =
+        {
+            "source", "command", "on-event", "on-up", "on-down", "script", "policy"
         };
 
         public MikroTikProvisionService(AppDbContext db, MikroTikService mikroTik,
@@ -155,10 +199,15 @@ namespace ISPSystem.Services
                 }
 
                 var command = "/" + string.Join("/", path.Where(p => p.Length > 0));
+                var trail = string.Join(" ", path.Where(p => p.Length > 0).Select(p => p.ToLowerInvariant()));
 
                 if (IsForbidden(command, words))
                     throw new Exception($"السطر {i + 1}: الأمر ‎{command} ممنوع في القوالب — "
                         + "ما يمسح إعدادات الجهاز أو يُطفئه لا يُدفع من لوحةٍ لكل الأجهزة دفعةً واحدة");
+
+                if (!IsAllowed(trail))
+                    throw new Exception($"السطر {i + 1}: الأمر ‎{command} خارجَ قائمة المسارات المسموحة في القوالب — "
+                        + "القالبُ يضبطُ الجهازَ ولا يمسحُه ولا يفتحُ عليه بابَ دخولٍ ولا يُنفّذُ سكربتاً");
 
                 sentences.Add(new[] { command }.Concat(words).ToArray());
             }
@@ -174,14 +223,37 @@ namespace ISPSystem.Services
         /// <summary>
         /// المسارُ والوسائط معاً: «المسارُ محظور» وحده كان يترك ثغرةً مفتوحة،
         /// فـ ‎/system script add source="/system reset-configuration" مسارُه بريءٌ
-        /// وحمولُه يُصفّر اللوحة.
+        /// وحمولُه يُصفّر اللوحة — لذلك تُقرأ الوسائط أيضاً، لا اسمُ الأمرِ فقط.
         /// </summary>
         private static bool IsForbidden(string command, List<string> words)
         {
             var flat = (command + " " + string.Join(" ", words))
                 .Replace('/', ' ').Replace("  ", " ").Trim().ToLowerInvariant();
-            return ForbiddenPaths.Any(f => flat.Contains(f));
+            if (ForbiddenPaths.Any(f => flat.Contains(f))) return true;
+            return words.Any(HasDangerousKey);
         }
+
+        /// <summary>وسيطٌ بصيغة key=value — المحظورُ اسمُ المفتاحِ لا قيمتُهُ.</summary>
+        private static bool HasDangerousKey(string word)
+        {
+            var kv = word.TrimStart('=');
+            var eq = kv.IndexOf('=');
+            if (eq <= 0) return false;
+            return DangerousArgKeys.Contains(kv.Substring(0, eq).Trim().ToLowerInvariant());
+        }
+
+        /// <summary>
+        /// مسموحٌ حرفيّاً أو فرعٌ من مسموح — ما لم يكن اسماً مركّباً داخل أبٍ
+        /// مسموحٍ وحده بحسابه (netwatch تحت tool المسموح لأجل ping).
+        /// </summary>
+        private static bool IsAllowed(string trail)
+        {
+            if (ForbiddenUnderAllowed.Any(f => OnPath(trail, f))) return false;
+            return AllowedPaths.Any(a => OnPath(trail, a));
+        }
+
+        private static bool OnPath(string trail, string prefix)
+            => trail == prefix || trail.StartsWith(prefix + " ", StringComparison.Ordinal);
 
         /// <summary>تقطيعٌ يحترم الاقتباس: comment="برج النوى 2" وسيطٌ واحد لا ثلاثة.</summary>
         private static List<string> Tokenize(string line, int lineNumber)

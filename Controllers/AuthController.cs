@@ -41,6 +41,7 @@ using Microsoft.AspNetCore.Http;
 
             // 🏢 تسجيل دخول الموظفين (User)
             [HttpPost("login")]
+            [AllowAnonymous]
             public async Task<IActionResult> Login([FromBody] LoginDto dto)
             {
                 if (dto == null || string.IsNullOrEmpty(dto.Username) || string.IsNullOrEmpty(dto.Password))
@@ -147,6 +148,7 @@ using Microsoft.AspNetCore.Http;
 
             // 👥 تسجيل دخول العملاء (Client)
             [HttpPost("client/login")]
+            [AllowAnonymous]
             public async Task<IActionResult> ClientLogin([FromBody] LoginDto dto)
             {
                 if (dto == null || string.IsNullOrEmpty(dto.Username) || string.IsNullOrEmpty(dto.Password))
@@ -216,6 +218,7 @@ using Microsoft.AspNetCore.Http;
             }
 
         [HttpPost("register")]
+        [AllowAnonymous]
         public async Task<IActionResult> Register([FromBody] RegisterDto dto)
         {
             if (dto == null || string.IsNullOrEmpty(dto.Username) || string.IsNullOrEmpty(dto.Password))

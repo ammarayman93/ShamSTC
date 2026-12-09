@@ -62,6 +62,7 @@ namespace ISPSystem.Data
         public DbSet<SubscriberCpe> SubscriberCpes { get; set; }
         public DbSet<PtpLink> PtpLinks { get; set; }
         public DbSet<RadioDevice> RadioDevices { get; set; }
+        public DbSet<DiscoveryOwnership> DiscoveryOwnerships { get; set; }
         public DbSet<RadioCommandTemplate> RadioCommandTemplates { get; set; }
         public DbSet<Reseller> Resellers { get; set; }
         public DbSet<WalletTransaction> WalletTransactions { get; set; }
@@ -477,6 +478,11 @@ namespace ISPSystem.Data
             modelBuilder.Entity<Invoice>().Property(p => p.Total).HasPrecision(18, 2);
             modelBuilder.Entity<InvoiceItem>().Property(p => p.Price).HasPrecision(18, 2);
             modelBuilder.Entity<Payment>().Property(p => p.Amount).HasPrecision(18, 2);
+            // دفعةٌ واحدة للفاتورةِ الواحدة: فهرس FK التلقائيُّ كان غيرَ فريد فيمرُّ
+            // تحصيلان متزامنان على فاتورةٍ واحدة. NULL يتكرر بلا حدٍّ في MySQL،
+            // فمسارُ «الدفع بلا فاتورة» لا يُقصى. القائمةُ القديمة تُبدَّل في
+            // DatabaseUpgrader بعد فحص التكرارات.
+            modelBuilder.Entity<Payment>().HasIndex(p => p.InvoiceId).IsUnique();
             modelBuilder.Entity<Payment>().Property(p => p.SettlementCurrency).HasMaxLength(8);
             modelBuilder.Entity<Payment>().Property(p => p.SettlementRate).HasPrecision(18, 4);
             modelBuilder.Entity<Payment>().Property(p => p.SettlementAmount).HasPrecision(18, 2);
@@ -575,6 +581,11 @@ namespace ISPSystem.Data
             // كالعادة، وحذفُ البرج أو المشترك يترك البطاقة — الوصول إلى العلبة لا
             // يتعلق ببقايا وصفها. القالب المحذوف يجب أن يمنع الحذف لا أن يُسقط
             // المشغّل بصمت: بطاقةٌ بلا قالبٍ لا تعرف كيف تكلّم جهازها.
+            modelBuilder.Entity<DiscoveryOwnership>().HasIndex(o => new { o.Kind, o.Identity })
+                .IsUnique().HasDatabaseName("IX_DiscoveryOwnership_Identity");
+            modelBuilder.Entity<DiscoveryOwnership>().HasIndex(o => new { o.Kind, o.TargetId })
+                .HasDatabaseName("IX_DiscoveryOwnership_Target");
+
             modelBuilder.Entity<RadioDevice>().HasIndex(r => r.ManagementIp);
             modelBuilder.Entity<RadioDevice>().HasIndex(r => new { r.Status, r.Vendor });
             modelBuilder.Entity<RadioDevice>().HasIndex(r => r.TowerSiteId);

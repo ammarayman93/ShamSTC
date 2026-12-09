@@ -5,13 +5,14 @@ import {
 } from '@mui/material';
 import { AccountBalanceWallet, TrendingUp, TrendingDown } from '@mui/icons-material';
 import api from '../services/api';
+import { localDay } from '../services/localDate';
 import { priced } from '../services/money';
 import MoneyTotals from '../components/MoneyTotals';
 
 export default function CashFlow() {
   const [summary, setSummary] = useState<any>(null);
   const [daily, setDaily] = useState<any>(null);
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(localDay());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 

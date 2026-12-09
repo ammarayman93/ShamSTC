@@ -145,6 +145,7 @@ namespace ISPSystem.Services
             public double? Memory { get; set; }
             public int? Sessions { get; set; }
             public DateTime? LastSeenAt { get; set; }
+            public bool Stale { get; set; }
             public int? TowerId { get; set; }
         }
 
@@ -418,14 +419,30 @@ namespace ISPSystem.Services
                 })
                 .ToListAsync();
 
-            var routers = (await _db.NasRouters
-                .Select(n => new RouterRow
+            var routerReadings = await _db.NasRouters
+                .Select(n => new
                 {
-                    Id = n.Id, Name = n.Name, Status = n.Status, ManagementIp = n.ManagementIp,
-                    Cpu = n.CpuLoadPercent, Memory = n.MemoryUsedPercent,
-                    Sessions = n.ActiveSessions, LastSeenAt = n.LastSeenAt, TowerId = n.TowerSiteId
+                    n.Id, n.Name, n.Status, n.ManagementIp, n.CpuLoadPercent, n.MemoryUsedPercent,
+                    n.ActiveSessions, n.LastSeenAt, n.TowerSiteId,
+                    HasMetrics = n.CpuLoadPercent != null && n.MemoryUsedPercent != null && n.UptimeSeconds != null,
+                    DeviceOnline = n.MikroTikDevice != null ? (bool?)n.MikroTikDevice.IsOnline : null,
+                    DeviceLastCheckedAt = n.MikroTikDevice != null ? n.MikroTikDevice.LastCheckedAt : null,
+                    DeviceEnabled = n.MikroTikDevice != null ? (bool?)n.MikroTikDevice.IsEnabled : null
                 })
-                .ToListAsync())
+                .ToListAsync();
+            var now = DateTime.Now;
+            var routers = routerReadings.Select(n =>
+                {
+                    var reading = TowerRouterStatus.Resolve(n.Status, n.LastSeenAt, n.DeviceOnline,
+                        n.DeviceLastCheckedAt, n.DeviceEnabled, now, n.HasMetrics);
+                    return new RouterRow
+                    {
+                        Id = n.Id, Name = n.Name, Status = reading.Status, ManagementIp = n.ManagementIp,
+                        Cpu = n.CpuLoadPercent, Memory = n.MemoryUsedPercent,
+                        Sessions = n.ActiveSessions, LastSeenAt = reading.LastSeenAt,
+                        Stale = reading.IsStale, TowerId = n.TowerSiteId
+                    };
+                })
                 .GroupBy(r => r.TowerId ?? 0)
                 .ToDictionary(g => g.Key, g => g.ToList());
 
@@ -505,7 +522,7 @@ namespace ISPSystem.Services
                     {
                         r.Id, r.Name, r.Status, r.ManagementIp, cpu = r.Cpu, memory = r.Memory,
                         sessions = r.Sessions, lastSeenAt = r.LastSeenAt,
-                        stale = r.LastSeenAt == null || DateTime.Now - r.LastSeenAt > StaleAfter
+                        stale = r.Stale
                     }),
                     accessPoints = t.ApCount,
                     linkCount = towerLinks.Count,
@@ -553,7 +570,7 @@ namespace ISPSystem.Services
                     unlocated = unlocated.Count,
                     routers = routers.Values.Sum(g => g.Count),
                     onlineRouters = routers.Values.Sum(g => g.Count(r => r.Status == "Online")),
-                    offlineRouters = routers.Values.Sum(g => g.Count(r => r.Status == "Offline")),
+                    offlineRouters = routers.Values.Sum(g => g.Count(r => r.Status == "Unreachable")),
                     accessPoints = towers.Sum(t => t.ApCount),
                     links = links.Count,
                     downLinks = edgeRows.Count(e => e.Health == "down"),
@@ -682,7 +699,7 @@ namespace ISPSystem.Services
                     alerts.Add((4, new { level = "info", kind = "nas", linkId = (int?)null,
                         title = $"راوتر غير مربوط بالجرد: {n.NasIp}",
                         detail = $"{n.Sessions} جلسة عليه لا تُعرف أبراجها — أضِفه في شاشة الراوترات" }));
-                else if (string.Equals(n.RouterStatus, "Offline", StringComparison.OrdinalIgnoreCase))
+                else if (string.Equals(n.RouterStatus, "Unreachable", StringComparison.OrdinalIgnoreCase))
                     alerts.Add((1, new { level = "warn", kind = "nas", linkId = (int?)null,
                         title = $"راوترٌ لا يجيب للسبر: {n.NasName}",
                         detail = $"ومع ذلك له {n.OnlineSessions} جلسة مفتوحة في المحاسب — إمّا أنه صامتٌ عن SNMP أو أن الجلسات يتيمة" }));
@@ -833,12 +850,23 @@ namespace ISPSystem.Services
         {
             var map = new Dictionary<string, NasHint>(StringComparer.OrdinalIgnoreCase);
             var routers = await _db.NasRouters
-                .Select(n => new { n.Name, n.ManagementIp, n.VpnIp, n.NasIdentifier, n.TowerSiteId, Tower = n.TowerSite.Name, n.Status })
+                .Select(n => new
+                {
+                    n.Name, n.ManagementIp, n.VpnIp, n.NasIdentifier, n.TowerSiteId, Tower = n.TowerSite.Name,
+                    n.Status, n.LastSeenAt,
+                    HasMetrics = n.CpuLoadPercent != null && n.MemoryUsedPercent != null && n.UptimeSeconds != null,
+                    DeviceOnline = n.MikroTikDevice != null ? (bool?)n.MikroTikDevice.IsOnline : null,
+                    DeviceLastCheckedAt = n.MikroTikDevice != null ? n.MikroTikDevice.LastCheckedAt : null,
+                    DeviceEnabled = n.MikroTikDevice != null ? (bool?)n.MikroTikDevice.IsEnabled : null
+                })
                 .ToListAsync();
 
+            var now = DateTime.Now;
             foreach (var n in routers)
             {
-                var hint = new NasHint { Name = n.Name, TowerId = n.TowerSiteId, Tower = n.Tower, Status = n.Status };
+                var reading = TowerRouterStatus.Resolve(n.Status, n.LastSeenAt, n.DeviceOnline,
+                    n.DeviceLastCheckedAt, n.DeviceEnabled, now, n.HasMetrics);
+                var hint = new NasHint { Name = n.Name, TowerId = n.TowerSiteId, Tower = n.Tower, Status = reading.Status };
                 foreach (var key in new[] { n.ManagementIp, n.VpnIp, n.NasIdentifier })
                     if (!string.IsNullOrWhiteSpace(key)) map[key.Trim()] = hint;
             }
@@ -1028,13 +1056,13 @@ namespace ISPSystem.Services
 
         /// <summary>
         /// البرج «حيّ» إذا أجاب راوترٌ واحد عليه، و«ساقط» إن كانت راوتراته مسجلة
-        /// كلها Offline. بلا راوترات هو «empty» لا «down»: لا دليل على انقطاع.
+        /// كلها Unreachable. بلا راوترات هو «empty» لا «down»: لا دليل على انقطاع.
         /// </summary>
         private static string TowerHealth(List<RouterRow> routers)
         {
             if (routers == null || routers.Count == 0) return "empty";
             if (routers.Any(r => string.Equals(r.Status, "Online", StringComparison.OrdinalIgnoreCase))) return "up";
-            if (routers.All(r => string.Equals(r.Status, "Offline", StringComparison.OrdinalIgnoreCase))) return "down";
+            if (routers.All(r => string.Equals(r.Status, "Unreachable", StringComparison.OrdinalIgnoreCase))) return "down";
             return "unknown";
         }
 

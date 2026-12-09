@@ -149,12 +149,13 @@ public sealed class TelemetryCardAuthorityTests : IAsyncLifetime
     [Fact]
     public void TheWorkerStillSpeaksForItsOwnRouterRow()
     {
-        // نزعتْ يدَها عنِ البطاقةِ فبقيَ لسانُها لسطرِهِ: سطرُ NAS يَحكمُ منَ السبرِ لأنَّ السبرَ
-        // هوَ سؤالاَهُ. صمتَ العاملُ عن كلِّ شيءٍ لصارتْ لوحةُ الأبراجِ جامدةً لا تُخبِرُ بسقوط.
-        var code = Source("Services", "TowerTelemetryWorker.cs");
-        Assert.Contains("router.Status = \"Offline\";", code);
-        Assert.Contains("router.Status = \"Online\";", code);
+        // الحكم على NAS يبقى مستقلاً، ولا تتحول مهلة SNMP إلى دليل انقطاع خدمة.
+        var code = StripCommentLines(Source("Services", "TowerTelemetryWorker.cs"));
+        Assert.DoesNotContain("router.Status = \"Offline\";", code);
+        Assert.Contains("probe.Asked ? \"Unreachable\" : \"Unknown\"", code);
         Assert.Contains("router.LastSeenAt = DateTime.Now;", code);
+        Assert.Contains("router.Status = TowerRouterStatus.ApiOnline;", code);
+        Assert.DoesNotContain("DeviceType = \"NasRouter\"", code);
     }
 
     [Fact]
@@ -178,7 +179,8 @@ public sealed class TelemetryCardAuthorityTests : IAsyncLifetime
     {
         // الضلعُ العمليُّ: بطاقةٌ قالَ فحصُ API عنها «متصل» يجلسُ فوقَها سطرُ NAS يسبرُهُ العاملُ.
         // سكَتَ البرجُ على 161 — وهوَ هنا صامتٌ يقيناً — فحدّثَ سطرَهُ هوَ، ولم تمسسِ البطاقةُ.
-        var probeTime = new DateTime(2026, 12, 7, 9, 0, 0);
+        var probeTime = DateTime.Now.AddHours(-1);
+        probeTime = new DateTime(probeTime.Ticks - probeTime.Ticks % TimeSpan.TicksPerSecond);
 
         var id = await SeedAsync(probeTime);
 
@@ -208,7 +210,7 @@ public sealed class TelemetryCardAuthorityTests : IAsyncLifetime
 
         // وسطرُ NAS نفسِهِ تغيّرُ في الدورةِ نفسِها: الحراسةُ على البطاقةِ لا على العامل.
         var row = await reader.NasRouters.AsNoTracking().SingleAsync(n => n.MikroTikDeviceId == id);
-        Assert.Equal("Offline", row.Status);
+        Assert.Equal("Unreachable", row.Status);
         Assert.Null(row.LastSeenAt);
     }
 

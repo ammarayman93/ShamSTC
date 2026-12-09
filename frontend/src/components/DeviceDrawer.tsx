@@ -15,9 +15,7 @@ import {
     Typography,
     useTheme,
 } from '@mui/material';
-import CloseIcon from '@mui/icons-material/Close';
-import PlayArrowIcon from '@mui/icons-material/PlayArrow';
-import OpenInNewIcon from '@mui/icons-material/OpenInNew';
+import { Close as CloseIcon, PlayArrow as PlayArrowIcon, OpenInNew as OpenInNewIcon } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 
 import api from '../services/api';

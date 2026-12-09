@@ -11,6 +11,18 @@
 #   - ASPNETCORE_ENVIRONMENT=Production (Swagger معطّل تلقائياً في الكود).
 # ============================================================================
 
+# ============================================================================
+# سقفُ السجلِّ: الحاوياتُ تكتبُ json في /var/lib/docker/containers بلا حدٍّ
+# افتراضياً، فقِيسَ على السيرفرِ (2026-12-09) سجلٌّ واحدٌ عند 9.1 ميغابايتٍ
+# بعدَ أيامٍ قليلةٍ من النشرِ — بلا سقفٍ يمتلئُ القرصُ فتتوقّفَ النسخُ
+# الاحتياطيةُ والقاعدةُ معاً صمتاً. ثلاثةُ ملفاتٍ × عشرونَ ميغابايتٍ لكلِّ
+# خدمةٍ تكفي تشخيصَ ليلةٍ كاملةٍ ولا تلتهمُ القرص.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
 services:
   mysql:
     image: mysql:8.0
@@ -20,10 +32,22 @@ services:
       - --innodb-redo-log-capacity=${INNODB_REDO_LOG_CAPACITY:-268435456}
       - --max-connections=${MYSQL_MAX_CONNECTIONS:-500}
       - --skip-name-resolve
+      # توقيتٌ واحدٌ للمنصّةِ كلِّها: NOW() وCURRENT_TIMESTAMP تُحسبانِ من منطقةِ
+      # الحاويةِ الزمنيةِ (TZ في environment أدناه). قِيستِ الحالةُ قبلَ هذا السطرِ
+      # (2026-12-09): NOW() عند 00:09 UTC بينما datetime في المدفوعاتِ 03:09، لأنَّ
+      # system_time_zone كانَ UTC — ثلاثُ ساعاتٍ تفصلُ سجلَّ الدخولِ عن وقتِ الموظّف.
+      # صريحٌ لا ضمنيّ: لا يتغيّرُ السلوكُ بتغيّرِ صورةِ MySQL أو ملفِ host.
+      - --default-time-zone=SYSTEM
       # اضبط MYSQL_LOWER_CASE_TABLE_NAMES=1 قبل أول تهيئة للحجم عند استعادة نسخة
       # مأخوذة من Windows. على حجم قائم لن يقلع MySQL بقيمة مختلفة عن المخزّنة.
       - --lower-case-table-names=${MYSQL_LOWER_CASE_TABLE_NAMES:-0}
     environment:
+      # عمودٌ واحدٌ في القاعدةِ كلِّها من نوعِ TIMESTAMP هو radpostauth.authdate
+      # (قِيسَ باستعلامِ information_schema)، فهو وحدَهُ الذي يتأثّرُ بهذهِ المنطقةِ:
+      # صفوفُهُ القديمةُ كانت تُقرأُ بثلاثِ ساعاتٍ ناقصةً فتصيرُ الآنَ على وقتِ
+      # دمشقَ الحقيقيّ، وأما أعمدةُ DATETIME التي يكتبُها الباكندُ فوقتٌ عارٍ لا
+      # تُطبَّقُ عليهِ تحويلاتُ المنطقةِ أصلاً، فلا يمسُّها التغييرُ.
+      TZ: Asia/Damascus
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?Set DB_ROOT_PASSWORD in .env}
       MYSQL_DATABASE: ${DB_NAME:-isp_system}
       MYSQL_USER: ${DB_USER:-isp_user}
@@ -55,6 +79,11 @@ services:
       retries: 10
       start_period: 40s
     shm_size: 256mb
+    # قِيسَ الاستهلاكُ الحيُّ (2026-12-09): 941 ميغابايتٍ بمخزنٍ تجميعيٍّ غيغابايتٌ،
+    # والنسخةُ المأخوذةُ من داخلِ الحاويةِ تضيفُ فوقَهُ. السقفُ هنا جدارٌ ضدَّ
+    # تسرّبٍ يوقفُ السيرفرَ كلَّهُ، لا خنقٌ للعملِ المعتاد.
+    mem_limit: 2g
+    logging: *default-logging
     restart: unless-stopped
 
   redis:
@@ -81,6 +110,10 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
+    # السقفُ فوقُ maxmemory نفسِهِ (256mb افتراضياً) كي لا يقتلُ النواةُ Redis
+    # لمجرّدِ أن بلغتِ السياسةُ allkeys-lru حدَّها — الحاويةُ تُفرِّغُ بنفسِها.
+    mem_limit: 512m
+    logging: *default-logging
     restart: unless-stopped
 
   # network_mode: host — لا NAT لحزم RADIUS، ومنفذ CoA 3799 متاح مباشرة.
@@ -119,8 +152,16 @@ services:
       # بلاها يصمتُ الراوترُ حتى إنهاءِ الجلسةِ مهما طالت — فتبدو الجلساتُ الحيّةُ
       # جامدةً في اللوحة. الصفرُ ليس «إيقافاً» بل نهايةُ عدٍّ، فيُرفضُ عند الإقلاع.
       RADIUS_ACCT_INTERIM_INTERVAL: ${RADIUS_ACCT_INTERIM_INTERVAL:-60}
+      # مصدرُ التباينِ الحقيقيّ: FreeRADIUS يكتبُ acctstarttime/acctupdatetime من
+      # ساعتِها المحليّةِ لا من NOW(). قِيستِ الحالةُ قبلَ هذا السطرِ (2026-12-09):
+      # آخرُ تحديثٍ في radacct عندَ 00:10 بينما الباكندُ عندَ 03:10، فتبدو الجلسةُ
+      # الحيّةُ كأنَّها بدأتْ قبلَ ثلاثِ ساعاتٍ وتقرأُ اللوحةُ عمرَها خطأً.
+      # tzdata موجودةٌ في الصورةِ (قِيست: /usr/share/zoneinfo/Asia/Damascus).
+      TZ: Asia/Damascus
     volumes:
       - radius_logs:/var/log/freeradius
+    mem_limit: 256m
+    logging: *default-logging
     restart: unless-stopped
 
   backend:
@@ -326,6 +367,10 @@ services:
       timeout: 10s
       retries: 5
       start_period: 45s
+    # قِيسَ الحيُّ (2026-12-09): 274 ميغابايت. السقفُ غيغابايتٌ يتركُ مجالاً
+    # لتصديرٍ كبيرٍ أو لوحةٍ ثقيلةٍ دونَ أن يُبقي تسرّباً ينهارُ بهِ السيرفر.
+    mem_limit: 1g
+    logging: *default-logging
     restart: unless-stopped
 
   # خدمةُ التحليلات المصاحبة (#122): بايثون تقرأ التلخيصَ الساعي/اليومي وتحسب
@@ -370,6 +415,7 @@ services:
       - no-new-privileges:true
     mem_limit: 512m
     cpus: 1.0
+    logging: *default-logging
     restart: unless-stopped
 
   frontend:
@@ -389,6 +435,20 @@ services:
       TZ: Asia/Damascus
     networks:
       - isp_network
+    # فحصٌ يخصُّ الواجهةَ وحدَها: الجذرُ يمرُّ بـ try_files إلى index.html، فردٌّ
+    # بحجمِ صفحةٍ يعني nginx قائمٌ والملفُ موجودٌ — لا أنَّ الباكندَ حيّ (ذاك يُقاسُ
+    # من isp_backend وفحصِهِ). بلا هذا السطرِ كانتِ الحاويةُ تُعلَنُ «لا فحصَ له»
+    # فلا يظهرُ عطلُ الواجهةِ في docker compose ps إلا حينَ يشكو مشترِك.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    # قِيسَ الحيُّ (2026-12-09): 2.6 ميغابايت. السقفُ مئتانٍ وثمانونَ ميغابايتٍ
+    # مبنيٌّ على حجمِ الأصولِ التي تخدمُها من الذاكرةِ لا على استهلاكِها الحالي.
+    mem_limit: 288m
+    logging: *default-logging
     restart: unless-stopped
 
   # HTTPS تلقائي (شهادة + تجديد بلا بريد ولا يد) أمام الواجهة. اختياري بالكامل:
@@ -421,6 +481,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+    mem_limit: 128m
+    logging: *default-logging
     restart: unless-stopped
 
 networks:

@@ -32,6 +32,9 @@ RUN set -eu; F=/etc/freeradius/mods-config/sql/main/mysql/queries.conf; \
     sed -i "s|'%{%{User-Password}:-%{Chap-Password}}'|'SQL-Removed'|g" "$F"; \
     grep -q "'SQL-Removed'" "$F"
 
+COPY patch-username-policy.sh /usr/local/bin/shamstc-patch-username-policy.sh
+RUN sh /usr/local/bin/shamstc-patch-username-policy.sh /etc/freeradius/policy.d/filter
+
 # 1812 مصادقة، 1813 محاسبة، 3799 لتغيير السرعة/الفصل الفوري (CoA)
 EXPOSE 1812/udp 1813/udp 3799/udp
 

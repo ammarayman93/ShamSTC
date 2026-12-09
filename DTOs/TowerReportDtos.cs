@@ -29,6 +29,7 @@ namespace ISPSystem.DTOs
         public string VpnIp { get; set; }
         public string RouterOsVersion { get; set; }
         public string Status { get; set; }
+        /// <summary>آخر وصول ناجح، وليس وقت آخر محاولة ولا وقت مقاييس SNMP بالضرورة.</summary>
         public DateTime? LastSeenAt { get; set; }
         public double? CpuLoadPercent { get; set; }
         public double? MemoryUsedPercent { get; set; }
@@ -37,7 +38,14 @@ namespace ISPSystem.DTOs
         public string Notes { get; set; }
         public int? DeviceId { get; set; }
         public string DeviceName { get; set; }
+        /// <summary>نتيجة فحص API الحديث؛ بلا حكم عند قدم الفحص أو تعطيل الجهاز.</summary>
         public bool? DeviceOnline { get; set; }
+        public DateTime? DeviceLastCheckedAt { get; set; }
+        public bool? DeviceEnabled { get; set; }
+        public bool DeviceIsStale { get; set; }
+        public string StatusSource { get; set; }
+        public bool ReachabilityIsStale { get; set; }
+        /// <summary>قدم مقاييس SNMP مستقل عن نجاح الوصول عبر API.</summary>
         public bool IsStale { get; set; }
     }
 
@@ -284,7 +292,7 @@ namespace ISPSystem.DTOs
         public int OpenTickets { get; set; }
         public bool HasCoords { get; set; }
         public bool StaleTelemetry { get; set; }
-        /// <summary>هل أعطى قياسٌ واحدٌ حكماً صريحاً (حيّ/منقطع)؟ لا = لم تُقرأ بعدُ.</summary>
+        /// <summary>هل وُجد حكم سابق من NAS أو فحص API موثّق؟ لا يثبت حداثة القياس.</summary>
         public bool TelemetryEverRead { get; set; }
         public string Status { get; set; }
     }

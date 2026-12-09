@@ -114,6 +114,7 @@ namespace ISPSystem.Services
 
         public async Task<RadioDevice> Create(RadioDevice input)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             await Validate(input, null);
 
             var device = new RadioDevice
@@ -125,7 +126,7 @@ namespace ISPSystem.Services
                 Model = Trim(input.Model),
                 SerialNumber = Trim(input.SerialNumber),
                 MacAddress = NormalizeMac(input.MacAddress),
-                ManagementIp = Trim(input.ManagementIp),
+                ManagementIp = Trim(input.ManagementIp) ?? string.Empty,
                 Port = PortOr(input.Port, input.UseTls),
                 UseTls = input.UseTls,
                 Username = Trim(input.Username),
@@ -150,12 +151,15 @@ namespace ISPSystem.Services
 
         public async Task<RadioDevice> Update(int id, RadioDevice input)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var device = await _context.RadioDevices.FirstOrDefaultAsync(d => d.Id == id);
             if (device == null) return null;
 
             input.TemplateId = input.TemplateId ?? device.TemplateId;
             await Validate(input, id);
 
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.RadioKind, device.Id,
+                device.TowerSiteId, device.MacAddress, device.ManagementIp);
             device.Name = Trim(input.Name);
             device.Vendor = VendorOr(input.Vendor);
             device.Role = RoleOr(input.Role);
@@ -163,7 +167,7 @@ namespace ISPSystem.Services
             device.Model = Trim(input.Model);
             device.SerialNumber = Trim(input.SerialNumber);
             device.MacAddress = NormalizeMac(input.MacAddress);
-            device.ManagementIp = Trim(input.ManagementIp);
+            device.ManagementIp = Trim(input.ManagementIp) ?? string.Empty;
             device.Port = PortOr(input.Port, input.UseTls);
             device.UseTls = input.UseTls;
             device.Username = Trim(input.Username);
@@ -179,6 +183,8 @@ namespace ISPSystem.Services
             device.ClientId = input.ClientId;
             device.Notes = Trim(input.Notes);
             device.UpdatedAt = DateTime.Now;
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.RadioKind, device.Id,
+                device.TowerSiteId, device.MacAddress, device.ManagementIp);
 
             await _context.SaveChangesAsync();
 
@@ -191,9 +197,12 @@ namespace ISPSystem.Services
 
         public async Task<bool> Delete(int id)
         {
+            await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var device = await _context.RadioDevices.FirstOrDefaultAsync(d => d.Id == id);
             if (device == null) return false;
 
+            await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.RadioKind, device.Id,
+                device.TowerSiteId, device.MacAddress, device.ManagementIp, deleted: true);
             _context.RadioDevices.Remove(device);
             await _context.SaveChangesAsync();
 
@@ -215,6 +224,14 @@ namespace ISPSystem.Services
         {
             var device = await GetDevice(id);
             if (device == null) throw new Exception("جهاز الراديو غير موجود");
+
+            if (NeedsConfiguration(device))
+            {
+                device.Status = "NeedsConfig";
+                device.LastError = ConfigurationMessage;
+                await _context.SaveChangesAsync(ct);
+                return device;
+            }
 
             RadioSettings settings;
             try
@@ -270,6 +287,11 @@ namespace ISPSystem.Services
 
             await Task.WhenAll(devices.Select(async d =>
             {
+                if (NeedsConfiguration(d))
+                {
+                    failed[d.Id] = new NeedsConfigurationException();
+                    return;
+                }
                 await gate.WaitAsync(ct);
                 try
                 {
@@ -596,6 +618,7 @@ namespace ISPSystem.Services
             // من لا يجب أن يطمئن.
             try
             {
+                if (NeedsConfiguration(device)) throw new NeedsConfigurationException();
                 _breaker.EnsureClosed(host, device.Port);
 
                 var result = await op(device);
@@ -672,8 +695,19 @@ namespace ISPSystem.Services
         /// حالةُ السطر حين تفشل القراءة: الرفضُ غير العجز، والفرقُ يهمّ المشغّل.
         /// نوعُ الاستثناء هو الحكمُ لا نصّه — «رفض» كلمةٌ قد تظهر في رسالةٍ عطلُها شبكة.
         /// </summary>
+        internal const string ConfigurationMessage = "يلزم إعداد عنوان الإدارة واسم المستخدم وكلمة المرور قبل قراءة الراديو";
+
+        internal static bool NeedsConfiguration(RadioDevice device)
+            => string.IsNullOrWhiteSpace(device.ManagementIp) || string.IsNullOrWhiteSpace(device.Username)
+                || string.IsNullOrEmpty(device.Password) || device.Port is <= 0 or >= 65536;
+
+        private sealed class NeedsConfigurationException : Exception
+        {
+            public NeedsConfigurationException() : base(ConfigurationMessage) { }
+        }
+
         private static string StatusOf(Exception ex)
-            => ex is RadioAuthException || (ex?.Message ?? "").Contains("رفض", StringComparison.Ordinal)
+            => ex is NeedsConfigurationException ? "NeedsConfig" : ex is RadioAuthException || (ex?.Message ?? "").Contains("رفض", StringComparison.Ordinal)
                 ? "Rejected" : "Unreachable";
 
         private async Task Validate(RadioDevice input, int? currentId)
@@ -682,16 +716,18 @@ namespace ISPSystem.Services
                 throw new Exception("اسم الجهاز مطلوب — يُنطق في الميدان، فلا بطاقةَ بلا اسم");
 
             var host = Trim(input.ManagementIp);
-            if (string.IsNullOrWhiteSpace(host))
+            var discovered = currentId != null && await _context.DiscoveryOwnerships
+                .AnyAsync(o => o.Kind == DiscoveryInventory.RadioKind && o.TargetId == currentId);
+            if (host == null && !discovered)
                 throw new Exception("عنوان الإدارة مطلوب (IP الراديو)");
 
-            var bad = RadioAddressGuard.Validate(host, AllowLoopbackTargets);
+            var bad = host == null ? null : RadioAddressGuard.Validate(host, AllowLoopbackTargets);
             if (bad != null) throw new Exception(bad);
 
             // جلسةٌ بلا توقيعٍ ولا تشفير تعني أن سرَّ البرج يسير على السلك واضحاً.
             // على شبكة إدارةٍ داخلية هذا هو الواقع، فللمشغّل مفتاحٌ يسمح به؛ وإلا
             // فالبطاقة تُرفض قبل أن تُفتح لها وصلة، لا بعد أن ينجح الدخول.
-            if (!input.UseTls && !AllowInsecureHttp)
+            if (host != null && !input.UseTls && !AllowInsecureHttp)
                 throw new Exception($"الدخول إلى {host} بلا TLS مرفوض (Radio:AllowInsecureHttp=false): "
                     + "فعّل HTTPS في الجهاز أو اسمح بالجلسات غير المشفّرة صراحةً");
 
@@ -832,8 +868,9 @@ namespace ISPSystem.Services
         private static string RoleOr(string r)
         {
             var t = Trim(r);
-            if (t == null) return "Transmitter";
-            return t.StartsWith("Rec", StringComparison.OrdinalIgnoreCase) ? "Receiver" : "Transmitter";
+            if (string.Equals(t, "Receiver", StringComparison.OrdinalIgnoreCase)) return "Receiver";
+            if (string.Equals(t, "Transmitter", StringComparison.OrdinalIgnoreCase)) return "Transmitter";
+            return "Unknown";
         }
 
         private static int PortOr(int? port, bool useTls)

@@ -58,6 +58,7 @@ import {
 } from '@mui/icons-material';
 import { useNavigate } from 'react-router-dom';
 import api from '../services/api';
+import { useDebouncedValue } from '../services/debounce';
 import { noteRead, noteUnread } from '../services/readState';
 import { ReceivePointFields } from '../components/ReceivePointFields';
 import UndoRenewalDialog from '../components/UndoRenewalDialog';
@@ -120,6 +121,9 @@ export default function Clients() {
     const [page, setPage] = useState(0);
     const [rowsPerPage, setRowsPerPage] = useState(10);
     const [search, setSearch] = useState('');
+    // الصفحةُ تُطلبُ بالبحثِ الساكنِ لا بحرفِ الكيبوردِ: عشرةُ أحرفٍ كانت عشرةَ
+    // استعلاماتٍ يتسابقُ ردُّها، والباحثُ يرى نتيجةَ أولِ كلمتينِ وهو يكتبُ الثالثة.
+    const settledSearch = useDebouncedValue(search);
     const [loading, setLoading] = useState(true);
     const [anchorEl, setAnchorEl] = useState<null | HTMLElement>(null);
     const [selectedClient, setSelectedClient] = useState<Client | null>(null);
@@ -186,7 +190,7 @@ export default function Clients() {
     useEffect(() => {
         fetchClients();
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, rowsPerPage, search, branchFilter, statusFilter, verificationFilter,
+    }, [page, rowsPerPage, settledSearch, branchFilter, statusFilter, verificationFilter,
         connectionFilter, subscriptionFilter, planFilter]);
 
     useEffect(() => {
@@ -229,7 +233,7 @@ export default function Clients() {
         try {
             const response = await api.get('/clients', {
                 params: {
-                    page: page + 1, pageSize: rowsPerPage, search,
+                    page: page + 1, pageSize: rowsPerPage, search: settledSearch,
                     branchId: branchFilter || undefined,
                     status: statusFilter || undefined,
                     verification: verificationFilter || undefined,

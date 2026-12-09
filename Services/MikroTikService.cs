@@ -590,16 +590,7 @@ namespace ISPSystem.Services
 
             foreach (var row in GetDataRows(await ExecuteCommandAsync(conn, "/ip/neighbor/print")))
             {
-                Merge(new RouterNeighbor
-                {
-                    Address = OrNull(GetValue(row, "address")),
-                    MacAddress = NormalizeMac(FirstNonEmpty(GetValue(row, "mac-address"), GetValue(row, "hw-address"))),
-                    Identity = OrNull(GetValue(row, "identity")),
-                    Model = OrNull(GetValue(row, "platform")),
-                    Version = OrNull(GetValue(row, "version")),
-                    Interface = OrNull(GetValue(row, "name")),
-                    Method = "MNDP"
-                });
+                Merge(ParseNeighbor(row));
             }
 
             // الجارُ على DHCP لا يعرف نفسه إلا باسمٍ وماك؛ نافذةٌ ثانيةٌ على نفس
@@ -625,6 +616,92 @@ namespace ISPSystem.Services
 
             return found;
         }
+
+        internal static RouterNeighbor ParseNeighbor(Dictionary<string, string> row) => new()
+        {
+            Address = OrNull(FirstNonEmpty(GetValue(row, "address"), GetValue(row, "address4"))),
+            MacAddress = NormalizeMac(FirstNonEmpty(GetValue(row, "mac-address"), GetValue(row, "hw-address"))),
+            Identity = OrNull(GetValue(row, "identity")),
+            Platform = OrNull(GetValue(row, "platform")),
+            Model = OrNull(FirstNonEmpty(GetValue(row, "board"), GetValue(row, "platform"))),
+            Version = OrNull(GetValue(row, "version")),
+            Interface = OrNull(FirstNonEmpty(GetValue(row, "interface"), GetValue(row, "name"))),
+            Method = "MNDP"
+        };
+
+        public async Task<RouterConfiguration> GetConfigurationAsync(MikroTikDevice device, CancellationToken ct)
+        {
+            if (!device.IsEnabled) throw new InvalidOperationException("السيرفر معطّل في اللوحة");
+            var conn = await ResolveConnAsync(device);
+            using var client = await ConnectAsync(conn);
+            using var stream = client.GetStream();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(45));
+            await RouterOsWire.LoginAsync(stream, conn.Username, conn.Password, conn.Label, deadline.Token);
+            return await ReadConfigurationAsync(async words =>
+            {
+                await RouterOsWire.WriteSentenceAsync(stream, words, deadline.Token);
+                return await ReadConfigurationResponseAsync(stream, deadline.Token);
+            }, deadline.Token);
+        }
+
+        internal static async Task<List<Dictionary<string, string>>> ReadConfigurationResponseAsync(Stream stream, CancellationToken ct)
+        {
+            var response = new List<List<string>>();
+            while (true)
+            {
+                var batch = await RouterOsWire.ReadResponseAsync(stream, ct);
+                if (batch.Any(sentence => sentence.FirstOrDefault() == "!fatal"))
+                    throw new IOException("أغلق السيرفر اتصال قراءة الإعدادات");
+                response.AddRange(batch);
+                // يأتي !done بعد !trap؛ تركه في الوصلة يزيح ردود الأقسام التالية.
+                if (batch.Any(sentence => sentence.FirstOrDefault() == "!done"))
+                    return RouterOsWire.ContainsTrap(response) ? null : GetDataRows(response);
+            }
+        }
+
+        internal static async Task<RouterConfiguration> ReadConfigurationAsync(
+            Func<string[], Task<List<Dictionary<string, string>>>> read, CancellationToken ct)
+        {
+            var configuration = new RouterConfiguration();
+            foreach (var spec in ConfigurationSections)
+            {
+                ct.ThrowIfCancellationRequested();
+                var section = new RouterConfigurationSection { Key = spec.Key, Title = spec.Title, Fields = spec.Fields };
+                var rows = await read(new[] { spec.Command, "=.proplist=" + string.Join(",", spec.Fields) });
+                if (rows == null)
+                    section.Error = "هذا القسم غير متاح في إصدار الراوتر أو صلاحيات القراءة الحالية";
+                else
+                {
+                    section.Rows = rows.Take(500).Select(row => spec.Fields.Where(row.ContainsKey)
+                        .ToDictionary(key => key, key => row[key])).ToList();
+                    section.Truncated = rows.Count > 500;
+                }
+                configuration.Sections.Add(section);
+            }
+            configuration.ReadAt = DateTime.Now;
+            return configuration;
+        }
+
+        internal static readonly (string Key, string Title, string Command, string[] Fields)[] ConfigurationSections =
+        {
+            ("identity", "هوية السيرفر", "/system/identity/print", new[] { "name" }),
+            ("resources", "النظام والموارد", "/system/resource/print", new[] { "version", "board-name", "uptime", "cpu-load", "free-memory", "total-memory" }),
+            ("interfaces", "الواجهات", "/interface/print", new[] { "name", "type", "mac-address", "mtu", "running", "disabled" }),
+            ("bridgePorts", "منافذ الجسر", "/interface/bridge/port/print", new[] { "interface", "bridge", "pvid", "disabled", "inactive" }),
+            ("vlans", "الشبكات الافتراضية", "/interface/vlan/print", new[] { "name", "interface", "vlan-id", "disabled" }),
+            ("addresses", "عناوين السيرفر", "/ip/address/print", new[] { "address", "network", "interface", "disabled", "dynamic" }),
+            ("routes", "مسارات الشبكة", "/ip/route/print", new[] { "dst-address", "gateway", "distance", "active", "disabled", "dynamic" }),
+            ("pools", "مجمّعات العناوين", "/ip/pool/print", new[] { "name", "ranges", "next-pool" }),
+            ("pppProfiles", "بروفايلات المشتركين", "/ppp/profile/print", new[] { "name", "local-address", "remote-address", "rate-limit", "only-one", "dns-server" }),
+            ("pppAaa", "مصادقة المشتركين", "/ppp/aaa/print", new[] { "use-radius", "accounting", "interim-update" }),
+            ("pppoe", "خوادم الاتصال", "/interface/pppoe-server/server/print", new[] { "service-name", "interface", "default-profile", "authentication", "one-session-per-host", "disabled" }),
+            ("radius", "وجهات الراديوس", "/radius/print", new[] { "address", "service", "authentication-port", "accounting-port", "timeout", "disabled" }),
+            ("radiusIncoming", "استقبال أوامر الفصل", "/radius/incoming/print", new[] { "accept", "port" }),
+            ("hotspot", "بروفايلات البوابة", "/ip/hotspot/profile/print", new[] { "name", "use-radius", "radius-accounting", "radius-interim-update", "login-by" }),
+            ("dhcp", "خوادم توزيع العناوين", "/ip/dhcp-server/print", new[] { "name", "interface", "address-pool", "lease-time", "disabled" }),
+            ("dns", "خوادم أسماء النطاقات", "/ip/dns/print", new[] { "servers", "dynamic-servers", "allow-remote-requests" })
+        };
 
         /// <summary>وصلةٌ بعنوانٍ يكتبه المشغّل لا ببطاقةٍ في القاعدة — للتجربة قبل التسجيل.</summary>
         private static ConnInfo DirectConn(string address, int port, string username, string password)
@@ -1948,6 +2025,7 @@ namespace ISPSystem.Services
         public string Address { get; set; }
         public string MacAddress { get; set; }
         public string Identity { get; set; }
+        public string Platform { get; set; }
         public string Model { get; set; }
         public string Version { get; set; }
 

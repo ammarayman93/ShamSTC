@@ -301,6 +301,17 @@ namespace ISPSystem.Services
             // بلا قبض في الصندوق وبلا قيد في الدفتر.
             using var tx = await _context.Database.BeginTransactionAsync();
 
+            // القراءةُ تمت قبلَ المعاملة: سدادان متزامنان على الفاتورةِ نفسِها كانا
+            // يقرآن «غير مدفوعة» ويكتبان دفعتين ويُدخلان قيدين على صندوق. القفلُ
+            // يُعيدُ القراءةَ على ما كتبَهُ صاحبُ المعاملةِ السابقة، والفهرسُ الفريدُ
+            // على InvoiceId هو حاجزُ اللحظةِ الأخيرة.
+            await _context.Invoices
+                .FromSqlInterpolated($"SELECT * FROM `Invoices` WHERE `Id` = {id} LIMIT 1 FOR UPDATE")
+                .FirstOrDefaultAsync();
+            await _context.Entry(invoice).ReloadAsync();
+            if (invoice.IsPaid)
+                throw new Exception("الفاتورة مدفوعة مسبقاً");
+
             invoice.IsPaid = true;
             invoice.PaidAt = DateTime.Now;
             invoice.Status = "Paid";
@@ -324,7 +335,14 @@ namespace ISPSystem.Services
             if (client != null)
                 client.PaymentStatus = "Paid";
 
-            await _context.SaveChangesAsync();
+            try
+            {
+                await _context.SaveChangesAsync();
+            }
+            catch (DbUpdateException dup) when (PaymentService.IsDuplicateInvoicePayment(dup))
+            {
+                throw new Exception("سبقتك دفعةٌ على هذه الفاتورة في اللحظةِ نفسها — الثانيةُ لم تُسجَّل");
+            }
 
             if (invoice.Total > 0)
             {

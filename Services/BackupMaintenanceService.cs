@@ -45,8 +45,6 @@ namespace ISPSystem.Services
             {
                 try
                 {
-                    await _backups.CleanOldBackupsAsync();
-
                     if (createDaily)
                     {
                         if (IsFresh(minIntervalHours))
@@ -61,6 +59,12 @@ namespace ISPSystem.Services
                             await _pipeline.ProcessAsync(path, stoppingToken);
                         }
                     }
+
+                    // التنظيفُ بعدَ الإنشاءِ لا قبلَه: دورةٌ تُقلّصُ النسخَ ثم يفشلُ
+                    // mysqldumpُ تترككَ بأقلِّ مما كانَت، ولا نسخةَ جديدةَ تُعوّضُ ما مَضى.
+                    var removed = await _backups.CleanOldBackupsAsync();
+                    if (removed > 0)
+                        _logger.LogInformation("احتفاظُ النسخ: حُذف {Count} ملفٍ تجاوز المدّة", removed);
                 }
                 catch (Exception ex)
                 {

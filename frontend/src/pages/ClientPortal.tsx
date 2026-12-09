@@ -59,6 +59,7 @@ import { BrandMark } from '../components/Brand';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import api from '../services/api';
+import { localDay } from '../services/localDate';
 import { currencySymbol, isForeign, lira, priced } from '../services/money';
 
 interface Subscription {
@@ -1814,7 +1815,7 @@ export default function ClientPortal() {
                 onChange={(e) => setInstForm({ ...instForm, preferredDate: e.target.value })}
                 margin="dense"
                 InputLabelProps={{ shrink: true }}
-                inputProps={{ min: new Date().toISOString().slice(0, 10) }}
+                inputProps={{ min: localDay() }}
               />
             </Grid>
             <Grid item xs={12}>

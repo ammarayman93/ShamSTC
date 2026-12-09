@@ -273,6 +273,45 @@ public sealed class SchemaIndexLengthTests : IAsyncLifetime
         await create.ExecuteNonQueryAsync();
     }
 
+    [MySqlFact]
+    public async Task UpgraderAddsDiscoveryOwnershipAndPreservesDeletionAcrossRepeatedRuns()
+    {
+        await using var context = new AppDbContext(_options!, _secrets!);
+        await context.Database.ExecuteSqlRawAsync("DROP TABLE DiscoveryOwnerships");
+
+        DatabaseUpgrader.Upgrade(context);
+        Assert.Empty(DatabaseUpgrader.Failures);
+        var lengths = await QueryAsync(@"
+            SELECT CONCAT(COLUMN_NAME, ':', CHARACTER_MAXIMUM_LENGTH)
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'DiscoveryOwnerships'
+              AND COLUMN_NAME IN ('Kind', 'Identity') ORDER BY COLUMN_NAME");
+        Assert.Equal(new[] { "Identity:96", "Kind:16" }, lengths);
+
+        var owner = new ISPSystem.Models.DiscoveryOwnership
+        {
+            Kind = "Radio", Identity = "mac:02:00:00:00:00:01", TargetId = 999,
+            TowerSiteId = 999, IsManual = true, IsSuppressed = true
+        };
+        context.DiscoveryOwnerships.Add(owner);
+        await context.SaveChangesAsync();
+
+        DatabaseUpgrader.Upgrade(context);
+        Assert.Empty(DatabaseUpgrader.Failures);
+        context.ChangeTracker.Clear();
+        var retained = Assert.Single(await context.DiscoveryOwnerships.ToListAsync());
+        Assert.Equal(owner.Id, retained.Id);
+        Assert.True(retained.IsSuppressed);
+        Assert.True(retained.IsManual);
+
+        context.DiscoveryOwnerships.Add(new ISPSystem.Models.DiscoveryOwnership
+        {
+            Kind = retained.Kind, Identity = retained.Identity
+        });
+        var duplicate = await Assert.ThrowsAsync<DbUpdateException>(() => context.SaveChangesAsync());
+        Assert.Equal(1062, Assert.IsType<MySqlException>(duplicate.InnerException).Number);
+    }
+
     private static bool IsLongTextColumn(string database, string table, string column)
     {
         using var connection = new MySqlConnection(
