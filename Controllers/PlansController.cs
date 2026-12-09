@@ -19,11 +19,13 @@ namespace ISPSystem.backend.Controllers
     {
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
+        private readonly RadiusService _radius;
 
-        public PlansController(AppDbContext context, AuditService audit)
+        public PlansController(AppDbContext context, AuditService audit, RadiusService radius)
         {
             _context = context;
             _audit = audit;
+            _radius = radius;
         }
 
         // المصْدَرُ أصدقُ مكانٍ للإمساكِ بالخطأِ: باقةٌ سرعةٌ لا يقرؤُها RouterOS كانتْ
@@ -290,6 +292,192 @@ namespace ISPSystem.backend.Controllers
             await _audit.Log("Delete", "Plan", id);
 
             return Ok(ApiResponse<string>.Ok("تم حذف الباقة بنجاح من النظام"));
+        }
+
+        // ========== توحيدُ مسمّى الباقةِ لأهلِ السرعةِ الواحدةِ ==========
+
+        public class UnifyPlanDto
+        {
+            public List<int> ClientIds { get; set; }
+            public string Speed { get; set; }
+            public bool PushRadius { get; set; }
+            public bool Preview { get; set; } = true;
+        }
+
+        /// <summary>
+        /// كم مشتركاً يسحبُ كلَّ سرعةٍ الآنَ في radreply — لا كم كُتِبَ في الدفترِ. الاسمُ الذي
+        /// يريدُهُ المُشغِّلُ («كلُّ من ساحبٌ أربعَ ميغا») حقيقةٌ في بطاقةِ RADIUS، والدفترُ يتخلّفُ
+        /// عنها لأنَّ تغييرَ السرعةِ من شاشةِ المشتركِ أو من تحكّمِ الجهازِ يكتبُ radreply ولا يلمسُ
+        /// اشتراكاً ولا باقةً. القراءةُ حرفيةٌ: «4M» و«4M/4M» سرعتانِ عندَ الراوترِ.
+        /// </summary>
+        [HttpGet("speed-groups")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> SpeedGroups()
+        {
+            var groups = await _radius.GetSpeedGroupsAsync();
+            var rows = groups
+                .Select(kv => new { speed = kv.Key, subscribers = kv.Value })
+                .OrderByDescending(r => r.subscribers)
+                .ToList();
+
+            return Ok(ApiResponse<object>.Ok(
+                new { items = rows, total = rows.Sum(r => r.subscribers) },
+                rows.Count == 0
+                    ? "لا سطرَ Mikrotik-Rate-Limit في radreply: لا مجموعةَ سرعةٍ تُوحَّدُ بعدُ."
+                    : "مجموعاتُ السرعةِ الحيّةُ من بطاقةِ المشتركِ"));
+        }
+
+        /// <summary>
+        /// إسنادُ مشتركينَ إلى باقةٍ واحدةٍ بالاسمِ: إمّا قائمةُ أرقامٍ مختارةٍ يدوياً، وإمّا
+        /// سرعةٌ حيّةٌ من radreply. المعاينةُ أوّلاً لأنَّ الأثرَ ليس تجميلاً — عمودُ الباقةِ
+        /// يتغيّرُ عندَ مئاتِ البطاقاتِ دفعةً واحدة. الاشتراكُ الحاكمُ هو نفسُ الذي تراهُ
+        /// الشاشةُ: النشِطُ أبعدَ تاريخاً، فلا تُرجَعَ بطاقةٌ قديمةٌ إلى باقةٍ غادرَها صاحبُها.
+        /// الراديوسُ لا يُمَسُّ إلا بصريحِ الطلبِ، لأنَّ تغييرَ الاسمِ وحدهُ لا يجبُ أن يُبدّلَ
+        /// سرعةً حيّةً أو يقطعَ خدمةً.
+        /// </summary>
+        [HttpPost("{id}/unify-clients")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> UnifyClients(int id, [FromBody] UnifyPlanDto dto)
+        {
+            dto = dto ?? new UnifyPlanDto();
+
+            var plan = await _context.Plans.FindAsync(id);
+            if (plan == null)
+                return NotFound(ApiResponse<string>.Fail("الباقة المطلوبة غير موجودة"));
+
+            if (dto.PushRadius && string.IsNullOrWhiteSpace(plan.Speed))
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"الباقةُ «{plan.Name}» بلا سرعةٍ مكتوبةٍ في الدفترِ: أدخلْ سرعةَ الباقةِ أولاً، أو أبقِ خيارَ الدفعِ مطفأً."));
+
+            // مجموعةُ المقصودينَ: يدوياً بالاختيارِ، أو بالسرعةِ الحيّةِ في بطاقةِ RADIUS.
+            List<Client> clients;
+            if (dto.ClientIds != null && dto.ClientIds.Count > 0)
+            {
+                var ids = dto.ClientIds.Distinct().ToList();
+                clients = await _context.Clients.Where(c => ids.Contains(c.Id)).ToListAsync();
+                if (clients.Count == 0)
+                    return BadRequest(ApiResponse<string>.Fail("لا مشتركٌ من القائمةِ المرسلةِ موجودٌ في الدفترِ"));
+            }
+            else if (!string.IsNullOrWhiteSpace(dto.Speed))
+            {
+                var names = await _radius.GetUsernamesBySpeedAsync(dto.Speed);
+                if (names.Count == 0)
+                    return Ok(ApiResponse<object>.Ok(
+                        await BuildUnifyReportAsync(plan, new List<Subscription>(), 0, dto.PushRadius, true),
+                        $"لا مشتركَ في radreply قيمتُهُ «{dto.Speed}» حرفياً: السرعةُ تُقاسُ كما كُتِبَت، و«4M» غيرُ «4M/4M»."));
+
+                // البطاقةُ قد تحملُ «user@sham.net» والدفترُ «user»: المقارنةُ على الصيغتينِ
+                // وإلا صارَ «لا أحدَ على أربعِ ميغا» كذبةَ مقارنةٍ لا قياسَ شبكةٍ.
+                var wanted = new HashSet<string>(
+                    names.Concat(names.Select(RadiusService.IdentityKey)), StringComparer.OrdinalIgnoreCase);
+
+                // القائمةُ تُقرأُ في الذاكرةِ عمدًا: المقصودُ هنا بمئاتٍ، ومفتاحانِ لكلِّ اسمٍ
+                // لا يُترجَمُانِ إلى سؤالٍ واحدٍ نظيفٍ عندَ EF.
+                var allClients = await _context.Clients.ToListAsync();
+                clients = allClients
+                    .Where(c => wanted.Contains(c.Username) ||
+                                wanted.Contains(RadiusService.IdentityKey(c.Username ?? "")))
+                    .ToList();
+
+                if (clients.Count == 0)
+                    return Ok(ApiResponse<object>.Ok(
+                        await BuildUnifyReportAsync(plan, new List<Subscription>(), 0, dto.PushRadius, true),
+                        $"{names.Count} بطاقةً في radreply بهذهِ السرعةِ ولا واحدَ من أسماءِها في دفترِ العملاءِ: " +
+                        "حساباتٌ على الراديوسِ لا يملكُها النظامُ أو أسماءٌ غيَّرَها صاحبُها."));
+            }
+            else
+            {
+                return BadRequest(ApiResponse<string>.Fail("اخترْ مشتركينَ أو سرعةٍ حيّةً ليُعرَفَ مَن تُوحَّدُ باقتُهم"));
+            }
+
+            var clientIds = clients.Select(c => c.Id).ToList();
+            var subs = await _context.Subscriptions.Where(s => clientIds.Contains(s.ClientId)).ToListAsync();
+            var governing = subs
+                .GroupBy(s => s.ClientId)
+                .Select(g => g.OrderByDescending(s => s.IsActive).ThenByDescending(s => s.EndDate).First())
+                .ToList();
+
+            var moving = governing.Count(s => s.PlanId != id);
+            var stranded = clients.Count - governing.Count;
+            var tail = stranded > 0 ? $"، و{stranded} بلا اشتراكٍ في الدفترِ لا باقةَ تُنسَبُ إليهم" : ".";
+
+            if (dto.Preview)
+                return Ok(ApiResponse<object>.Ok(
+                    await BuildUnifyReportAsync(plan, governing, clients.Count, dto.PushRadius, true),
+                    $"معاينةٌ: {moving} مشتركاً سيتغيّرُ اسمُ باقتِهم إلى «{plan.Name}»" +
+                    (governing.Count - moving > 0 ? $"، و{governing.Count - moving} عليها سلفاً" : "") + tail));
+
+            foreach (var s in governing.Where(s => s.PlanId != id)) s.PlanId = id;
+            await _context.SaveChangesAsync();
+
+            var pushed = 0;
+            var rejected = 0;
+            if (dto.PushRadius)
+            {
+                foreach (var c in clients)
+                {
+                    if (await _radius.UpdateSpeed(c.Username, plan.Speed)) pushed++;
+                    else rejected++;
+                }
+            }
+
+            await _audit.Log("UnifyPlan", "Plan", id,
+                $"وُحِّدتِ الباقةُ «{plan.Name}» لعددِ {moving} مشتركاً" +
+                (dto.PushRadius
+                    ? $" (دُفِعَتِ السرعةُ إلى {pushed} بطاقةٍ" + (rejected > 0 ? $"، أخفقتْ {rejected}" : "") + ")"
+                    : " (تسميةٌ في الدفترِ بلا مسِّ البطاقةِ)"));
+
+            var report = await BuildUnifyReportAsync(plan, governing, clients.Count, dto.PushRadius, false);
+
+            if (!dto.PushRadius)
+                return Ok(ApiResponse<object>.Ok(report,
+                    $"أُسنِدَ {moving} مشتركاً إلى «{plan.Name}» في الدفترِ وحدَهُ: سرعتُهم في RADIUS لم تُمَسَّ، " +
+                    "فتوحَّدَ الاسمُ بلا قطعٍ ولا تغييرِ حِملٍ."));
+
+            return Ok(ApiResponse<object>.Ok(report,
+                $"أُسنِدَ {moving} مشتركاً إلى «{plan.Name}» ودُفِعَت سرعتُها ({plan.Speed}) إلى {pushed} بطاقةٍ" +
+                (rejected > 0 ? $"، وأخفقتْ {rejected}: أعدِ المحاولةَ من بطاقةِ المشتركِ." : ".") + tail));
+        }
+
+        /// <summary>
+        /// تقريرُ التوحيدِ: كم مقصوداً، وكم سيبرحُ باقتَهُ، ومن أسماءِ أيِّ باقاتٍ يأتي.
+        /// المعاينةُ والتنفيذُ يرسمانِ الشاشةَ نفسَها، فلا يفترقُ ما قُرِئَ على المُشغِّلِ
+        /// عمّا فُعِلَ بعدَ ضغطتِهِ.
+        /// </summary>
+        private async Task<object> BuildUnifyReportAsync(Plan plan, List<Subscription> governing,
+            int matchedClients, bool pushRadius, bool preview)
+        {
+            var moving = governing.Where(s => s.PlanId != plan.Id).ToList();
+            var fromIds = moving.Select(s => s.PlanId).Distinct().ToList();
+            var names = fromIds.Count == 0
+                ? new Dictionary<int, string>()
+                : await _context.Plans.Where(p => fromIds.Contains(p.Id))
+                    .ToDictionaryAsync(p => p.Id, p => p.Name ?? "");
+
+            return new
+            {
+                targetPlanId = plan.Id,
+                targetPlanName = plan.Name,
+                targetSpeed = plan.Speed,
+                matched = matchedClients,
+                withSubscription = governing.Count,
+                withoutSubscription = matchedClients - governing.Count,
+                alreadyOnPlan = governing.Count - moving.Count,
+                willChange = preview ? moving.Count : 0,
+                changed = preview ? 0 : moving.Count,
+                pushRadius = pushRadius,
+                preview = preview,
+                fromPlans = moving
+                    .GroupBy(s => s.PlanId)
+                    .Select(g => new
+                    {
+                        planId = g.Key,
+                        planName = names.TryGetValue(g.Key, out var n) ? n : "باقةٌ لا وجودَ لها في الدفترِ",
+                        subscribers = g.Count()
+                    })
+                    .OrderByDescending(r => r.subscribers)
+                    .ToList()
+            };
         }
     }
 }

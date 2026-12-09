@@ -846,7 +846,10 @@ export default function ClientPortal() {
 
   return (
     <Box dir="rtl" sx={{ minHeight: '100vh', bgcolor: 'background.default' }}>
+      {/* البوابةُ طريقٌ مستقلٌّ لا يغلّفهُ Layout: الشريطُ المثبّتُ بلا حاجزٍ يبتلعُ
+          التحيّةَ والأزرارَ تحتَهُ، فليكنْ لاصقاً بأولِ الشاشةِ لا طافياً فوقَها. */}
       <AppBar
+        position="sticky"
         elevation={0}
         color="default"
         sx={{ bgcolor: 'background.paper', borderBottom: `1px solid ${theme.palette.divider}` }}

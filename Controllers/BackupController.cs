@@ -59,7 +59,17 @@ namespace ISPSystem.Controllers
                     last.RemoteKept,
                     last.Error,
                     last.Note,
+                    last.ConfigFile,
                     offsite = last.Offsite.Select(o => new { o.Name, o.Size, o.OffsiteOk, o.Error })
+                },
+                // ما سيُدفعُ الليلةَ فعلاً من إعدادِ المضيفِ — لا ما يُفترضُ أنَّه هناك:
+                // قائمةٌ فارغةٌ معنى آخرُ تماماً من «الحزمةُ مُعطّلة».
+                serverConfig = new
+                {
+                    enabled = _config.GetValue("Backup:IncludeServerConfig", true),
+                    root = _config["Backup:ConfigRoot"] ?? "",
+                    files = EncryptedBackupService.PickConfigFiles(_config["Backup:ConfigRoot"])
+                        .Select(f => new { f.Relative, f.Bytes }).ToList(),
                 }
             }));
         }

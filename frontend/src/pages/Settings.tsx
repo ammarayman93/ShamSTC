@@ -50,11 +50,19 @@ interface BackupStatus {
   offsiteState?: string;
   backupDirectory: string;
   retentionDays: number;
+  // ما تراه الشاشةُ هو ما تدفَعُهُ الخلفيةُ فعلاً: لا قائمةٌ مفترضةٌ من ملفِ git.
+  serverConfig?: {
+    enabled: boolean;
+    root: string;
+    files: { relative: string; bytes: number }[];
+  } | null;
   last: {
     at: string;
     success: boolean;
     plainFile?: string | null;
     encryptedFile?: string | null;
+    keyRingFile?: string | null;
+    configFile?: string | null;
     verified?: boolean | null;
     sha256?: string | null;
     localKept?: number | null;
@@ -95,6 +103,32 @@ function driveView(d: DriveInfo | null): { color: 'success' | 'warning' | 'error
   if (!d) return { color: 'default', label: 'لم تُقرأ الوجهة بعد' };
   return OFFSITE_STATE[d.state] ?? { color: 'default', label: d.state };
 }
+
+// الوجهةُ عندَ rclone سطرٌ واحدٌ «اسمُ الاتصالِ:المجلدُ»، لكنَّها عندَ اليدِ التي
+// تكتبُها قرارانِ: أيُّ حسابِ Google، وأينَ داخلَهُ. سطرٌ واحدٌ يخطئُ في موضعِ
+// النقطتينِ فيصيرُ الحسابُ مجلداً والمجلدُ حساباً، والحقلانِ لا يخطئانِ.
+// التصديرُ للاختبارِ لا للاستعمالِ خارجَ الصفحةِ.
+export function splitRemote(value?: string | null): { account: string; folder: string } {
+  const v = (value ?? '').trim();
+  if (!v) return { account: '', folder: '' };
+  const i = v.indexOf(':');
+  if (i < 0) return { account: v, folder: '' };
+  return { account: v.slice(0, i), folder: v.slice(i + 1) };
+}
+
+export function joinRemote(account?: string | null, folder?: string | null): string {
+  const a = (account ?? '').trim();
+  if (!a) return '';
+  const f = (folder ?? '').trim().replace(/^\/+/, '').replace(/\/+$/, '');
+  return f ? `${a}:${f}` : `${a}:`;
+}
+
+// القيمةُ المحفوظةُ تُقارَنُ بعدَ أن تمرَّ على التصحيحِ الذي تمرُّ على الكتابةِ: لولا
+// ذلك بقيتْ وجهةٌ مكتوبةٌ بشرطةٍ مائلةٍ زائدةٍ في طرفِها تبدو معدّلةً إلى الأبدِ.
+const canonicalRemote = (value?: string | null) => {
+  const { account, folder } = splitRemote(value);
+  return account ? joinRemote(account, folder) : '';
+};
 
 interface RuntimeRow { key: string; label: string; value?: string | null; hint?: string | null }
 interface RuntimeSection { title: string; note?: string | null; rows: RuntimeRow[] }
@@ -175,6 +209,16 @@ function offsiteView(s: BackupStatus | null): { color: 'success' | 'warning' | '
     : { color: 'default', label: 'بلا دفع خارجي' };
 }
 
+// «مطفأةٌ» شيءٌ و«مفعّلةٌ ولا ملفَّ تحتَ الجذرِ» شيءٌ آخرَ: الثانيةُ مونتاجٌ ناقصٌ على
+// السيرفرِ، أي أنَّ القرصَ لو ماتَ الليلةَ تُعادُ الشبكةُ من الصفرِ مع أنَّ النسخةَ خضراء.
+function configView(s: BackupStatus | null): { color: 'success' | 'warning' | 'default'; label: string } {
+  const c = s?.serverConfig;
+  if (!c) return { color: 'default', label: 'حزمةُ الإعدادِ غيرُ معروفةٍ بعد' };
+  if (!c.enabled) return { color: 'default', label: 'حزمةُ إعدادِ المضيفِ مطفأةٌ' };
+  if (c.files.length === 0) return { color: 'warning', label: 'حزمةُ الإعدادِ مفعّلةٌ ولا ملفَّ تحت الجذر' };
+  return { color: 'success', label: `إعدادُ المضيفِ في الحزمة: ${c.files.length} ملفّاً` };
+}
+
 export default function Settings() {
   const [tab, setTab] = useState(0);
   const [groups, setGroups] = useState<CatalogGroup[]>([]);
@@ -187,8 +231,8 @@ export default function Settings() {
   const [backups, setBackups] = useState<BackupRow[]>([]);
   // الوجهةُ في حالةٍ واحدةٍ لا ثلاث: ما قرأته الشاشةُ وما كتبتْه اليدُ، لأنَّ
   // تحديثَ الحالةِ بعدَ نسخةٍ لا يملكُ أن يمحوَ وجهةً كُتبتْ ولم تُحفظ بعد.
-  const [drive, setDrive] = useState<{ info: DriveInfo | null; remote: string; enabled: boolean }>({
-    info: null, remote: '', enabled: true,
+  const [drive, setDrive] = useState<{ info: DriveInfo | null; account: string; folder: string; enabled: boolean }>({
+    info: null, account: '', folder: '', enabled: true,
   });
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreAck, setRestoreAck] = useState(false);
@@ -252,9 +296,11 @@ export default function Settings() {
       const info: DriveInfo | null = res.data?.data ?? null;
       setDrive((prev) => {
         const untouched = !prev.info
-          || (prev.remote === (prev.info.panelRemote ?? '') && prev.enabled === (prev.info.panelEnabled ?? true));
+          || (canonicalRemote(joinRemote(prev.account, prev.folder)) === canonicalRemote(prev.info.panelRemote)
+              && prev.enabled === (prev.info.panelEnabled ?? true));
+        const stored = splitRemote(info?.panelRemote);
         return untouched
-          ? { info, remote: info?.panelRemote ?? '', enabled: info?.panelEnabled ?? true }
+          ? { info, account: stored.account, folder: stored.folder, enabled: info?.panelEnabled ?? true }
           : { ...prev, info };
       });
     } catch (e) {
@@ -338,14 +384,19 @@ export default function Settings() {
   const activeGroup = tab < TAB_BACKUP ? groups[tab] : null;
   const activeDirty = activeGroup ? dirtyIn(activeGroup.key) : 0;
 
-  const driveDirty =
-    drive.remote.trim() !== (drive.info?.panelRemote ?? '') || drive.enabled !== (drive.info?.panelEnabled ?? true);
+  // الحقلانِ سطرٌ واحدٌ عندَ الحفظِ، فالتعديلُ يُقاسُ على السطرِ لا على الحقلِ: حسابٌ
+  // كُتبَ ثم مُحيَ يعودُ إلى ما كانَ عندَه فلا يبقى زرُّ «احفظ» مضغوطاً بلا شيءٍ يُحفظ.
+  const driveComposed = joinRemote(drive.account, drive.folder);
+  const driveDirty = canonicalRemote(driveComposed) !== canonicalRemote(drive.info?.panelRemote)
+    || drive.enabled !== (drive.info?.panelEnabled ?? true);
+  // اتصالٌ بلا مجلدٍ قرارٌ ناقصٌ لا وجهةٌ كاملة: «drive:» ترفضُها القاعدةُ، فلتُرفضْ
+  // هنا حيثَ يكتبُها المشغّلُ وبيدَه أن يُتمَّها، لا بعدَ رحلةٍ إلى الخادمِ تردُّ بسطرٍ تقنيٍّ.
+  const driveFolderMissing = drive.account.trim().length > 0 && drive.folder.trim().length === 0;
 
-  const revertDrive = () => setDrive((p) => ({
-    info: p.info,
-    remote: p.info?.panelRemote ?? '',
-    enabled: p.info?.panelEnabled ?? true,
-  }));
+  const revertDrive = () => {
+    const stored = splitRemote(drive.info?.panelRemote);
+    setDrive({ info: drive.info, account: stored.account, folder: stored.folder, enabled: drive.info?.panelEnabled ?? true });
+  };
 
   const saveGroup = async (groupKey: string) => {
     const items = (groups.find((g) => g.key === groupKey)?.items ?? []).filter((i) => i.key in draft);
@@ -408,11 +459,15 @@ export default function Settings() {
   // الوجهةُ تُكتبُ من مسارِ الحفظِ نفسه الذي تعرفه اللوحة: صيغةٌ تُنظَّفُ وتُرفَضُ
   // قبلَ الكتابة، فسطرُ تدقيقٍ بعدَها — لا حقلٌ جانبيٌّ يكتبُ في القاعدةِ سراً.
   const saveDrive = async () => {
+    if (driveFolderMissing) {
+      setError('اكتبِ المجلدَ داخلَ الحسابِ أو اتركِ الحقلَينِ فارغَينِ ليحكمَ ملفُ الإعداداتِ.');
+      return;
+    }
     setBusy('drive');
     try {
       const res = await api.put('/settings/bulk', {
         values: {
-          backup_drive_remote: drive.remote.trim(),
+          backup_drive_remote: driveComposed,
           backup_drive_enabled: drive.enabled ? 'true' : 'false',
         },
       });
@@ -683,6 +738,11 @@ export default function Settings() {
                   color={offsiteView(status).color}
                   label={offsiteView(status).label}
                 />
+                <Chip
+                  size="small"
+                  color={configView(status).color}
+                  label={configView(status).label}
+                />
               </Box>
             </Box>
 
@@ -690,11 +750,39 @@ export default function Settings() {
               <Alert severity={status.last.success ? 'success' : 'error'} sx={{ mb: 2 }}>
                 آخر تشغيل {stamp(status.last.at)} — {status.last.success ? 'نجح' : 'فشل'}
                 {status.last.encryptedFile ? ` · المشفّرة: ${status.last.encryptedFile}` : ''}
+                {status.last.keyRingFile ? ' · وحلقةُ المفاتيح مغلّفة' : ''}
+                {status.last.configFile ? ' · وإعدادُ المضيفِ مغلّف' : ''}
                 {status.last.verified ? ' · فُتحّت وتطابقت' : ''}
                 {status.last.error ? ` · ${status.last.error}` : ''}
               </Alert>
             ) : (
               <Alert severity="warning" sx={{ mb: 2 }}>لم يُشغَّل خطّ النسخ بعد ضمن هذه العملية — الأزرار تنسخ الآن.</Alert>
+            )}
+
+            {/* ما يدخلُ الحزمةَ بالاسمِ: «نسخةٌ كاملةٌ» دعوى، وقائمةُ الملفاتِ إثباتٌ. */}
+            {status?.serverConfig && (
+              <Paper variant="outlined" sx={{ p: 2, mb: 2, borderRadius: 2 }}>
+                <Typography variant="subtitle2" sx={{ fontWeight: 700, mb: 0.5 }}>
+                  إعدادُ المضيفِ داخلَ النسخةِ المشفّرةِ
+                </Typography>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }}>
+                  الجذرُ المقروءُ: <Box component="span" dir="ltr" sx={{ fontFamily: 'monospace' }}>{status.serverConfig.root || 'غير مضبوط'}</Box>
+                  {' · '}هنا ملفٌّ لا يُحفَظُ في git، وبلا حِفظِهِ تُعادُ الشبكةُ من الصفرِ لا بياناتُها فقط.
+                </Typography>
+                {status.serverConfig.files.length > 0 ? (
+                  <Box component="ul" sx={{ m: 0, pl: 2, '& li': { fontFamily: 'monospace' } }} dir="ltr">
+                    {status.serverConfig.files.map((f) => (
+                      <Box component="li" key={f.relative} sx={{ fontSize: 13 }}>
+                        {f.relative} <Box component="span" sx={{ color: 'text.disabled' }}>({(f.bytes / 1024).toFixed(1)} kB)</Box>
+                      </Box>
+                    ))}
+                  </Box>
+                ) : (
+                  <Typography variant="body2" color="warning.main">
+                    لا ملفَّ تحتَ هذا الجذرِ — لن تُنشأَ حزمةُ إعدادٍ هذه الليلةَ.
+                  </Typography>
+                )}
+              </Paper>
             )}
 
             <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', mb: 2 }}>
@@ -732,24 +820,36 @@ export default function Settings() {
               </Box>
 
               <Grid container spacing={2} alignItems="flex-start">
-                <Grid item xs={12} md={7}>
+                <Grid item xs={12} sm={6} md={4}>
                   <TextField
                     fullWidth
                     size="small"
                     dir="ltr"
-                    label="الوجهة"
-                    placeholder="drive:shamstc-backups"
-                    value={drive.remote}
-                    onChange={(e) => setDrive((p) => ({ ...p, remote: e.target.value }))}
-                    inputProps={{ maxLength: 200, style: { fontFamily: 'monospace' } }}
-                    helperText={
-                      drive.info && drive.info.source === 'env' && (drive.info.env?.remote || '')
-                        ? `الحقلُ فارغٌ في اللوحة، فمتغيّرُ البيئةِ يحكم: ${drive.info.env.remote}`
-                        : 'اسمُ الاتصالِ ثم النقطتانِ ثم المجلد، كما يراه rclone. اتركها فارغةً ليحكمَ ما ضبطته متغيّراتُ البيئة.'
-                    }
+                    label="حساب Google — اسم الاتصال"
+                    placeholder="drive"
+                    value={drive.account}
+                    onChange={(e) => setDrive((p) => ({ ...p, account: e.target.value }))}
+                    inputProps={{ maxLength: 64, style: { fontFamily: 'monospace' } }}
+                    helperText="هو ما هيّأته على السيرفر بأمرِ rclone config: لكلِّ حسابِ Google اتصالٌ باسمٍ — drive لأولِها وdrive2 لثانيِها."
                   />
                 </Grid>
-                <Grid item xs={12} md={5}>
+                <Grid item xs={12} sm={6} md={4}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    dir="ltr"
+                    label="المجلد داخل الحساب"
+                    placeholder="ShamSTC/Backups"
+                    value={drive.folder}
+                    error={driveFolderMissing}
+                    onChange={(e) => setDrive((p) => ({ ...p, folder: e.target.value }))}
+                    inputProps={{ maxLength: 128, style: { fontFamily: 'monospace' } }}
+                    helperText={driveFolderMissing
+                      ? 'بلا مجلدٍ لا وجهةَ كاملة: اكتب اسمَ المجلد، أو اتركِ الحقلَينِ فارغَينِ ليحكمَ ملفُ الإعداداتِ.'
+                      : 'يُنشئُه السيرفرُ إن لم يكن موجوداً، والطريقُ قد يتعمّق: ShamSTC/Backups.'}
+                  />
+                </Grid>
+                <Grid item xs={12} md={4}>
                   <FormControlLabel
                     control={
                       <Switch
@@ -766,6 +866,19 @@ export default function Settings() {
                   </Typography>
                 </Grid>
               </Grid>
+
+              {/* السطرُ الذي تقرأهُ الأداةُ لا الحقلانِ: من رأى «drive:ShamSTC» عرفَ أنَّ
+                  النقطتينِ في مكانِهما قبلَ أن يضغطَ الحفظ، فليسَ عليه أن يخمّنَ ماذا
+                  سيُرسَلُ إلى السيرفرِ ليكتشفَ أنه كتبَ المجلدَ مكانَ الحساب. */}
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                الوجهةُ كما تذهبُ إلى الأداة: {' '}
+                <Box component="span" dir="ltr" sx={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                  {driveComposed || '(لا وجهةَ في اللوحة — يحكمُ ما في ملفِ الإعداداتِ)'}
+                </Box>
+                {drive.info && drive.info.source === 'env' && (drive.info.env?.remote || '')
+                  ? ` — والحكمُ اليومَ لمتغيّرِ البيئةِ ${drive.info.env.remote} لأنَّ اللوحةَ فارغة.`
+                  : ''}
+              </Typography>
 
               {drive.info && !drive.info.encryptionEnabled && (
                 <Alert severity="warning" sx={{ mt: 1 }}>

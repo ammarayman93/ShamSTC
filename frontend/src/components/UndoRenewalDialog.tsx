@@ -118,7 +118,7 @@ export default function UndoRenewalDialog({
     return (
         <>
             <Dialog open={open} onClose={closeAll} fullWidth maxWidth="md">
-                <DialogTitle>تراجعاتُ التجديدِ{clientName ? ` — ${clientName}` : ''}</DialogTitle>
+                <DialogTitle>تراجعٌ عن تجديدٍ{clientName ? ` — ${clientName}` : ''}</DialogTitle>
                 <DialogContent dividers>
                     <InlineError message={error} onClear={() => setError('')} />
                     {message && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setMessage('')}>{message}</Alert>}

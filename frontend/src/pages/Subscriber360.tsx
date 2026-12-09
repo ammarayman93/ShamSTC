@@ -325,7 +325,7 @@ export default function Subscriber360() {
                             <Button size="small" variant="outlined" color="warning"
                                 startIcon={<UndoRenewIcon />}
                                 onClick={() => setRenewalsOpen(true)}>
-                                تراجعاتُ التجديدِ
+                                تراجعٌ عن تجديدٍ
                             </Button>
                         )}
                         {canDevice && (
@@ -406,11 +406,20 @@ export default function Subscriber360() {
                                             </Typography>
                                         </>
                                     )}
-                                    {(canRenew || canSuspend) && (
-                                        <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+                                    {(canRenew || canSuspend || canUndoRenewals) && (
+                                        <Stack direction="row" spacing={1} sx={{ mt: 1.5, flexWrap: 'wrap' }}>
                                             {canRenew && (
                                             <Button size="small" variant="contained" onClick={renew}
                                                 disabled={busy === 'تم تجديد الاشتراك بنفس الباقة'}>تجديد</Button>
+                                            )}
+                                            {/* الخطأُ يظهرُ عندَ زرِّ التجديدِ نفسِهِ، فيدُ الرجوعِ تُوضَعُ جنبَهُ
+                                                لا في رأسِ الصفحةِ حيثُ لا يُفتَرَضُ أن يبحثَ أحد. */}
+                                            {canUndoRenewals && (
+                                                <Button size="small" variant="outlined" color="warning"
+                                                    startIcon={<UndoRenewIcon />}
+                                                    onClick={() => setRenewalsOpen(true)}>
+                                                    تراجعٌ عن تجديدٍ
+                                                </Button>
                                             )}
                                             {canSuspend && (subscription.isActive ? (
                                                 <Button size="small" color="warning" variant="outlined" onClick={suspend}

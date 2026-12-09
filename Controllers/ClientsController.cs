@@ -1149,11 +1149,12 @@ namespace ISPSystem.Controllers
         /// <summary>
         /// لقطاتُ تجديداتِ هذا العميلِ وحكمُ الرجوعِ في كلٍّ منها: التاريخُ الذي يرجعُ
         /// إليهِ، والباقةُ، والفاتورةُ والدفعَةُ وحركةُ الصندوقِ، وما يمنعُ الرجوعَ ولماذا.
-        /// القراءةُ بحقِّ التجديدِ نفسِهِ — من يجدّدُ يحتاجُ أن يرى ما فعلَ قبلَ أن يُصارحَ
-        /// صاحبَ المالِ بخطأٍ.
+        /// القراءةُ بحقِّ التجديدِ أو بحقِّ الرجوعِ أيِّهما كانَ: من يُسنَدُ إليهِ التراجعُ
+        /// وحدَهُ — وهو قرارٌ ماليٌّ يُمنحُ صراحةً من شاشةِ الصلاحياتِ — يجبُ أن يرى
+        /// اللقطاتِ ليختارَ أيَّ تجديدٍ يرجعُ، وإلا صارَ الحقُّ حبراً على قائمةٍ مُغلَقة.
         /// </summary>
         [HttpGet("{id:int}/renewals")]
-        [HasPermission("clients.renew")]
+        [HasPermission("clients.renew", "clients.renew.undo")]
         public async Task<IActionResult> RenewalSnapshots(int id, [FromQuery] int take = 20)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);

@@ -231,10 +231,39 @@ namespace ISPSystem.Services
     public static class RadioFail
     {
         public static Exception Timeout(RadioTarget t, Exception inner = null)
-            => new RadioLinkException($"انتهت مهلة الدخول إلى {t.Label} — تحقق من العنوان والمنفذ وأن الجهاز يعمل", inner);
+            => new RadioLinkException($"انتهت مهلة الدخول إلى {t.Label} — لا ردَّ على {t.Host}:{t.Port}: تحقق من العنوان "
+                + "والمنفذ وأن الجهاز يعمل، أو أنَّ الطريقَ إليه من السيرفرِ مسدودٌ (نفقٌ أو شبكةُ إدارةٍ لا منفذَ لها)", inner);
 
         public static Exception Unreachable(RadioTarget t, string why)
-            => new RadioLinkException($"تعذّر الوصول إلى {t.Label}: {why}");
+            => new RadioLinkException(Explain(t, why));
+
+        /// <summary>
+        /// «تعذّرَ الوصولُ» تسميةٌ واحدةٌ لعلّتَينِ مختلفتَينِ تمامَ الاختلافِ: لا طريقَ
+        /// إلى العنوانِ إطلاقاً، والوصلُ قامَ لكنَّ المنفذَ لا يقدّمُ ما تطلبُهُ البطاقةُ.
+        /// الثانيةُ عيبُ بطاقةٍ لا عطلُ برجٍ، فلتُقرأْ على الشاشةِ كذلكَ بدلَ أن تُرسلَ
+        /// من يقرأُها إلى السطحِ وهوَ لا يحتاجُ سوى مفتاحٍ في النموذجِ.
+        /// </summary>
+        private static string Explain(RadioTarget t, string why)
+        {
+            var w = why ?? string.Empty;
+            bool Has(params string[] ks) => ks.Any(k => w.Contains(k, StringComparison.OrdinalIgnoreCase));
+
+            if (Has("ssl", "tls", "handshake", "unexpected message", "wrong version",
+                    "authentication failed", "decryption failed", "bad record", "certificate"))
+                return t.UseTls
+                    ? $"{t.Label}: المنفذُ {t.Port} حيٌّ لكنَّ التشفيرَ لا يعملُ عليه — البطاقةُ تطلبُ httpsً والجهازُ "
+                      + "يقدّم صفحةً عاديّةً. أطفئ TLS أو انقلِ البطاقةَ إلى المنفذِ 443."
+                    : $"{t.Label}: المنفذُ {t.Port} يتكلّمُ TLS والبطاقةُ تطلبُ httpً — فعّل TLS.";
+
+            if (Has("no route to host", "network is unreachable", "unreachable network"))
+                return $"{t.Label}: لا طريقَ إلى {t.Host} من السيرفر — العنوانُ خلفَ نفقٍ أو شبكةٍ لا منفذَ لها هنا، "
+                       + "لا أن الجهازَ ميتٌ. تحقّقْ من النفقِ ومن شبكةِ الإدارةِ.";
+
+            if (Has("actively refused", "connection refused", "target machine"))
+                return $"{t.Label}: لا أحدَ يسمعُ على المنفذِ {t.Port} — غيّرِ المنفذَ أو فعّلْ خدمةَ الويبِ في الجهازِ.";
+
+            return $"تعذّر الوصول إلى {t.Label}: {(string.IsNullOrWhiteSpace(why) ? "بلا تفصيلٍ من الشبكةِ" : why)}";
+        }
 
         public static Exception Auth(RadioTarget t)
             => new RadioAuthException($"رفض {t.Label} تسجيل الدخول — تحقق من اسم المستخدم وكلمة المرور وصلاحية الويب/API");

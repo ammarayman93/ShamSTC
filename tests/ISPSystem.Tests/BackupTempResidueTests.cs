@@ -177,8 +177,10 @@ public sealed class BackupTempResidueTests
 
     // بلوكٌ بنقطٍ يلدعُ الأسطرَ ثمَّ سطرٌ يتوقفُ عندَ نهايتِه: الجمعُ في نمطٍ واحدٍ
     // يجعلُ `$` نهايةَ الملفِ كلِّه، فيُمحى المصدرُ كلُّه ويبدو العقدُ صحيحاً بالباطل.
+    // «/*.nft» داخلَ نصٍّ مقصوصٍ ليست بدايةَ تعليقٍ: بلا شرطِ السابقِ تُقرأُ الحواجزُ
+    // خضراءَ على محارفَ لا على شيفرةٍ.
     private static string StripComments(string source) => System.Text.RegularExpressions.Regex.Replace(
-        System.Text.RegularExpressions.Regex.Replace(source, @"/\*.*?\*/", string.Empty,
+        System.Text.RegularExpressions.Regex.Replace(source, @"(?<![\w/])/\*.*?\*/", string.Empty,
             System.Text.RegularExpressions.RegexOptions.Singleline),
         @"^\s*//.*$", string.Empty, System.Text.RegularExpressions.RegexOptions.Multiline);
 

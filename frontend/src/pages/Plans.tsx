@@ -29,10 +29,12 @@ import {
   Refresh as RefreshIcon,
   ArrowUpward as UpIcon,
   ArrowDownward as DownIcon,
+  MergeType as MergeIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { currencySymbol } from '../services/money';
 import { useConfirm } from '../components/Confirm';
+import UnifyPlanDialog from '../components/UnifyPlanDialog';
 import { useAuth } from '../context/AuthContext';
 
 interface Plan {
@@ -66,6 +68,10 @@ export default function Plans() {
   // سطرٌ واحدٌ تحت الطلبِ: مقعدٌ يُحرَّكُ أو مصباحٌ يُقلَّبُ — فلو سُمِحَ لنقرتينِ
   // على سطرينِ معاً عادَ الأخيرُ بترتيبٍ قرأَهُ قبلَ أن ينتهيَ الأولُ.
   const [busyRow, setBusyRow] = useState<number | null>(null);
+  // التوحيدُ قرارٌ على دفعةٍ لا على سطرٍ: يُفتَحُ من رأسِ الصفحةِ على العمومِ، ومن السطرِ
+  // على هذهِ الباقةِ بعينِها — لأنَّ من صحَّحَ اسمَ باقةٍ يريدُ أن يلمَّ أهلَها معها.
+  const [unifyOpen, setUnifyOpen] = useState(false);
+  const [unifyPlanId, setUnifyPlanId] = useState<number | null>(null);
   
   const [formData, setFormData] = useState({
     name: '',
@@ -297,6 +303,17 @@ export default function Plans() {
           <Button variant="outlined" startIcon={<RefreshIcon />} onClick={() => fetchPlans()} sx={{ mr: 1 }}>
             تحديث
           </Button>
+          {isAdmin && (
+            <Button
+              variant="outlined"
+              color="secondary"
+              startIcon={<MergeIcon />}
+              onClick={() => { setUnifyPlanId(null); setUnifyOpen(true); }}
+              sx={{ mr: 1 }}
+            >
+              توحيدُ المسمّى
+            </Button>
+          )}
           <Button variant="contained" startIcon={<AddIcon />} onClick={() => handleOpenDialog()}>
             باقة جديدة
           </Button>
@@ -407,6 +424,17 @@ export default function Plans() {
                   <IconButton size="small" onClick={() => handleOpenDialog(plan)} title="تعديل">
                     <EditIcon fontSize="small" />
                   </IconButton>
+                  {isAdmin && (
+                    <IconButton
+                      size="small"
+                      color="secondary"
+                      onClick={() => { setUnifyPlanId(plan.id); setUnifyOpen(true); }}
+                      title="لمّ أهلُ السرعةِ الواحدةِ تحت هذا الاسمِ"
+                      aria-label={`توحيدُ مسمّى ${plan.name}`}
+                    >
+                      <MergeIcon fontSize="small" />
+                    </IconButton>
+                  )}
                   <IconButton size="small" color="error" onClick={() => handleDelete(plan.id, plan.name)} title="حذف">
                     <DeleteIcon fontSize="small" />
                   </IconButton>
@@ -495,6 +523,14 @@ export default function Plans() {
           </Button>
         </DialogActions>
       </Dialog>
+
+      <UnifyPlanDialog
+        open={unifyOpen}
+        plans={ordered.map((p) => ({ id: p.id, name: p.name, speed: p.speed }))}
+        initialPlanId={unifyPlanId}
+        onClose={() => setUnifyOpen(false)}
+        onDone={() => fetchPlans(true)}
+      />
     </Box>
   );
 }

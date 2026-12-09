@@ -108,7 +108,9 @@ const sharedComponents: Components<Omit<Theme, 'components'>> = {
         borderColor: alpha(theme.palette.primary.main, 0.55),
       }),
       sizeSmall: { padding: '6px 14px', borderRadius: 10 },
-      startIcon: { marginLeft: 0, marginRight: 8 },
+      // اللوحةُ كلُّها من اليمينِ، فالهامشُ يُقاسُ من جهةِ البدايةِ لا من اليسارِ:
+      // «marginRight: 8» كانت تدفعُ الأيقونةَ إلى طرفِ الزرِّ وتُلصِقُ الكلمةَ بها.
+      startIcon: { marginInlineStart: 0, marginInlineEnd: 8 },
     },
   },
   MuiIconButton: {
@@ -229,7 +231,9 @@ const sharedComponents: Components<Omit<Theme, 'components'>> = {
     styleOverrides: { root: ({ theme }: any) => ({ letterSpacing: 0, color: theme.palette.text.secondary }) },
   },
   MuiFormHelperText: {
-    styleOverrides: { root: { letterSpacing: 0, marginLeft: 12 } },
+    // نفسُ سببِ الأيقونةِ: النصُّ المساعدُ يبدأُ من حافّةِ السطرِ لا من موضعِ
+    // الكلمةِ داخلَ الصندوقِ، فالإزاحةُ من جهةِ البدايةِ لا من جهةِ اليسارِ.
+    styleOverrides: { root: { letterSpacing: 0, marginInlineStart: 12 } },
   },
   MuiDialog: {
     styleOverrides: {

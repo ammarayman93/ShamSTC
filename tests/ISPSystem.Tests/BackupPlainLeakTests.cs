@@ -144,8 +144,10 @@ public sealed class BackupPlainLeakTests
 
     // التلميعُ خطوتان: بلوكٌ بنقطٍ تلدعُ الأسطر، وسطرٌ يتوقفُ عند نهايته. الجمعُ
     // بينهما في نمطٍ واحدٍ يجعلُ `$` نهايةَ الملفِ كلِّه، فيُبتلعُ المصدرُ كلُّه.
+    // «/*.nft» داخلَ نصٍّ مقصوصٍ ليست بدايةَ تعليقٍ: بلا شرطِ السابقِ تُقرأُ الحواجزُ
+    // خضراءَ على محارفَ لا على شيفرةٍ.
     private static string StripComments(string source) => Regex.Replace(
-        Regex.Replace(source, @"/\*.*?\*/", string.Empty, RegexOptions.Singleline),
+        Regex.Replace(source, @"(?<![\w/])/\*.*?\*/", string.Empty, RegexOptions.Singleline),
         @"^\s*//.*$", string.Empty, RegexOptions.Multiline);
 
     private static string RepoFile(params string[] parts)

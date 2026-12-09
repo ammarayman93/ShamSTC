@@ -73,8 +73,9 @@ describe('Settings — وجهة Google Drive في تبويب النسخ', () => 
     it('shows the saved destination and refuses to save before anything changed', async () => {
         mountBackupTab();
 
-        const field = await screen.findByLabelText('الوجهة');
-        expect(field).toHaveValue('drive:shamstc-backups');
+        // الوجهةُ المحفوظةُ سطرٌ واحدٌ في القاعدة، والشاشةُ قرارانِ: حسابٌ ومجلدٌ.
+        expect(await screen.findByLabelText(/اسم الاتصال/)).toHaveValue('drive');
+        expect(screen.getByLabelText('المجلد داخل الحساب')).toHaveValue('shamstc-backups');
         // الشارةُ في رأسِ البطاقةِ لا في شريطِ الحالةِ أعلى الصفحةِ: الاثنانِ يرويانِ
         // الخبرَ نفسه، والاختبارُ الذي يعمُّ الصفحةَ كلَّها يقرأُ شارتينِ لا واحدةً.
         const card = screen.getByText(/نسخةٌ دوريّةٌ في Google Drive/).closest('div') as HTMLElement;
@@ -86,14 +87,32 @@ describe('Settings — وجهة Google Drive في تبويب النسخ', () => 
         const user = userEvent.setup();
         mountBackupTab();
 
-        const field = await screen.findByLabelText('الوجهة');
-        await user.clear(field);
-        await user.type(field, 'drive:نسخ احتياطية');
+        const account = await screen.findByLabelText(/اسم الاتصال/);
+        const folder = screen.getByLabelText('المجلد داخل الحساب');
+        await user.clear(account);
+        await user.type(account, 'drive2');
+        await user.clear(folder);
+        await user.type(folder, 'نسخ احتياطية');
+        // السطرُ المركَّبُ ظاهرٌ قبلَ الحفظِ: من كتبَ حساباً ومجلداً يرى ماذا سيذهبُ إلى الأداة.
+        expect(await screen.findByText('drive2:نسخ احتياطية')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: /حفظُ الوجهة/ }));
 
         await waitFor(() => expect(api.put).toHaveBeenCalledWith('/settings/bulk', {
-            values: { backup_drive_remote: 'drive:نسخ احتياطية', backup_drive_enabled: 'true' },
+            values: { backup_drive_remote: 'drive2:نسخ احتياطية', backup_drive_enabled: 'true' },
         }));
+    });
+
+    // اتصالٌ بلا مجلدٍ ليسَ وجهةً: «drive:» ترفضُها القاعدةُ، فالشاشةُ تردُّها قبلَ الرحلةِ.
+    it('refuses an account with no folder and never sends the half destination', async () => {
+        const user = userEvent.setup();
+        mountBackupTab();
+
+        const folder = await screen.findByLabelText('المجلد داخل الحساب');
+        await user.clear(folder);
+
+        expect(await screen.findByText(/بلا مجلدٍ لا وجهةَ كاملة/)).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: /حفظُ الوجهة/ }));
+        await waitFor(() => expect(api.put).not.toHaveBeenCalled());
     });
 
     it('names the environment as the owner while the panel field is left blank', async () => {
@@ -105,10 +124,9 @@ describe('Settings — وجهة Google Drive في تبويب النسخ', () => 
             env: { enabled: true, remote: 'drive:from-env' },
         });
 
-        const field = await screen.findByLabelText('الوجهة');
-        expect(field).toHaveValue('');
+        expect(await screen.findByLabelText(/اسم الاتصال/)).toHaveValue('');
         expect(screen.getByText(/ملفُ الإعداداتِ يحكم/)).toBeInTheDocument();
-        expect(await screen.findByText(/متغيّرُ البيئةِ يحكم: drive:from-env/)).toBeInTheDocument();
+        expect(await screen.findByText(/لأنَّ اللوحةَ فارغة/)).toBeInTheDocument();
     });
 
     it('says plainly when the live test fails, and never as success', async () => {
@@ -120,7 +138,7 @@ describe('Settings — وجهة Google Drive في تبويب النسخ', () => 
                 : { data: { success: true, data: {} } },
         ));
 
-        await screen.findByLabelText('الوجهة');
+        await screen.findByLabelText(/اسم الاتصال/);
         await user.click(screen.getByRole('button', { name: /تجربةُ الوجهةِ الآن/ }));
 
         expect(await screen.findByText(/لا rclone في الحاوية/)).toBeInTheDocument();
@@ -130,7 +148,7 @@ describe('Settings — وجهة Google Drive في تبويب النسخ', () => 
     it('warns that nothing leaves the server while encryption is off', async () => {
         mountBackupTab({ ...driveFixture, encryptionEnabled: false, canPush: false, requested: true, state: 'blocked-no-encryption' });
 
-        await screen.findByLabelText('الوجهة');
+        await screen.findByLabelText(/اسم الاتصال/);
         expect(screen.getByText(/التشفيرُ مطفأٌ الآن/)).toBeInTheDocument();
         const card = screen.getByText(/نسخةٌ دوريّةٌ في Google Drive/).closest('div') as HTMLElement;
         expect(within(card).getByText(/دفعٌ خارجي مضبوط والتشفير مطفأ/)).toBeInTheDocument();
@@ -163,7 +181,7 @@ async function mountRuntimeTab(post: (apply: boolean) => unknown) {
             : Promise.resolve({ data: { success: true, data: {} } })
     ));
     const user = userEvent.setup();
-    await screen.findByLabelText('الوجهة');
+    await screen.findByLabelText(/اسم الاتصال/);
     await user.click(await screen.findByRole('tab', { name: /قيم التشغيل/ }));
     return user;
 }
@@ -234,7 +252,7 @@ describe('Settings — لحظةُ قطعِ الاشتراكِ في تبويب ا
                 : Promise.resolve({ data: { success: true, data: {} } })
         ));
         const user = userEvent.setup();
-        await screen.findByLabelText('الوجهة');
+        await screen.findByLabelText(/اسم الاتصال/);
         await user.click(await screen.findByRole('tab', { name: /قيم التشغيل/ }));
         await user.click(screen.getByRole('button', { name: /كم سطراً ينتهي فجراً/ }));
 

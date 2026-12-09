@@ -30,7 +30,10 @@ namespace ISPSystem.Services
         int LocalKept,
         int RemoteKept,
         string? Error,
-        string? Note);
+        string? Note,
+        // حزمةُ إعدادِ المضيفِ (config_*.zip.gz.enc) — null تعني أنَّها لم تُطلَبْ أو لم يُعثرْ عليها،
+        // لا أنَّ النسخةَ فاشلة: لذلك تُرى في الحالةِ ولا تُدخلُ في قرارِ النجاحِ.
+        string? ConfigFile = null);
 
     /// <summary>
     /// خط النسخ الاحتياطي المشفّر: نصّ mysqldump ← gzip ← AES-256-GCM ← دفع خارجي.
@@ -39,18 +42,20 @@ namespace ISPSystem.Services
     ///   Backup:Encryption:Enabled   = false  (يشغّل التشفير والتحقق)
     ///   Backup:Encryption:Passphrase أو PassphraseFile  — لا سرّ في المستودع
     ///   Backup:IncludeKeyRing       = true   (يُضمّ حلقة مفاتيح Data Protection داخل حزمة مشفّرة)
+    ///   Backup:IncludeServerConfig  = true   (يُضمّ إعدادُ المضيفِ — .env والنفقُ والجدارَ والوجهةُ — في حزمةٍ مشفّرةٍ)
+    ///   Backup:ConfigRoot           = /host-config (جذرُ القراءةِ فقطِ الذي تُركَّبُ عليه ملفاتُ المضيفِ)
     ///   Backup:EncryptedKeepCount   = 30     (أحدث 30 نسخة مشفّرة محلياً)
     ///   Backup:DeletePlainAfterEncrypt = false (لا نحذف نصّ الـ .sql قبل أن يتأكد أحد)
     ///   Backup:Offsite:Enabled      = false
     ///   Backup:Offsite:Remote       = اسم وجهة rclone مثل offsite:shamstc-backups
     ///   Backup:Offsite:KeepCount    = 30
     ///
-    /// منطق الحذف يعمل فقط على أسماء من نمطنا (backup_*/keyring_*) ولا يمسّ أي ملف آخر.
+    /// منطق الحذف يعمل فقط على أسماء من نمطنا (backup_*/keyring_*/config_*) ولا يمسّ أي ملف آخر.
     /// </summary>
     public class EncryptedBackupService
     {
         private static readonly Regex BackupName =
-            new Regex(@"^(backup|keyring)_\d{8}_\d{6}\.[A-Za-z0-9._-]+\.enc$", RegexOptions.Compiled);
+            new Regex(@"^(backup|keyring|config)_\d{8}_\d{6}\.[A-Za-z0-9._-]+\.enc$", RegexOptions.Compiled);
 
         // مفاتيحُ الكتالوجِ التي تكتبُها اللوحةُ في القاعدة: فارغةً يعني «لا رأيَ للوحةِ،
         // فمتغيّراتُ البيئة تحكم» — وهو ما يبقي سيرفرًا هيّأ الدفعَ من ملفِ البيئة يعملُ
@@ -131,7 +136,64 @@ namespace ISPSystem.Services
                 toolFound, keepCount > 0 ? keepCount : 30);
         }
 
-        /// <summary>وجهةُ الدفعِ الآن: اللوحةُ إن كُتبت فيها وجهةٌ، وإلا متغيّراتُ البيئة.</summary>
+        /// <summary>
+    /// كلُّ ما يُركَّبُ على المضيفِ من إعدادٍ: نصُّ القاعدةِ ومفاتيحُها في «.env»، وطريقُ
+    /// النفقِ في wg0.conf، ومن يُسمَعُ من الراديوس في قواعدِ nftables، واسمُ الموقعِ وشهاداتُهُ
+    /// في Caddyfile. لا شيءَ من هذا في git (ملفاتٌ متجاهَلةٌ بأسرارِها)، فبلا حِفظِهِ في
+    /// الحزمةِ المشفّرةِ يكونُ القرصُ الضائعُ شبكةً كاملةً تُعادُ من الصفرِ بيدٍ واحدة.
+    /// الأنماطُ نسبيّةٌ إلى Backup:ConfigRoot، والمونتاجُ للقراءةِ فقطِ في docker-compose.
+    /// </summary>
+    public static readonly string[] ConfigGlobs =
+    {
+        ".env",
+        "docker-compose.yml",
+        "infra/wireguard/config/wg0.conf",
+        "infra/wireguard/config/wg_confs/wg0.conf",
+        "infra/wireguard/docker-compose.wireguard.yml",
+        "infra/nftables/*.nft",
+        "infra/nftables/apply.sh",
+        "infra/caddy/Caddyfile",
+        "infra/rclone/docker-compose.offsite.yml",
+    };
+
+    /// <summary>لا يُدفَعُ ملفٌ أكبرَ من هذا في حزمةِ الإعدادِ: الإعدادُ صفحاتٌ لا أرشيفٌ، وحجمٌ شاذٌّ يعني أنَّ أحداً دفعَ قاعدةً إلى هنا.</summary>
+    public const long MaxConfigFileBytes = 2L * 1024 * 1024;
+
+    public sealed record BackupFileHit(string Relative, string Path, long Bytes);
+
+    /// <summary>
+    /// أيُّ ملفاتِ المضيفِ موجودةٌ فعلاً الآنَ وفي الحدِّ المسموح: دالةٌ صافيةٌ على جذرٍ
+    /// واحدٍ تُستعملُ في الحزمةِ وفي الشاشةِ معاً، فلا تعرضُ اللوحةُ قائمةً غيرَ ما سيُدفَعُ الليلةَ.
+    /// المجلدُ الذي بنفسِ الاسمِ (مونتاجٌ على مسارٍ غيرِ موجودٍ يولّدُهُ Dockerُ مجلداً) يُتجاوَزُ لأنَّهُ ليسَ ملفّاً.
+    /// </summary>
+    public static IReadOnlyList<BackupFileHit> PickConfigFiles(string? root)
+    {
+        var picked = new List<BackupFileHit>();
+        if (string.IsNullOrWhiteSpace(root) || !System.IO.Directory.Exists(root)) return picked;
+
+        foreach (var glob in ConfigGlobs)
+        {
+            var full = Path.Combine(root, glob.Replace('/', Path.DirectorySeparatorChar));
+            var dir = Path.GetDirectoryName(full);
+            if (dir == null || !System.IO.Directory.Exists(dir)) continue;
+
+            foreach (var path in System.IO.Directory.EnumerateFiles(dir, Path.GetFileName(full)))
+            {
+                long bytes;
+                try { bytes = new FileInfo(path).Length; }
+                catch { continue; }
+                if (bytes == 0 || bytes > MaxConfigFileBytes) continue;
+
+                var relative = Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/');
+                if (!picked.Any(p => string.Equals(p.Relative, relative, StringComparison.Ordinal)))
+                    picked.Add(new BackupFileHit(relative, path, bytes));
+            }
+        }
+
+        return picked.OrderBy(p => p.Relative, StringComparer.Ordinal).ToList();
+    }
+
+    /// <summary>وجهةُ الدفعِ الآن: اللوحةُ إن كُتبت فيها وجهةٌ، وإلا متغيّراتُ البيئة.</summary>
         public async Task<DriveTarget> ResolveDriveAsync()
         {
             var tool = _configuration["Backup:Offsite:Tool"];
@@ -236,7 +298,7 @@ namespace ISPSystem.Services
             // يجعلُ النسخةَ اليوميةَ تُصلحُ أثرَ سلفِها بدلَ أن يتراكمَ في صمت.
             BackupTempFiles.SweepStale();
             var drive = await ResolveDriveAsync();
-            string? encFile = null, keyRingFile = null, sha = null;
+            string? encFile = null, keyRingFile = null, configFile = null, sha = null;
             var verified = false;
             var offsite = new List<BackupFileResult>();
             var localKept = 0;
@@ -295,6 +357,7 @@ namespace ISPSystem.Services
                 if (verified)
                 {
                     keyRingFile = await TryBundleKeyRingAsync(dir, passphrase, ct);
+                    configFile = await TryBundleServerConfigAsync(dir, passphrase, ct);
 
                     if (_configuration.GetValue("Backup:DeletePlainAfterEncrypt", false))
                     {
@@ -308,7 +371,7 @@ namespace ISPSystem.Services
 
                 if (drive.CanPush && verified)
                 {
-                    foreach (var name in new[] { encFile, keyRingFile }.Where(n => !string.IsNullOrEmpty(n)))
+                    foreach (var name in new[] { encFile, keyRingFile, configFile }.Where(n => !string.IsNullOrEmpty(n)))
                     {
                         offsite.Add(await PushToOffsiteAsync(drive, Path.Combine(dir, name!), name!, ct));
                     }
@@ -319,7 +382,8 @@ namespace ISPSystem.Services
                 var report = new BackupRunReport(
                     at, ok, Path.GetFileName(plainPath), encFile, keyRingFile,
                     true, drive.CanPush, verified, sha, offsite, localKept, remoteKept,
-                    ok ? null : (offsite.FirstOrDefault(o => !o.OffsiteOk)?.Error ?? "التحقق لم يكتمل"), null);
+                    ok ? null : (offsite.FirstOrDefault(o => !o.OffsiteOk)?.Error ?? "التحقق لم يكتمل"), null,
+                    configFile);
                 LastRun = report;
                 Log(report);
                 return report;
@@ -423,10 +487,59 @@ namespace ISPSystem.Services
             }
         }
 
+        /// <summary>
+        /// حزمةُ إعدادِ المضيفِ داخلَ النسخةِ المشفّرةِ نفسها: بلا «.env» لا تُقامُ قاعدةٌ ولا
+        /// يُفتحُ نفقٌ، وبلا Caddyfile لا يعرفُ أحدٌ اسمَ الموقعِ. الوسيطُ المكشوفُ يُكتبُ في
+        /// المجلدِ الخاصِّ (0700) لا في مجلدِ الأرشفةِ — ملفٌّ مكشوفٌ فيه مفاتيحُ حيّةٌ بجوارَ
+        /// ثلاثينَ نسخةً مشفّرةٍ يبيعُ كلَّ ما حفظَتْهُ النسخُ. لا حزمةَ بلا تشفيرٍ إطلاقاً،
+        /// وفشلُها لا يُسقطُ النسخةَ: إعدادٌ ناقصٌ خيرٌ من قاعدةٍ بلا نسخة.
+        /// </summary>
+        private async Task<string?> TryBundleServerConfigAsync(string dir, string passphrase, CancellationToken ct)
+        {
+            var root = _configuration["Backup:ConfigRoot"];
+            if (!_configuration.GetValue("Backup:IncludeServerConfig", true)) return null;
+
+            var files = PickConfigFiles(root);
+            if (files.Count == 0)
+            {
+                _logger.LogWarning(
+                    "لم يُعثرْ على ملفِ إعدادٍ واحدٍ تحت {Root} — حزمةُ الإعدادِ لم تُنشأ (تُركَّبُ ملفاتُ المضيفِ هناك للقراءةِ فقطِ في docker-compose)",
+                    string.IsNullOrWhiteSpace(root) ? "Backup:ConfigRoot غير مضبوط" : root);
+                return null;
+            }
+
+            var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
+            var zip = BackupTempFiles.Create("config", ".zip");
+            var enc = Path.Combine(dir, $"config_{stamp}.zip.gz.enc");
+            try
+            {
+                File.Delete(zip);
+                using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+                {
+                    foreach (var f in files)
+                        archive.CreateEntryFromFile(f.Path, f.Relative, CompressionLevel.Optimal);
+                }
+
+                await BackupCrypto.EncryptFileAsync(zip, enc, passphrase, ct);
+                _logger.LogInformation("حزمةُ إعدادِ المضيفِ: {Count} ملفّاً في {File}", files.Count, Path.GetFileName(enc));
+                return Path.GetFileName(enc);
+            }
+            catch (Exception ex)
+            {
+                TryDelete(enc);
+                _logger.LogError(ex, "فشل تغليف إعداد المضيف");
+                return null;
+            }
+            finally
+            {
+                TryDelete(zip);
+            }
+        }
+
         private int PruneLocal(string dir, int keep)
         {
             if (keep <= 0) return Directory.GetFiles(dir, "*.enc").Length;
-            var families = new[] { "backup_", "keyring_" };
+            var families = new[] { "backup_", "keyring_", "config_" };
             var total = 0;
             foreach (var prefix in families)
             {
@@ -510,7 +623,7 @@ namespace ISPSystem.Services
                 .ToList();
 
             var kept = 0;
-            foreach (var family in new[] { "backup_", "keyring_" })
+            foreach (var family in new[] { "backup_", "keyring_", "config_" })
             {
                 var ordered = names.Where(n => n.StartsWith(family, StringComparison.Ordinal))
                                    .OrderByDescending(n => n, StringComparer.Ordinal)

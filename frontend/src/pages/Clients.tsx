@@ -48,6 +48,7 @@ import {
     Speed as SpeedIcon,
     VpnKey as PasswordIcon,
     Visibility as VisibilityIcon,
+    VisibilityOff as VisibilityOffIcon,
     VerifiedUser as VerifyIcon,
     CopyAll as CopyAllIcon,
     Wifi as WifiIcon,
@@ -138,6 +139,9 @@ export default function Clients() {
     // الرجوعُ عن تجديدٍ حدثٌ نادرٌ ومالٌ ذاهبٌ آتٍ، فحوارُهُ مستقلٌّ عن حوارِ التجديدِ
     // ولا يُفتَحُ إلا لمن لهُ clients.renew.undo.
     const [undoRenewalsOpen, setUndoRenewalsOpen] = useState(false);
+    // شريطُ النجاحِ بعدَ التجديدِ يحملُ يدَ الرجوعِ معه: الخطأُ يظهرُ لحظةَ وقوعِهِ،
+    // لا بعدَ تنقُّبٍ في قائمةٍ منقطةٍ لا يعرفُها الموظفُ وقتَ الذُّهولِ.
+    const [renewJustDone, setRenewJustDone] = useState(false);
     const [plans, setPlans] = useState<Plan[]>([]);
     const [branches, setBranches] = useState<any[]>([]);
     const [seeAllBranches, setSeeAllBranches] = useState(false);
@@ -164,6 +168,9 @@ export default function Clients() {
 
     // Forms / state
     const [editFormData, setEditFormData] = useState<any>({});
+    // إظهارُ الكلمةِ المكتوبةِ يدويّاً لا قراءتُها من مكانٍ ما: الخطأُ في حرفٍ يُرى قبلَ أن
+    // يُدفَعَ صاحبُهُ إلى صالةٍ لا بابَ له فيها.
+    const [pwVisible, setPwVisible] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
     const [liveStats, setLiveStats] = useState<any>(null);
     const [statusDialogOpen, setStatusDialogOpen] = useState(false);
@@ -181,7 +188,7 @@ export default function Clients() {
     const [submitting, setSubmitting] = useState(false);
 
     const navigate = useNavigate();
-    const { hasPermission } = useAuth();
+    const { hasPermission, isAdmin } = useAuth();
     const canVerify = hasPermission('clients.verify');
     const canSeeDuplicates = hasPermission('clients.duplicates');
     const canLink = hasPermission('clients.password.reset');
@@ -323,6 +330,9 @@ export default function Clients() {
             setEditFormData({
                 id: d.id ?? d.Id,
                 username: d.username ?? d.Username ?? '',
+                // لا تُقرأُ الكلمةُ ولا تُعادُ إلى الشاشةِ: الحقلُ للكتابةِ وحدَها،
+                // فالحالةُ الفارغةُ عندَ كلِّ فتحٍ هي التي تعني «لا تُغيّرْ شيئاً».
+                newPassword: '',
                 fullName: d.fullName ?? d.FullName ?? '',
                 firstName: d.firstName ?? d.FirstName ?? '',
                 lastName: d.lastName ?? d.LastName ?? '',
@@ -484,8 +494,15 @@ export default function Clients() {
     const handleSaveEdit = async () => {
         if (!selectedClient && !editFormData?.id) return;
         const id = selectedClient?.id ?? editFormData.id;
+        const newPass = String(editFormData.newPassword ?? '').trim();
+        // الحدُّ يُقالُ هنا لا بعدَ أن يضيعَ نصفُ العملِ في طلبٍ مرفوض.
+        if (newPass && (newPass.length < 4 || newPass.length > 64)) {
+            setError('كلمة المرور يجب أن تكون بين 4 و64 محرفاً');
+            return;
+        }
         setSubmitting(true);
         setError('');
+        let dataSaved = false;
         try {
             const payload = {
                 fullName: editFormData.fullName,
@@ -527,12 +544,24 @@ export default function Clients() {
                 boxNumber: editFormData.receiveType === 'Box' ? (editFormData.boxNumber || '') : '',
             };
             await api.put(`/clients/${id}`, payload);
-            setSuccess('تم تحديث بيانات العميل بنجاح');
-            setTimeout(() => setSuccess(''), 3000);
+            dataSaved = true;
+            // الكلمةُ تُرسَلُ بعدَ البياناتِ وبمنفذِها الخاصِّ لا داخلَ نفسِ الطلبِ: ذلكَ
+            // المسارُ هو الذي يكتبُ radcheck ويبلّغُ إن لم يُكتَبْ، فخلطُها ببطاقةِ العميلِ
+            // يُضيّعُ الخبرَ الأهمَّ — «البوابةُ تعرفُ كلمةً والإنترنتُ لا يعرفُها».
+            let note = 'تم تحديث بيانات العميل بنجاح';
+            if (newPass) {
+                const pr = await api.put(`/clients/${id}/password`, { password: newPass });
+                note = `${note} — ${pr.data?.message || 'تم ضبط كلمة المرور'}`;
+            }
+            setSuccess(note);
+            setTimeout(() => setSuccess(''), 5000);
             setEditDialogOpen(false);
+            setPwVisible(false);
             fetchClients();
         } catch (err: any) {
-            setError(err.response?.data?.message || err.response?.data?.Message || 'حدث خطأ أثناء التحديث');
+            const raw = err.response?.data?.message || err.response?.data?.Message || 'حدث خطأ أثناء التحديث';
+            setError(dataSaved ? `حُفِظَت البياناتُ لكنَّ كلمةَ المرورِ لم تُضبَطْ: ${raw}` : raw);
+            if (dataSaved) fetchClients();
         } finally {
             setSubmitting(false);
         }
@@ -649,7 +678,9 @@ export default function Clients() {
                         ? ''
                         : ' — لكن بطاقةَ RADIUS لم تُحدَّثْ بالكامل، فأعِدِ التفعيلَ من هنا قبلَ أن يعودَ المشتركُ إلى البيتِ'),
             );
-            setTimeout(() => setSuccess(''), 5000);
+            setRenewJustDone(canUndoRenewals);
+            // خمسةُ آلافِ جزءٍ من الثانيةِ لا تكفي يدَ من أخطأَ الباقةَ ليقرأَ ويقرّرَ الرجوعَ
+            setTimeout(() => { setSuccess(''); setRenewJustDone(false); }, 15000);
             setRenewDialogOpen(false);
             setRenewPlanId('');
             fetchClients();
@@ -925,7 +956,13 @@ const handleResetPasswordConfirm = async () => {
             </Box>
 
             {success && (
-                <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>
+                <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}
+                    action={renewJustDone ? (
+                        <Button size="small" color="inherit" startIcon={<UndoRenewIcon />}
+                            onClick={() => setUndoRenewalsOpen(true)}>
+                            تراجعٌ عن تجديدٍ
+                        </Button>
+                    ) : undefined}>
                     {success}
                 </Alert>
             )}
@@ -1187,7 +1224,7 @@ const handleResetPasswordConfirm = async () => {
                                                 </TableCell>
                                                 <TableCell>
                                                     <Typography variant="body2" color="text.secondary">
-                                                        {client.dataUsed || 'Bytes 0'}
+                                                        {client.dataUsed || '—'}
                                                     </Typography>
                                                 </TableCell>
                                                 <TableCell>
@@ -1220,6 +1257,9 @@ const handleResetPasswordConfirm = async () => {
                         setPage(0);
                     }}
                     labelRowsPerPage="عدد الصفوف:"
+                    labelDisplayedRows={({ from, to, count }) =>
+                        `${from}–${to} من ${count !== -1 ? count : `أكثر من ${to}`}`
+                    }
                 />
             </TableContainer>
 
@@ -1292,7 +1332,7 @@ const handleResetPasswordConfirm = async () => {
                         <ListItemIcon>
                             <UndoRenewIcon fontSize="small" color="warning" />
                         </ListItemIcon>
-                        <ListItemText>تراجعاتُ التجديدِ</ListItemText>
+                        <ListItemText>تراجعٌ عن تجديدٍ</ListItemText>
                     </MenuItem>
                 )}
 
@@ -1498,6 +1538,38 @@ const handleResetPasswordConfirm = async () => {
                             <Typography variant="subtitle2" fontWeight={700} gutterBottom>الحساب</Typography>
                             <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={2} mb={2}>
                                 <TextField fullWidth size="small" label="اسم المستخدم" value={editFormData.username || ''} InputProps={{ readOnly: true }} />
+                                {/* الحقلُ للمديرِ وحدَهُ لا للواجهةِ: منفذُ الضبطِ Adminٌ، فحقلٌ
+                                    يراهُ الموظفُ ثم يردُّهُ «ممنوعٌ» خانةٌ تُضيّعُ وقتَ الصالة. */}
+                                {detailMode === 'edit' && isAdmin ? (
+                                    <TextField
+                                        fullWidth size="small"
+                                        label="كلمة المرور"
+                                        type={pwVisible ? 'text' : 'password'}
+                                        value={editFormData.newPassword || ''}
+                                        autoComplete="new-password"
+                                        onChange={(e) => setEditField('newPassword', e.target.value)}
+                                        helperText={
+                                            (editFormData.newPassword || '').length > 0
+                                                ? 'تُحفظُ هذه وتُرسَلُ إلى RADIUS عندَ الضغطِ على «حفظ» — اتركها فارغةً إن لم تُردْ تغييرَها'
+                                                : 'فارغةٌ = لا تغيّرْ شيئاً (بين 4 و64 محرفاً)'
+                                        }
+                                        error={!!editFormData.newPassword && (String(editFormData.newPassword).trim().length < 4 || String(editFormData.newPassword).trim().length > 64)}
+                                        InputProps={{
+                                            endAdornment: (
+                                                <InputAdornment position="end">
+                                                    <IconButton
+                                                        size="small"
+                                                        onClick={() => setPwVisible((v) => !v)}
+                                                        aria-label={pwVisible ? 'أخفِ كلمة المرور' : 'أظهر كلمة المرور'}
+                                                        edge="end"
+                                                    >
+                                                        {pwVisible ? <VisibilityOffIcon fontSize="small" /> : <VisibilityIcon fontSize="small" />}
+                                                    </IconButton>
+                                                </InputAdornment>
+                                            ),
+                                        }}
+                                    />
+                                ) : null}
                                 <TextField fullWidth size="small" label="الرقم الوطني" value={editFormData.nationalId || ''}
                                     onChange={(e) => setEditField('nationalId', e.target.value)}
                                     InputProps={{ readOnly: detailMode === 'view' }} />

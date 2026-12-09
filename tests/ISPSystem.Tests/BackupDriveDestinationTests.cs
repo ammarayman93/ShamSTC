@@ -223,8 +223,10 @@ public sealed class BackupDriveDestinationTests
         return count;
     }
 
+    // «/*.nft» داخلَ نصٍّ مقصوصٍ ليست بدايةَ تعليقٍ: بلا شرطِ السابقِ تُقرأُ الحواجزُ
+    // خضراءَ على محارفَ لا على شيفرةٍ.
     private static string StripComments(string source) => System.Text.RegularExpressions.Regex.Replace(
-        System.Text.RegularExpressions.Regex.Replace(source, @"/\*.*?\*/", string.Empty,
+        System.Text.RegularExpressions.Regex.Replace(source, @"(?<![\w/])/\*.*?\*/", string.Empty,
             System.Text.RegularExpressions.RegexOptions.Singleline),
         @"^\s*//.*$", string.Empty, System.Text.RegularExpressions.RegexOptions.Multiline);
 

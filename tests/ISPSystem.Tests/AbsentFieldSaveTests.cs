@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using MySqlConnector;
 using Xunit;
@@ -317,8 +318,13 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
     private PlansController Plans()
     {
         var context = Context();
+        // لا اتصالَ راديوسياً في إعداداتِ هذهِ الاختباراتِ: الحقنُ مطلوبٌ للبنيةِ لا للقياسِ،
+        // فمسارُ الحفظِ الذي تُختبَرُ هنا لا يلمسُ بطاقةَ RADIUS من قريبٍ ولا بعيدٍ.
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>()).Build();
         return new PlansController(context,
-            new AuditService(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance));
+            new AuditService(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance),
+            new RadiusService(configuration, NullLogger<RadiusService>.Instance));
     }
 
     private static MaterialService Materials(AppDbContext context) =>

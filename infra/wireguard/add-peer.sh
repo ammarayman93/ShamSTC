@@ -121,10 +121,29 @@ if [ "$PEERS_AFTER" -ne "$((PEERS_BEFORE + 1))" ]; then
 fi
 
 # --- إعادة تحميل دون قطع الجلسات القائمة --------------------------------------
+# الصورةُ المطابقةُ ضرورةٌ لا نظامٌ: الحاويةُ عندَ الإقلاعِ تقرأُ /config/wg_confs
+# وحدهُ (svc-wireguard/run يُعدُّ *.conf فيه ثمَّ wg-quick up)، فمن يُحدِّثْ
+# config/wg0.conf وحدهُ يفقدِ الـ peers كلَّها عندَ أولِ إعادةِ تشغيلٍ.
+BOOT_CONF="$WG_DIR/config/wg_confs/wg0.conf"
+mkdir -p "$WG_DIR/config/wg_confs"
+cp -p "$CONF" "$BOOT_CONF" 2>/dev/null || cp "$CONF" "$BOOT_CONF"
+chmod 600 "$BOOT_CONF" 2>/dev/null || true
+if [ "$(grep -c '^\[Peer\]' "$BOOT_CONF" || true)" != "$PEERS_AFTER" ]; then
+  echo "خطأ: wg_confs/wg0.conf فيه $(grep -c '^\[Peer\]' "$BOOT_CONF") peer بدل $PEERS_AFTER — إعادةُ التشغيلِ ستَمحو أحدهم" >&2
+  exit 1
+fi
+
 if docker ps --format '{{.Names}}' | grep -q '^shamstc-wireguard$'; then
   $COMPOSE exec -T wireguard bash -c \
     'wg syncconf wg0 <(wg-quick strip /config/wg0.conf)' \
     && echo "✓ تم تحميل الـ Peer الجديد على السيرفر (دون قطع أي اتصال قائم)"
+  # wg-quick ينصبُّ الطرقِ في «up» لا في syncconf: بلا هذه الحلقةِ يبقى برجٌ أُضيف
+  # للتوِّ بلا طريقٍ حتى تُعادَ تشغيلَ الحاويةُ (قياسٌ 2026-12-09: 12 بطاقةٍ كانت
+  # تصلُ إلى البوابةِ العامَّةِ لا إلى النفقِ لأن لا routeٌ لشبكاتِها).
+  for net in $(printf '%s' "$ALLOWED_IPS" | tr ',' '\n' | tr -d '[:space:]' | grep -v '/32$'); do
+    $COMPOSE exec -T wireguard ip route replace "$net" dev wg0 \
+      && echo "✓ طريقٌ: $net dev wg0"
+  done
 else
   echo "! الحاوية غير مشغّلة — شغّلها ثم أعد التحميل: $COMPOSE up -d"
 fi

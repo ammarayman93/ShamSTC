@@ -27,9 +27,8 @@ import {
 import { useAuth } from '../context/AuthContext';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
 import { useNavigate } from 'react-router-dom';
-import { keyframes } from '@mui/material/styles';
+import { alpha, keyframes, useTheme } from '@mui/material/styles';
 import type { SxProps, Theme } from '@mui/material/styles';
-import { colors } from '../theme/theme';
 import { BrandMark, BrandTagline } from '../components/Brand';
 import AnimatedBackdrop from '../components/AnimatedBackdrop';
 
@@ -51,7 +50,8 @@ const fieldSx: SxProps<Theme> = {
   '& .MuiInputBase-root.Mui-focused::after': {
     borderBottom: '2px solid',
     borderBottomColor: (t: Theme) => t.palette.primary.main,
-    filter: 'drop-shadow(0 7px 11px rgba(236,178,18,0.45))',
+    // ظلُّ التوهّجِ من اللونِ الأساسيِّ نفسه، فلا يتباعَدُ عن العلامةِ عندَ تعديلِ اللوحة
+    filter: (t: Theme) => `drop-shadow(0 7px 11px ${alpha(t.palette.primary.main, 0.45)})`,
   },
   '& .MuiInputLabel-root': { color: (t: Theme) => (t.palette.mode === 'dark' ? 'rgba(255,255,255,0.56)' : t.palette.text.secondary) },
   '& .MuiInputLabel-root.Mui-focused': { color: (t: Theme) => t.palette.primary.main },
@@ -63,8 +63,8 @@ const highlights = [
   { icon: <Hub sx={{ fontSize: 19 }} />, label: 'مراقبة الروابط والأبراج' },
 ];
 
-// الحوافُّ النيونيةُ لا تُرسمُ كإطارٍ كامل، بل قوسانِ عند زاويتين فقط: ذهبيٌّ أعلىَ اليمين
-// حيث يبدأُ القراءةُ في العربية، وفضّيٌّ أسفلَ اليسار. التدرّجُ يمشي على القطر لأنّ مجموعَ
+// الحوافُّ النيونيةُ لا تُرسمُ كإطارٍ كامل، بل قوسانِ عند زاويتين فقط: ذهبيٌّ عند زاويةِ بدايةِ
+// القراءة، حيث يبدأُ الناطقُ بالعربية، وفضيٌّ عند زاويةِ نهايتِها. التدرّجُ يمشي على القطر لأنّ مجموعَ
 // الإحداثيّتين يزدادُ رتيبًا على طولِ المسار، فيكونُ الذروةُ عندَ الزاويةِ والطرفانِ ذابلان.
 // نصفُ قطرِ القوسِ أكبرٌ من تقويرِ البطاقةِ ومتعمَّدٌ ذلك: القوسُ يسبقُ الحافّةَ قليلًا عند
 // الزاويةِ فيبدو مرسومًا حولَها لا عليها، وحينَ يصغرُ عنها ينغرسُ داخلَها وتُنقصَمُ السلسلة.
@@ -73,7 +73,14 @@ const ARC_PATH_A = 'M 26 0 H 168 A 32 32 0 0 1 200 32 V 174';
 const ARC_PATH_B = 'M 0 26 V 168 A 32 32 0 0 0 32 200 H 174';
 
 function EdgeArcs() {
-  const arc = (d: string, id: string, tone: string, pos: Record<string, number>) => (
+  const theme = useTheme();
+  // الإحداثيَّاتُ منطقيَّةٌ لا فيزيائيَّة: القوسُ الذهبيُّ يسكنُ حافَّةَ بدايةِ القراءة، والفضيُّ
+  // حافَّةَ نهايتِها، فينقلِبُ موضِعُهما مع الاتجاهِ بلا شرط. لكنَّ نصَّ الـ path مكتوبٌ بإحداثيَّاتٍ
+  // فيزيائيَّةٍ لا تعرفُ الاتجاه، فتُقلَّبُ لوحةُ الـ svg أفقيًّا في اللاتينيَّة وحدَها كي تعودَ
+  // الزاويةُ المنحنيةُ إلى رأسِ البطاقة؛ وهكذا يبقى المنظرُ العربيُّ مطابقًا تمامًا لما كان.
+  const mirror = theme.direction === 'ltr' ? 'scaleX(-1)' : 'none';
+
+  const arc = (d: string, id: string, tone: string, pos: Record<string, string | number>) => (
     <Box sx={{ position: 'absolute', width: ARC, height: ARC, ...pos }}>
       <Box
         component="svg"
@@ -84,7 +91,8 @@ function EdgeArcs() {
           width: '100%',
           height: '100%',
           overflow: 'visible',
-          filter: `drop-shadow(0 0 6px ${tone}66)`,
+          transform: mirror,
+          filter: `drop-shadow(0 0 6px ${alpha(tone, 0.4)})`,
         }}
       >
         <defs>
@@ -102,8 +110,8 @@ function EdgeArcs() {
 
   return (
     <Box aria-hidden="true" sx={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 2 }}>
-      {arc(ARC_PATH_A, 'shamArcGold', colors.primary.main, { top: 0, right: 0 })}
-      {arc(ARC_PATH_B, 'shamArcSilver', colors.secondary.light, { bottom: 0, left: 0 })}
+      {arc(ARC_PATH_A, 'shamArcGold', theme.palette.primary.main, { top: 0, insetInlineStart: 0 })}
+      {arc(ARC_PATH_B, 'shamArcSilver', theme.palette.secondary.light, { bottom: 0, insetInlineEnd: 0 })}
     </Box>
   );
 }
@@ -169,8 +177,16 @@ export default function Login() {
             width: '100%',
             overflow: 'hidden',
             borderRadius: 6,
-            border: '1px solid rgba(255,255,255,0.10)',
-            boxShadow: '0 40px 100px rgba(0,0,0,0.62)',
+            // الحافُّ والظلُّ من اللوحةِ لا من أسودَ ثابت: الظلُّ الثقيلُ صالحٌ على داكنٍ،
+            // أمّا على خلفيةٍ فاتحةٍ فيجبُ أن يبقى أعمقَ من الورقِ قليلًا لا بقعةً سوداء.
+            border: (t) => `1px solid ${
+              t.palette.mode === 'dark'
+                ? alpha(t.palette.common.white, 0.1)
+                : alpha(t.palette.common.black, 0.07)
+            }`,
+            boxShadow: (t) => (t.palette.mode === 'dark'
+              ? `0 40px 100px ${alpha(t.palette.common.black, 0.62)}`
+              : `0 30px 76px -30px ${alpha(t.palette.common.black, 0.3)}`),
           }}
         >
           {/* لوحة العلامة تبقى داكنة في الوضعين، فالشعار مصمَّم على أسود */}
@@ -185,13 +201,16 @@ export default function Login() {
               color: '#fff',
               position: 'relative',
               background: 'linear-gradient(158deg, #0b0b0f 0%, #06060a 48%, #171104 100%)',
-              borderLeft: '1px solid rgba(255,255,255,0.07)',
+              // الفاصلُ بينَ اللوحتين على الحافّةِ المنطقيّةِ النهائيّة: هو اليسارُ في العربيةِ واليمينُ
+              // في اللاتينية، لأنَّ لوحةَ العلامةِ تسبقُ لوحةَ النموذجِ في ترتيبِ القراءة.
+              borderInlineEnd: '1px solid rgba(255,255,255,0.07)',
               '&::after': {
                 content: '""',
                 position: 'absolute',
                 inset: 0,
                 pointerEvents: 'none',
-                background: 'radial-gradient(560px 380px at 88% 2%, rgba(236,178,18,0.22), transparent 66%)',
+                background: (t) =>
+                  `radial-gradient(560px 380px at 88% 2%, ${alpha(t.palette.primary.main, 0.22)}, transparent 66%)`,
               },
             }}
           >
@@ -206,7 +225,8 @@ export default function Login() {
             </Box>
 
             <Box sx={{ position: 'relative', zIndex: 1 }}>
-              <Typography sx={{ fontSize: '.72rem', fontWeight: 700, letterSpacing: '.14em', color: '#ECB212', mb: 1 }}>
+              {/* اللوحةُ داكنةٌ في الوضعين، فدرجةُ العلامةِ عليها هي primary.main في كليهما */}
+              <Typography sx={{ fontSize: '.72rem', fontWeight: 700, letterSpacing: '.14em', color: 'primary.main', mb: 1 }}>
                 نظام إدارة مزوّد الخدمة
               </Typography>
               <Typography variant="h4" sx={{ color: '#fff', fontWeight: 800, mb: 1 }}>
@@ -226,9 +246,10 @@ export default function Login() {
                         width: 34,
                         height: 34,
                         borderRadius: 2,
-                        color: '#ECB212',
-                        bgcolor: 'rgba(236,178,18,0.12)',
-                        border: '1px solid rgba(236,178,18,0.22)',
+                        color: 'primary.main',
+                        // الأرضيةُ والحافُّ درجتانِ من اللونِ نفسِه بـ alpha، لا رقمانِ ثابتانِ يتبعانِ العلامة
+                        bgcolor: (t) => alpha(t.palette.primary.main, 0.12),
+                        border: (t) => `1px solid ${alpha(t.palette.primary.main, 0.22)}`,
                       }}
                     >
                       {item.icon}
@@ -344,7 +365,9 @@ export default function Login() {
                   borderRadius: '999px',
                   borderWidth: 1.6,
                   borderColor: 'primary.main',
-                  color: (t) => (t.palette.mode === 'dark' ? '#F0D063' : 'primary.dark'),
+                  // الفاتحُ يلبسُ درجةَ العلامةِ الداكنةَ ليقرأَ فوقَ الأبيض، والداكنُ يلبسُ الفاتحة:
+                  // كلاهما من اللوحةِ نفسها، فمسارُ accentText المشتركُ في theme.ts هو المتَّبَع هنا.
+                  color: (t) => (t.palette.mode === 'dark' ? t.palette.primary.light : t.palette.primary.dark),
                   fontWeight: 800,
                   fontSize: '.98rem',
                   letterSpacing: 0,
@@ -353,7 +376,7 @@ export default function Login() {
                     borderWidth: 1.6,
                     bgcolor: 'primary.main',
                     color: 'primary.contrastText',
-                    boxShadow: '0 16px 34px -16px rgba(236,178,18,0.85)',
+                    boxShadow: (t) => `0 16px 34px -16px ${alpha(t.palette.primary.main, 0.85)}`,
                   },
                 }}
                 disabled={loading}

@@ -1,6 +1,7 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Box } from '@mui/material';
-import { keyframes } from '@mui/material/styles';
+import { alpha, darken, lighten, keyframes, useTheme } from '@mui/material/styles';
+import type { Theme } from '@mui/material/styles';
 import { colors } from '../theme/theme';
 
 interface Node {
@@ -17,9 +18,69 @@ interface Pulse {
   speed: number;
 }
 
-// المسرح داكنٌ دائمًا لأن العلامة مصمّمة على أسود، فلا تُشتقّ هذه الدرجات من الوضع الفاتح
-const SILVER = colors.secondary.main;
-const GOLD = colors.primary.main;
+// لا يُكتب هنا أي درجة يدويًّا: الذهبُ من primary.main، والفضُّ من secondary.main (لوحةُ الوضعِ
+// الفاتحِ تختارُ له درجةً أغمقَ بنفسها)، والقناعُ من محايداتِ اللوحة. فينقلبُ المسرحُ كلُّه مع
+// الوضع دفعةً واحدة، ويبقى الداكنُ مطابقًا ما كان لأنّ قيمَ اللوحةِ فيه هي نفسها القديمة.
+interface BackdropTones {
+  /** أرضيةُ اللوحة */
+  base: string;
+  /** طبقتا القناعِ فوقَ الشبكة: فتحةٌ في الوسط وتعميقٌ عند الأطراف */
+  veil: string;
+  /** توهّجا الهالتينِ */
+  haloGold: string;
+  haloSilver: string;
+  /** العقدةُ المحورية ومسارُ الحزمة */
+  core: string;
+  /** العقدةُ الثانوية */
+  node: string;
+  /** الروابط */
+  edge: string;
+  /** الشرارات */
+  spark: string;
+  /** رأسُ النبضة */
+  head: string;
+}
+
+const buildTones = (theme: Theme): BackdropTones => {
+  const { palette } = theme;
+  const gold = palette.primary.main;
+
+  if (palette.mode === 'dark') {
+    // أسودُ المسرحِ أعمقُ من خلفيةِ اللوحةِ قليلًا حتى تتقدّمَ البطاقةُ عليها
+    const deep = darken(palette.background.default, 0.22);
+    return {
+      base: deep,
+      veil:
+        `radial-gradient(900px 560px at 50% 46%, ${alpha(deep, 0.78)} 0%, ${alpha(deep, 0.34)} 46%, transparent 72%), ` +
+        `linear-gradient(180deg, ${alpha(deep, 0.24)}, ${alpha(deep, 0.62)})`,
+      haloGold: alpha(gold, 0.11),
+      haloSilver: alpha(palette.secondary.main, 0.09),
+      core: gold,
+      node: palette.secondary.main,
+      edge: alpha(palette.common.white, 0.09),
+      spark: alpha(palette.common.white, 0.95),
+      head: lighten(gold, 0.62),
+    };
+  }
+
+  // الفاتحُ ليس قلبًا آليًّا للألوان: الذهبيُّ يُداكَنُ ليَكفيَ تباينُهُ فوقَ الورق، والقناعُ أبيضُ
+  // في الوسطِ محايدٌ عند الأطراف، فلا تبهتُ العُقدُ ولا يضيعُ النصُّ المجاورُ للبطاقة.
+  const sheet = palette.background.paper;
+  const amber = darken(gold, 0.18);
+  return {
+    base: palette.background.default,
+    veil:
+      `radial-gradient(900px 560px at 50% 46%, ${alpha(sheet, 0.9)} 0%, ${alpha(sheet, 0.52)} 46%, transparent 72%), ` +
+      `linear-gradient(180deg, ${alpha(sheet, 0.42)}, ${alpha(colors.neutral[500], 0.16)})`,
+    haloGold: alpha(gold, 0.22),
+    haloSilver: alpha(palette.secondary.main, 0.15),
+    core: amber,
+    node: palette.secondary.main,
+    edge: alpha(colors.neutral[600], 0.22),
+    spark: alpha(gold, 0.9),
+    head: palette.primary.dark,
+  };
+};
 
 // الرتبُ نسبٌ من العرض والارتفاع لا بكسلات: هكذا تحفظُ الشبكةُ تركيبتَها عند تغييرِ الحجم،
 // وهي مقصودةٌ على الأطراف لأنّ وسطَ الشاشة مخصّصٌ للبطاقة.
@@ -72,6 +133,10 @@ const haloB = keyframes`
  */
 export default function AnimatedBackdrop() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const theme = useTheme();
+  // الدرجاتُ تُشتقُّ من الثيم الجاري: عندَ تبديلِ الوضعِ تتغيّرُ قائمةُ تبعيّاتِ الأثر،
+  // فتُعادُ حلقةُ الرسمِ من أولِها بلوحةِ الوضعِ الآخر بلا إعادةِ تحميل.
+  const tones = useMemo(() => buildTones(theme), [theme]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -146,7 +211,7 @@ export default function AnimatedBackdrop() {
         const py = s.y * height;
         const k = 7 * tw + 2;
         ctx.globalAlpha = tw;
-        ctx.fillStyle = '#ffffff';
+        ctx.fillStyle = tones.spark;
         ctx.beginPath();
         ctx.moveTo(px, py - k);
         ctx.quadraticCurveTo(px, py, px + k, py);
@@ -160,7 +225,7 @@ export default function AnimatedBackdrop() {
 
     const drawEdges = () => {
       ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255,255,255,0.09)';
+      ctx.strokeStyle = tones.edge;
       for (let i = 0; i < EDGES.length; i += 1) {
         const a = place(NODES[EDGES[i][0]]);
         const b = place(NODES[EDGES[i][1]]);
@@ -182,16 +247,16 @@ export default function AnimatedBackdrop() {
           if (t < 0) continue;
           const q = onCurve(a, c, b, t);
           ctx.globalAlpha = 0.42 - k * 0.062;
-          ctx.fillStyle = GOLD;
+          ctx.fillStyle = tones.core;
           ctx.beginPath();
           ctx.arc(q.x, q.y, 2.3 - k * 0.24, 0, Math.PI * 2);
           ctx.fill();
         }
         const head = onCurve(a, c, b, p.t);
         ctx.globalAlpha = 1;
-        ctx.shadowColor = GOLD;
+        ctx.shadowColor = tones.core;
         ctx.shadowBlur = 11;
-        ctx.fillStyle = '#FBE7A8';
+        ctx.fillStyle = tones.head;
         ctx.beginPath();
         ctx.arc(head.x, head.y, 2.5, 0, Math.PI * 2);
         ctx.fill();
@@ -203,7 +268,7 @@ export default function AnimatedBackdrop() {
       NODES.forEach((n) => {
         const p = place(n);
         const beat = 0.5 + 0.5 * Math.sin(elapsed / 1500 + n.seed * 2.2);
-        const tone = n.core ? GOLD : SILVER;
+        const tone = n.core ? tones.core : tones.node;
         const half = n.size / 2;
         ctx.save();
         ctx.translate(p.x, p.y);
@@ -280,7 +345,7 @@ export default function AnimatedBackdrop() {
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [tones]);
 
   return (
     <Box
@@ -291,7 +356,7 @@ export default function AnimatedBackdrop() {
         zIndex: 0,
         pointerEvents: 'none',
         overflow: 'hidden',
-        bgcolor: '#06070a',
+        bgcolor: tones.base,
       }}
     >
       <Box
@@ -302,7 +367,7 @@ export default function AnimatedBackdrop() {
           top: '-26vmax',
           right: '-18vmax',
           borderRadius: '50%',
-          background: `radial-gradient(circle, ${GOLD}1c 0%, transparent 62%)`,
+          background: `radial-gradient(circle, ${tones.haloGold} 0%, transparent 62%)`,
           filter: 'blur(6px)',
           animation: `${haloA} 26s ease-in-out infinite`,
         }}
@@ -315,7 +380,7 @@ export default function AnimatedBackdrop() {
           bottom: '-24vmax',
           left: '-16vmax',
           borderRadius: '50%',
-          background: `radial-gradient(circle, ${SILVER}18 0%, transparent 64%)`,
+          background: `radial-gradient(circle, ${tones.haloSilver} 0%, transparent 64%)`,
           filter: 'blur(6px)',
           animation: `${haloB} 34s ease-in-out infinite`,
         }}
@@ -329,8 +394,7 @@ export default function AnimatedBackdrop() {
         sx={{
           position: 'absolute',
           inset: 0,
-          background:
-            'radial-gradient(900px 560px at 50% 46%, rgba(6,7,10,0.78) 0%, rgba(6,7,10,0.34) 46%, transparent 72%), linear-gradient(180deg, rgba(6,7,10,0.24), rgba(6,7,10,0.62))',
+          background: tones.veil,
         }}
       />
     </Box>

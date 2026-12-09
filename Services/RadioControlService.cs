@@ -738,6 +738,16 @@ namespace ISPSystem.Services
             if (input.Port is <= 0 or >= 65536)
                 throw new Exception("منفذٌ غير صالح (1–65535)");
 
+            // المنفذُ والتشفيرُ وجهٌ واحدٌ لا خيارانِ مستقلّانِ: httpsٌ على 80 وhttpٌ على
+            // 443 يُخرجانِ «تعذّرَ الوصول» على جهازٍ حيٍّ يُجابُ على السؤالِ لو كانَ
+            // مكتوباً صحيحاً. القياسُ على هذه الشبكةِ (2026-12-09): ثمانِ علَبٍ تخدمُ
+            // صفحةً عاديّةً على 80 ولا تعرفُ TLS، وبطاقةٌ واحدةٌ على الأقلِّ مكتوبةٌ
+            // https://…:80 — فالتعارضُ يُرفَضُ عندَ الحفظِ لا بعدَ أن يُقرأَ فشلاً.
+            if (input.UseTls && input.Port == 80)
+                throw new Exception("تعارضُ منفذٍ وتشفيرٍ: المنفذُ 80 يقدّم صفحةً بلا TLS — أطفئ TLS أو اجعلِ المنفذَ 443");
+            if (!input.UseTls && input.Port == 443)
+                throw new Exception("تعارضُ منفذٍ وتشفيرٍ: المنفذُ 443 يعملُ بـ TLS عادةً — فعّل TLS أو اجعلِ المنفذَ 80");
+
             if (input.ClientId != null && !await _context.Clients.AnyAsync(c => c.Id == input.ClientId))
                 throw new Exception("المشترك المحدد غير موجود");
 

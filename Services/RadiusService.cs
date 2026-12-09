@@ -609,6 +609,69 @@ namespace ISPSystem.Services
             }
         }
 
+        /// <summary>
+        /// ما يسحبُهُ كلُّ مشتركٍ فعلاً: عددُ الأسماءِ لكلِّ قيمةِ Mikrotik-Rate-Limit في
+        /// radreply. القراءةُ من البطاقةِ لا من دفترِ الباقاتِ ضرورةٌ لا ترفٌ، لأنَّ تغييرَ
+        /// السرعةِ من شاشةِ المشتركِ أو من تحكّمِ الجهازِ يكتبُ radreply ولا يلمسُ اشتراكاً
+        /// ولا باقةً — فتسميةُ «أهلُ أربعِ ميغا» لا تُعرَفُ إلا من هنا.
+        /// </summary>
+        public async Task<Dictionary<string, int>> GetSpeedGroupsAsync()
+        {
+            var map = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            if (!HasDatabase) return map;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    @"SELECT value, COUNT(DISTINCT username)
+                      FROM radreply
+                      WHERE attribute = 'Mikrotik-Rate-Limit' AND value IS NOT NULL AND value <> ''
+                      GROUP BY value
+                      ORDER BY COUNT(DISTINCT username) DESC",
+                    conn);
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync())
+                {
+                    var speed = r.IsDBNull(0) ? "" : r.GetString(0).Trim();
+                    if (speed.Length == 0) continue;
+                    map[speed] = Convert.ToInt32(r.GetValue(1));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetSpeedGroupsAsync failed");
+            }
+            return map;
+        }
+
+        /// <summary>أسماءُ من قيمتُهم هذهِ الحرفياً في radreply. المطابقةُ حرفيةٌ عمدًا:
+        /// «4M» و«4M/4M» سرعتانِ عندَ الراوترِ لا واحدةٌ عندَ المُسمّي.</summary>
+        public async Task<List<string>> GetUsernamesBySpeedAsync(string speed)
+        {
+            var names = new List<string>();
+            if (!HasDatabase || string.IsNullOrWhiteSpace(speed)) return names;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    @"SELECT DISTINCT username FROM radreply
+                      WHERE attribute = 'Mikrotik-Rate-Limit' AND value = @s", conn);
+                cmd.Parameters.AddWithValue("@s", speed.Trim());
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync())
+                {
+                    if (!r.IsDBNull(0)) names.Add(r.GetString(0));
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetUsernamesBySpeedAsync failed: {Speed}", speed);
+            }
+            return names;
+        }
+
         /// <summary>كم خطّاً مفتوحاً لكل اسم — هنا تُقاس «جلسة واحدة على أي برج».</summary>
         public async Task<Dictionary<string, int>> GetOpenSessionCountsAsync()
         {

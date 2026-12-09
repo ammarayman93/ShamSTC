@@ -39,6 +39,16 @@ const emptySettings: any = {
 const num = (v: any) => (v === '' || v == null ? null : Number(v));
 const when = (v?: string) => (v ? new Date(v).toLocaleString('ar-EG', { dateStyle: 'short', timeStyle: 'short' }) : '—');
 
+// المنفذُ وTLS وجهٌ واحدٌ لا خانيتانِ مستقلّتانِ: httpsٌ على 80 وhttpٌ على 443
+// يُخرجانِ «تعذّرَ الوصول» على علبةٍ حيّةٍ — فالشاشةُ تقولُها قبلَ الحفظِ لا بعدَهُ.
+export const tlsClash = (port: any, useTls: any): string => {
+  const p = String(port ?? '').trim();
+  if (!p) return '';
+  if (useTls && p === '80') return 'المنفذُ 80 يقدّم صفحةً بلا TLS — أطفئ TLS أو اجعل المنفذ 443';
+  if (!useTls && p === '443') return 'المنفذُ 443 يعملُ بـ TLS عادةً — فعّل TLS أو اجعل المنفذ 80';
+  return '';
+};
+
 export default function RadioDevices() {
   const ask = useConfirm();
   // عمقُ الرابط من شاشة البرج: /radios?towerId=7 يفتح السجل على أجهزة ذلك البرج وحده.
@@ -149,6 +159,8 @@ export default function RadioDevices() {
 
   const saveCard = async () => {
     if (!form.name.trim()) { setError('اسم الجهاز مطلوب'); return; }
+    const clash = tlsClash(form.port, form.useTls);
+    if (clash) return;   // الحقلُ نفسُهُ يقولُ السببَ تحتَه: لا حاجةَ لصرخةٍ ثانيةٍ أعلى النموذجِ
     setSaving(true);
     setError('');
     const payload = {
@@ -515,6 +527,8 @@ export default function RadioDevices() {
             </Grid>
             <Grid item xs={6} md={2}>
               <TextField fullWidth label="المنفذ" value={form.port} placeholder="443 / 8728"
+                error={!!tlsClash(form.port, form.useTls)}
+                helperText={tlsClash(form.port, form.useTls) || undefined}
                 onChange={(e) => setForm({ ...form, port: e.target.value })} />
             </Grid>
             <Grid item xs={6} md={3}>

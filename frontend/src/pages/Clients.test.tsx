@@ -11,9 +11,13 @@ const api = vi.hoisted(() => ({
     delete: vi.fn(),
 }));
 
+// الحقلُ السريُّ للمديرِ وحدَهُ، فالصلاحيةُ تُختبَرُ لا تُفترَضُ: رايةٌ مقلوبةٌ هنا تعني
+// أنَّ اختباراً ينجو وموظفاً في الصالةِ يُرفضُ طلبُهُ.
+const auth = vi.hoisted(() => ({ isAdmin: false }));
+
 vi.mock('../services/api', () => ({ default: api }));
 vi.mock('../context/AuthContext', () => ({
-    useAuth: () => ({ hasPermission: () => false }),
+    useAuth: () => ({ hasPermission: () => false, isAdmin: auth.isAdmin }),
 }));
 
 const client = {
@@ -45,6 +49,7 @@ const setSubscriptionDates = async () => {
 
 describe('Clients edit', () => {
     beforeEach(() => {
+        auth.isAdmin = false;
         api.get.mockImplementation(async (url: string) => {
             if (url === '/clients') {
                 return { data: { success: true, data: { data: [client], total: 1 } } };
@@ -362,5 +367,101 @@ describe('Clients edit', () => {
         expect(await screen.findByText('لم تُقرأ حالته')).toBeInTheDocument();
         expect(screen.queryByText('غير متصل')).toBeNull();
         expect(screen.queryByText('متصل')).toBeNull();
+    });
+
+    // ===== كلمةُ المرورِ من «تعديل البيانات» =====
+
+    it('does not touch the password endpoint when the field is left empty', async () => {
+        // الحقلُ الفارغُ «لا تُغيّرْ شيئاً»، لا «اكتبْ كلمةً فارغةً» ولا «أعِدْ توليدَها»:
+        // من مسحَ الخانةَ بطريقِ الخطأِ لا يجبُ أن يبدّلَ سرَّ مشتركٍ حيٍّ.
+        auth.isAdmin = true;
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        const pw = await screen.findByLabelText('كلمة المرور');
+        expect(pw).toHaveValue('');
+        await user.click(screen.getByRole('button', { name: 'حفظ التعديلات' }));
+
+        await waitFor(() => expect(api.put).toHaveBeenCalledWith('/clients/7', expect.anything()));
+        expect(api.put).not.toHaveBeenCalledWith('/clients/7/password', expect.anything());
+    });
+
+    it('sends a typed password to its own endpoint after the card is saved', async () => {
+        auth.isAdmin = true;
+        api.put.mockImplementation(async (url: string) => (url === '/clients/7/password'
+            ? { data: { success: true, data: { radiusUpdated: true }, message: 'تم ضبط كلمة المرور في البوابة وفي RADIUS معاً' } }
+            : { data: { success: true, data: {} } }));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        await user.type(screen.getByLabelText('كلمة المرور'), 's7cret-pass');
+        await user.click(screen.getByRole('button', { name: 'حفظ التعديلات' }));
+
+        await waitFor(() => expect(api.put).toHaveBeenCalledWith(
+            '/clients/7/password', { password: 's7cret-pass' }));
+        // الشاشةُ تنقلُ قولَ الخادمِ كلَّهُ: «في البوابةِ وفي RADIUSِ معاً» هي البشارةُ،
+        // ولو اكتفتْ بـ «تمَّ التحديثِ» لظنَّ المديرُ أنَّ الإنترنتَ صارَ يفتحُ بابَهُ.
+        expect(await screen.findByText(/تم ضبط كلمة المرور في البوابة وفي RADIUS معاً/)).toBeInTheDocument();
+    });
+
+    it('repeats the server warning when radius never got the new secret', async () => {
+        auth.isAdmin = true;
+        api.put.mockImplementation(async (url: string) => (url === '/clients/7/password'
+            ? { data: { success: true, data: { radiusUpdated: false }, message: 'تم ضبط كلمة المرور في البوابة — لكن سطر RADIUS لم يُكتَبْ، فالإنترنت ما زال على الكلمة القديمة' } }
+            : { data: { success: true, data: {} } }));
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        await user.type(screen.getByLabelText('كلمة المرور'), 's7cret-pass');
+        await user.click(screen.getByRole('button', { name: 'حفظ التعديلات' }));
+
+        expect(await screen.findByText(/لكن سطر RADIUS لم يُكتَبْ/)).toBeInTheDocument();
+    });
+
+    it('refuses a too-short password before it asks the network', async () => {
+        auth.isAdmin = true;
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        await user.type(screen.getByLabelText('كلمة المرور'), 'abc');
+        await user.click(screen.getByRole('button', { name: 'حفظ التعديلات' }));
+
+        expect(await screen.findByText('كلمة المرور يجب أن تكون بين 4 و64 محرفاً')).toBeInTheDocument();
+        expect(api.put).not.toHaveBeenCalled();
+    });
+
+    it('hides the field from an employee because the endpoint is admin-only', async () => {
+        // حقلٌ يظهرُ ثم يردُّ «ممنوعٌ» يُضيّعُ بطاقةً كاملةً في الصالةِ.
+        auth.isAdmin = false;
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        await screen.findByLabelText('تاريخ الولادة');
+        expect(screen.queryByLabelText('كلمة المرور')).toBeNull();
     });
 });

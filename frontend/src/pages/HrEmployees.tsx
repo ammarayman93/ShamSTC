@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 
 import {
-    Alert, Box, Button, Checkbox, Chip, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle,
-    Divider, FormControlLabel, Grid, IconButton, MenuItem, Paper, Stack, Switch, Tab, Table,
-    TableBody, TableCell, TableHead, TablePagination, TableRow, Tabs, TextField, Tooltip,
-    Typography,
+    Alert, Box, Button, Checkbox, Chip, Dialog, DialogActions, DialogContent, DialogTitle,
+    Divider, FormControlLabel, Grid, IconButton, InputAdornment, MenuItem, Paper, Select, Stack,
+    Switch, Tab, Table, TableBody, TableCell, TableContainer, TableHead, TablePagination, TableRow,
+    Tabs, TextField, Tooltip, Typography,
 } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 
 import {
-    Add as AddIcon, Badge as BadgeIcon, Delete as DeleteIcon, Edit as EditIcon,
+    Add as AddIcon, Apartment as ApartmentIcon, Badge as BadgeIcon, CheckCircle as CheckCircleIcon,
+    Delete as DeleteIcon, Edit as EditIcon, People as PeopleIcon,
     Refresh as RefreshIcon, Schedule as ScheduleIcon, Search as SearchIcon, Visibility as ViewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
@@ -19,6 +21,8 @@ import {
 } from '../services/hrMeta';
 import { SALARY_CURRENCIES, currencySymbol, currencyLabel, priced, useLatestRate } from '../services/money';
 import InlineError from '../components/InlineError';
+import { TableSkeleton } from '../components/SkeletonLoader';
+import { useConfirm } from '../components/Confirm';
 
 interface EmployeeRow {
     id: number;
@@ -88,6 +92,9 @@ const emptyShift = {
 export default function HrEmployees() {
     const { hasPermission } = useAuth();
     const canManage = hasPermission('hr.employees.manage');
+    // التأكيدُ شاشةٌ واحدة في اللوحة كلها: نسخةٌ محليةٌ منه تُبدّلُ الخطَّ واللونَ
+    // وتُبقي حوارين مفتوحين في وقتٍ واحد، فاستُعمل الخطافُ المشترك.
+    const ask = useConfirm();
 
     const [tab, setTab] = useState(0);
     const [error, setError] = useState('');
@@ -104,6 +111,10 @@ export default function HrEmployees() {
     const [loading, setLoading] = useState(true);
 
     const [shifts, setShifts] = useState<ShiftRow[]>([]);
+    // الورديات تُجلب دفعةً واحدة بلا ترقيمٍ من الخادم، فترقيمُها محليٌّ لا غير:
+    // عشرون صفاً افتراضياً حتى لا تختفي ورديةٌ جديدةٌ في صفحةٍ ثانية كما تختفي اليوم.
+    const [shiftPage, setShiftPage] = useState(0);
+    const [shiftRowsPerPage, setShiftRowsPerPage] = useState(20);
     const [users, setUsers] = useState<Option[]>([]);
     const [departments, setDepartments] = useState<Option[]>([]);
     const [managers, setManagers] = useState<Option[]>([]);
@@ -122,13 +133,11 @@ export default function HrEmployees() {
     const currencyChanged = !!editing && form.salaryCurrency !== savedCurrency;
 
     const [detail, setDetail] = useState<EmployeeDetail | null>(null);
-    const [confirmDelete, setConfirmDelete] = useState<EmployeeRow | null>(null);
 
     // ===== الورديات =====
     const [shiftOpen, setShiftOpen] = useState(false);
     const [shiftEditing, setShiftEditing] = useState<ShiftRow | null>(null);
     const [shiftForm, setShiftForm] = useState({ ...emptyShift });
-    const [confirmShiftDelete, setConfirmShiftDelete] = useState<ShiftRow | null>(null);
 
     const notify = (msg: string) => { setSuccess(msg); setError(''); };
     useEffect(() => {
@@ -303,16 +312,20 @@ export default function HrEmployees() {
         }
     };
 
-    const deleteEmployee = async () => {
-        if (!confirmDelete) return;
+    // الحذفُ سؤالٌ ثم رحلةٌ واحدة: الحوارُ المشترك يجيبُ بوعْدٍ، فلا حاجة إلى حالةٍ
+    // تحفظ المرشَّحَ للحذف ريثما يقرأه المستخدم.
+    const removeEmployee = async (row: EmployeeRow) => {
+        const sure = await ask(
+            `سيُحذف ملف ${row.fullName}. الموظف الذي له بصمات أو أسطر في مسير لا يمكن حذفه — اجعله غير نشط بدل ذلك.`,
+            { title: 'حذف الموظف', danger: true, confirmText: 'تأكيد' },
+        );
+        if (!sure) return;
         try {
-            await api.delete(`/hr/employees/${confirmDelete.id}`);
+            await api.delete(`/hr/employees/${row.id}`);
             notify('تم حذف الموظف');
-            setConfirmDelete(null);
             await loadEmployees();
         } catch (e: any) {
             setError(apiError(e, 'فشل حذف الموظف'));
-            setConfirmDelete(null);
         }
     };
 
@@ -382,16 +395,18 @@ export default function HrEmployees() {
         }
     };
 
-    const deleteShift = async () => {
-        if (!confirmShiftDelete) return;
+    const removeShift = async (s: ShiftRow) => {
+        const sure = await ask(
+            `ستُحذف وردية ${s.name}. إن كان موظفون مرتبطون بها فسيُرفض الحذف حتى تعيد ربطهم.`,
+            { title: 'حذف الوردية', danger: true, confirmText: 'تأكيد' },
+        );
+        if (!sure) return;
         try {
-            await api.delete(`/hr/shifts/${confirmShiftDelete.id}`);
+            await api.delete(`/hr/shifts/${s.id}`);
             notify('تم حذف الوردية');
-            setConfirmShiftDelete(null);
             await loadShifts();
         } catch (e: any) {
             setError(apiError(e, 'فشل حذف الوردية'));
-            setConfirmShiftDelete(null);
         }
     };
 
@@ -403,163 +418,225 @@ export default function HrEmployees() {
         return acc;
     }, {});
 
+    // الأرقامُ كلّها من بياناتٍ تجلبُها الشاشةُ اليوم: لا رحلةٌ جديدةٌ إلى الخادم ولا
+    // رقمٌ مُتوهَّم — وما يُحسبُ من صفحةٍ واحدةٍ يُسمَّى «من المعروض» صراحةً.
+    const activeShown = rows.filter((r) => r.status === 'Active').length;
+    const onShiftShown = rows.filter((r) => r.shiftId).length;
+    const shiftsActive = shifts.filter((s) => s.isActive).length;
+    const staffedShifts = shifts.reduce((n, s) => n + (Number(s.employeeCount) || 0), 0);
+
+    // صفحةٌ خارج المدى بعد حذفٍ لا تُظهرُ سطراً واحداً، فتُقصُّ إلى آخرِ موجودة.
+    const shiftPagesCount = Math.max(1, Math.ceil(shifts.length / shiftRowsPerPage));
+    const safeShiftPage = Math.min(shiftPage, shiftPagesCount - 1);
+    const visibleShifts = shifts.slice(
+        safeShiftPage * shiftRowsPerPage, safeShiftPage * shiftRowsPerPage + shiftRowsPerPage,
+    );
+
     return (
         <Box sx={{ direction: 'rtl', maxWidth: 1320, mx: 'auto' }}>
-            <Stack direction="row" alignItems="center" spacing={1.5} sx={{ mb: 2, flexWrap: 'wrap', gap: 1.5 }}>
-                <Typography variant="h4" sx={{ fontWeight: 700 }}>الموظفون</Typography>
-                <Chip size="small" label={`${total} موظف`} />
-                {tab === 0 && Object.entries(salaryTotals).map(([cur, sum]) => (
-                    <Chip key={cur} size="small" color="info" variant="outlined"
-                        label={`رواتب المعروض (${currencyLabel(cur)}): ${priced(sum, cur)}`} />
-                ))}
-                <Box sx={{ flexGrow: 1 }} />
-                <Button size="small" startIcon={<RefreshIcon />}
-                    onClick={() => { loadEmployees(); loadShifts(); }}>تحديث</Button>
-                {canManage && tab === 0 && (
-                    <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>موظف جديد</Button>
-                )}
-                {canManage && tab === 1 && (
-                    <Button variant="contained" startIcon={<ScheduleIcon />} onClick={openShiftCreate}>وردية جديدة</Button>
-                )}
+            {/* ===== الرأس: عنوانٌ وسطرٌ يشرحُ الشاشة، وأزرارُها إلى الجهة الأخرى ===== */}
+            <Stack direction="row" alignItems="flex-start" justifyContent="space-between"
+                useFlexGap flexWrap="wrap" spacing={2} sx={{ mb: 3 }}>
+                <Box sx={{ minWidth: 0 }}>
+                    <Typography variant="h4" sx={{ fontWeight: 700 }}>الموظفون</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        بطاقاتُ الموظفين ورواتبُهم ووردياتُهم — واليوميُّ والساعيُّ يُشتقّانِ من الأساسي هنا.
+                    </Typography>
+                </Box>
+                <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" spacing={1}>
+                    <Button variant="outlined" startIcon={<RefreshIcon />}
+                        onClick={() => { loadEmployees(); loadShifts(); }}>تحديث</Button>
+                    {canManage && tab === 0 && (
+                        <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>موظف جديد</Button>
+                    )}
+                    {canManage && tab === 1 && (
+                        <Button variant="contained" startIcon={<ScheduleIcon />} onClick={openShiftCreate}>وردية جديدة</Button>
+                    )}
+                </Stack>
             </Stack>
 
             {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
             {success && <Alert severity="success" sx={{ mb: 2 }}>{success}</Alert>}
 
-            <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
-                <Tab label="الملفات والرواتب" />
-                <Tab label="الورديات" />
-            </Tabs>
+            <Paper variant="outlined" sx={{ mb: 2, overflow: 'hidden' }}>
+                <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="fullWidth"
+                    aria-label="أقسام شاشة الموظفين"
+                    sx={{ '& .MuiTab-root': { minHeight: 46, fontWeight: 600 } }}>
+                    <Tab label="الملفات والرواتب" />
+                    <Tab label="الورديات" />
+                </Tabs>
+            </Paper>
+
+            {tab === 0 && (
+                <Stack direction="row" alignItems="stretch" useFlexGap flexWrap="wrap" spacing={1.25} sx={{ mb: 1.5 }}>
+                    <StatPill label="موظفٌ في السجل" value={fmtNum(total)} icon={<PeopleIcon fontSize="small" />} tone="primary" />
+                    <StatPill label="نشط (من المعروض)" value={fmtNum(activeShown)} icon={<CheckCircleIcon fontSize="small" />} tone="success" />
+                    <StatPill label="على وردية (من المعروض)" value={fmtNum(onShiftShown)} icon={<ScheduleIcon fontSize="small" />} tone="info" />
+                    <StatPill label="أقسامٌ في الهيكل" value={fmtNum(departments.length)} icon={<ApartmentIcon fontSize="small" />} tone="secondary" />
+                </Stack>
+            )}
+            {tab === 1 && (
+                <Stack direction="row" alignItems="stretch" useFlexGap flexWrap="wrap" spacing={1.25} sx={{ mb: 1.5 }}>
+                    <StatPill label="ورديةٌ مسجّلة" value={fmtNum(shifts.length)} icon={<ScheduleIcon fontSize="small" />} tone="primary" />
+                    <StatPill label="مفعّلة" value={fmtNum(shiftsActive)} icon={<CheckCircleIcon fontSize="small" />} tone="success" />
+                    <StatPill label="موظفٌ على وردية" value={fmtNum(staffedShifts)} icon={<PeopleIcon fontSize="small" />} tone="info" />
+                </Stack>
+            )}
+
+            {/* رواتبُ المعروض بالعملةِ لا تختلطُ بالعنوان: سطرٌ تحت الأرقامِ يقرؤهُ الجوَّال */}
+            {tab === 0 && Object.keys(salaryTotals).length > 0 && (
+                <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" spacing={1} sx={{ mb: 2 }}>
+                    {Object.entries(salaryTotals).map(([cur, sum]) => (
+                        <Chip key={cur} size="small" color="info" variant="outlined"
+                            sx={{ maxWidth: '100%', '& .MuiChip-label': { whiteSpace: 'normal', textAlign: 'center', px: 1.25 } }}
+                            label={`رواتب المعروض (${currencyLabel(cur)}): ${priced(sum, cur)}`} />
+                    ))}
+                </Stack>
+            )}
 
             {tab === 0 && (
                 <>
+                    {/* ===== المرشِّحاتُ في ورقةٍ واحدة: بحثٌ ثم سطرٌ عليه المنتقيات ===== */}
                     <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-                        <Grid container spacing={2}>
-                            <Grid item xs={12} sm={5}>
-                                <TextField
-                                    fullWidth size="small" value={search}
-                                    onChange={(e) => { setSearch(e.target.value); setPage(0); }}
-                                    placeholder="بحث بالاسم أو الهاتف أو المسمى أو رقم البصمة"
-                                    InputProps={{ startAdornment: <SearchIcon fontSize="small" sx={{ ml: 1 }} /> }}
-                                />
-                            </Grid>
-                            <Grid item xs={6} sm={3}>
-                                <TextField fullWidth select size="small" label="الحالة"
-                                    value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}>
-                                    <MenuItem value="">الكل</MenuItem>
-                                    <MenuItem value="Active">نشط</MenuItem>
-                                    <MenuItem value="Inactive">غير نشط</MenuItem>
-                                </TextField>
-                            </Grid>
-                            <Grid item xs={6} sm={3}>
-                                <TextField fullWidth select size="small" label="الوردية"
-                                    value={shiftFilter} onChange={(e) => { setShiftFilter(e.target.value); setPage(0); }}>
-                                    <MenuItem value="">كل الورديات</MenuItem>
-                                    {shifts.map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}</MenuItem>)}
-                                </TextField>
-                            </Grid>
-                        </Grid>
+                        <TextField
+                            fullWidth size="small" value={search}
+                            onChange={(e) => { setSearch(e.target.value); setPage(0); }}
+                            placeholder="بحث بالاسم أو الهاتف أو المسمى أو رقم البصمة"
+                            InputProps={{
+                                startAdornment: (
+                                    <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment>
+                                ),
+                            }}
+                        />
+                        <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap"
+                            spacing={1.5} sx={{ mt: 1.5 }}>
+                            <Typography variant="body2" color="text.secondary">الحالة:</Typography>
+                            <Select size="small" displayEmpty value={statusFilter}
+                                onChange={(e) => { setStatusFilter(e.target.value); setPage(0); }}
+                                renderValue={(v) => (v === '' ? 'كل الحالات'
+                                    : (v === 'Active' ? 'نشط' : 'غير نشط')) as string}
+                                sx={{ minWidth: 150 }}>
+                                <MenuItem value="">كل الحالات</MenuItem>
+                                <MenuItem value="Active">نشط</MenuItem>
+                                <MenuItem value="Inactive">غير نشط</MenuItem>
+                            </Select>
+
+                            <Typography variant="body2" color="text.secondary">الوردية:</Typography>
+                            <Select size="small" displayEmpty value={shiftFilter}
+                                onChange={(e) => { setShiftFilter(e.target.value); setPage(0); }}
+                                renderValue={(v) => (v === '' ? 'كل الورديات'
+                                    : (shifts.find((s) => String(s.id) === String(v))?.name ?? 'كل الورديات')) as string}
+                                sx={{ minWidth: 170 }}
+                                title="الورديةُ تحسبُ التأخيرَ والإضافي: بلا ورديةٍ لا يُحسبُ شيء">
+                                <MenuItem value="">كل الورديات</MenuItem>
+                                {shifts.map((s) => <MenuItem key={s.id} value={String(s.id)}>{s.name}</MenuItem>)}
+                            </Select>
+                        </Stack>
                     </Paper>
 
-                    <Paper variant="outlined">
+                    {/* ===== الجدولُ داخلَ حاويةٍ تتمرَّر: تسعةُ أعمدةٍ لا تتَّسعُ لها شاشةُ الجوال ===== */}
+                    <TableContainer component={Paper} variant="outlined">
                         {loading ? (
-                            <Box sx={{ p: 6, display: 'flex', justifyContent: 'center' }}><CircularProgress /></Box>
+                            <Box sx={{ p: 2.5 }}>
+                                <TableSkeleton />
+                            </Box>
                         ) : (
-                            <>
-                                <Table size="small">
-                                    <TableHead>
+                            <Table size="small">
+                                <TableHead>
+                                    <TableRow>
+                                        <TableCell>الموظف</TableCell>
+                                        <TableCell>المسمى / القسم</TableCell>
+                                        <TableCell>الوردية</TableCell>
+                                        <TableCell align="center">التعيين</TableCell>
+                                        <TableCell align="right">الراتب الأساسي</TableCell>
+                                        <TableCell align="right">يومي</TableCell>
+                                        <TableCell align="center">البصمة</TableCell>
+                                        <TableCell align="center">الحالة</TableCell>
+                                        <TableCell align="center">إجراءات</TableCell>
+                                    </TableRow>
+                                </TableHead>
+                                <TableBody>
+                                    {rows.length === 0 && (
                                         <TableRow>
-                                            <TableCell>الموظف</TableCell>
-                                            <TableCell>المسمى / القسم</TableCell>
-                                            <TableCell>الوردية</TableCell>
-                                            <TableCell align="center">التعيين</TableCell>
-                                            <TableCell align="right">الراتب الأساسي</TableCell>
-                                            <TableCell align="right">يومي</TableCell>
-                                            <TableCell align="center">البصمة</TableCell>
-                                            <TableCell align="center">الحالة</TableCell>
-                                            <TableCell align="center">إجراءات</TableCell>
+                                            <TableCell colSpan={9} align="center">
+                                                <Typography variant="body2" color="text.secondary" sx={{ py: 3 }}>
+                                                    لا يوجد موظفون مطابقون — ابدأ بـ«موظف جديد» ثم عيّن له وردية
+                                                </Typography>
+                                            </TableCell>
                                         </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        {rows.length === 0 && (
-                                            <TableRow>
-                                                <TableCell colSpan={9} align="center">
-                                                    <Typography variant="body2" color="text.secondary" sx={{ py: 3 }}>
-                                                        لا يوجد موظفون مطابقون — ابدأ بـ«موظف جديد» ثم عيّن له وردية
-                                                    </Typography>
-                                                </TableCell>
-                                            </TableRow>
-                                        )}
-                                        {rows.map((r) => (
-                                            <TableRow key={r.id} hover>
-                                                <TableCell>
-                                                    <Typography variant="body2" fontWeight={700}>{r.fullName}</Typography>
-                                                    <Typography variant="caption" color="text.secondary" display="block" sx={{ direction: 'ltr', textAlign: 'right' }}>
-                                                        {r.phone || '—'}
-                                                    </Typography>
-                                                </TableCell>
-                                                <TableCell>
-                                                    <Typography variant="body2">{r.jobTitle || '—'}</Typography>
-                                                    <Typography variant="caption" color="text.secondary" display="block">
-                                                        {r.departmentName || r.department || '—'}
-                                                        {r.managerName ? ` · مديره: ${r.managerName}` : ''}
-                                                    </Typography>
-                                                </TableCell>
-                                                <TableCell>{r.shiftName || <Chip size="small" variant="outlined" label="بلا وردية" />}</TableCell>
-                                                <TableCell align="center">
-                                                    <Typography variant="body2" sx={{ direction: 'ltr' }}>{fmtDay(r.hireDate)}</Typography>
-                                                </TableCell>
-                                                <TableCell align="right">{priced(r.baseSalary, r.salaryCurrency)}</TableCell>
-                                                <TableCell align="right">{fmtNum(r.dailySalary)}</TableCell>
-                                                <TableCell align="center">
-                                                    <Typography variant="caption" sx={{ direction: 'ltr' }}>{r.fingerprintPin || '—'}</Typography>
-                                                </TableCell>
-                                                <TableCell align="center">
-                                                    <Chip size="small" color={r.status === 'Active' ? 'success' : 'default'}
-                                                        label={r.status === 'Active' ? 'نشط' : 'غير نشط'} />
-                                                </TableCell>
-                                                <TableCell align="center">
-                                                    <Stack direction="row" spacing={0.5} justifyContent="center">
-                                                        <Tooltip title="الملف">
-                                                            <IconButton size="small" onClick={() => openDetail(r)}><ViewIcon fontSize="small" /></IconButton>
+                                    )}
+                                    {rows.map((r) => (
+                                        <TableRow key={r.id} hover>
+                                            <TableCell>
+                                                <Typography variant="body2" fontWeight={700}>{r.fullName}</Typography>
+                                                <Typography variant="caption" color="text.secondary" display="block" sx={{ direction: 'ltr', textAlign: 'right' }}>
+                                                    {r.phone || '—'}
+                                                </Typography>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Typography variant="body2">{r.jobTitle || '—'}</Typography>
+                                                <Typography variant="caption" color="text.secondary" display="block">
+                                                    {r.departmentName || r.department || '—'}
+                                                    {r.managerName ? ` · مديره: ${r.managerName}` : ''}
+                                                </Typography>
+                                            </TableCell>
+                                            <TableCell>{r.shiftName || <Chip size="small" variant="outlined" label="بلا وردية" />}</TableCell>
+                                            <TableCell align="center">
+                                                <Typography variant="body2" sx={{ direction: 'ltr' }}>{fmtDay(r.hireDate)}</Typography>
+                                            </TableCell>
+                                            <TableCell align="right">{priced(r.baseSalary, r.salaryCurrency)}</TableCell>
+                                            <TableCell align="right">{fmtNum(r.dailySalary)}</TableCell>
+                                            <TableCell align="center">
+                                                <Typography variant="caption" sx={{ direction: 'ltr' }}>{r.fingerprintPin || '—'}</Typography>
+                                            </TableCell>
+                                            <TableCell align="center">
+                                                <Chip size="small" color={r.status === 'Active' ? 'success' : 'default'}
+                                                    label={r.status === 'Active' ? 'نشط' : 'غير نشط'} />
+                                            </TableCell>
+                                            <TableCell align="center">
+                                                <Stack direction="row" spacing={0.5} justifyContent="center">
+                                                    <Tooltip title="الملف">
+                                                        <IconButton size="small" onClick={() => openDetail(r)}><ViewIcon fontSize="small" /></IconButton>
+                                                    </Tooltip>
+                                                    {canManage && (
+                                                        <Tooltip title="تعديل">
+                                                            <IconButton size="small" onClick={() => openEdit(r)}><EditIcon fontSize="small" /></IconButton>
                                                         </Tooltip>
-                                                        {canManage && (
-                                                            <Tooltip title="تعديل">
-                                                                <IconButton size="small" onClick={() => openEdit(r)}><EditIcon fontSize="small" /></IconButton>
-                                                            </Tooltip>
-                                                        )}
-                                                        {canManage && (
-                                                            <Tooltip title="حذف">
-                                                                <IconButton size="small" color="error" onClick={() => setConfirmDelete(r)}>
-                                                                    <DeleteIcon fontSize="small" />
-                                                                </IconButton>
-                                                            </Tooltip>
-                                                        )}
-                                                    </Stack>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
-                                <TablePagination
-                                    component="div" count={total}
-                                    rowsPerPageOptions={[10, 25, 50, 100]}
-                                    rowsPerPage={rowsPerPage} page={page}
-                                    onPageChange={(_, p) => setPage(p)}
-                                    onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
-                                    labelRowsPerPage="عدد الصفوف:"
-                                    labelDisplayedRows={({ from, to, count }) =>
-                                        `${from}–${to} من ${count !== -1 ? count : `أكثر من ${to}`}`
-                                    }
-                                />
-                            </>
+                                                    )}
+                                                    {canManage && (
+                                                        <Tooltip title="حذف">
+                                                            <IconButton size="small" color="error" onClick={() => removeEmployee(r)}>
+                                                                <DeleteIcon fontSize="small" />
+                                                            </IconButton>
+                                                        </Tooltip>
+                                                    )}
+                                                </Stack>
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
                         )}
-                    </Paper>
+                        <TablePagination
+                            component="div" count={total}
+                            rowsPerPageOptions={[10, 25, 50, 100]}
+                            rowsPerPage={rowsPerPage} page={page}
+                            onPageChange={(_, p) => setPage(p)}
+                            onRowsPerPageChange={(e) => { setRowsPerPage(parseInt(e.target.value, 10)); setPage(0); }}
+                            labelRowsPerPage="عدد الصفوف:"
+                            // على شاشةٍ بعرض 360 لا تسعُ الصفَّ الواحد منتقَى الصفوفِ وأزرارَ
+                            // التنقّلِ معاً، فيلتفُّ الترقيمُ سطرينِ بدل أن تُقطعَ الأزرار.
+                            sx={{ flexWrap: 'wrap' }}
+                            labelDisplayedRows={({ from, to, count }) =>
+                                `${from}–${to} من ${count !== -1 ? count : `أكثر من ${to}`}`
+                            }
+                        />
+                    </TableContainer>
                 </>
             )}
 
             {tab === 1 && (
-                <Paper variant="outlined">
+                <TableContainer component={Paper} variant="outlined">
                     <Table size="small">
                         <TableHead>
                             <TableRow>
@@ -583,7 +660,7 @@ export default function HrEmployees() {
                                     </TableCell>
                                 </TableRow>
                             )}
-                            {shifts.map((s) => (
+                            {visibleShifts.map((s) => (
                                 <TableRow key={s.id} hover>
                                     <TableCell>
                                         <Typography variant="body2" fontWeight={700}>{s.name}</Typography>
@@ -616,7 +693,7 @@ export default function HrEmployees() {
                                                     <IconButton size="small" onClick={() => openShiftEdit(s)}><EditIcon fontSize="small" /></IconButton>
                                                 </Tooltip>
                                                 <Tooltip title="حذف">
-                                                    <IconButton size="small" color="error" onClick={() => setConfirmShiftDelete(s)}>
+                                                    <IconButton size="small" color="error" onClick={() => removeShift(s)}>
                                                         <DeleteIcon fontSize="small" />
                                                     </IconButton>
                                                 </Tooltip>
@@ -627,7 +704,19 @@ export default function HrEmployees() {
                             ))}
                         </TableBody>
                     </Table>
-                </Paper>
+                    <TablePagination
+                        component="div" count={shifts.length}
+                        rowsPerPageOptions={[10, 20, 50]}
+                        rowsPerPage={shiftRowsPerPage} page={safeShiftPage}
+                        onPageChange={(_, p) => setShiftPage(p)}
+                        onRowsPerPageChange={(e) => { setShiftRowsPerPage(parseInt(e.target.value, 10)); setShiftPage(0); }}
+                        labelRowsPerPage="عدد الصفوف:"
+                        sx={{ flexWrap: 'wrap' }}
+                        labelDisplayedRows={({ from, to, count }) =>
+                            `${from}–${to} من ${count !== -1 ? count : `أكثر من ${to}`}`
+                        }
+                    />
+                </TableContainer>
             )}
 
             {/* ===== ملف الموظف: إنشاء / تعديل ===== */}
@@ -773,111 +862,145 @@ export default function HrEmployees() {
                 </DialogActions>
             </Dialog>
 
-            {/* ===== عرض الملف ===== */}
-            <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="sm" fullWidth>
-                <DialogTitle>{detail?.fullName}</DialogTitle>
+            {/* ===== عرض الملف: اثنا عشر حقلًا وجدولان — يحتاجان عرض md وتقسيمًا بعناوين ===== */}
+            <Dialog open={!!detail} onClose={() => setDetail(null)} maxWidth="md" fullWidth>
+                <DialogTitle sx={{ pb: 1 }}>
+                    <Stack direction="row" alignItems="center" useFlexGap flexWrap="wrap" spacing={1}>
+                        <Typography variant="h6" component="span" sx={{ fontWeight: 700 }}>{detail?.fullName}</Typography>
+                        {detail && (
+                            <Chip size="small" variant="outlined"
+                                color={detail.status === 'Active' ? 'success' : 'default'}
+                                label={detail.status === 'Active' ? 'نشط' : 'غير نشط'} />
+                        )}
+                    </Stack>
+                    {detail && (
+                        <Typography variant="body2" color="text.secondary">
+                            {[detail.jobTitle, detail.departmentName || detail.department, detail.shiftName]
+                                .filter(Boolean).join(' · ') || 'بطاقةٌ بلا مسمىً أو قسمٍ أو وردية'}
+                        </Typography>
+                    )}
+                </DialogTitle>
                 <DialogContent dividers>
                     <InlineError message={error} onClear={() => setError('')} />
                     {detail && (
                         <>
-                            <Grid container spacing={1.5}>
-                                <Grid item xs={6}><Field label="المسمى" value={detail.jobTitle} /></Grid>
-                                <Grid item xs={6}><Field label="القسم" value={detail.departmentName || detail.department} /></Grid>
-                                <Grid item xs={6}><Field label="المدير المباشر" value={detail.managerName} /></Grid>
-                                <Grid item xs={6}><Field label="رصيد السنوية" value={`${detail.leaveBalance?.used ?? 0} من ${detail.leaveBalance?.entitled ?? detail.annualLeaveDays ?? 0} مستهلك${(detail.leaveBalance?.pending ?? 0) > 0 ? ` (+${detail.leaveBalance?.pending} قيد المراجعة)` : ''}`} /></Grid>
-                                <Grid item xs={6}><Field label="الهاتف" value={detail.phone} ltr /></Grid>
-                                <Grid item xs={6}><Field label="رقم الهوية" value={detail.nationalId} ltr /></Grid>
-                                <Grid item xs={6}><Field label="تاريخ التعيين" value={fmtDay(detail.hireDate)} ltr /></Grid>
-                                <Grid item xs={6}><Field label="الوردية" value={detail.shiftName} /></Grid>
-                                <Grid item xs={6}><Field label="الراتب الأساسي" value={priced(detail.baseSalary, detail.salaryCurrency)} /></Grid>
-                                <Grid item xs={6}><Field label="اليومي" value={priced(detail.dailySalary, detail.salaryCurrency)} /></Grid>
-                                <Grid item xs={6}><Field label="رقم البصمة" value={detail.fingerprintPin} ltr /></Grid>
-                                <Grid item xs={6}><Field label="حساب الدخول" value={detail.username} ltr /></Grid>
-                            </Grid>
+                            <DetailSection title="بطاقة الموظف">
+                                <Grid container spacing={1.5}>
+                                    <Grid item xs={12} sm={6} md={4}><Field label="المسمى" value={detail.jobTitle} /></Grid>
+                                    <Grid item xs={12} sm={6} md={4}><Field label="القسم" value={detail.departmentName || detail.department} /></Grid>
+                                    <Grid item xs={12} sm={6} md={4}><Field label="المدير المباشر" value={detail.managerName} /></Grid>
+                                    <Grid item xs={6} md={4}><Field label="الهاتف" value={detail.phone} ltr /></Grid>
+                                    <Grid item xs={6} md={4}><Field label="رقم الهوية" value={detail.nationalId} ltr /></Grid>
+                                    <Grid item xs={6} md={4}><Field label="تاريخ التعيين" value={fmtDay(detail.hireDate)} ltr /></Grid>
+                                    <Grid item xs={6} md={4}><Field label="رقم البصمة" value={detail.fingerprintPin} ltr /></Grid>
+                                    <Grid item xs={6} md={4}><Field label="حساب الدخول" value={detail.username} ltr /></Grid>
+                                </Grid>
+                            </DetailSection>
+
+                            <DetailSection title="الأجر والوردية"
+                                hint="اليومي = الأساسي ÷ 30، وكلٌّ بالعملة المحفوظة في البطاقة">
+                                <Grid container spacing={1.5}>
+                                    <Grid item xs={12} sm={6} md={3}><Field label="الوردية" value={detail.shiftName} /></Grid>
+                                    <Grid item xs={12} sm={6} md={3}>
+                                        <Field label="الراتب الأساسي" value={priced(detail.baseSalary, detail.salaryCurrency)} />
+                                    </Grid>
+                                    <Grid item xs={12} sm={6} md={3}>
+                                        <Field label="اليومي" value={priced(detail.dailySalary, detail.salaryCurrency)} />
+                                    </Grid>
+                                    <Grid item xs={12} sm={6} md={3}>
+                                        <Field label="رصيد السنوية"
+                                            value={`${detail.leaveBalance?.used ?? 0} من ${detail.leaveBalance?.entitled ?? detail.annualLeaveDays ?? 0} مستهلك${(detail.leaveBalance?.pending ?? 0) > 0 ? ` (+${detail.leaveBalance?.pending} قيد المراجعة)` : ''}`} />
+                                    </Grid>
+                                </Grid>
+                            </DetailSection>
+
                             {detail.notes && (
-                                <Box sx={{ mt: 2 }}>
-                                    <Typography variant="caption" color="text.secondary">ملاحظات</Typography>
-                                    <Typography variant="body2">{detail.notes}</Typography>
-                                </Box>
+                                <DetailSection title="ملاحظات">
+                                    <Typography variant="body2" sx={{ whiteSpace: 'pre-line' }}>{detail.notes}</Typography>
+                                </DetailSection>
                             )}
 
-                            <Divider sx={{ my: 2 }} />
-                            <Typography variant="subtitle2" fontWeight={700} gutterBottom>دوام هذا الشهر</Typography>
-                            {detail.thisMonth.length === 0 ? (
-                                <Typography variant="body2" color="text.secondary">لا سجلات هذا الشهر بعد</Typography>
-                            ) : (
-                                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                                    {detail.thisMonth.map((a) => (
-                                        <Chip key={a.status} size="small" icon={<BadgeIcon />}
-                                            label={`${a.status}: ${a.days}`} />
-                                    ))}
-                                </Stack>
-                            )}
-
-                            <Divider sx={{ my: 2 }} />
-                            <Typography variant="subtitle2" fontWeight={700} gutterBottom>آخر طلبات الإجازة</Typography>
-                            {(detail.leaves ?? []).length === 0 ? (
-                                <Typography variant="body2" color="text.secondary">لا طلبات إجازة</Typography>
-                            ) : (
-                                <Table size="small">
-                                    <TableHead>
-                                        <TableRow>
-                                            <TableCell>النوع</TableCell>
-                                            <TableCell>الفترة</TableCell>
-                                            <TableCell align="center">أيام</TableCell>
-                                            <TableCell align="center">الحالة</TableCell>
-                                        </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        {(detail.leaves ?? []).slice(0, 8).map((l) => (
-                                            <TableRow key={l.id}>
-                                                <TableCell>{LEAVE_TYPE[l.type] || l.type}</TableCell>
-                                                <TableCell sx={{ direction: 'ltr', whiteSpace: 'nowrap' }}>
-                                                    {fmtDay(l.startDate)} ← {fmtDay(l.endDate)}
-                                                </TableCell>
-                                                <TableCell align="center">{fmtNum(l.days)}</TableCell>
-                                                <TableCell align="center">
-                                                    <Chip size="small" color={l.status === 'Approved' ? 'success'
-                                                        : l.status === 'Pending' ? 'warning' : 'default'}
-                                                        label={LEAVE_STATUS[l.status] || l.status} />
-                                                </TableCell>
-                                            </TableRow>
+                            <DetailSection title="دوام هذا الشهر">
+                                {detail.thisMonth.length === 0 ? (
+                                    <Typography variant="body2" color="text.secondary">لا سجلات هذا الشهر بعد</Typography>
+                                ) : (
+                                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                                        {detail.thisMonth.map((a) => (
+                                            <Chip key={a.status} size="small" icon={<BadgeIcon />}
+                                                label={`${a.status}: ${a.days}`} />
                                         ))}
-                                    </TableBody>
-                                </Table>
-                            )}
+                                    </Stack>
+                                )}
+                            </DetailSection>
 
-                            <Divider sx={{ my: 2 }} />
-                            <Typography variant="subtitle2" fontWeight={700} gutterBottom>آخر الإضافات والخصومات</Typography>
-                            {detail.adjustments.length === 0 ? (
-                                <Typography variant="body2" color="text.secondary">لا حركات</Typography>
-                            ) : (
-                                <Table size="small">
-                                    <TableHead>
-                                        <TableRow>
-                                            <TableCell>التاريخ</TableCell>
-                                            <TableCell>النوع</TableCell>
-                                            <TableCell>التصنيف</TableCell>
-                                            <TableCell align="right">المبلغ</TableCell>
-                                            <TableCell>السبب</TableCell>
-                                        </TableRow>
-                                    </TableHead>
-                                    <TableBody>
-                                        {detail.adjustments.map((a) => (
-                                            <TableRow key={a.id}>
-                                                <TableCell sx={{ direction: 'ltr' }}>{fmtDay(a.date)}</TableCell>
-                                                <TableCell>
-                                                    <Chip size="small" color={a.type === 'Addition' ? 'success' : 'error'}
-                                                        label={a.type === 'Addition' ? 'إضافة' : 'خصم'} />
-                                                </TableCell>
-                                                <TableCell>{a.category}</TableCell>
-                                                <TableCell align="right">{priced(a.amount, detail.salaryCurrency)}</TableCell>
-                                                <TableCell>{a.reason || '—'}</TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
-                            )}
+                            <DetailSection title="آخر طلبات الإجازة">
+                                {(detail.leaves ?? []).length === 0 ? (
+                                    <Typography variant="body2" color="text.secondary">لا طلبات إجازة</Typography>
+                                ) : (
+                                    <TableContainer component={Paper} variant="outlined">
+                                        <Table size="small">
+                                            <TableHead>
+                                                <TableRow>
+                                                    <TableCell>النوع</TableCell>
+                                                    <TableCell>الفترة</TableCell>
+                                                    <TableCell align="center">أيام</TableCell>
+                                                    <TableCell align="center">الحالة</TableCell>
+                                                </TableRow>
+                                            </TableHead>
+                                            <TableBody>
+                                                {(detail.leaves ?? []).slice(0, 8).map((l) => (
+                                                    <TableRow key={l.id}>
+                                                        <TableCell>{LEAVE_TYPE[l.type] || l.type}</TableCell>
+                                                        <TableCell sx={{ direction: 'ltr', whiteSpace: 'nowrap' }}>
+                                                            {fmtDay(l.startDate)} ← {fmtDay(l.endDate)}
+                                                        </TableCell>
+                                                        <TableCell align="center">{fmtNum(l.days)}</TableCell>
+                                                        <TableCell align="center">
+                                                            <Chip size="small" color={l.status === 'Approved' ? 'success'
+                                                                : l.status === 'Pending' ? 'warning' : 'default'}
+                                                                label={LEAVE_STATUS[l.status] || l.status} />
+                                                        </TableCell>
+                                                    </TableRow>
+                                                ))}
+                                            </TableBody>
+                                        </Table>
+                                    </TableContainer>
+                                )}
+                            </DetailSection>
+
+                            <DetailSection title="آخر الإضافات والخصومات">
+                                {detail.adjustments.length === 0 ? (
+                                    <Typography variant="body2" color="text.secondary">لا حركات</Typography>
+                                ) : (
+                                    <TableContainer component={Paper} variant="outlined">
+                                        <Table size="small">
+                                            <TableHead>
+                                                <TableRow>
+                                                    <TableCell>التاريخ</TableCell>
+                                                    <TableCell>النوع</TableCell>
+                                                    <TableCell>التصنيف</TableCell>
+                                                    <TableCell align="right">المبلغ</TableCell>
+                                                    <TableCell>السبب</TableCell>
+                                                </TableRow>
+                                            </TableHead>
+                                            <TableBody>
+                                                {detail.adjustments.map((a) => (
+                                                    <TableRow key={a.id}>
+                                                        <TableCell sx={{ direction: 'ltr', whiteSpace: 'nowrap' }}>{fmtDay(a.date)}</TableCell>
+                                                        <TableCell>
+                                                            <Chip size="small" color={a.type === 'Addition' ? 'success' : 'error'}
+                                                                label={a.type === 'Addition' ? 'إضافة' : 'خصم'} />
+                                                        </TableCell>
+                                                        <TableCell>{a.category}</TableCell>
+                                                        <TableCell align="right">{priced(a.amount, detail.salaryCurrency)}</TableCell>
+                                                        <TableCell>{a.reason || '—'}</TableCell>
+                                                    </TableRow>
+                                                ))}
+                                            </TableBody>
+                                        </Table>
+                                    </TableContainer>
+                                )}
+                            </DetailSection>
                         </>
                     )}
                 </DialogContent>
@@ -953,21 +1076,6 @@ export default function HrEmployees() {
                     </Button>
                 </DialogActions>
             </Dialog>
-
-            <ConfirmDialog
-                open={!!confirmDelete}
-                title="حذف الموظف"
-                message={`سيُحذف ملف ${confirmDelete?.fullName || ''}. الموظف الذي له بصمات أو أسطر في مسير لا يمكن حذفه — اجعله غير نشط بدل ذلك.`}
-                onCancel={() => setConfirmDelete(null)}
-                onConfirm={deleteEmployee}
-            />
-            <ConfirmDialog
-                open={!!confirmShiftDelete}
-                title="حذف الوردية"
-                message={`ستُحذف وردية ${confirmShiftDelete?.name || ''}. إن كان موظفون مرتبطون بها فسيُرفض الحذف حتى تعيد ربطهم.`}
-                onCancel={() => setConfirmShiftDelete(null)}
-                onConfirm={deleteShift}
-            />
         </Box>
     );
 }
@@ -983,6 +1091,82 @@ function Field({ label, value, ltr }: { label: string; value?: string | null; lt
     );
 }
 
+// عنوانٌ مقسومٌ قبل كل مجموعةِ حقولٍ في الملف: اثنا عشر حقلًا بلا فواصلَ تُقرأ
+// سطحاً واحداً، فتضيعُ فيها الأرقامُ الماليةُ بين خانتَي الهاتفِ والبصمة.
+function DetailSection({ title, hint, children }: {
+    title: string;
+    hint?: string;
+    children: ReactNode;
+}) {
+    return (
+        <Box sx={{ mt: 2.5 }}>
+            <Divider sx={{ mb: 1.5 }} />
+            <Stack direction="row" alignItems="baseline" useFlexGap flexWrap="wrap" spacing={1} sx={{ mb: 1 }}>
+                <Typography variant="subtitle2" fontWeight={700}>{title}</Typography>
+                {hint && <Typography variant="caption" color="text.secondary">{hint}</Typography>}
+            </Stack>
+            {children}
+        </Box>
+    );
+}
+
+// قرصُ رقمٍ من أقراصِ اللوحة: دائرةُ رمزٍ ملوَّنةٌ بشفافيةٍ خفيفةٍ واسمٌ وقيمة.
+// لا يُحسبُ منه رقمٌ برحلةٍ جديدة — القيمُ كلها مما تجلبُهُ الشاشةُ أصلاً.
+function StatPill({ label, value, icon, tone }: {
+    label: string;
+    value: string | number;
+    icon: ReactNode;
+    tone: 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info';
+}) {
+    return (
+        <Box
+            sx={{
+                flex: '1 1 156px',
+                minWidth: 152,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 1.5,
+                px: 2,
+                py: 1.5,
+                borderRadius: '999px',
+                bgcolor: 'background.paper',
+                border: (t) => `1px solid ${t.palette.divider}`,
+            }}
+        >
+            <Box sx={{ minWidth: 0 }}>
+                <Typography variant="caption" sx={{ color: 'text.secondary', fontWeight: 600, display: 'block', lineHeight: 1.35 }}>
+                    {label}
+                </Typography>
+                <Typography variant="h6" fontWeight={800}
+                    sx={{ color: 'text.primary', lineHeight: 1.25, fontVariantNumeric: 'tabular-nums' }}>
+                    {value}
+                </Typography>
+            </Box>
+            <Box
+                sx={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: '50%',
+                    bgcolor: (t) => alpha(t.palette[tone].main, 0.14),
+                    color: (t) => t.palette[tone].main,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                }}
+            >
+                {icon}
+            </Box>
+        </Box>
+    );
+}
+
+/**
+ * بقاياٌ مشتركةُ الأصل: شاشاتُ الموارد البشرية الأخرى (الحضور، المسير، الأجهزة) ما تزال
+ * تستوردُ هذا الحوارَ من هنا، فلا يُحذفُ حتى تُنقلَ هي إلى خطافِ useConfirm المشترك.
+ * شاشةُ الموظفين نفسُها لم تعد تستعملُهُ — حذفُها يسألُ الحوارَ المشتركُ الواحد.
+ */
 export function ConfirmDialog({ open, title, message, onCancel, onConfirm }: {
     open: boolean;
     title: string;

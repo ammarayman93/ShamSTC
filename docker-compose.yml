@@ -339,6 +339,11 @@ services:
       Backup__MinIntervalHours: ${BACKUP_MIN_INTERVAL_HOURS:-20}
       Backup__EncryptedKeepCount: ${BACKUP_ENCRYPTED_KEEP_COUNT:-30}
       Backup__IncludeKeyRing: ${BACKUP_INCLUDE_KEYRING:-true}
+      # حزمةُ إعدادِ المضيفِ (env/نفقٌ/جدارٌ/وجهةٌ) تُدفَعُ مشفّرةً مع النسخةِ. الجذرُ هو
+      # المونتاجُ السابقُ؛ من لا يُريدهُ يطفئْهُ بلا خوفٍ على النسخةِ نفسِها، ومن نُقلَ
+      # مشروعُهُ إلى مسارٍ آخرَ يرفعِ الجذرَ معه فلا يبحَثُ في نسخةٍ قديمةٍ عن wg0.conf.
+      Backup__IncludeServerConfig: ${BACKUP_INCLUDE_SERVER_CONFIG:-true}
+      Backup__ConfigRoot: ${BACKUP_CONFIG_ROOT:-/host-config}
       Backup__DeletePlainAfterEncrypt: ${BACKUP_DELETE_PLAIN:-false}
       Backup__Encryption__Enabled: ${BACKUP_ENCRYPT:-false}
       Backup__Encryption__Verify: ${BACKUP_VERIFY:-true}
@@ -355,6 +360,12 @@ services:
     volumes:
       - dataprotection_keys:/root/.aspnet/DataProtection-Keys
       - backend_backups:/app/Backups
+      # ===== حزمةُ إعدادِ المضيفِ داخلِ النسخةِ المشفّرةِ =====
+      # «.env» وwg0.conf وقواعدُ nftables وCaddyfile ليست في git، فمن يخسرِ القرصَ
+      # يخسرُ معها شبكةً كاملةً لا بياناتِها فقط. المونتاجُ للقراءةِ فقطِ ولا تكتبُ
+      # الخلفيةُ فيه شيئاً؛ والجذرُ كلُّه بسطرٍ واحدٍ لا ملفّاً ملفّاً لأنَّ Dockerَ
+      # يولّدُ دليلاً مكانَ أيِّ مصدرٍ مفقودٍ فيصيرُ .env مجلداً لا ملفّاً.
+      - .:/host-config:ro
       # للدفع الخارجي بلا إعادة بناء الصورة: لا تفتح هذين السطرين — استخدم الطبقة
       # الجاهزة، فيها الأداةُ ومجلدُ remote ومتغيّراتُ الوجهة من .env:
       #   docker compose -f docker-compose.yml -f infra/rclone/docker-compose.offsite.yml up -d
