@@ -7,28 +7,46 @@ using Xunit;
 namespace ISPSystem.Tests;
 
 // اختبارات ملفات اصطناعية عبر الصدفة، وليست اختبارات بروتوكول أو خادم حي.
+// السياسةُ تعدلُ قاعدتينِ معاً: لاحقةُ النطاقِ، والمسافةُ في اسمِ المستخدمِ.
 public class RadiusUsernamePolicyTests
 {
-    private const string OldCondition = @"if ((&User-Name =~ /@/) && (&User-Name !~ /@(.+)\.(.+)$/))  {";
-    private const string NewCondition = "if (&User-Name =~ /@$/) {";
-    private const string OldMessage = "&Module-Failure-Message += 'Rejected: Realm does not have at least one dot separator'";
-    private const string NewMessage = "&Module-Failure-Message += 'مرفوض: لاحقة النطاق فارغة'";
-    private const string RealmBranch = "        " + OldCondition + "\n"
+    // النصُّ كما في الأصلِ وحدَهُ ما يثبُتُ في السكربتِ؛ أمّا السطرُ كاملًا فيجمعُهُ من أجزاءٍ حولَ الاقتباس.
+    private const string Prefix = "&Module-Failure-Message += '";
+    private const string Suffix = "'";
+
+    private const string RealmOldCondition = @"if ((&User-Name =~ /@/) && (&User-Name !~ /@(.+)\.(.+)$/))  {";
+    private const string RealmNewCondition = "if (&User-Name =~ /@$/) {";
+    private const string RealmOldBody = "Rejected: Realm does not have at least one dot separator";
+    private const string RealmNewBody = "مرفوض: لاحقة النطاق فارغة";
+    private const string RealmOldMessage = Prefix + RealmOldBody + Suffix;
+    private const string RealmNewMessage = Prefix + RealmNewBody + Suffix;
+
+    private const string SpaceOldCondition = @"if (&User-Name =~ / /) {";
+    private const string SpaceNewCondition = @"if (&User-Name =~ /^[ ]|[ ]$/) {";
+    private const string SpaceOldBody = "Rejected: User-Name contains whitespace";
+    private const string SpaceNewBody = "مرفوض: اسم المستخدم يبدأ أو ينتهي بمسافة";
+    private const string SpaceOldMessage = Prefix + SpaceOldBody + Suffix;
+    private const string SpaceNewMessage = Prefix + SpaceNewBody + Suffix;
+
+    public enum Rule { Realm, Whitespace }
+
+    private static string Branch(string condition, string message) =>
+        "        " + condition + "\n"
         + "            update request {\n"
-        + "                " + OldMessage + "\n"
+        + "                " + message + "\n"
         + "            }\n"
         + "            reject\n"
         + "        }\n";
 
-    private static string Fixture => "filter_username {\n    if (&User-Name) {\n"
-        + Guard(@"/ /", "مسافات")
-        + Guard(@"/@.*@/", "فواصل نطاق متعددة")
-        + Guard(@"/\.\./", "نقطتان متتاليتان")
-        + Guard(@"/^\./", "نقطة في البداية")
-        + RealmBranch
-        + Guard(@"/\.$/", "نقطة في النهاية")
-        + Guard(@"/@\./", "نقطة في بداية النطاق")
-        + "    }\n}\n\nfilter_other {\n    noop\n}\n";
+    private static (string OldCondition, string NewCondition, string OldMessage, string NewMessage, string Branch)
+        Of(Rule rule) => rule switch
+        {
+            Rule.Realm => (RealmOldCondition, RealmNewCondition, RealmOldMessage, RealmNewMessage,
+                Branch(RealmOldCondition, RealmOldMessage)),
+            Rule.Whitespace => (SpaceOldCondition, SpaceNewCondition, SpaceOldMessage, SpaceNewMessage,
+                Branch(SpaceOldCondition, SpaceOldMessage)),
+            _ => throw new ArgumentOutOfRangeException(nameof(rule))
+        };
 
     private static string Guard(string pattern, string reason) =>
         "        if (&User-Name =~ " + pattern + ") {\n"
@@ -36,16 +54,42 @@ public class RadiusUsernamePolicyTests
         + "                &Module-Failure-Message += 'مرفوض: " + reason + "'\n"
         + "            }\n            reject\n        }\n";
 
+    private static string Fixture => "filter_username {\n    if (&User-Name) {\n"
+        + Guard(@"/%%\{/", "تسلسل تفسيرٍ في الاسم")
+        + Branch(SpaceOldCondition, SpaceOldMessage)
+        + Guard(@"/@[^@]*@/", "فواصل نطاق متعددة")
+        + Guard(@"/\.\./", "نقطتان متتاليتان")
+        + Branch(RealmOldCondition, RealmOldMessage)
+        + Guard(@"/\.$/", "نقطة في النهاية")
+        + Guard(@"/@\./", "نقطة في بداية النطاق")
+        + "    }\n}\n\nfilter_other {\n    noop\n}\n";
+
+    private static string Patched(string fixture) =>
+        fixture.Replace(RealmOldCondition, RealmNewCondition).Replace(RealmOldMessage, RealmNewMessage)
+               .Replace(SpaceOldCondition, SpaceNewCondition).Replace(SpaceOldMessage, SpaceNewMessage);
+
     [Fact]
-    public void Helper_ChangesOnlyTheRealmConditionAndItsMessage()
+    public void Helper_ChangesBothConditionsAndTheirMessagesOnly()
     {
         WithFixture(Fixture, path =>
         {
             var result = RunHelper(path);
             Assert.True(result.ExitCode == 0, result.Error);
-            Assert.Equal(Fixture.Replace(OldCondition, NewCondition).Replace(OldMessage, NewMessage),
-                File.ReadAllText(path));
+            Assert.Equal(Patched(Fixture), File.ReadAllText(path));
             Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
+        });
+    }
+
+    // صورةٌ بُنيتْ بالمساعدِ القديمِ تحملُ قاعدةً مصححةً وأخرى أصليةً: الترقيةُ تُتممُ الناقصةَ.
+    [Fact]
+    public void Helper_CompletesAPolicyThatHasOnlyOneRulePatched()
+    {
+        var half = Fixture.Replace(RealmOldCondition, RealmNewCondition).Replace(RealmOldMessage, RealmNewMessage);
+        WithFixture(half, path =>
+        {
+            var result = RunHelper(path);
+            Assert.True(result.ExitCode == 0, result.Error);
+            Assert.Equal(Patched(Fixture), File.ReadAllText(path));
         });
     }
 
@@ -54,7 +98,7 @@ public class RadiusUsernamePolicyTests
     [InlineData(false)]
     public void Helper_CorrectedPolicyIsAnUnchangedSuccess(bool finalNewline)
     {
-        var patched = Fixture.Replace(OldCondition, NewCondition).Replace(OldMessage, NewMessage);
+        var patched = Patched(Fixture);
         if (!finalNewline) patched = patched.TrimEnd('\n');
         WithFixture(patched, path =>
         {
@@ -75,50 +119,57 @@ public class RadiusUsernamePolicyTests
     public enum InvalidSignature
     {
         MissingCondition, MissingMessage, DuplicateBranch, DuplicateMessage,
-        ConditionOnlyPatched, MessageOnlyPatched, MessageOutsideBranch,
+        MessageOnlyPatched, MessageOutsideBranch,
         WrongUpdateList, MissingReject, WrongPolicy, CorrectedWithoutReject,
-        DuplicateCorrectedBranch, DifferentSpacing, CorrectedWrongMessage,
+        DuplicateCorrectedBranch, DifferentSpacing,
         DuplicatePolicy, CrLf
     }
 
     [Theory]
-    [InlineData(InvalidSignature.MissingCondition)]
-    [InlineData(InvalidSignature.MissingMessage)]
-    [InlineData(InvalidSignature.DuplicateBranch)]
-    [InlineData(InvalidSignature.DuplicateMessage)]
-    [InlineData(InvalidSignature.ConditionOnlyPatched)]
-    [InlineData(InvalidSignature.MessageOnlyPatched)]
-    [InlineData(InvalidSignature.MessageOutsideBranch)]
-    [InlineData(InvalidSignature.WrongUpdateList)]
-    [InlineData(InvalidSignature.MissingReject)]
-    [InlineData(InvalidSignature.WrongPolicy)]
-    [InlineData(InvalidSignature.CorrectedWithoutReject)]
-    [InlineData(InvalidSignature.DuplicateCorrectedBranch)]
-    [InlineData(InvalidSignature.DifferentSpacing)]
-    [InlineData(InvalidSignature.CorrectedWrongMessage)]
-    [InlineData(InvalidSignature.DuplicatePolicy)]
-    [InlineData(InvalidSignature.CrLf)]
-    public void Helper_UnexpectedSignatureFailsWithoutChangingOriginal(InvalidSignature signature)
+    [InlineData(Rule.Realm, InvalidSignature.MissingCondition)]
+    [InlineData(Rule.Realm, InvalidSignature.MissingMessage)]
+    [InlineData(Rule.Realm, InvalidSignature.DuplicateBranch)]
+    [InlineData(Rule.Realm, InvalidSignature.DuplicateMessage)]
+    [InlineData(Rule.Realm, InvalidSignature.MessageOnlyPatched)]
+    [InlineData(Rule.Realm, InvalidSignature.MessageOutsideBranch)]
+    [InlineData(Rule.Realm, InvalidSignature.WrongUpdateList)]
+    [InlineData(Rule.Realm, InvalidSignature.MissingReject)]
+    [InlineData(Rule.Realm, InvalidSignature.WrongPolicy)]
+    [InlineData(Rule.Realm, InvalidSignature.CorrectedWithoutReject)]
+    [InlineData(Rule.Realm, InvalidSignature.DuplicateCorrectedBranch)]
+    [InlineData(Rule.Realm, InvalidSignature.DifferentSpacing)]
+    [InlineData(Rule.Realm, InvalidSignature.DuplicatePolicy)]
+    [InlineData(Rule.Realm, InvalidSignature.CrLf)]
+    [InlineData(Rule.Whitespace, InvalidSignature.MissingCondition)]
+    [InlineData(Rule.Whitespace, InvalidSignature.MissingMessage)]
+    [InlineData(Rule.Whitespace, InvalidSignature.DuplicateBranch)]
+    [InlineData(Rule.Whitespace, InvalidSignature.DuplicateMessage)]
+    [InlineData(Rule.Whitespace, InvalidSignature.MessageOnlyPatched)]
+    [InlineData(Rule.Whitespace, InvalidSignature.MessageOutsideBranch)]
+    [InlineData(Rule.Whitespace, InvalidSignature.WrongUpdateList)]
+    [InlineData(Rule.Whitespace, InvalidSignature.MissingReject)]
+    [InlineData(Rule.Whitespace, InvalidSignature.CorrectedWithoutReject)]
+    [InlineData(Rule.Whitespace, InvalidSignature.DuplicateCorrectedBranch)]
+    [InlineData(Rule.Whitespace, InvalidSignature.CrLf)]
+    public void Helper_UnexpectedSignatureFailsWithoutChangingOriginal(Rule rule, InvalidSignature signature)
     {
-        var patchedBranch = RealmBranch.Replace(OldCondition, NewCondition).Replace(OldMessage, NewMessage);
+        var (oldCondition, newCondition, oldMessage, newMessage, branch) = Of(rule);
+        var correctedBranch = branch.Replace(oldCondition, newCondition).Replace(oldMessage, newMessage);
         var invalid = signature switch
         {
-            InvalidSignature.MissingCondition => Fixture.Replace(OldCondition, "if (&User-Name) {"),
-            InvalidSignature.MissingMessage => Fixture.Replace(OldMessage, "&Module-Failure-Message += 'مرفوض'"),
-            InvalidSignature.DuplicateBranch => Fixture.Replace(RealmBranch, RealmBranch + RealmBranch),
-            InvalidSignature.DuplicateMessage => Fixture.Replace(OldMessage, OldMessage + "\n                " + OldMessage),
-            InvalidSignature.ConditionOnlyPatched => Fixture.Replace(OldCondition, NewCondition),
-            InvalidSignature.MessageOnlyPatched => Fixture.Replace(OldMessage, NewMessage),
-            InvalidSignature.MessageOutsideBranch => Fixture.Replace(OldMessage, "&Module-Failure-Message += 'مرفوض'")
-                .Replace("    noop", "    update request {\n        " + OldMessage + "\n    }"),
-            InvalidSignature.WrongUpdateList => Fixture.Replace(RealmBranch, RealmBranch.Replace("update request", "update reply")),
-            InvalidSignature.MissingReject => Fixture.Replace(RealmBranch, RealmBranch.Replace("reject", "noop")),
+            InvalidSignature.MissingCondition => Fixture.Replace(oldCondition, "if (&User-Name) {"),
+            InvalidSignature.MissingMessage => Fixture.Replace(oldMessage, "&Module-Failure-Message += 'مرفوض'"),
+            InvalidSignature.DuplicateBranch => Fixture.Replace(branch, branch + branch),
+            InvalidSignature.DuplicateMessage => Fixture.Replace(oldMessage, oldMessage + "\n                " + oldMessage),
+            InvalidSignature.MessageOnlyPatched => Fixture.Replace(oldMessage, newMessage),
+            InvalidSignature.MessageOutsideBranch => Fixture.Replace(oldMessage, "&Module-Failure-Message += 'مرفوض'")
+                .Replace("    noop", "    update request {\n        " + oldMessage + "\n    }"),
+            InvalidSignature.WrongUpdateList => Fixture.Replace(branch, branch.Replace("update request", "update reply")),
+            InvalidSignature.MissingReject => Fixture.Replace(branch, branch.Replace("reject", "noop")),
             InvalidSignature.WrongPolicy => Fixture.Replace("filter_username {", "filter_other_username {"),
-            InvalidSignature.CorrectedWithoutReject => Fixture.Replace(RealmBranch, patchedBranch.Replace("reject", "noop")),
-            InvalidSignature.DuplicateCorrectedBranch => Fixture.Replace(RealmBranch, patchedBranch + patchedBranch),
-            InvalidSignature.DifferentSpacing => Fixture.Replace(OldCondition, OldCondition.Replace("  {", " {")),
-            InvalidSignature.CorrectedWrongMessage => Fixture.Replace(OldCondition, NewCondition)
-                .Replace(OldMessage, "&Module-Failure-Message += 'مرفوض'"),
+            InvalidSignature.CorrectedWithoutReject => Fixture.Replace(branch, correctedBranch.Replace("reject", "noop")),
+            InvalidSignature.DuplicateCorrectedBranch => Fixture.Replace(branch, correctedBranch + correctedBranch),
+            InvalidSignature.DifferentSpacing => Fixture.Replace(oldCondition, oldCondition.Replace("  {", " {")),
             InvalidSignature.DuplicatePolicy => Fixture + "filter_username {\n}\n",
             InvalidSignature.CrLf => Fixture.Replace("\n", "\r\n"),
             _ => throw new ArgumentOutOfRangeException(nameof(signature))
@@ -148,6 +199,21 @@ public class RadiusUsernamePolicyTests
         var runIndex = dockerfile.IndexOf(run, StringComparison.Ordinal);
         Assert.True(sql >= 0 && sql < copyIndex && copyIndex < runIndex);
         Assert.True(runIndex < dockerfile.IndexOf("EXPOSE ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Helper_KnowsTheStockTextOfBothRules()
+    {
+        // العقدُ أن يبقى نصُّ الأصلِ الذي تبحثُ فيهِ السياسةُ هو ما في الحزمةِ.
+        var helper = File.ReadAllText(RepoPath("radius", "patch-username-policy.sh")).ReplaceLineEndings("\n");
+        Assert.Contains(RealmOldCondition.Replace("\\", "\\\\"), helper);
+        Assert.Contains(RealmOldBody, helper);
+        Assert.Contains(SpaceOldCondition, helper);
+        Assert.Contains(SpaceOldBody, helper);
+        Assert.Contains(RealmNewCondition, helper);
+        Assert.Contains(RealmNewBody, helper);
+        Assert.Contains(SpaceNewCondition, helper);
+        Assert.Contains(SpaceNewBody, helper);
     }
 
     private static void WithFixture(string contents, Action<string> assertion)
