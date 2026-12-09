@@ -34,9 +34,11 @@ NET="${SHAMSTC_NETWORK:-shamstc_isp_network}"
 UNIT_NAME="shamstc-nftables"
 UNIT_PATH="/etc/systemd/system/${UNIT_NAME}.service"
 
-ok()   { printf '  \033[32m✓\033[0m %s\n' "$1"; }
-warn() { printf '  \033[33m!\033[0m %s\n' "$1"; }
-bad()  { printf '  \033[31m✗\033[0m %s\n' "$1"; }
+# رسائلُ الحالةِ إلى stderr: stdout هنا نصٌّ يُبنى (قواعدُ nft وعناوينُ القائمةِ)،
+# فلو مُزجَتِ الرسالةُ بهِ لدخلتِ الرسالةُ نفسها في ملفِّ القواعدِ.
+ok()   { printf '  \033[32m✓\033[0m %s\n' "$1" >&2; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$1" >&2; }
+bad()  { printf '  \033[31m✗\033[0m %s\n' "$1" >&2; }
 
 ENV_FILE="${ENV_FILE:-$(dirname "$HERE")/../.env}"
 
@@ -91,20 +93,36 @@ wan_clients() {
     done
 }
 
-# إضافةُ العناصرِ إلى المجموعةِ بعدَ قيامِ الجدولِ — لا قيمةَ ولا عنوانَ في المستودع.
-load_wan_clients() {
-    local toks joined
-    toks="$(wan_clients)"
-    if [ -z "$toks" ]; then
+# نصُّ الحارسِ بعدَ حقنِ العناصرِ: السطرُ الناسخُ في radius_guard.nft يتحوَّلُ إلى
+# elements = { … } عندَ وجودِ قائمةٍ، ويسقطُ إن لم تكنْ. الحقنُ نصيٌّ لا nft add element،
+# لأنَّ العناصرَ تُرادُ داخلَ العمليةِ الواحدةِ التي تُنشئُ الجدولَ — لا بعدها بنصفِ ثانيةٍ.
+guard_file() {
+    local joined
+    joined="$(wan_clients | tr '\n' ',' | sed 's/,*$//; s/,/, /g')"
+    awk -v el="$joined" '
+        /@WAN_ELEMENTS@/ {
+            if (el != "") printf "        elements = { %s }\n", el
+            next
+        }
+        { print }
+    ' "$HERE/radius_guard.nft"
+}
+
+report_wan() {
+    local want live
+    want="$(wan_clients | tr '\n' ' ')"
+    live="$(nft list set ip radius_guard radius_wan_clients 2>/dev/null | tr -d '\n' | sed 's/.*elements = {//; s/}.*//; s/[[:space:]]//g')"
+    if [ -z "${want// /}" ] && [ -z "${live// /}" ]; then
         ok 'radius_wan_clients فارغةٌ: النفقُ والعناوينُ الخاصةُ وحدَها تُسمَعُ (لا RADIUS_WAN_CLIENTS في .env)'
-        return 0
-    fi
-    joined="$(printf '%s,' $toks)"; joined="${joined%,}"
-    if nft add element ip radius_guard radius_wan_clients "{ $joined }" 2>/dev/null; then
-        ok "أُضيفَ إلى الحارسِ: $joined"
+    elif [ -z "$live" ]; then
+        if [ -z "${want// /}" ]; then
+            ok 'لا عنوانَ عاماً في القائمةِ — الحارسُ لا يسمعُ من الإنترنتِ أحداً'
+        else
+            bad "في .env: ${want} — والمجموعةُ الحيّةُ فارغةٌ: الحارسُ يردُّ هذا الراوترَ الآن"
+        fi
     else
-        bad 'تعذّرَتْ إضافةُ عناصرِ RADIUS_WAN_CLIENTS — الجدولُ قائمٌ لكنَ القائمةَ العامّةَ فارغة'
-        return 1
+        ok "عناصرُ المجموعةِ العامّةِ حيّةٌ: ${live//,/ }"
+        [ -z "${want// /}" ] && warn 'عناصرُ حيّةٌ مع قائمةٍ فارغةٍ في .env — أُضيفتْ يدوياً أو من .env قديم'
     fi
 }
 
@@ -144,10 +162,25 @@ build_raw_table() {
     printf '  }\n}\n'
 }
 
+# الملفُّ كلُّهُ عمليةٌ واحدةٌ عندَ nft -f: حذفُ جداولِنا ثمَّ إنشاؤها ثمَّ حقنُ
+# عناصرِ القائمةِ العامّةِ — فلا تنفتحَ 1812 في لحظةٍ بينَ حذفٍ وإنشاءٍ، ولا يقومَ
+# نصفُ الحارسِ إن فشلَ نصفُهُ. الحذفُ مشروطٌ بوجودِ الجدولِ: nft يرفضُ حذفَ مفقودٍ
+# ويُبطِلُ العمليةَ كلَّها، والحارسُ أولَ مرةٍ ليس موجوداً بطبيعةِ الحالِ.
 combined() {
-    cat "$HERE/radius_guard.nft"
+    local raw_ok=1
+    nft list table ip radius_guard >/dev/null 2>&1 && printf 'delete table ip radius_guard\n'
+    nft list table ip6 radius_guard >/dev/null 2>&1 && printf 'delete table ip6 radius_guard\n'
+    if nft list table ip raw 2>/dev/null | grep -q 'chain DOCKER'; then
+        warn 'جدولُ ip raw فيه سلاسلُ دوكر: لن يُمسَّ — طُبِّقَ حارسُ RADIUS وحدَهُ'
+        raw_ok=0
+    else
+        nft list table ip raw >/dev/null 2>&1 && printf 'delete table ip raw\n'
+    fi
+    guard_file
     printf '\n'
-    build_raw_table || { printf '# لا docker مقروءٌ الآن: جُدولُ raw لم تُولَّدْ، والحواجزُ الأُخرى تعمل.\n' >&2; }
+    if [ "$raw_ok" = 1 ]; then
+        build_raw_table || printf '# لا docker مقروءٌ الآن: جُدولُ raw لم تُولَّدْ، والحواجزُ الأُخرى تعمل.\n' >&2
+    fi
 }
 
 check_only() {
@@ -169,17 +202,7 @@ check_only() {
         warn 'جدولُ ip raw غيرُ قائم — المنافذُ المطبوعةُ محليّاً بلا حاجزٍ داخليّ'
     fi
     printf '\nالقائمةُ العامّةُ (من .env لا من المستودعِ):\n'
-    local want live
-    want="$(wan_clients | tr '\n' ' ')"
-    live="$(nft list set ip radius_guard radius_wan_clients 2>/dev/null | tr -d '\n{} ' )"
-    if [ -z "${want// /}" ] && [ -z "${live// /}" ]; then
-        ok 'لا راوترَ عاماً مسموحاً لهُ — النفقُ وحدَهُ بابُ 1812 (حالةٌ صحيحةٌ إن كانت كلُّ الراوتراتِ معتمِدةً)'
-    elif [ -z "$live" ]; then
-        bad "في .env: ${want} — وفي الجدولِ الحيِّ لا شيء: الحارسُ يردُّ هذا الراوترَ الآن"
-    else
-        ok "حيٌّ: $(printf '%s' "$live" | tr -d 'elements=')"
-        [ -z "${want// /}" ] && warn 'RADIUS_WAN_CLIENTS فارغةٌ مع أنَّ عناصرَ حيّةً موجودة — أُضيفتْ يدوياً أو من .env قديم'
-    fi
+    report_wan
 
     printf '\nالإقلاعُ:\n'
     if command -v systemctl >/dev/null 2>&1 && [ "$(systemctl is-enabled "$UNIT_NAME" 2>/dev/null)" = "enabled" ]; then
@@ -197,7 +220,9 @@ check_only() {
 apply_now() {
     local tmp
     tmp="$(mktemp /tmp/shamstc-nft.XXXXXX)"
-    combined > "$tmp"
+    if ! combined > "$tmp"; then
+        rm -f "$tmp"; return 1
+    fi
     if ! nft -c -f "$tmp" 2>/dev/null; then
         bad 'الملفُ المجمّعُ مرفوضٌ من nft نفسِها — لم يُمسَّ شيء:'
         nft -c -f "$tmp" 2>&1 | sed 's/^/    /'
@@ -206,20 +231,15 @@ apply_now() {
     # نسخةٌ قبلَ اللمسِ: حذفُ جدولٍ سهواً يُستردُّ منها، ولا شيءَ يُعادُ تشغيلُه.
     nft list ruleset > "/root/nftables-before-$(date +%Y%m%d_%H%M%S).nft" 2>/dev/null \
         && ok 'نُسختِ القاعدةُ الحيّةُ إلى /root قبلَ التغيير'
-    # الحذفُ لجدولياتِنا وحدَها، ثمَّ إعادةُ الخَلقِ من الملفِ — لا flush عامَّ.
-    nft delete table ip radius_guard 2>/dev/null
-    nft delete table ip6 radius_guard 2>/dev/null
-    if nft list table ip raw 2>/dev/null | grep -q 'chain DOCKER'; then
-        warn 'جدولُ ip raw فيه سلاسلُ دوكر: لن يُمسَّ — طُبِّقَ حارسُ RADIUS وحدَهُ'
-        nft -f "$HERE/radius_guard.nft" || { bad 'فشلَ تطبيقُ radius_guard'; rm -f "$tmp"; return 1; }
-    else
-        nft delete table ip raw 2>/dev/null
-        nft -f "$tmp" || { bad 'فشلَ التطبيق'; rm -f "$tmp"; return 1; }
+    # أمرٌ واحدٌ: إن رفضَ nft سطراً سقطتِ العمليةُ كلُّها ولم يبقَ نصفُ حاجزٍ في الجوارِ.
+    if ! nft -f "$tmp"; then
+        bad 'فشلَ التطبيقُ — لم يُنفَّذْ من الملفِ شيءٌ (عمليةٌ واحدةٌ لا نصفَها)'
+        rm -f "$tmp"; return 1
     fi
     rm -f "$tmp"
-    ok 'radius_guard (v4+v6) قائم'
-    load_wan_clients || return 1
+    ok 'radius_guard (v4+v6) قائمٌ من عمليةٍ واحدةٍ لا نافذةَ بينَ حذفٍ وخلقٍ'
     nft list table ip radius_guard | grep -c 'counter' | xargs printf '    قواعدُ الحارسِ: %s\n'
+    report_wan
     nft list table ip raw >/dev/null 2>&1 && ok 'جدولُ raw وُلّدَ من حاوياتِ دوكر الحيّة'
     return 0
 }

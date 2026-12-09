@@ -29,6 +29,9 @@ table ip radius_guard {
     # bash infra/nftables/apply.sh — لا حاجةُ لإعادةِ تشغيلِ شيء.
     set radius_wan_clients {
         type ipv4_addr
+        # @WAN_ELEMENTS@ — سطرٌ يملؤهُ apply.sh بصيغةِ elements = { … } من
+        # RADIUS_WAN_CLIENTS، ويترُكُهُ تعليقاً إن كانت فارغةً. الملفُّ كما هو
+        # يُقبلُهُ nft وحدَهُ (مجموعةٌ بلا عناصرَ = لا أحدَ من الإنترنتِ يسمعُ).
     }
 
     # شبكاتٌ خاصةٌ تُسمَعُ منها الطلباتُ للتشخيصِ المحليِّ وأنفاقِ 10.50.0.0/24،
