@@ -333,6 +333,18 @@ namespace ISPSystem.DTOs
         public List<PunchDto> Punches { get; set; }
     }
 
+    /// <summary>بلاغُ عاملِ السحب عن دورةِ اتصالٍ بجهاز: نجحت أم لا، وبأيِّ سببٍ مختصر.</summary>
+    public class IngestDeviceStatusDto
+    {
+        [Required]
+        public int DeviceId { get; set; }
+
+        public bool Ok { get; set; }
+
+        [MaxLength(300)]
+        public string Message { get; set; }
+    }
+
     // ===================== أجهزة البصمة =====================
 
     public class SaveFingerprintDeviceDto

@@ -110,6 +110,11 @@ public sealed class TelemetryCardAuthorityTests : IAsyncLifetime
             var relative = Relative(file);
             if (string.Equals(relative, "Services/MikroTikDeviceService.cs", StringComparison.OrdinalIgnoreCase))
                 continue;
+            // بطاقةُ جهازِ البصمةِ ليست بطاقةَ مايكروتيك: كاتبُ حُكمِها هوَ عاملُ السحبِ الذي
+            // قرعَ 4370 فعلاً وأبلغَ بنتيجةِ قرعِه، لا عاملُ SNMP ولا لوحةٌ تُخمِّن. تُستثنى
+            // البوابةُ وحدَها، ويبقى الحارسُ على كلِّ مسارٍ آخرَ يكتبُ «متصل/غير متصل».
+            if (string.Equals(relative, "Controllers/HrIngestController.cs", StringComparison.OrdinalIgnoreCase))
+                continue;
 
             var code = StripCommentLines(File.ReadAllText(file));
             var patterns = new[]

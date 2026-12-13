@@ -356,6 +356,10 @@ services:
       Backup__Offsite__Remote: ${BACKUP_OFFSITE_REMOTE:-}
       Backup__Offsite__KeepCount: ${BACKUP_OFFSITE_KEEP:-30}
       Backup__Offsite__Tool: ${BACKUP_OFFSITE_TOOL:-rclone}
+      # مفتاحُ استقبالِ بصماتِ أجهزةِ ZKTeco (#326): عاملُ السحب آلةٌ لا موظف، ومفتاحٌ
+      # غائبٌ أو أقصرُ من 32 حرفاً يُبقي البابَ مغلقاً (503) بدلَ أن يُفتحَ بمفتاحٍ فارغ.
+      # القيمةُ في .env على السيرفر فقط، ولا تُطبعُ في أي رد.
+      HrIngest__Key: ${HR_INGEST_KEY:-}
       TZ: Asia/Damascus
     volumes:
       - dataprotection_keys:/root/.aspnet/DataProtection-Keys
@@ -426,6 +430,44 @@ services:
       - no-new-privileges:true
     mem_limit: 512m
     cpus: 1.0
+    logging: *default-logging
+    restart: unless-stopped
+
+  # سحبُ بصماتِ جهازِ ZKTeco (#326): عاملٌ مصاحبٌ يدخلُ الجهازَ على 4370 ويَدفعُ
+  # السجلاتِ إلى بوابةِ الاستقبال. على شبكة المضيف لأن نفق WireGuard يعيش فيها،
+  # والخلفيةُ على جسر isp_network لا ترى مسار wg0. مطفأةٌ افتراضياً:
+  #   docker compose --profile hr-pull up -d zk-puller
+  # والملفُ نفسه يعملُ على كمبيوترِ المكتبِ بعنوانِ HR_API_BASE آخر.
+  zk-puller:
+    build:
+      context: ./hr-zk-puller
+      dockerfile: Dockerfile
+    image: shamstc-zk-puller:latest
+    container_name: isp_zk_puller
+    profiles: ["hr-pull"]
+    depends_on:
+      backend:
+        condition: service_started
+    # بلا ports: ولا networks: — Docker يرفضهما مع host، والعاملُ يخاطبُ
+    # 127.0.0.1:5000 حيث ينشر الباكند منفذَه على المضيف.
+    network_mode: host
+    environment:
+      TZ: Asia/Damascus
+      HR_API_BASE: ${ZK_PULL_API_BASE:-http://127.0.0.1:5000}
+      HR_INGEST_KEY: ${HR_INGEST_KEY:-}
+      # كل كم ثانية تُقرع الأجهزة؛ وكيف يُصبر على جهازٍ لا يرد.
+      POLL_SECONDS: ${ZK_POLL_SECONDS:-300}
+      ZK_TIMEOUT: ${ZK_TIMEOUT:-10}
+      # Comm Key الرقمي على الجهاز إن وُجد؛ واقتصارُ العامل على جهازٍ واحدٍ اختياري.
+      ZK_COMM_KEY: ${ZK_COMM_KEY:-}
+      ZK_DEVICE_ID: ${ZK_DEVICE_ID:-}
+      ZK_IP: ${ZK_IP:-}
+      CURSOR_FILE: /data/cursor.json
+    volumes:
+      - zk_puller_state:/data
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
     logging: *default-logging
     restart: unless-stopped
 
@@ -506,6 +548,10 @@ volumes:
   radius_logs:
   dataprotection_keys:
   backend_backups:
+  # مؤشّرُ آخرِ بصمةٍ نجحَ رفعُها لكلِّ جهاز — بلا هذا الحجم يُعادُ سحبُ
+  # تاريخِ الجهازِ كلِّه عند كلِّ إعادةِ إنشاءٍ للحاوية (الخادمُ يردُّ المكرَّرَ،
+  # لكنه يستهلكُ الشبكةَ والوقتَ في كلِّ دورة).
+  zk_puller_state:
   # تخزين مؤقّت لشهادات caddy وإعدادها (--profile tls)
   caddy_data:
   caddy_config:
