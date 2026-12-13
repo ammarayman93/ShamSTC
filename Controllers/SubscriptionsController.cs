@@ -97,6 +97,7 @@ namespace ISPSystem.backend.Controllers
                 decimal amount = plan.Price;
                 Payment payment = null;
                 CashBox receiptBox = null;
+                int? invoiceId = null;
                 // الذرّيةُ أولاً: الماليةُ داخلَ معاملةٍ، ثمَّ RADIUS بعدَ النجاحِ.
                 // لو قُلبَتِ المعاملةُ لم يُكتَبْ سطرُ راديوٍ فيبقى الشبكةُ كما هي؛
                 // ولو فشلَ RADIUS بعدَ القبضِ فالسجلُّ الماليُّ صحيحٌ ويُبلَّغُ يدوياً.
@@ -127,6 +128,7 @@ namespace ISPSystem.backend.Controllers
                     };
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();
+                    invoiceId = invoice.Id;
 
                     payment = new Payment
                     {
@@ -187,7 +189,14 @@ namespace ISPSystem.backend.Controllers
                 await _audit.Log("Activate/Renew", "Subscription", sub.Id,
                     radiusWarnings.Count > 0 ? string.Join("؛ ", radiusWarnings) : null,
                     radiusWarnings.Count > 0 ? "Warning" : "Success");
-                await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
+                // اللقطةُ غيرُ الفارغة تعني «كان للعميل اشتراكٌ فجُدِّد»، والفارغةُ تعني
+                // «أولُ اشتراك». الرسالتان مختلفتان عمداً، والقاعدةُ هنا لا في اسم الشاشة.
+                if (renewalSnapshot != null)
+                    await _messaging.EnqueueRenewalAsync(sub.Id, ActorId);
+                else
+                    await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
+                if (invoiceId.HasValue)
+                    await _messaging.EnqueueInvoiceAsync(invoiceId.Value, ActorId);
 
                 var done = amount > 0
                     ? $"تم تفعيل/تجديد الاشتراك وقُبِض المبلغ في {receiptBox.Name}"

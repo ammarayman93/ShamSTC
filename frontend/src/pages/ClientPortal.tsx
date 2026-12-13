@@ -361,7 +361,10 @@ export default function ClientPortal() {
   const theme = useTheme();
   const navigate = useNavigate();
 
-  const [tabValue, setTabValue] = useState(0);
+  // رابطُ الفاتورة في رسائل واتساب يصل وفيه ?tab=invoices — يفتح مباشرةً على تبويب
+  // الفواتير لا على «الاشتراك» ويترك العميل يبحث عن فاتورته بين خمسة تبويبات.
+  const [tabValue, setTabValue] = useState(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'invoices' ? 2 : 0);
   const [subscription, setSubscription] = useState<Subscription | null>(null);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [tickets, setTickets] = useState<Ticket[]>([]);

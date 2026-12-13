@@ -166,6 +166,13 @@ namespace ISPSystem.Services
             foreach (var invoice in createdInvoices)
                 await audit.Log("BillingAutomation", "Invoice", invoice.Id);
 
+            // فاتورةُ التجديد الآلي تُشعِر صاحبَها كما تُشعِر اليدويةُ — بعد الحفظ
+            // لأن الرابط يحمل رقم الفاتورة، والدالّةُ تحرس نفسها فلا تُسقط الدورة.
+            var messages = scope.ServiceProvider.GetService<MessagingService>();
+            if (messages != null)
+                foreach (var invoice in createdInvoices)
+                    await messages.EnqueueInvoiceAsync(invoice.Id, null);
+
             _logger.LogInformation("دورة الفوترة: {Overdue} متأخرة، {Created} فاتورة تجديد جديدة",
                 overdue.Count, created);
 

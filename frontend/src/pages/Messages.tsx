@@ -62,7 +62,8 @@ const STATUS_COLOR: Record<string, 'success' | 'warning' | 'error' | 'default'> 
 };
 
 const KIND_LABEL: Record<string, string> = {
-  Welcome: 'ترحيب', Expiry: 'تنبيه انتهاء', Activation: 'إشعار تفعيل',
+  Welcome: 'ترحيب', Expiry: 'تنبيه انتهاء', Expired: 'انتهاء اشتراك',
+  Activation: 'إشعار تفعيل', Renewal: 'تجديد', Invoice: 'فاتورة',
 };
 
 /**
@@ -247,7 +248,10 @@ export default function Messages() {
                 <>
                   <MenuItem value="Welcome">ترحيب</MenuItem>
                   <MenuItem value="Expiry">تنبيه انتهاء</MenuItem>
+                  <MenuItem value="Expired">انتهاء اشتراك</MenuItem>
                   <MenuItem value="Activation">إشعار تفعيل</MenuItem>
+                  <MenuItem value="Renewal">تجديد</MenuItem>
+                  <MenuItem value="Invoice">فاتورة</MenuItem>
                 </>
               )}
             </TextField>

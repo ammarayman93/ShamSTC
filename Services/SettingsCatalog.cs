@@ -184,10 +184,32 @@ namespace ISPSystem.Services
             },
             new()
             {
-                Key = "messaging_activation", Group = "messaging", Label = "إشعار عند التفعيل أو التجديد",
+                Key = "messaging_activation", Group = "messaging", Label = "إشعار عند التفعيل الأول",
                 Kind = SettingKind.Bool, Default = "true",
-                Hint = "يتولّد عند كل تاريخ انتهاءٍ جديد، فالنداء المكرّر على الاشتراك نفسه لا يكرر الرسالة.",
-                UsedBy = "SubscriptionService · PaymentService · ClientsController"
+                Hint = "يتولّد عند كل تاريخ انتهاءٍ جديد للاشتراك الذي يُفعَّل أول مرة أو تُعدَّل تواريخه.",
+                UsedBy = "SubscriptionService · ClientsController — مسار التواريخ"
+            },
+            new()
+            {
+                Key = "messaging_expired", Group = "messaging", Label = "إشعار انتهاء الاشتراك الفعلي",
+                Kind = SettingKind.Bool, Default = "true",
+                Hint = "يُكتب حين تُوقف حلقةُ الانتهاء الاشتراكَ، ولا يُكتب لاشتراكٍ انتهى قبل أكثر من ثلاثة أيام " +
+                       "حتى لا يبثّ أولُ تشغيلٍ رسائلاً لتاريخٍ قديم.",
+                UsedBy = "ExpirationService — حلقة الانتهاء"
+            },
+            new()
+            {
+                Key = "messaging_renewal", Group = "messaging", Label = "تأكيد تجديد الاشتراك",
+                Kind = SettingKind.Bool, Default = "true",
+                Hint = "نصٌّ مستقلٌّ عن إشعار التفعيل: «جُدِّد» لا «فُعِّل»، يُكتب بعد قيد القبض من الشاشات الثلاث.",
+                UsedBy = "ClientsController · SubscriptionsController · PaymentService"
+            },
+            new()
+            {
+                Key = "messaging_invoice", Group = "messaging", Label = "إشعار الفاتورة مع رابطها",
+                Kind = SettingKind.Bool, Default = "true",
+                Hint = "رسالةٌ لكل فاتورةٍ تُنشأ، فيها رقمُها ومبلغُها ورابطُ تبويب الفواتير في بوابة العميل.",
+                UsedBy = "مسارات إنشاء الفواتير — بعد نجاح المعاملة"
             },
             new()
             {

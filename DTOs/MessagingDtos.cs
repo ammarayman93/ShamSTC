@@ -50,6 +50,9 @@ namespace ISPSystem.DTOs
         public bool Welcome { get; set; }
         public bool Expiry { get; set; }
         public bool Activation { get; set; }
+        public bool Expired { get; set; }
+        public bool Renewal { get; set; }
+        public bool Invoice { get; set; }
         public string Provider { get; set; }
         public int ExpiryDays { get; set; }
         public bool HttpConfigured { get; set; }

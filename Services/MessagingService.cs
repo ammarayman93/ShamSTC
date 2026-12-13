@@ -35,6 +35,12 @@ namespace ISPSystem.Services
         public const string KindWelcome = "Welcome";
         public const string KindExpiry = "Expiry";
         public const string KindActivation = "Activation";
+        /// <summary>الاشتراكُ انتهى فعلاً وأُوقف — لا «سينتهي قريباً».</summary>
+        public const string KindExpired = "Expired";
+        /// <summary>مالٌ قُبض واشتراكٌ مُدَّ: نصٌّ مستقلٌّ عن إشعار التفعيل الأول.</summary>
+        public const string KindRenewal = "Renewal";
+        /// <summary>فاتورةٌ صدرت، ومعها رابطُها المباشر في بوابة العميل.</summary>
+        public const string KindInvoice = "Invoice";
 
         public const string StatusPending = "Pending";
         public const string StatusSent = "Sent";
@@ -73,6 +79,9 @@ namespace ISPSystem.Services
             public bool Welcome;
             public bool Expiry;
             public bool Activation;
+            public bool Expired;
+            public bool Renewal;
+            public bool Invoice;
             public bool WelcomePassword;
             public string Provider = ProviderLink;
             public int ExpiryDays = 3;
@@ -91,6 +100,9 @@ namespace ISPSystem.Services
                 KindWelcome => Welcome,
                 KindExpiry => Expiry,
                 KindActivation => Activation,
+                KindExpired => Expired,
+                KindRenewal => Renewal,
+                KindInvoice => Invoice,
                 _ => false
             };
         }
@@ -106,6 +118,9 @@ namespace ISPSystem.Services
                 Welcome = await _settings.GetBoolAsync("messaging_welcome", true),
                 Expiry = await _settings.GetBoolAsync("messaging_expiry", true),
                 Activation = await _settings.GetBoolAsync("messaging_activation", true),
+                Expired = await _settings.GetBoolAsync("messaging_expired", true),
+                Renewal = await _settings.GetBoolAsync("messaging_renewal", true),
+                Invoice = await _settings.GetBoolAsync("messaging_invoice", true),
                 WelcomePassword = await _settings.GetBoolAsync("messaging_welcome_password", true),
                 Provider = await _settings.GetStringAsync("messaging_provider", ProviderLink),
                 // النافذة مفتاحٌ واحد للوحة والجرس والرسائل: لا رقمٌ ثانٍ يجوع عنه أحد.
@@ -138,6 +153,9 @@ namespace ISPSystem.Services
                 Welcome = c.Welcome,
                 Expiry = c.Expiry,
                 Activation = c.Activation,
+                Expired = c.Expired,
+                Renewal = c.Renewal,
+                Invoice = c.Invoice,
                 // القناةُ كما اختارها المحاسب لا كما نجحت هذه اللحظة: HttpConfigured هي التي
                 // تقول إن كان العنوان مضبوطاً أم أن الرسالة ستُكتب معلّقةً بلا إرسال.
                 Provider = string.IsNullOrWhiteSpace(c.Provider) ? ProviderLink : c.Provider,
@@ -188,7 +206,7 @@ namespace ISPSystem.Services
 
                 // البصمةُ تاريخُ الانتهاء الجديد: تجديدٌ فعليٌّ يكتب سطراً، وإعادةُ النداء
                 // نفسه على الاشتراك نفسه تتلاشى — فليست كلُّ شاشةٍ نداءً جديداً.
-                composed.DedupeKey = $"activation:{subscriptionId}:{composed.EndDate:yyyyMMddHHmm}";
+                composed.DedupeKey = $"activation:{subscriptionId}:{composed.Stamp:yyyyMMddHHmm}";
                 await PersistAsync(c, composed, actorUserId);
             }
             catch (Exception ex)
@@ -210,12 +228,76 @@ namespace ISPSystem.Services
 
                 // يومُ الانتهاء وحده في البصمة: الحلقة تدقّ كل خمس دقائق، والاشتراكُ
                 // المنتهي بعد أسبوعٍ «قارب على الانتهاء» ألفَ ومئتي مرة.
-                composed.DedupeKey = $"expiry:{subscriptionId}:{composed.EndDate:yyyyMMdd}";
+                composed.DedupeKey = $"expiry:{subscriptionId}:{composed.Stamp:yyyyMMdd}";
                 await PersistAsync(c, composed, null);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "تعذّرت كتابة تنبيه الانتهاء للاشتراك {SubId}", subscriptionId);
+            }
+        }
+
+        /// <summary>
+        /// إشعارُ انتهاءٍ فعليّ بعد إيقاف الاشتراك. لا يُكتب لاشتراكٍ انتهى قبل أكثر
+        /// من ثلاثة أيام: أولُ تشغيلٍ على قاعدةٍ تحمل سنواتٍ منتهية كان يبثّ آلافاً.
+        /// </summary>
+        public async Task EnqueueExpiredAsync(int subscriptionId)
+        {
+            try
+            {
+                var c = await ReadAsync();
+                if (!c.Enabled || !c.Expired) return;
+
+                var composed = await ComposeForSubscriptionAsync(c, subscriptionId, KindExpired);
+                if (composed == null) return;
+                if (composed.Stamp < DateTime.Now.AddDays(-3)) return;
+
+                composed.DedupeKey = $"expired:{subscriptionId}:{composed.Stamp:yyyyMMdd}";
+                await PersistAsync(c, composed, null);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "تعذّرت كتابة إشعار انتهاء الاشتراك {SubId}", subscriptionId);
+            }
+        }
+
+        /// <summary>تأكيدُ تجديدٍ مستقلٌّ عن إشعار التفعيل الأول: نصُّه يقول «جُدِّد» لا «فُعِّل».</summary>
+        public async Task EnqueueRenewalAsync(int subscriptionId, int? actorUserId)
+        {
+            try
+            {
+                var c = await ReadAsync();
+                if (!c.Enabled || !c.Renewal) return;
+
+                var composed = await ComposeForSubscriptionAsync(c, subscriptionId, KindRenewal);
+                if (composed == null) return;
+
+                composed.DedupeKey = $"renewal:{subscriptionId}:{composed.Stamp:yyyyMMddHHmm}";
+                await PersistAsync(c, composed, actorUserId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "تعذّرت كتابة رسالة التجديد للاشتراك {SubId}", subscriptionId);
+            }
+        }
+
+        /// <summary>فاتورةٌ صدرت — مرةٌ واحدة لكل فاتورة، ومعها رابطُ تبويبها في البوابة.</summary>
+        public async Task EnqueueInvoiceAsync(int invoiceId, int? actorUserId)
+        {
+            try
+            {
+                var c = await ReadAsync();
+                if (!c.Enabled || !c.Invoice) return;
+
+                var composed = await ComposeInvoiceAsync(c, invoiceId);
+                if (composed == null) return;
+
+                composed.DedupeKey = $"invoice:{invoiceId}";
+                await PersistAsync(c, composed, actorUserId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "تعذّرت كتابة إشعار الفاتورة {InvoiceId}", invoiceId);
             }
         }
 
@@ -232,7 +314,8 @@ namespace ISPSystem.Services
             public string Body;
             public string BodyOutbound;
             public string DedupeKey;
-            public DateTime EndDate;
+            /// <summary>لحظةُ الحدثِ (نهايةُ الاشتراكِ أو تاريخُ الفاتورة) — للمفتاحِ والتازة، لا لنهايةِ حياةٍ.</summary>
+            public DateTime Stamp;
         }
 
         private async Task<Composed> ComposeForSubscriptionAsync(Channel c, int subscriptionId, string kind)
@@ -267,6 +350,20 @@ namespace ISPSystem.Services
                             $" — بتاريخ {sub.EndDate:yyyy-MM-dd HH:mm}.").Append('\n');
                 text.Append("لتبقى متصلاً دون انقطاع، جدّد اشتراكك من بوابة العميل أو راجع أقرب مركز.").Append('\n');
             }
+            else if (kind == KindExpired)
+            {
+                text.Append($"{name} العزيز،").Append('\n');
+                text.Append($"انتهى اشتراكك على باقة {planName}{withSpeed} بتاريخ {sub.EndDate:yyyy-MM-dd HH:mm}،" +
+                            " وأُوقف الاتصال.").Append('\n');
+                text.Append("لتعود إلى الشبكة، جدّد اشتراكك من بوابة العميل أو راجع أقرب مركز.").Append('\n');
+            }
+            else if (kind == KindRenewal)
+            {
+                text.Append($"{name} العزيز،").Append('\n');
+                text.Append($"تم تجديد اشتراكك على باقة {planName}{withSpeed}، وأُعيد تفعيل خدمتك.").Append('\n');
+                text.Append($"الاشتراك سارٍ حتى {sub.EndDate:yyyy-MM-dd HH:mm}.").Append('\n');
+                text.Append("شكراً لثقتك بنا.").Append('\n');
+            }
             else
             {
                 text.Append($"{name}،").Append('\n');
@@ -291,7 +388,7 @@ namespace ISPSystem.Services
                 PhoneE164 = NormalizePhone(sub.Client.Phone),
                 Body = body,
                 BodyOutbound = body,
-                EndDate = sub.EndDate
+                Stamp = sub.EndDate
             };
         }
 
@@ -340,8 +437,62 @@ namespace ISPSystem.Services
                 PhoneE164 = e164,
                 Body = stored,
                 BodyOutbound = outbound,
-                EndDate = DateTime.Now
+                Stamp = DateTime.Now
             };
+        }
+
+        /// <summary>
+        /// نصُّ الفاتورة: رقمُها ومبلغُها ويومُ استحقاقها، ثم رابطُ تبويب الفواتير في
+        /// البوابة. الرابطُ المباشر هو الفرق بين «فاتورتك صدرت» و«افتح وابحث عنها».
+        /// </summary>
+        private async Task<Composed> ComposeInvoiceAsync(Channel c, int invoiceId)
+        {
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var invoice = await db.Invoices.AsNoTracking()
+                .Include(i => i.Client)
+                .FirstOrDefaultAsync(i => i.Id == invoiceId);
+            if (invoice?.Client == null) return null;
+
+            var name = DisplayName(invoice.Client.FullName, invoice.Client.Username);
+            var text = new StringBuilder();
+            text.Append($"{name} العزيز،").Append('\n');
+            text.Append($"صدرت لك فاتورة رقم {invoice.InvoiceNumber} بمبلغ {Money(invoice.Total)} ل.س.").Append('\n');
+            text.Append($"تاريخ الإصدار: {invoice.Date:yyyy-MM-dd} — تستحق حتى {invoice.DueDate:yyyy-MM-dd}.").Append('\n');
+            if (invoice.IsPaid)
+                text.Append("الفاتورة مدفوعة — شكراً لك.").Append('\n');
+            var invoiceLink = InvoicesLink(c.PortalUrl);
+            if (invoiceLink != null)
+                text.Append($"عرض الفاتورة في بوابة العميل: {invoiceLink}").Append('\n');
+            if (c.Brand.HasPhone)
+                text.Append($"للاستفسار: {c.Brand.Phone}").Append('\n');
+            text.Append($"— {c.Brand.Name}");
+
+            var body = Clamp(text.ToString());
+            return new Composed
+            {
+                Kind = KindInvoice,
+                ClientId = invoice.ClientId,
+                SubscriptionId = invoice.SubscriptionId,
+                ClientName = name,
+                Phone = invoice.Client.Phone,
+                PhoneE164 = NormalizePhone(invoice.Client.Phone),
+                Body = body,
+                BodyOutbound = body,
+                Stamp = invoice.Date
+            };
+        }
+
+        /// <summary>مبلغٌ بفاصلات الآلاف وبلا كسور: رسالةُ واتساب لا ورقةُ محاسبة.</summary>
+        private static string Money(decimal amount)
+            => amount.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>رابطُ تبويب الفواتير تحديداً — لا صفحةُ البوابة الأولى لتُبحَث الفاتورةُ فيها.</summary>
+        private static string InvoicesLink(string portalUrl)
+        {
+            var baseUrl = (portalUrl ?? "").Trim();
+            if (baseUrl.Length == 0) return null;
+            return baseUrl + (baseUrl.Contains('?') ? "&" : "?") + "tab=invoices";
         }
 
         /// <summary>اسمُ المخاطَب: الاسم الكامل إن وُجد، وإلا اسم المستخدم — لا فراغَ في أول السطر.</summary>
@@ -593,6 +744,20 @@ namespace ISPSystem.Services
                 composed = await ComposeWelcomeAsync(c, clientId, null);
                 if (composed != null) composed.DedupeKey = $"welcome:{clientId}";
             }
+            else if (string.Equals(wanted, KindInvoice, StringComparison.OrdinalIgnoreCase))
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var invoiceId = await db.Invoices.AsNoTracking()
+                    .Where(i => i.ClientId == clientId)
+                    .OrderByDescending(i => i.Date).ThenByDescending(i => i.Id)
+                    .Select(i => (int?)i.Id)
+                    .FirstOrDefaultAsync();
+                if (invoiceId == null) return null;
+
+                composed = await ComposeInvoiceAsync(c, invoiceId.Value);
+                if (composed != null) composed.DedupeKey = $"invoice:{invoiceId.Value}";
+            }
             else
             {
                 using var scope = _scopeFactory.CreateScope();
@@ -604,16 +769,24 @@ namespace ISPSystem.Services
                     .FirstOrDefaultAsync();
                 if (sub == null) return null;
 
-                var isExpiry = string.Equals(wanted, KindExpiry, StringComparison.OrdinalIgnoreCase);
-                var daysLeft = isExpiry
+                var subKind =
+                    string.Equals(wanted, KindExpiry, StringComparison.OrdinalIgnoreCase) ? KindExpiry :
+                    string.Equals(wanted, KindExpired, StringComparison.OrdinalIgnoreCase) ? KindExpired :
+                    string.Equals(wanted, KindRenewal, StringComparison.OrdinalIgnoreCase) ? KindRenewal :
+                    KindActivation;
+                var daysLeft = subKind == KindExpiry
                     ? Math.Max(0, (int)Math.Ceiling((sub.EndDate - DateTime.Now).TotalDays))
                     : (int?)null;
-                composed = Compose(c, isExpiry ? KindExpiry : KindActivation, sub, daysLeft);
+                composed = Compose(c, subKind, sub, daysLeft);
                 // العاينةُ تعرض البصمة التي ستُكتب تحتها الرسالة، وإلا كانت معاينةً
                 // لنصف الوعد: «سيُرسَل» بلا جوابٍ عن «وهل كُتب مثيلُه قبل الآن؟».
-                composed.DedupeKey = isExpiry
-                    ? $"expiry:{sub.Id}:{composed.EndDate:yyyyMMdd}"
-                    : $"activation:{sub.Id}:{composed.EndDate:yyyyMMddHHmm}";
+                composed.DedupeKey = subKind switch
+                {
+                    KindExpiry => $"expiry:{sub.Id}:{composed.Stamp:yyyyMMdd}",
+                    KindExpired => $"expired:{sub.Id}:{composed.Stamp:yyyyMMdd}",
+                    KindRenewal => $"renewal:{sub.Id}:{composed.Stamp:yyyyMMddHHmm}",
+                    _ => $"activation:{sub.Id}:{composed.Stamp:yyyyMMddHHmm}"
+                };
             }
 
             return ToPreview(composed, ReasonFor(c, composed));
@@ -701,6 +874,9 @@ namespace ISPSystem.Services
             KindWelcome => "ترحيب",
             KindExpiry => "تنبيه انتهاء",
             KindActivation => "تفعيل",
+            KindExpired => "انتهاء اشتراك",
+            KindRenewal => "تجديد",
+            KindInvoice => "فاتورة",
             _ => kind
         };
 

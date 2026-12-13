@@ -138,6 +138,15 @@ namespace ISPSystem.Services
 
                     var settings = scope.ServiceProvider.GetService<SystemSettingService>();
                     var messages = scope.ServiceProvider.GetService<MessagingService>();
+
+                    // إشعارُ الانتهاء الفعلي بعد نجاح الحفظ: الخدمةُ تقرأ الاشتراك من
+                    // جديد وتحرس على ألّا يُرسَل لتاريخٍ مضى قبل أكثر من ثلاثة أيام.
+                    if (messages != null)
+                    {
+                        foreach (var expired in expiredSubs)
+                            await messages.EnqueueExpiredAsync(expired.Id);
+                    }
+
                     var warnDays = settings != null
                         ? await settings.ExpiryWarningDaysAsync()
                         : 3;

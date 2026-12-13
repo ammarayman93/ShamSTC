@@ -24,15 +24,18 @@ namespace ISPSystem.backend.Controllers
         private readonly AppDbContext _context;
         private readonly BranchScopeService _branches;
         private readonly SystemSettingService _settings;
+        private readonly MessagingService _messaging;
 
         public InvoicesController(InvoiceService invoiceService, PdfService pdfService,
-            AppDbContext context, BranchScopeService branches, SystemSettingService settings)
+            AppDbContext context, BranchScopeService branches, SystemSettingService settings,
+            MessagingService messaging)
         {
             _invoiceService = invoiceService;
             _pdfService = pdfService;
             _context = context;
             _branches = branches;
             _settings = settings;
+            _messaging = messaging;
         }
 
         private int? UserId
@@ -163,6 +166,11 @@ namespace ISPSystem.backend.Controllers
                 return BadRequest(ApiResponse<string>.Fail("بيانات الفاتورة غير صالحة"));
 
             var invoice = await _invoiceService.Create(dto);
+
+            // فاتورةٌ صدرت يدوياً من الموظّف — الإشعارُ لا يُسقط الفاتورةَ: الدالّةُ
+            // تحرس نفسها وتكتب فشلَها في السجلّ، فيبقى الماليُّ صحيحاً والرسالةُ قابلةً للإعادة.
+            await _messaging.EnqueueInvoiceAsync(invoice.Id, UserId);
+
             return Ok(ApiResponse<Invoice>.Ok(invoice));
         }
 

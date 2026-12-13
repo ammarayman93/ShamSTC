@@ -328,7 +328,10 @@ services:
       # رسائلُ المشتركين الخارجة (#140): القناةُ رابطُ واتساب ما لم تُعلَّم بوابةٌ في
       # البيئة، فلا طلبَ خروجٍ إلى طرفٍ ثالث إطلاقاً ما داما فارغَين. القيمةُ السرّية
       # تُملأ هنا لا في الملفات المتتبَّعة في git، ولا تظهر في أي ردّ API.
-      Messaging__Http__Url: ${MESSAGING_HTTP_URL:-}
+      # الافتراضيُّ الآن جسرُ واتساب الداخلي (الحاوية wa-bridge أدناه): مزوّدٌ HTTP
+      # على الشبكة نفسها لا منفذَ له على المضيف. من لا يرفعُ الجسرَ ويتركُ القناةَ
+      # Link لا يمسُّ هذا السطرُ شيئاً؛ ومن يرفعُه ويحوّلُ القناةَ Http يجدُه جاهزاً.
+      Messaging__Http__Url: ${MESSAGING_HTTP_URL:-http://wa-bridge:8099/send}
       Messaging__Http__ApiKey: ${MESSAGING_HTTP_API_KEY:-}
       Backup__Directory: /app/Backups
       Backup__RetentionDays: ${BACKUP_RETENTION_DAYS:-30}
@@ -471,6 +474,96 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  # ===== جسرُ واتساب (#327) =====
+  # Evolution API تحملُ جلسةَ واتساب (جهازٌ مرتبطٌ برمز QR)، وقاعدتُها خاصةٌ بها
+  # لا تلمس قاعدة المنصّة. لا منفذَ عامّاً لها: QR والإدارةُ من 127.0.0.1 فقط.
+  evolution-db:
+    image: postgres:16-alpine
+    container_name: isp_evolution_db
+    environment:
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: ${EVOLUTION_DB_PASSWORD:?Set EVOLUTION_DB_PASSWORD in .env}
+      POSTGRES_DB: evolution
+      TZ: Asia/Damascus
+    volumes:
+      - evolution_db:/var/lib/postgresql/data
+    networks:
+      - isp_network
+    mem_limit: 256m
+    logging: *default-logging
+    restart: unless-stopped
+
+  evolution:
+    image: evoapicloud/evolution-api:v2.3.8
+    container_name: isp_evolution
+    depends_on:
+      evolution-db:
+        condition: service_started
+    environment:
+      SERVER_TYPE: http
+      SERVER_PORT: "8080"
+      # العنوانُ الذي تبنيه Evolution في روابط الويب هوك؛ الداخليُّ يكفي لأن
+      # الجسرَ يخاطبُها بالاسم على الشبكة نفسها.
+      SERVER_URL: http://evolution:8080
+      AUTHENTICATION_API_KEY: ${WHATSAPP_API_KEY:?Set WHATSAPP_API_KEY in .env}
+      DATABASE_ENABLED: "true"
+      DATABASE_PROVIDER: postgresql
+      DATABASE_CONNECTION_URI: postgresql://evolution:${EVOLUTION_DB_PASSWORD:?Set EVOLUTION_DB_PASSWORD in .env}@evolution-db:5432/evolution?schema=public
+      DATABASE_CONNECTION_CLIENT_NAME: evolution
+      # لا نحفظُ الرسائلَ ولا جهاتِ الاتصال في قاعدتها: المنصّةُ سجلُّها وهو
+      # الشاهد؛ قاعدةُ Evolution للحالة والجلسة وحدَهما.
+      DATABASE_SAVE_DATA_INSTANCE: "true"
+      DATABASE_SAVE_DATA_NEW_MESSAGE: "false"
+      DATABASE_SAVE_MESSAGE_UPDATE: "false"
+      DATABASE_SAVE_DATA_CONTACTS: "false"
+      DATABASE_SAVE_DATA_CHATS: "false"
+      CACHE_REDIS_ENABLED: "false"
+      CACHE_LOCAL_ENABLED: "true"
+      QRCODE_LIMIT: "30"
+      CONFIG_SESSION_PHONE_CLIENT: ShamSTC
+      CONFIG_SESSION_PHONE_NAME: Chrome
+      # سجلُّ الجلسةِ يُسمَعُ: بلا INFO لا يظهرُ حدثُ QR ولا سببُ فشلِ المقبس.
+      LOG_LEVEL: INFO
+      DEL_INSTANCE: "false"
+      TZ: Asia/Damascus
+    ports:
+      - "127.0.0.1:${EVOLUTION_PUBLISH_PORT:-8081}:8080"
+    volumes:
+      - evolution_instances:/evolution/instances
+    networks:
+      - isp_network
+    mem_limit: 640m
+    logging: *default-logging
+    restart: unless-stopped
+
+  wa-bridge:
+    build:
+      context: ./wa-bridge
+      dockerfile: Dockerfile
+    image: shamstc-wa-bridge:latest
+    container_name: isp_wa_bridge
+    depends_on:
+      evolution:
+        condition: service_started
+    environment:
+      EVOLUTION_URL: http://evolution:8080
+      WHATSAPP_API_KEY: ${WHATSAPP_API_KEY:?Set WHATSAPP_API_KEY in .env}
+      WHATSAPP_INSTANCE: ${WHATSAPP_INSTANCE:-shamstc}
+      # نفسُ مفتاح المنصّة: لا بابَ ثانياً يُحفظ له سرٌّ آخر.
+      BRIDGE_TOKEN: ${MESSAGING_HTTP_API_KEY:?Set MESSAGING_HTTP_API_KEY in .env}
+      # الإيقاعُ هو صمّامُ الحظر: رسالةٌ كل 20–30 ثانية، وسقفٌ يوميٌّ 200.
+      # رفعُ السقف من هنا لا من الشاشة، لأن تغييره قرارُ حمايةِ رقمٍ لا إعدادُ شاشة.
+      WA_MIN_INTERVAL: ${WA_MIN_INTERVAL:-20}
+      WA_JITTER: ${WA_JITTER:-10}
+      WA_DAILY_MAX: ${WA_DAILY_MAX:-200}
+      WA_SYNC_WAIT: ${WA_SYNC_WAIT:-9}
+      TZ: Asia/Damascus
+    networks:
+      - isp_network
+    mem_limit: 96m
+    logging: *default-logging
+    restart: unless-stopped
+
   frontend:
     build:
       context: ./frontend
@@ -552,6 +645,10 @@ volumes:
   # تاريخِ الجهازِ كلِّه عند كلِّ إعادةِ إنشاءٍ للحاوية (الخادمُ يردُّ المكرَّرَ،
   # لكنه يستهلكُ الشبكةَ والوقتَ في كلِّ دورة).
   zk_puller_state:
+  # قاعدةُ Evolution وجلساتُها: الرمزُ الممسوحُ يُحفَظُ هنا، فضياعُ الحجم يعني
+  # مسحَ QR من جديد لا شراءَ رقم.
+  evolution_db:
+  evolution_instances:
   # تخزين مؤقّت لشهادات caddy وإعدادها (--profile tls)
   caddy_data:
   caddy_config:
