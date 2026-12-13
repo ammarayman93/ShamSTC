@@ -10,9 +10,10 @@ using Microsoft.AspNetCore.Mvc;
 namespace ISPSystem.Controllers
 {
     /// <summary>
-    /// تصفية عُهد المراكز والموظفين إلى الصندوق الرئيسي. الكتابةُ للمحاسب والإدارة لأن
-    /// التصفية تُغلِق مسؤوليةً عن نقد؛ والقراءة محصورةٌ بالنطاق — كشفُ مركزٍ ماليّتُه،
-    /// لا ماليةَ من يفتح الصفحة.
+    /// تصفية عُهد المراكز والموظفين إلى الصندوق الرئيسي. حاملُ العهدة يصفّي عهدتَه
+    /// بصلاحية cashboxes.settle، والمشرف (إدارةٌ ومحاسبة) يصفّي عهدةَ غيره؛ والتراجع
+    /// للمشرف وحده لأنها إغلاقُ مسؤوليةٍ عن نقد. والقراءة محصورةٌ بالنطاق — كشفُ
+    /// مركزٍ ماليّتُه، لا ماليةَ من يفتح الصفحة.
     /// </summary>
     [ApiController]
     [Route("api/settlements")]
@@ -39,6 +40,12 @@ namespace ISPSystem.Controllers
 
         private string CurrentUserName => User.FindFirstValue(ClaimTypes.Name);
 
+        /// <summary>
+        /// المشرفُ يصفّي عهدةَ غيره: إدارةً ومحاسبةً، وهو من يملك التراجع أصلاً.
+        /// أما حاملُ العهدة فيمرّ من بوّابة الصلاحية لا من هنا.
+        /// </summary>
+        private bool IsSupervisor => User.IsInRole("Admin") || User.IsInRole("Accountant");
+
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] int? branchId, [FromQuery] int? custodianUserId,
             [FromQuery] string status, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
@@ -64,12 +71,12 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("cashboxes.settle", "cashboxes.manage")]
         public async Task<IActionResult> Settle([FromBody] SettleDto dto)
         {
             try
             {
-                var s = await _service.SettleAsync(dto, CurrentUserId);
+                var s = await _service.SettleAsync(dto, CurrentUserId, IsSupervisor);
                 await _audit.Log("SettleCustody", "BranchSettlement", s.Id,
                     $"تصفية {s.Number}: {s.Amount:N2} من {s.FromCashBoxName} إلى {s.ToCashBoxName}" +
                     (string.IsNullOrWhiteSpace(s.Notes) ? "" : $" — {s.Notes}"));

@@ -897,7 +897,8 @@ namespace ISPSystem.Services
         /// تُحفظ على المسير، لأن من يراجعه بعد سنةٍ يقرأ ما دُفع لا ما يساويه السوق الآن.
         /// فشلُ الرصيد يوقف الصرفَ كله.
         /// </summary>
-        public async Task<PayrollRun> PayRunAsync(int id, PayPayrollDto dto, int userId)
+        public async Task<PayrollRun> PayRunAsync(int id, PayPayrollDto dto, int userId,
+            bool actorIsSupervisor = false)
         {
             var run = await _context.PayrollRuns
                 .Include(r => r.Items).ThenInclude(i => i.Employee)
@@ -919,8 +920,10 @@ namespace ISPSystem.Services
             // الجدول: كان ذلك يُخرج المرتّبات من جيبِ التفعيلات.
             var wanted = askedSettlement ?? currency;
             var box = dto?.CashBoxId > 0
-                ? await _cashBoxes.PickSettlementBoxAsync(dto.CashBoxId.Value, null, null, null, null)
-                : await _cashBoxes.PickSettlementBoxAsync(null, null, wanted, null, PreferredBoxCode(wanted));
+                ? await _cashBoxes.PickSettlementBoxAsync(dto.CashBoxId.Value, null, null, null, null,
+                    actorUserId: userId, actorIsSupervisor: actorIsSupervisor)
+                : await _cashBoxes.PickSettlementBoxAsync(null, null, wanted, null, PreferredBoxCode(wanted),
+                    actorUserId: userId, actorIsSupervisor: actorIsSupervisor);
             if (box == null)
                 throw new Exception(
                     $"لا صندوقُ صرفٍ نشطٌ بـ{InvoiceCurrency.Label(wanted)} — " +
@@ -952,7 +955,7 @@ namespace ISPSystem.Services
                     box.Id, "Out", item.Net, currency, settleCurrency, accountId,
                     "Payroll", item.Id,
                     $"راتب {monthName} {run.Year} — {item.Employee?.FullName}",
-                    userId, paidAt, dto?.ExchangeRate, dto?.SettlementRate);
+                    userId, paidAt, dto?.ExchangeRate, dto?.SettlementRate, actorIsSupervisor);
 
                 docRate ??= settled.ExchangeRate;
                 settleRate ??= settled.SettlementRate;

@@ -239,7 +239,7 @@ const menuStructure: MenuEntry[] = [
                 { path: '/financial', label: 'المالية', icon: <MoneyIcon />, permissions: ['reports.financial', 'reports.view'] },
                 { path: '/accounts', label: 'شجرة الحسابات', icon: <AccountTreeIcon />, permissions: ['accounts.view', 'accounts.manage'] },
                 { path: '/cash-boxes', label: 'الصناديق', icon: <AccountBalanceWalletIcon />, permissions: ['cashboxes.view', 'cashboxes.manage'] },
-                { path: '/settlements', label: 'تصفية العُهد', icon: <SavingsIcon />, permissions: ['cashboxes.view', 'cashboxes.manage'] },
+                { path: '/settlements', label: 'تصفية العُهد', icon: <SavingsIcon />, permissions: ['cashboxes.view', 'cashboxes.manage', 'cashboxes.settle'] },
                 { path: '/resellers', label: 'الموزعون والمحفظات', icon: <ResellersIcon />, permissions: ['accounts.view'] },
                 { path: '/cash-flow', label: 'حركة الصناديق', icon: <AccountBalanceIcon />, permissions: ['cashboxes.view'] },
                 { path: '/materials', label: 'بطاقة المادة', icon: <CategoryIcon /> },

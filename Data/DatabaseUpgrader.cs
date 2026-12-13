@@ -1715,6 +1715,76 @@ namespace ISPSystem.Data
                           AND (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes WHERE IsMain = 1) AS mains) = 0");
                 }
 
+                // ===== عهدة الصناديق لكل موظفٍ نشط (بند ب6) =====
+                // ثلاثُ حقائقَ تُكتَبُ مرةً في القاعدةِ لا في الشاشة: رئيسيٌّ واحدٌ
+                // نشطٌ لا أكثر، وعهدةٌ واحدةٌ لكل حاملٍ في العملةِ الواحدة، ولكل
+                // مستخدمٍ نشطٍ جيبانِ (ليرة ودولار) يبدأانِ فارغين. القاعدةُ تحرس
+                // الأولى والثانية بفهرسٍ فريد، والثالثةُ تُنشأ هنا لتعملَ من أول
+                // إقلاعٍ بعد النشر. أيُّ فشلٍ يُسجَّلُ ولا يُسقط الإقلاع.
+                if (TableExists("CashBoxes") && ColumnExists("CashBoxes", "IsActive")
+                    && ColumnExists("CashBoxes", "CustodianUserId"))
+                {
+                    // عمودٌ مولَّدٌ لا يُكتَبُ من التطبيق: 1 للنشطِ الرئيسيِّ وحده
+                    // وNULL لغيره؛ وفهرسٌ فريدٌ عليه يمنعُ «رئيسيين» ولو نسي
+                    // الخادمُ فحصَه، وNULLاتٌ متعددةٌ مسموحةٌ كما يقتضي MySQL.
+                    if (!ColumnExists("CashBoxes", "MainFlag"))
+                        Exec("ALTER TABLE CashBoxes ADD COLUMN MainFlag TINYINT " +
+                             "GENERATED ALWAYS AS (IF(IsMain = 1 AND IsActive = 1, 1, NULL)) STORED");
+                    if (!IndexExists("CashBoxes", "UQ_CashBoxes_OneMain"))
+                        Exec($"CREATE UNIQUE INDEX UQ_CashBoxes_OneMain ON CashBoxes ({Indexed("CashBoxes", "MainFlag")})");
+
+                    // عهدةٌ واحدةٌ لكل حاملٍ وعملة: صندوقانِ ليريّانِ لحاملٍ واحدٍ
+                    // يجعلان «ردّ العهدة» سؤالاً عن أيّهما، ويقسمان الجردَ نصفين.
+                    if (!IndexExists("CashBoxes", "UQ_CashBoxes_CustodianCurrency"))
+                        Exec("CREATE UNIQUE INDEX UQ_CashBoxes_CustodianCurrency " +
+                             $"ON CashBoxes ({Indexed("CashBoxes", "CustodianUserId")}, {Indexed("CashBoxes", "Currency")})");
+
+                    // قرارُ المالك: ACT وحدَه الرئيسيُّ النشط. يُرفَعُ العلمُ عنه
+                    // إن كان رئيساً آخرُ، ثم يُثبَّتُ عليه — لا يُلمَس ACT المعطَّل.
+                    Exec(@"UPDATE CashBoxes SET IsMain = 0
+                        WHERE IsMain = 1 AND Code <> 'ACT'
+                          AND (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes
+                               WHERE Code = 'ACT' AND IsActive = 1) AS act) = 1");
+                    Exec(@"UPDATE CashBoxes SET IsMain = 1
+                        WHERE Code = 'ACT' AND IsActive = 1
+                          AND (SELECT COUNT(*) FROM (SELECT Id FROM CashBoxes
+                               WHERE Code = 'ACT' AND IsMain = 1 AND IsActive = 1) AS done) = 0");
+
+                    // الجيبانِ يُنشآنِ لكل نشطٍ بلا استثناء — حتى المدير: تحصيلُه
+                    // المباشرُ يُقيَّدُ في عهدته ثم يُصفّى، فلا يختلطُ بالصندوق
+                    // الرئيسي في تقريرِ الحركات. حدُّ التفعيل لحظةُ هذا الإقلاع:
+                    // العمودُ CreatedAt يقطع ما قبلها (بلا عهدة) عمّا بعدها.
+                    if (TableExists("Users") && ColumnExists("Users", "Status"))
+                    {
+                        Exec(@"INSERT INTO CashBoxes
+                                (Code, Name, Currency, AccountId, Balance, IsActive, IsMain,
+                                 BranchId, CustodianUserId, Notes, CreatedAt)
+                            SELECT CONCAT('CUST-', u.Id, '-SYP'),
+                                   LEFT(CONCAT('عهدة ', COALESCE(NULLIF(u.FullName, ''), u.Username)), 100),
+                                   'SYP',
+                                   (SELECT Id FROM Accounts WHERE Code = '1101' LIMIT 1),
+                                   0, 1, 0, u.BranchId, u.Id,
+                                   'عهدة آلية — تُصفّى إلى الصندوق الرئيسي ACT', NOW()
+                            FROM Users u
+                            LEFT JOIN CashBoxes b
+                                   ON b.CustodianUserId = u.Id AND b.Currency = 'SYP'
+                            WHERE u.Status = 'Active' AND b.Id IS NULL");
+                        Exec(@"INSERT INTO CashBoxes
+                                (Code, Name, Currency, AccountId, Balance, IsActive, IsMain,
+                                 BranchId, CustodianUserId, Notes, CreatedAt)
+                            SELECT CONCAT('CUST-', u.Id, '-USD'),
+                                   LEFT(CONCAT('عهدة ', COALESCE(NULLIF(u.FullName, ''), u.Username)), 100),
+                                   'USD',
+                                   (SELECT Id FROM Accounts WHERE Code = '1103' LIMIT 1),
+                                   0, 1, 0, u.BranchId, u.Id,
+                                   'عهدة آلية — تُصفّى إلى الصندوق الرئيسي ACT', NOW()
+                            FROM Users u
+                            LEFT JOIN CashBoxes b
+                                   ON b.CustodianUserId = u.Id AND b.Currency = 'USD'
+                            WHERE u.Status = 'Active' AND b.Id IS NULL");
+                    }
+                }
+
                 if (TableExists("CashBoxTransactions"))
                 {
                     // الحشو التاريخي يجري مرةً واحدةً فقط: حين أُضيف عمودُ العملة في

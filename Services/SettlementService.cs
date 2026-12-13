@@ -264,12 +264,17 @@ namespace ISPSystem.Services
         /// القيدُ بعد الالتزام كبقية مسار المال. الرفضُ هنا لا يحرّك ليرة: الحواجزُ
         /// كلها قبل أول SaveChanges.
         /// </summary>
-        public async Task<SettlementDto> SettleAsync(SettleDto dto, int? userId)
+        public async Task<SettlementDto> SettleAsync(SettleDto dto, int? userId, bool actorIsSupervisor = false)
         {
             var scope = await _branches.CurrentAsync();
 
             var from = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == dto.FromCashBoxId);
             if (from == null) throw new Exception("صندوق العهدة غير موجود");
+            // الموظفُ يصفّي عهدتَه وحدَها؛ تصفيةُ عهدةِ زميلٍ قرارُ مشرف. والرفضُ
+            // يُقال قبل أي حسابٍ كي لا يرى الطالبُ رسالةَ «رصيدٍ غير كافٍ» على
+            // صندوقٍ ليس له.
+            if (from.CustodianUserId != null && !actorIsSupervisor && from.CustodianUserId != userId)
+                throw new Exception($"«{from.Name}» عهدَةُ موظّفٍ آخر — لا تصفيتها إلا لمشرف");
             _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
             if (!from.IsActive) throw new Exception($"«{from.Name}» صندوقٌ معطّل");
             if (from.IsMain)
@@ -281,6 +286,8 @@ namespace ISPSystem.Services
             if (to == null) throw new Exception("صندوق الاستلام غير موجود");
             _branches.EnsureAssetVisible(scope, to.BranchId, "صندوق الاستلام", to.CustodianUserId);
             if (!to.IsActive) throw new Exception($"«{to.Name}» صندوقٌ معطّل");
+            if (to.CustodianUserId != null && !actorIsSupervisor && to.CustodianUserId != userId)
+                throw new Exception($"«{to.Name}» عهدَةُ موظّفٍ آخر — لا يُودَع فيها إلا لمشرف");
 
             // الانتماءُ يُقرأ من الصندوق لا من الطلب: مُقيَّدٌ يختم تصفيةَ مركزٍ في
             // صندوقِ جارٍ يجعل مالَ الجار في دفترِه.
@@ -340,7 +347,7 @@ namespace ISPSystem.Services
                 await _context.SaveChangesAsync();
 
                 (_, _, inTrx) = await _cash.TransferPairAsync(from.Id, to.Id, amount, "Settlement",
-                    s.Id, $"تصفية {s.Kind} — {s.Number}", userId);
+                    s.Id, $"تصفية {s.Kind} — {s.Number}", userId, actorIsSupervisor: actorIsSupervisor);
 
                 await tx.CommitAsync();
             }
@@ -383,7 +390,7 @@ namespace ISPSystem.Services
             {
                 (_, _, inTrx) = await _cash.TransferPairAsync(to.Id, from.Id, s.Amount, "Settlement",
                     s.Id, $"تراجع عن تصفية {s.Number}" + (why.Length == 0 ? "" : $": {why}"),
-                    userId, requireFunds: false);
+                    userId, requireFunds: false, actorIsSupervisor: true);
 
                 s.Status = "Reverted";
                 s.UndoneAt = DateTime.Now;

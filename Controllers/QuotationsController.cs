@@ -93,7 +93,8 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var invoice = await _service.ConvertToInvoice(id, dto, UserId, _invoices);
+                var invoice = await _service.ConvertToInvoice(id, dto, UserId, _invoices,
+                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
                 if (invoice == null)
                     return NotFound(ApiResponse<string>.Fail("عرض السعر غير موجود"));
                 return Ok(ApiResponse<object>.Ok(invoice, $"أُنشئت فاتورة البيع {invoice.InvoiceNumber}"));

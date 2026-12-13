@@ -176,7 +176,8 @@ namespace ISPSystem.backend.Controllers
             try
             {
                 var result = await _invoiceService.MarkAsPaid(
-                    id, UserId, dto?.CashBoxId, dto?.SettlementCurrency, dto?.SettlementRate);
+                    id, UserId, dto?.CashBoxId, dto?.SettlementCurrency, dto?.SettlementRate,
+                    actorIsSupervisor: true);
                 return Ok(ApiResponse<object>.Ok(result));
             }
             // رفض النطاق 403 لا خطأ إدخال 400: «الفاتورة لمركزٍ آخر» قرارُ صلاحية،

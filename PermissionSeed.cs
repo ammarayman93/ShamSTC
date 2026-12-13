@@ -189,6 +189,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("payments.create", "تسجيل دفعة", "accounting"),
                 P("cashboxes.view", "عرض الصناديق", "accounting"),
                 P("cashboxes.manage", "إدارة الصناديق والحركات", "accounting"),
+                // تصفيةُ العهدة عهدٌ لا إدارة: حاملُ الصندوق يردّ ما في يده إلى
+                // الصندوق الرئيسي، ولا يفتح الصناديق ولا يحرّك عهدةَ غيره. والتراجع
+                // عن تصفيةٍ قرارٌ إشرافيٌّ يبقى خارجها.
+                P("cashboxes.settle", "تصفية العهدة الشخصية إلى الصندوق الرئيسي", "accounting"),
                 P("expenses.view", "عرض المصاريف", "accounting"),
                 P("expenses.create", "تسجيل مصروف", "accounting"),
                 P("sales.view", "عرض المبيعات", "accounting"),
@@ -267,6 +271,9 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "warehouses.view", "stock.view", "stock.movements", "stock.transfer",
                 // رفع السرعة يُباع في النافذة مثل التجديد، لكن فصل جلسة حيّة ليس قرارها.
                 "radius.view", "radius.boost", "ipam.view",
+                // من يقبض في النافذة يردّ عهدتَه في نهاية اليوم؛ والتصفيةُ لا تفتح
+                // صندوقاً ولا تُصادق على عهدة زميل — ذلك للمشرف.
+                "cashboxes.settle",
             },
             ["Support"] = new[]
             {
@@ -287,6 +294,8 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "radio.view",
                 // تاريخُ الاستهلاك هو «لماذا» بالأمس: من يرد على شكوى اليوم يرى منحنى أمس.
                 "analytics.view",
+                // دائرةُ الإصلاح قد تحصّل تجديداً حين يعود الاشتراك: عهدتُها تُصفّى كغيرها.
+                "cashboxes.settle",
             },
             ["Accountant"] = new[]
             {
@@ -294,7 +303,7 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "clients.view",
                 "invoices.view", "invoices.create", "invoices.pay",
                 "payments.view", "payments.create",
-                "cashboxes.view", "cashboxes.manage",
+                "cashboxes.view", "cashboxes.manage", "cashboxes.settle",
                 "expenses.view", "expenses.create",
                 "sales.view", "sales.manage",
                 "purchases.view", "purchases.manage",

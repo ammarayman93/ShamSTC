@@ -32,6 +32,10 @@ namespace ISPSystem.Controllers
             }
         }
 
+        // الحركةُ اليدوية والتحويل هنا مقفولان على الإدارة والمحاسبة، فمن يمرّ منهما
+        // مشرفٌ على العُهد: يحرّك في عهدةِ غيره بصفته لا بادّعاءٍ في الطلب.
+        private bool IsSupervisor => User.IsInRole("Admin") || User.IsInRole("Accountant");
+
         [HttpGet]
         public async Task<IActionResult> GetAll()
         {
@@ -182,7 +186,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var trx = await _service.ManualMovement(dto, CurrentUserId);
+                var trx = await _service.ManualMovement(dto, CurrentUserId, IsSupervisor);
 
                 // trx.CashBox.Transactions يرجع لنفس الكائن — تسلسل الكيان هنا يُسقط
                 // استجابة 500 بعد أن تكون الحركة قد حُفظت فعلياً في الصندوق.
@@ -220,7 +224,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                await _service.Transfer(dto, CurrentUserId);
+                await _service.Transfer(dto, CurrentUserId, IsSupervisor);
                 return Ok(ApiResponse<string>.Ok("تم التحويل بنجاح"));
             }
             catch (BranchScopeException) { throw; }

@@ -303,7 +303,7 @@ namespace ISPSystem.Services
         /// الفاتورة، والتحويل يُرفض عند التكرار بحالة الطلب وببحث احتياطي في ملاحظات الفواتير.
         /// </summary>
         public async Task<SalesInvoiceDetailDto> ConvertToInvoice(int id, ConvertOrderDto dto,
-            int? userId, SalesInvoiceService invoices)
+            int? userId, SalesInvoiceService invoices, bool actorIsSupervisor = false)
         {
             var order = await _context.ClientOrders
                 .Include(o => o.Items)
@@ -357,7 +357,7 @@ namespace ISPSystem.Services
                     Quantity = l.Quantity,
                     UnitPrice = l.UnitPrice,
                 }).ToList(),
-            }, userId);
+            }, userId, actorIsSupervisor);
 
             order.Status = "Converted";
             order.SalesInvoiceId = invoice.Id;

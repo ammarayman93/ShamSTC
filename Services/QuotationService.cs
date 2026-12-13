@@ -236,7 +236,7 @@ namespace ISPSystem.Services
         /// ثم يُوسَم العرض؛ ولو فشل الوسم بقي رقم الفاتورة في الرسالة والتحويل يُرفض بالتكرار.
         /// </summary>
         public async Task<SalesInvoiceDetailDto> ConvertToInvoice(int id, ConvertQuotationDto dto,
-            int? userId, SalesInvoiceService invoices)
+            int? userId, SalesInvoiceService invoices, bool actorIsSupervisor = false)
         {
             var q = await _context.Quotations.Include(x => x.Items).FirstOrDefaultAsync(x => x.Id == id);
             if (q == null) return null;
@@ -287,7 +287,7 @@ namespace ISPSystem.Services
                     Quantity = l.Quantity,
                     UnitPrice = l.UnitPrice,
                 }).ToList(),
-            }, userId);
+            }, userId, actorIsSupervisor);
 
             q.Status = "Converted";
             q.SalesInvoiceId = invoice.Id;

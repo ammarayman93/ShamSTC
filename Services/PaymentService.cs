@@ -117,7 +117,8 @@ namespace ISPSystem.Services
             WalletCollection wallet = null,
             string referenceNumber = null,
             string settlementCurrency = null,
-            decimal? settlementRate = null)
+            decimal? settlementRate = null,
+            bool actorIsSupervisor = false)
         {
             var client = await _context.Clients.FindAsync(clientId);
             if (client == null)
@@ -204,11 +205,15 @@ namespace ISPSystem.Services
                     if (box == null)
                         throw new Exception("الصندوق غير موجود أو غير نشط");
                     InvoiceCurrency.EnsureWalletBoxMatches(box.Code, wallet.Money.Currency);
+                    // محفظةٌ في عهدةِ موظّفٍ آخر ليست «جيباً مرناً»: من أرسل معرّفَها
+                    // بيده لا يودِع فيها ولو كانت نشطة.
+                    _cashBoxes.EnsureCustody(box, userId, actorIsSupervisor);
                 }
             }
             else
                 box = await _cashBoxes.PickReceiptBoxAsync(
-                    cashBoxId, client.BranchId, settlementCurrency, null, "ACT");
+                    cashBoxId, client.BranchId, settlementCurrency, null, "ACT",
+                    actorUserId: userId, actorIsSupervisor: actorIsSupervisor);
 
             // قبضُ مركزٍ في صندوق مركزٍ آخر يُجوّف رفّ هذا وتُنفّخ رفّ ذاك. الصندوق
             // المركزي (بلا فرع) يبقى مشروعاً للمُقيَّد إلى أن تُفتح صناديق المراكز.
@@ -292,7 +297,8 @@ namespace ISPSystem.Services
                 // عددُ ما دُفع منه لا عددُ ما كُتب على الفاتورة.
                 var settled = await _cashBoxes.PostLiraReceiptAsync(
                     box.Id, amount, revenueAccount?.Id ?? box.AccountId,
-                    "Payment", payment.Id, payment.Notes, userId, payment.Date, settlementRate);
+                    "Payment", payment.Id, payment.Notes, userId, payment.Date, settlementRate,
+                    actorIsSupervisor);
                 payment.SettlementCurrency = settled.Currency;
                 payment.SettlementRate = settled.SettlementRate;
                 payment.SettlementAmount = settled.Amount;

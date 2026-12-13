@@ -31,6 +31,7 @@ interface CashBox {
   branchName?: string | null;
   custodianUserId?: number | null;
   custodianName?: string | null;
+  createdAt?: string;
 }
 
 function totalsByCurrency(rows: CashBox[]): Array<[string, number]> {
@@ -534,6 +535,12 @@ export default function CashBoxes() {
               <MenuItem onClick={() => printStatement('80mm')}>كشف الحركة — شريط حراري 80mm</MenuItem>
             </Menu>
           </Box>
+          {selected.custodianUserId && selected.createdAt && (
+            <Alert severity="info" sx={{ mb: 1.5 }} className="no-print">
+              عهدةُ هذا الصندوق بدأت في {new Date(selected.createdAt).toLocaleString('ar-EG')}؛
+              وحركاتُ ما قبل التفعيل مسجّلةٌ على صندوق الشركة بلا حامل عهدة، ولا تُنسَب لهذا الصندوق.
+            </Alert>
+          )}
           <Table size="small">
             <TableHead>
               <TableRow>

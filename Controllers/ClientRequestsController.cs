@@ -114,7 +114,8 @@ namespace ISPSystem.backend.Controllers
         {
             try
             {
-                var invoice = await _orders.ConvertToInvoice(id, dto, StaffId, _invoices);
+                var invoice = await _orders.ConvertToInvoice(id, dto, StaffId, _invoices,
+                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
                 if (invoice == null) return NotFound(ApiResponse<string>.Fail("الطلب غير موجود"));
 
                 return Ok(ApiResponse<SalesInvoiceDetailDto>.Ok(invoice,

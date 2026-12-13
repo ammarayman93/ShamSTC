@@ -54,7 +54,8 @@ namespace ISPSystem.backend.Controllers
                     paymentMethod: dto.PaymentMethod,
                     referenceNumber: dto.ReferenceNumber,
                     settlementCurrency: dto.SettlementCurrency,
-                    settlementRate: dto.SettlementRate);
+                    settlementRate: dto.SettlementRate,
+                    actorIsSupervisor: User.IsInRole("Admin") || User.IsInRole("Accountant"));
 
                 return Ok(ApiResponse<object>.Ok(payment, ReceiptMessage(payment)));
             }

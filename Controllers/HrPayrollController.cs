@@ -244,7 +244,7 @@ namespace ISPSystem.Controllers
             {
                 // لا صندوقَ مطلقاً: المسيرُ يُدفع من صندوق عمله، ومن يريد «الدفع بالسوري»
                 // يختار صندوق الليرة ويُرفق سعرَ اللحظة.
-                var run = await _hr.PayRunAsync(id, dto, UserId ?? 0);
+                var run = await _hr.PayRunAsync(id, dto, UserId ?? 0, actorIsSupervisor: true);
                 return Ok(ApiResponse<object>.Ok(new
                 {
                     run.Id,

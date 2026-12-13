@@ -101,7 +101,8 @@ namespace ISPSystem.Services
             return MapDetail(i);
         }
 
-        public async Task<SalesInvoiceDetailDto> Create(CreateSalesInvoiceDto dto, int? userId)
+        public async Task<SalesInvoiceDetailDto> Create(CreateSalesInvoiceDto dto, int? userId,
+            bool actorIsSupervisor = false)
         {
             if (dto.Items == null || dto.Items.Count == 0)
                 throw new Exception("يجب إضافة بند واحد على الأقل");
@@ -258,7 +259,8 @@ namespace ISPSystem.Services
                     : InvoiceCurrency.Normalize(dto.SettlementCurrency);
                 var box = (paid > 0 || dto.CashBoxId.HasValue)
                     ? await _cashBoxes.PickSettlementBoxAsync(dto.CashBoxId, branchId,
-                        askedSettle ?? currency, channel, "SALES")
+                        askedSettle ?? currency, channel, "SALES",
+                        actorUserId: userId, actorIsSupervisor: actorIsSupervisor, preferCustody: true)
                     : null;
                 if (box != null && dto.CashBoxId.HasValue)
                     _branches.EnsureVisible(scope, box.BranchId, "صندوق التحصيل");
@@ -329,7 +331,7 @@ namespace ISPSystem.Services
                         var settled = await _cashBoxes.SettleReferenceAsync(
                             box.Id, "In", paid, money.Currency, settleCurrency, null,
                             "SalesInvoice", invoice.Id, note, userId, invoice.Date,
-                            money.Rate, settleRate);
+                            money.Rate, settleRate, actorIsSupervisor);
                         invoice.SettlementCurrency = settled.Currency;
                         invoice.SettlementRate = settled.SettlementRate;
                         invoice.SettlementAmount = settled.Amount;

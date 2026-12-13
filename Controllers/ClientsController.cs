@@ -1035,8 +1035,10 @@ namespace ISPSystem.Controllers
                 using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
+                    var renewalSupervisor = User.IsInRole("Admin") || User.IsInRole("Accountant");
                     receiptBox = await _cashBoxes.PickReceiptBoxAsync(
-                        dto?.CashBoxId, client.BranchId, dto?.SettlementCurrency, null, "ACT");
+                        dto?.CashBoxId, client.BranchId, dto?.SettlementCurrency, null, "ACT",
+                        actorUserId: ActorId, actorIsSupervisor: renewalSupervisor);
                     if (receiptBox.BranchId.HasValue)
                         _branches.EnsureVisible(await _branches.CurrentAsync(), receiptBox.BranchId, "الصندوق");
 
@@ -1082,9 +1084,10 @@ namespace ISPSystem.Controllers
                         "Renewal",
                         sub.Id,
                         $"تجديد اشتراك — {client.FullName ?? client.Username} — {sub.Plan?.Name} ({sub.Plan?.Speed})",
-                        null,
+                        ActorId,
                         payment.Date,
-                        dto?.SettlementRate);
+                        dto?.SettlementRate,
+                        renewalSupervisor);
                     payment.SettlementCurrency = settled.Currency;
                     payment.SettlementRate = settled.SettlementRate;
                     payment.SettlementAmount = settled.Amount;

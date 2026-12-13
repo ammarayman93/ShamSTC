@@ -42,6 +42,34 @@ namespace ISPSystem.Services
             _audit = audit;
         }
 
+        /// <summary>
+        /// عهدَةُ الصندوق: من يحمل النقدَ لا يُشاركُه من لا يحمله. صندوقُ الشركة (بلا
+        /// حامل) مشاعٌ لكل الموظّفين، وعهدةُ موظّفٍ لا يُقيَّد فيها ولا منها إلا حاملُها
+        /// أو مشرفٌ صريح. الفحصُ في الخادم لا في الشاشة: من يرسل معرّفَ صندوقٍ زميلٍ
+        /// بيده لا يمرّ.
+        /// </summary>
+        private static void EnsureCustodyAllowed(
+            int? custodianUserId, string boxName, int? actorUserId, bool actorIsSupervisor)
+        {
+            if (custodianUserId == null) return;
+            if (actorIsSupervisor) return;
+            if (actorUserId.HasValue && actorUserId.Value == custodianUserId.Value) return;
+            throw new Exception(
+                $"«{boxName}» عهدَةُ موظّفٍ آخر — لا يُقيَّد فيها أو منها إلا حاملُ العهدة، " +
+                "أو مشرفٌ بتصفيةٍ مسجّلة");
+        }
+
+        private static void EnsureCustodyAllowed(
+            CashBox box, int? actorUserId, bool actorIsSupervisor)
+            => EnsureCustodyAllowed(box?.CustodianUserId, box?.Name, actorUserId, actorIsSupervisor);
+
+        /// <summary>
+        /// بوّابةٌ لمن يختار الصندوق بنفسه خارج مسارات التسوية (كصندوق المحفظة)، كي
+        /// تبقى قاعدة العهدة واحدةً في النظام لا نسخةً ثانية تُصلَح وحدها.
+        /// </summary>
+        public void EnsureCustody(CashBox box, int? actorUserId, bool actorIsSupervisor = false)
+            => EnsureCustodyAllowed(box, actorUserId, actorIsSupervisor);
+
         public async Task<List<CashBoxDto>> GetAll()
         {
             var scope = await _branches.CurrentAsync();
@@ -221,13 +249,15 @@ namespace ISPSystem.Services
         /// <summary>
         /// حركة يدوية وارد/صادر
         /// </summary>
-        public async Task<CashBoxTransaction> ManualMovement(ManualCashMovementDto dto, int? userId)
+        public async Task<CashBoxTransaction> ManualMovement(
+            ManualCashMovementDto dto, int? userId, bool actorIsSupervisor = false)
         {
             var box = await _context.CashBoxes.FindAsync(dto.CashBoxId);
             if (box == null || !box.IsActive)
                 throw new Exception("الصندوق غير موجود أو غير نشط");
             // الحركة يدٌ تدخل الصندوق: لا تُقرأ دفاترُ الجار فحسب، لا تُكتب أيضاً.
             _branches.EnsureAssetVisible(await _branches.CurrentAsync(), box.BranchId, "الصندوق", box.CustodianUserId);
+            EnsureCustodyAllowed(box, userId, actorIsSupervisor);
 
             var dir = dto.Direction?.Trim();
             if (dir != "In" && dir != "Out")
@@ -238,7 +268,8 @@ namespace ISPSystem.Services
 
             return await SettleReferenceAsync(
                 box.Id, dir, dto.Amount, box.Currency, box.Currency,
-                dto.AccountId, "Manual", null, dto.Notes, userId);
+                dto.AccountId, "Manual", null, dto.Notes, userId,
+                actorIsSupervisor: actorIsSupervisor);
         }
 
         private async Task EnsureAccountCurrencyAsync(int? accountId, string currency)
@@ -269,7 +300,7 @@ namespace ISPSystem.Services
         /// <summary>
         /// تحويل بين صندوقين
         /// </summary>
-        public async Task Transfer(CashBoxTransferDto dto, int? userId)
+        public async Task Transfer(CashBoxTransferDto dto, int? userId, bool actorIsSupervisor = false)
         {
             using var tx = await _context.Database.BeginTransactionAsync();
             CashBox from = null, to = null;
@@ -277,7 +308,8 @@ namespace ISPSystem.Services
             try
             {
                 (from, to, inTrx) = await TransferPairAsync(dto.FromCashBoxId, dto.ToCashBoxId,
-                    dto.Amount, "Transfer", null, dto.Notes, userId);
+                    dto.Amount, "Transfer", null, dto.Notes, userId,
+                    actorIsSupervisor: actorIsSupervisor);
                 await tx.CommitAsync();
             }
             catch
@@ -301,7 +333,8 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<(CashBox From, CashBox To, CashBoxTransaction In)> TransferPairAsync(
             int fromId, int toId, decimal amount, string referenceType,
-            int? referenceId, string notes, int? userId, bool requireFunds = true)
+            int? referenceId, string notes, int? userId, bool requireFunds = true,
+            bool actorIsSupervisor = false)
         {
             if (fromId == toId)
                 throw new Exception("لا يمكن التحويل لنفس الصندوق");
@@ -317,6 +350,9 @@ namespace ISPSystem.Services
             var scope = await _branches.CurrentAsync();
             _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
             _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
+            // وجهةُ المال هنا: صندوقُ عهدةٍ لا يُفرَّغ ولا يُملأ بيدٍ غير حاملها.
+            EnsureCustodyAllowed(from, userId, actorIsSupervisor);
+            EnsureCustodyAllowed(to, userId, actorIsSupervisor);
             if (!from.IsActive || !to.IsActive)
                 throw new Exception("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
@@ -430,7 +466,8 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<CashBox> PickReceiptBoxAsync(
             int? cashBoxId, int? branchId, string settlementCurrency,
-            string preferredCode, string fallbackCode = "ACT")
+            string preferredCode, string fallbackCode = "ACT",
+            int? actorUserId = null, bool actorIsSupervisor = false)
         {
             var cur = string.IsNullOrWhiteSpace(settlementCurrency)
                 ? null
@@ -448,7 +485,18 @@ namespace ISPSystem.Services
                         $"الصندوق المُختار بـ{InvoiceCurrency.Label(chosenCurrency)} والدفعُ مطلوبٌ بـ{InvoiceCurrency.Label(cur)} — " +
                         "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
                 InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
+                EnsureCustodyAllowed(chosen, actorUserId, actorIsSupervisor);
                 return chosen;
+            }
+
+            // عهدتُه أولاً: قبضٌ بيد الموظّف لا يذهب إلى جيب الشركة ما دام له جيبٌ
+            // بالعملة نفسها، وإلا صار الجردُ يقارن رفّاً بما في جيبٍ آخر.
+            if (actorUserId.HasValue)
+            {
+                var wantedCur = cur ?? InvoiceCurrency.Base;
+                var mine = await _context.CashBoxes.FirstOrDefaultAsync(c =>
+                    c.CustodianUserId == actorUserId.Value && c.IsActive && c.Currency == wantedCur);
+                if (mine != null) return mine;
             }
 
             // عملةٌ مطلوبةٌ صراحةً: الليرةُ تُطلب من صندوق التفعيلات أولاً لأن الاشتراكات
@@ -459,7 +507,9 @@ namespace ISPSystem.Services
                 var wanted = string.IsNullOrWhiteSpace(preferredCode)
                     ? (cur == InvoiceCurrency.Base ? fallbackCode : cur)
                     : preferredCode.Trim().ToUpperInvariant();
-                var picked = await PickSettlementBoxAsync(null, branchId, cur, null, wanted);
+                var picked = await PickSettlementBoxAsync(null, branchId, cur, null, wanted,
+                    actorUserId: actorUserId, actorIsSupervisor: actorIsSupervisor,
+                    preferCustody: true);
                 if (picked == null)
                     throw new Exception(
                         $"لا صندوقُ قبضٍ نشطٌ بـ{InvoiceCurrency.Label(cur)} في متناولك — " +
@@ -482,7 +532,8 @@ namespace ISPSystem.Services
         public async Task<CashBoxTransaction> PostLiraReceiptAsync(
             int cashBoxId, decimal liraAmount, int? accountId,
             string referenceType, int? referenceId, string notes, int? userId,
-            DateTime? date = null, decimal? settlementRate = null)
+            DateTime? date = null, decimal? settlementRate = null,
+            bool actorIsSupervisor = false)
         {
             var boxCurrency = await _context.CashBoxes.AsNoTracking()
                 .Where(b => b.Id == cashBoxId)
@@ -494,7 +545,7 @@ namespace ISPSystem.Services
                 cashBoxId, "In", liraAmount,
                 InvoiceCurrency.Base, InvoiceCurrency.Normalize(boxCurrency),
                 accountId, referenceType, referenceId, notes, userId,
-                date, settlementRate: settlementRate);
+                date, settlementRate: settlementRate, actorIsSupervisor: actorIsSupervisor);
         }
 
         /// <summary>
@@ -504,7 +555,8 @@ namespace ISPSystem.Services
         /// ثم المشترك بنفس العملة، ولا يُنتقى صندوقُ مركزٍ آخر بالبقية.
         /// </summary>
         public async Task<SettlementBox> PickSettlementBoxAsync(
-            int? cashBoxId, int? branchId, string currency, string channel, string preferredCode)
+            int? cashBoxId, int? branchId, string currency, string channel, string preferredCode,
+            int? actorUserId = null, bool actorIsSupervisor = false, bool preferCustody = false)
         {
             var cur = string.IsNullOrWhiteSpace(currency) ? null : InvoiceCurrency.Normalize(currency);
 
@@ -512,7 +564,7 @@ namespace ISPSystem.Services
             {
                 var chosen = await _context.CashBoxes.AsNoTracking()
                     .Where(c => c.Id == cashBoxId.Value)
-                    .Select(c => new { c.Id, c.Code, c.Currency, c.BranchId })
+                    .Select(c => new { c.Id, c.Code, c.Currency, c.BranchId, c.CustodianUserId })
                     .FirstOrDefaultAsync();
                 if (chosen == null) throw new Exception("الصندوق غير موجود");
                 var chosenCurrency = InvoiceCurrency.Normalize(chosen.Currency);
@@ -521,6 +573,7 @@ namespace ISPSystem.Services
                         $"الصندوق المُختار بـ{InvoiceCurrency.Label(chosenCurrency)} والتسوية مطلوبة بـ{InvoiceCurrency.Label(cur)} — " +
                         "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
                 InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
+                EnsureCustodyAllowed(chosen.CustodianUserId, chosen.Code, actorUserId, actorIsSupervisor);
                 return new SettlementBox
                 { Id = chosen.Id, Code = chosen.Code, Currency = chosenCurrency, BranchId = chosen.BranchId };
             }
@@ -530,6 +583,19 @@ namespace ISPSystem.Services
             cur ??= InvoiceCurrency.Base;
 
             var wallet = InvoiceCurrency.NormalizeChannel(channel) == InvoiceCurrency.ShamCash;
+            // القبضُ وحده يُفضّل عهدةَ الفاعل: دفعُ راتبٍ أو مشترى من عهدة موظّفٍ
+            // ليس «جيباً أولى» بل صرفٌ من جيب الشركة أو من عهدته هو صراحةً.
+            if (preferCustody && !wallet && actorUserId.HasValue)
+            {
+                var custodyBox = await _context.CashBoxes.AsNoTracking()
+                    .Where(c => c.IsActive && c.Currency == cur
+                                && c.CustodianUserId == actorUserId.Value)
+                    .Select(c => new { c.Id, c.Code, c.BranchId })
+                    .FirstOrDefaultAsync();
+                if (custodyBox != null)
+                    return new SettlementBox
+                    { Id = custodyBox.Id, Code = custodyBox.Code, Currency = cur, BranchId = custodyBox.BranchId };
+            }
             var code = wallet ? InvoiceCurrency.BoxCodeForAccount(InvoiceCurrency.ShamCashAccountFor(cur))
                               : (preferredCode ?? "").Trim().ToUpperInvariant();
 
@@ -560,7 +626,8 @@ namespace ISPSystem.Services
             string documentCurrency, string settlementCurrency,
             int? accountId, string referenceType, int? referenceId,
             string notes, int? userId, DateTime? date = null,
-            decimal? documentRate = null, decimal? settlementRate = null)
+            decimal? documentRate = null, decimal? settlementRate = null,
+            bool actorIsSupervisor = false)
         {
             if (amount <= 0m)
                 throw new Exception("مبلغ التسوية يجب أن يكون أكبر من صفر");
@@ -589,6 +656,7 @@ namespace ISPSystem.Services
                     throw new Exception("الصندوق غير موجود أو غير نشط");
                 _branches.EnsureAssetVisible(await _branches.CurrentAsync(),
                     box.BranchId, "الصندوق", box.CustodianUserId);
+                EnsureCustodyAllowed(box, userId, actorIsSupervisor);
                 if (direction == "Out" && box.Balance < boxAmount)
                     throw new Exception($"رصيد {box.Name} غير كافٍ");
 
@@ -708,6 +776,7 @@ namespace ISPSystem.Services
             if (box != null) await _context.Entry(box).ReloadAsync();
             if (box == null || !box.IsActive)
                 throw new Exception("الصندوق غير موجود أو غير نشط");
+            EnsureCustodyAllowed(box, userId, false);
             if (direction == "Out" && box.Balance < amount)
                 throw new Exception($"رصيد {box.Name} غير كافٍ");
 

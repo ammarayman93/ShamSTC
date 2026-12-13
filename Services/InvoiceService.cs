@@ -260,7 +260,8 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<object> MarkAsPaid(
             int id, int? userId = null, int? cashBoxId = null,
-            string settlementCurrency = null, decimal? settlementRate = null)
+            string settlementCurrency = null, decimal? settlementRate = null,
+            bool actorIsSupervisor = false)
         {
             var scope = await _branches.CurrentAsync();
 
@@ -283,7 +284,8 @@ namespace ISPSystem.Services
             // صندوقُ القبض: التفعيلاتُ افتراضياً لفواتير الاشتراك، وصندوقُ العملة
             // المطلوبة إن كانت، والصندوقُ الصريحُ يُكرَّم وإن خالف تلك العملة.
             var box = await _cashBoxes.PickReceiptBoxAsync(
-                cashBoxId, invoice.Client?.BranchId, settlementCurrency, null, "ACT");
+                cashBoxId, invoice.Client?.BranchId, settlementCurrency, null, "ACT",
+                actorUserId: userId, actorIsSupervisor: actorIsSupervisor);
 
             // صندوقٌ بمركزٍ خارج نطاقه مرفوض: المال الذي يدخل رفّاً لا يُجبر صاحبه على
             // جرده. أما الصندوق المركزي (بلا فرع) فيبقى متاحاً للمُقيَّد — صناديق
@@ -357,7 +359,8 @@ namespace ISPSystem.Services
                     $"فاتورة اشتراك {invoice.InvoiceNumber} — {client?.FullName ?? client?.Username}",
                     userId,
                     payment.Date,
-                    settlementRate);
+                    settlementRate,
+                    actorIsSupervisor);
                 payment.SettlementCurrency = settled.Currency;
                 payment.SettlementRate = settled.SettlementRate;
                 payment.SettlementAmount = settled.Amount;

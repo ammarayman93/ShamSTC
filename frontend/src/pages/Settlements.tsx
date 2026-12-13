@@ -106,7 +106,10 @@ function groupChips(
  */
 export default function Settlements() {
   const { isAdmin, hasPermission } = useAuth();
-  const canWrite = isAdmin || hasPermission('cashboxes.manage');
+  // التصفيةُ عهدٌ لا إدارة: حاملُ الصندوق يردّ ما في يده (cashboxes.settle)، ومن
+  // يدير الصناديق يصفّي أيضاً. والتراجعُ قرارٌ إشرافيٌّ لا يمرّ من هذه الصلاحية.
+  const canSettle = isAdmin || hasPermission('cashboxes.settle') || hasPermission('cashboxes.manage');
+  const canUndo = isAdmin || hasPermission('cashboxes.manage');
 
   const [tab, setTab] = useState(0);
   const [options, setOptions] = useState<Options | null>(null);
@@ -254,7 +257,7 @@ export default function Settlements() {
         <Box display="flex" gap={1} alignItems="center">
           <IconButton onClick={() => { loadOptions(); loadRows(); }}><RefreshIcon /></IconButton>
           <Button variant="contained" startIcon={<SaveIcon />}
-            disabled={!canWrite || !options?.canSettle}
+            disabled={!canSettle || !options?.canSettle}
             onClick={() => setSettleOpen(true)}>
             تصفية عهدة
           </Button>
@@ -282,9 +285,14 @@ export default function Settlements() {
           )}
         </Box>
       )}
-      {!canWrite && (
+      {!canSettle && !canUndo && (
         <Alert severity="info" sx={{ mb: 2 }}>
           أنت هنا للقراءة: ترى سنداتِ مراكزك، والتصفيةُ والتراجعُ للمحاسبة والإدارة.
+        </Alert>
+      )}
+      {canSettle && !canUndo && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          تصفيةُ عهدتك متاحةٌ هنا؛ والتراجعُ عن سندٍ بعد الترحيل قرارُ المحاسبة والإدارة.
         </Alert>
       )}
 
@@ -370,7 +378,7 @@ export default function Settlements() {
                       </Box>
                     </TableCell>
                     <TableCell>
-                      {r.status === 'Settled' && canWrite && (
+                      {r.status === 'Settled' && canUndo && (
                         <Tooltip title="تراجع — يعود المبلغ للصندوق ويُبطَل القيد">
                           <IconButton size="small" onClick={() => { setUndoRow(r); setUndoReason(''); }}>
                             <UndoIcon fontSize="small" />

@@ -53,7 +53,8 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var inv = await _service.Create(dto, UserId);
+                var inv = await _service.Create(dto, UserId,
+                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
                 return Ok(ApiResponse<object>.Ok(inv, "تم حفظ فاتورة المبيعات"));
             }
             // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود

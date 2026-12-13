@@ -155,10 +155,11 @@ namespace ISPSystem.Services
                 CashBox box = null;
                 if (amount > 0)
                 {
-                    box = await _db.CashBoxes.AsNoTracking()
-                        .FirstOrDefaultAsync(c => c.Code == CashBoxCode && c.IsActive);
-                    if (box == null)
-                        throw new SpeedBoostRejectionException($"صندوق التفعيلات ({CashBoxCode}) غير موجود — أعد تهيئة المحاسبة");
+                    // قبضُ رفع السرعة مالُ يدٍ كالتجديد: عهدةُ الفاعل أولاً إن كانت له،
+                    // وإلا جيبُ التفعيلات كما كان. اختيارُ المستخدم لصندوقٍ بعينه ليس
+                    // جزءاً من طلب الرفع، فاسمُ ACT يبقى الافتراضي عند غياب العهدة.
+                    box = await _cashBoxes.PickReceiptBoxAsync(
+                        null, client.BranchId, null, null, CashBoxCode, actorUserId: userId);
                 }
 
                 fromRate = await _radius.GetRateLimitInTransactionAsync(connection, mysqlTransaction, client.Username);
