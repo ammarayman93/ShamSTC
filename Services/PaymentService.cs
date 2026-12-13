@@ -181,16 +181,20 @@ namespace ISPSystem.Services
                     throw new Exception($"المبلغ {amount:N0} أقل من إجمالي الفاتورة {invoice.Total:N0} — لا تُغلق فاتورة بتحصيل ناقص");
             }
 
-            // تمديد الاشتراك (تحصيل اشتراك)
+            // تمديد الاشتراك (تحصيل اشتراك) — نفسُ حسابِ التجديد: أيامُ «تفعيل 24
+            // ساعة» المعلَّقةُ تُخصَمُ من المدّةِ ثم يُصفَّرُ العدّادُ، وإلا صار التحصيلُ
+            // من شاشةِ المالِ باباً خلفياً يُهدي الأيامَ المجانيةَ ولا يقصُّها أبداً.
             if (extendSubscription && activeSubscription != null)
             {
-                var duration = activeSubscription.Plan?.DurationDays ?? 30;
-                if (duration < 1) duration = 30;
+                var planDays = activeSubscription.Plan?.DurationDays ?? 30;
+                if (planDays < 1) planDays = 30;
+                var duration = SubscriptionService.RenewalDays(planDays, activeSubscription.TempDaysGranted);
                 activeSubscription.EndDate = SubscriptionService.ExtendEndAtNoon(activeSubscription.EndDate, duration);
                 activeSubscription.IsActive = true;
                 activeSubscription.Status = "Active";
                 activeSubscription.PaidAmount += amount;
                 activeSubscription.RenewedAt = DateTime.Now;
+                activeSubscription.TempDaysGranted = 0;
             }
 
             // صندوقُ القبض: محفظةٌ إلكترونيةٌ لا جيبَ لها — المالُ لم يدخل يداً، وعدُّه
@@ -224,8 +228,10 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync(a => a.Code == "4103" && a.IsActive);
 
             // إنشاء فاتورة إن لم تُمرَّر (فاتورة اشتراك مدفوعة)
+            var invoiceCreated = false;
             if (invoice == null && activeSubscription != null)
             {
+                invoiceCreated = true;
                 invoice = new Invoice
                 {
                     InvoiceNumber = await InvoiceService.NextNumber(_context, "INV-PAY", clientId),
@@ -307,6 +313,11 @@ namespace ISPSystem.Services
 
             tx.Commit();
 
+            // الفاتورةُ التي وُلدت هنا وحدَها تُعلَن؛ فاتورةٌ جاءت جاهزةً من مستدعٍ
+            // عرف صاحبُها طريقَها سلفاً، وإعلانُها مرةً ثانيةٍ تكرارٌ لا خبر.
+            if (invoiceCreated && invoice != null)
+                await _messaging.EnqueueInvoiceAsync(invoice.Id, userId);
+
             var receiptWarnings = new List<string>();
 
             // الذرّيةُ أولاً ثمَ الشبكةُ: لا يُكتَبُ سطرُ RADIUS على مالٍ لم يُقبَض،
@@ -318,9 +329,9 @@ namespace ISPSystem.Services
                 receiptWarnings = await _provisioning.ApplyActiveAsync(
                     client, activeSubscription.Plan, activeSubscription.EndDate, "تحصيل");
 
-                // بعد الإغلاق لا قبله: رسالةُ «تم تفعيل اشتراكك» التي تسبق القيدَ المزدوج
+                // بعد الإغلاق لا قبله: رسالةُ «تمّ التجديد» التي تسبق القيدَ المزدوج
                 // قد تعدُ بمالٍ لم يُقبَض. الطبقةُ لا ترمي، ففشلُ الرسالةِ لا يردّ الدفعة.
-                await _messaging.EnqueueActivationAsync(activeSubscription.Id, userId);
+                await _messaging.EnqueueRenewalAsync(activeSubscription.Id, userId);
             }
 
             return new PaymentReceipt

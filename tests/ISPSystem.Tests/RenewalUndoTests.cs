@@ -463,6 +463,15 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         {
             var (snap, _) = await RenewAsync(setup, crowded, crowded.NewPlanId, RenewalAmount);
             crowdedId = snap.Id;
+
+            // الفهرسُ الفريدُ على InvoiceId يُبنى في الإنتاجِ فقط حين لا يحملُ الدفترُ
+            // تكراراً قديماً (DatabaseUpgrader)؛ قاعدةٌ ورثت دفاترَ قديمةً تبقى بلا الفهرس،
+            // وهذه الحالةُ بالضبطِ ما يحرسُهُ التراجع: فاتورةٌ عليها مالُ غيرِها. نُسقطُهُ
+            // في قاعدةِ الاختبارِ لنحاكيها — بعد فهرسٍ بديلٍ لأنَّ المفتاحَ الأجنبيَّ
+            // يحتاجُ عمودَه مفهرساً.
+            await ExecuteAsync("ALTER TABLE `Payments` ADD INDEX `IX_Payments_InvoiceId_fk` (`InvoiceId`)");
+            await ExecuteAsync("ALTER TABLE `Payments` DROP INDEX `IX_Payments_InvoiceId`");
+
             setup.Payments.Add(new Payment
             {
                 ClientId = crowded.ClientId,

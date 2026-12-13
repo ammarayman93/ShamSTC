@@ -37,6 +37,19 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// مدّةُ التجديدِ المدفوعِ بعدَ خصمِ أيامِ «تفعيل 24 ساعة» المعلَّقة: اليومُ
+        /// المجانيُّ دينٌ يُقتَصُّ من الدورةِ القادمة ثم يُصفَّرُ العدّاد. ويومٌ واحدٌ
+        /// يبقى مدفوعاً دائماً، فلو جاوزتِ الأيامُ المجانيةُ مدّةَ الباقةِ لا يخرجُ
+        /// التجديدُ بلا يومٍ ولا يُغلقُ اشتراكاً قبضَ ثمنَهُ للتوّ.
+        /// </summary>
+        public static int RenewalDays(int planDays, int tempGranted)
+        {
+            if (planDays < 1) planDays = 30;
+            if (tempGranted < 0) tempGranted = 0;
+            return Math.Max(1, planDays - tempGranted);
+        }
+
+        /// <summary>
         /// لحظةُ القطعِ ظهراً لا فجراً: يومُ الانتهاءِ نفسه، لكنْ على 12:00 لا على 00:00.
         /// مُنتقيُ التاريخِ في الشاشةِ يعطي يوماً بلا ساعةٍ، فيصلُ الصفرُ وتُغلقُ البوابةُ
         /// قبل أن يستيقظَ صاحبُ البيتِ بساعةِ قطعٍ كاملة. ساعةٌ كُتبت عمداً لا تُمَسُّ:
@@ -153,7 +166,8 @@ namespace ISPSystem.Services
                 OldRenewedAt = sub.RenewedAt,
                 OldQuotaUsedBytes = sub.QuotaUsedBytes,
                 OldQuotaCutAt = sub.QuotaCutAt,
-                OldQuotaCheckedAt = sub.QuotaCheckedAt
+                OldQuotaCheckedAt = sub.QuotaCheckedAt,
+                OldTempDaysGranted = sub.TempDaysGranted
             };
             // اسمُ صاحبِ البطاقةِ وحالتُهُ تُقرَآنِ الآنَ لا بعدَ التراجعِ: التجديدُ يقلبُ
             // «Status» إلى Active، فالقراءةُ من الصفحةِ المحفوظةِ تُعطي حالةَ ما بعدَ القرارِ
@@ -183,13 +197,17 @@ namespace ISPSystem.Services
             if (sub.Plan == null)
                 await _context.Entry(sub).Reference(s => s.Plan).LoadAsync();
 
-            var duration = sub.Plan?.DurationDays ?? 30;
-            if (duration < 1) duration = 30;
+            var planDays = sub.Plan?.DurationDays ?? 30;
+            if (planDays < 1) planDays = 30;
+            // الدورةُ المدفوعةُ تدفعُ ثمنَ ما أُعطيَ مجاناً: تُخصَمُ أيامُ التفعيلِ
+            // المعلَّقةُ من مدّةِ الباقة، ثم يُصفَّرُ العدّادُ لتبدأَ دورةٌ نظيفة.
+            var duration = RenewalDays(planDays, sub.TempDaysGranted);
 
             sub.EndDate = ExtendEndAtNoon(sub.EndDate, duration);
             sub.IsActive = true;
             sub.Status = "Active";
             sub.RenewedAt = DateTime.Now;
+            sub.TempDaysGranted = 0;
             // دورةٌ تُفتَحُ من جديد: العدُّ يبدأُ من هنا لا من أولِ اشتراك، والبابُ الذي
             // أغلقَتْهُ الحصةُ السابقةُ يعودُ مفتوحاً حين يُمحى الرفضُ من radcheck في
             // مسارِ التجديدِ بعدَ هذهِ الحفظَةِ.

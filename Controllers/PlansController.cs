@@ -407,6 +407,10 @@ namespace ISPSystem.backend.Controllers
                     $"معاينةٌ: {moving} مشتركاً سيتغيّرُ اسمُ باقتِهم إلى «{plan.Name}»" +
                     (governing.Count - moving > 0 ? $"، و{governing.Count - moving} عليها سلفاً" : "") + tail));
 
+            // التقريرُ يُحسَبُ قبل تغييرِ السطورِ: بعده يصيرُ كلُّ سطرٍ «على الباقةِ» فيقرأُ
+            // المُشغِّلُ changed = 0 بعدَ أن نفّذَ التوحيدَ فعلاً — رقمٌ صادقٌ لحظةَ الكتابة.
+            var report = await BuildUnifyReportAsync(plan, governing, clients.Count, dto.PushRadius, false);
+
             foreach (var s in governing.Where(s => s.PlanId != id)) s.PlanId = id;
             await _context.SaveChangesAsync();
 
@@ -426,8 +430,6 @@ namespace ISPSystem.backend.Controllers
                 (dto.PushRadius
                     ? $" (دُفِعَتِ السرعةُ إلى {pushed} بطاقةٍ" + (rejected > 0 ? $"، أخفقتْ {rejected}" : "") + ")"
                     : " (تسميةٌ في الدفترِ بلا مسِّ البطاقةِ)"));
-
-            var report = await BuildUnifyReportAsync(plan, governing, clients.Count, dto.PushRadius, false);
 
             if (!dto.PushRadius)
                 return Ok(ApiResponse<object>.Ok(report,

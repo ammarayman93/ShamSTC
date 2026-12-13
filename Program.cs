@@ -47,6 +47,14 @@ namespace ISPSystem
 
                     // إضافة البيانات الأولية (Admin + Plans)
                     SeedData.Initialize(services);
+
+                    // بذرُ الجيوب بعد SeedData لا في Upgrade وحدها: المدير الأول
+                    // يُنشَأ هنا بعد أن يكون Upgrade قد مرّ على جدول الموظفين الفارغ،
+                    // فبلا هذا السطر يبقى بلا عهدةٍ حتى إعادة الإقلاع التالية.
+                    var seededWallets = ISPSystem.Services.CustodyBoxes
+                        .EnsureAllActiveAsync(context).GetAwaiter().GetResult();
+                    if (seededWallets > 0)
+                        logger.LogInformation("أُنشئت {Count} عهدةَ صندوقٍ عند الإقلاع", seededWallets);
                 }
                 catch (Exception ex)
                 {

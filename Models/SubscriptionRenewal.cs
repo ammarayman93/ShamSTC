@@ -36,6 +36,9 @@ namespace ISPSystem.Models
         public DateTime? OldQuotaCutAt { get; set; }
         public DateTime? OldQuotaCheckedAt { get; set; }
 
+        /// <summary>أيامُ التفعيلِ المجانيِّ المعلَّقةُ قبلَ التجديدِ: التراجعُ يعيدُها ديناً.</summary>
+        public int OldTempDaysGranted { get; set; }
+
         public string OldClientStatus { get; set; }
         public string OldClientPaymentStatus { get; set; }
 

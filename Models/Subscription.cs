@@ -21,6 +21,11 @@ namespace ISPSystem.Models
         public DateTime? QuotaCutAt { get; set; }
         public DateTime? QuotaCheckedAt { get; set; }
 
+        // أيامُ «تفعيل 24 ساعة» الممنوحةُ منذ آخر تجديدٍ مدفوع. كلُّ تفعيلٍ يزيدها
+        // يوماً، والتجديدُ المدفوع يخصمُها من مدّةِ الباقةِ ثم يصفّرُها — فيبقى
+        // اليومُ المجانيُّ ديناً على الدورةِ القادمةِ لا هديةً مكرّرةً كلَّ شهر.
+        public int TempDaysGranted { get; set; }
+
         // Navigation properties
         public Client Client { get; set; }
         public Plan Plan { get; set; }

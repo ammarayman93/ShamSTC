@@ -31,6 +31,16 @@ const client = {
     macAddress: '',
     ipAddress: '',
     birthDate: '1995-05-10T00:00:00',
+    // تواريخُ الاشتراكِ صارت إجراءً مستقلاًّ يُفتح من قائمةِ الإجراءات، وحفظُها لا
+    // يُتاحُ لعميلٍ بلا اشتراك؛ فالبطاقةُ هنا تحمل اشتراكاً كي يبقى السؤالُ عن
+    // رسالةِ الخادمِ لا عن زرٍّ معطَّل.
+    activeSubscription: {
+        id: 1,
+        planName: 'باقة تجريبية',
+        startDate: '2026-05-01T12:00:00',
+        endDate: '2026-06-01T12:00:00',
+        isActive: true,
+    },
 };
 
 const openEdit = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -39,6 +49,14 @@ const openEdit = async (user: ReturnType<typeof userEvent.setup>) => {
     expect(row).not.toBeNull();
     await user.click(within(row as HTMLTableRowElement).getByRole('button'));
     await user.click(screen.getByRole('menuitem', { name: 'تعديل البيانات' }));
+};
+
+const openDates = async (user: ReturnType<typeof userEvent.setup>) => {
+    const username = await screen.findByText('client7');
+    const row = username.closest('tr');
+    expect(row).not.toBeNull();
+    await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+    await user.click(screen.getByRole('menuitem', { name: 'تواريخ الاشتراك' }));
 };
 
 const setSubscriptionDates = async () => {
@@ -101,7 +119,7 @@ describe('Clients edit', () => {
             </MemoryRouter>,
         );
 
-        await openEdit(user);
+        await openDates(user);
         await setSubscriptionDates();
         await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
 
@@ -120,7 +138,7 @@ describe('Clients edit', () => {
             </MemoryRouter>,
         );
 
-        await openEdit(user);
+        await openDates(user);
         await setSubscriptionDates();
         await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
 
@@ -140,7 +158,7 @@ describe('Clients edit', () => {
             </MemoryRouter>,
         );
 
-        await openEdit(user);
+        await openDates(user);
         await setSubscriptionDates();
         await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
 
@@ -265,7 +283,7 @@ describe('Clients edit', () => {
             </MemoryRouter>,
         );
 
-        await openEdit(user);
+        await openDates(user);
         await setSubscriptionDates();
         await user.click(screen.getByRole('button', { name: 'حفظ التواريخ' }));
 

@@ -211,6 +211,45 @@ namespace ISPSystem.Controllers
                         .FirstOrDefault() == wantedPlan);
             }
 
+            // ===== مدى تاريخ التفعيل والانتهاء =====
+            // التاريخُ الحاكمُ هو تاريخُ العمودِ الذي يراهُ الموظفُ (الاشتراكُ النشطُ
+            // ثمَّ الأبعدُ تاريخاً)، لا أيُّ بطاقةٍ قديمةٍ: البحثُ عن «فُعِّلوا في
+            // تشرين» لا يُعيدُ مَن فعّلَ عامَ 2019 وبطاقتُهُ الحاليةُ من 2021.
+            // القيمةُ تُقصُّ يوماً كاملاً: شاشةُ التاريخِ ترسلُ منتصفَ الليلِ، وقصرُ
+            // النهايةِ عليها يُسقطُ كلَّ مَن وقعَ حدثُهُ في ذلكَ اليومِ بعدَ الصفرِ.
+            if (query.ActivatedFrom.HasValue)
+            {
+                var from = query.ActivatedFrom.Value.Date;
+                clientsQuery = clientsQuery.Where(c => c.Subscriptions.Any() &&
+                    c.Subscriptions.OrderByDescending(s => s.IsActive)
+                        .ThenByDescending(s => s.EndDate)
+                        .Select(s => s.StartDate).FirstOrDefault() >= from);
+            }
+            if (query.ActivatedTo.HasValue)
+            {
+                var to = query.ActivatedTo.Value.Date.AddDays(1).AddTicks(-1);
+                clientsQuery = clientsQuery.Where(c => c.Subscriptions.Any() &&
+                    c.Subscriptions.OrderByDescending(s => s.IsActive)
+                        .ThenByDescending(s => s.EndDate)
+                        .Select(s => s.StartDate).FirstOrDefault() <= to);
+            }
+            if (query.ExpiresFrom.HasValue)
+            {
+                var from = query.ExpiresFrom.Value.Date;
+                clientsQuery = clientsQuery.Where(c => c.Subscriptions.Any() &&
+                    c.Subscriptions.OrderByDescending(s => s.IsActive)
+                        .ThenByDescending(s => s.EndDate)
+                        .Select(s => s.EndDate).FirstOrDefault() >= from);
+            }
+            if (query.ExpiresTo.HasValue)
+            {
+                var to = query.ExpiresTo.Value.Date.AddDays(1).AddTicks(-1);
+                clientsQuery = clientsQuery.Where(c => c.Subscriptions.Any() &&
+                    c.Subscriptions.OrderByDescending(s => s.IsActive)
+                        .ThenByDescending(s => s.EndDate)
+                        .Select(s => s.EndDate).FirstOrDefault() <= to);
+            }
+
             // القراءتانِ الحيّتانِ تُسحبانِ هنا لا بعدَ الصفحةِ: فلترُ الاتصالِ يحتاجُ
             // الجلساتِ كلَّها، والجدولُ نفسُهُ كانَ يدفعُ ثمنَهُما في كلِّ طلبٍ من قبلُ.
             var radiusRead = await _radius.GetOnlineUsersWithReadFlagAsync();
@@ -380,6 +419,8 @@ namespace ISPSystem.Controllers
                         sub.StartDate,
                         sub.EndDate,
                         sub.IsActive,
+                        sub.TempDaysGranted,
+                        TempRenewalDays = SubscriptionService.RenewalDays(sub.Plan != null ? sub.Plan.DurationDays : 30, sub.TempDaysGranted),
                         DaysRemaining = (sub.EndDate - DateTime.Now).Days
                     }
                 };
@@ -599,6 +640,8 @@ namespace ISPSystem.Controllers
                     sub.IsActive,
                     sub.Status,
                     sub.PaidAmount,
+                    sub.TempDaysGranted,
+                    TempRenewalDays = SubscriptionService.RenewalDays(sub.Plan != null ? sub.Plan.DurationDays : 30, sub.TempDaysGranted),
                     DaysRemaining = (sub.EndDate - DateTime.Now).Days
                 }
             }));
@@ -1029,6 +1072,7 @@ namespace ISPSystem.Controllers
                 decimal amount = sub.Plan?.Price ?? 0;
                 Payment payment = null;
                 CashBox receiptBox = null;
+                int? invoiceId = null;
                 // الفاتورة ثم الدفعة ثم حركة الصندوق ثم حالة العميل: كانت أربع حفظات
                 // متتالية، فانقطاع في الوسط يترك فاتورة «مدفوعة» بلا قبض في الصندوق،
                 // أو — الأسوأ — دفعة بلا حركة صندوق لأن غياب ACT كان يُتخطى بصمت.
@@ -1059,6 +1103,7 @@ namespace ISPSystem.Controllers
                     };
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();
+                    invoiceId = invoice.Id;
 
                     payment = new Payment
                     {
@@ -1111,7 +1156,11 @@ namespace ISPSystem.Controllers
                 await _context.SaveChangesAsync();
                 tx.Commit();
                 await _audit.Log("Renew", "Client", id);
-                await _messaging.EnqueueActivationAsync(sub.Id, ActorId);
+                // «جُدِّد» لا «فُعِّل»، ثم فاتورةُ التجديد برقمها ورابطها — بعد الالتزام
+                // لا قبله، فرسالةٌ عن مالٍ لم يُقبَض كذبٌ يقرؤه المشترك.
+                await _messaging.EnqueueRenewalAsync(sub.Id, ActorId);
+                if (invoiceId.HasValue)
+                    await _messaging.EnqueueInvoiceAsync(invoiceId.Value, ActorId);
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
@@ -1128,7 +1177,13 @@ namespace ISPSystem.Controllers
                     radiusDateApplied = radiusDateApplied,
                     radiusEnabled = radiusEnabled,
                     sessionState = renewedSession.ToString(),
-                    daysAdded = sub.Plan?.DurationDays,
+                    // المدةُ المحسوبةُ لا المسطورة: أيامُ التفعيلِ المجانيِّ المعلَّقةُ
+                    // قُصَّتْ من هذهِ الدورةِ، فالشاشةُ التي تقولُ «30 يوماً» وقد أُضيفَ
+                    // 28 تكذبُ على الموظفِ في أولِ شكوى.
+                    daysAdded = SubscriptionService.RenewalDays(
+                        sub.Plan != null ? sub.Plan.DurationDays : 30,
+                        renewalSnapshot?.OldTempDaysGranted ?? 0),
+                    tempDaysDeducted = renewalSnapshot?.OldTempDaysGranted ?? 0,
                     planId = sub.PlanId,
                     planName = sub.Plan?.Name,
                     planSpeed = sub.Plan?.Speed,
@@ -1145,6 +1200,137 @@ namespace ISPSystem.Controllers
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
             }
+        }
+
+        /// <summary>
+        /// «تفعيل 24 ساعة»: يومٌ واحدٌ واقعيٌّ على البطاقةِ الآن، بلا قبضٍ ولا فاتورة.
+        /// ليس هديةً مكرّرة: كلُّ تفعيلٍ يزيدُ عدّادَ TempDaysGranted يوماً، والتجديدُ
+        /// المدفوعُ التالي يخصمُهُ من مدّةِ الباقةِ ثمَّ يصفّرُهُ — فيبقى اليومُ المجانيُّ
+        /// ديناً على الدورةِ القادمةِ، ومن استهلكَ عشرةَ أيامٍ مجاناً قبضَ دورةً أقصرَ.
+        /// </summary>
+        [HttpPost("{id}/activate-24h")]
+        [HasPermission("clients.renew")]
+        public async Task<IActionResult> Activate24h(int id)
+        {
+            var (client, outsideScope) = await ScopedClientAsync(id);
+            if (outsideScope != null) return outsideScope;
+
+            try
+            {
+                var sub = await _context.Subscriptions
+                    .Include(s => s.Plan)
+                    .Where(s => s.ClientId == id)
+                    .OrderByDescending(s => s.EndDate)
+                    .FirstOrDefaultAsync();
+                if (sub == null)
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "لا اشتراكَ لهذا العميلِ لتفعيلِهِ — أنشئ باقةً له أولاً ثمَّ فعّلْ 24 ساعة"));
+
+                sub.EndDate = SubscriptionService.ExtendEndAtNoon(sub.EndDate, 1);
+                sub.IsActive = true;
+                sub.Status = "Active";
+                sub.RenewedAt = DateTime.Now;
+                sub.TempDaysGranted += 1;
+                // البطاقةُ الموقوفةُ لا تُترَكُ موقوفةً والاشتراكُ سارٍ: العمودُ في القائمةِ
+                // يُقرأُ من حالةِ العميلِ لا من الاشتراكِ، وإلا قال «موقوف» عن يومٍ مدفوعٍ.
+                if (client.Status != "Active") client.Status = "Active";
+
+                // الشبكةُ لا تُترَكُ خلفَ اللوحةِ: يومٌ في الدفترِ وبطاقةٌ مرفوضةٌ في
+                // RADIUS هي «فعَّلْتُهُ» تقرأُها الشاشةُ ويكذّبُها الراوترُ عند أولِ دخول.
+                var radiusDateApplied = await _radius.UpdateExpiration(client.Username, sub.EndDate);
+                var radiusEnabled = await _radius.EnableUser(client.Username);
+                var sessionState = await KickClientSession(client);
+
+                await _context.SaveChangesAsync();
+                await _audit.Log("Activate24h", "Client", id,
+                    $"تفعيل 24 ساعة: حتى {sub.EndDate:yyyy-MM-dd HH:mm} — أيامٌ مجانيةٌ معلَّقةٌ: {sub.TempDaysGranted}");
+
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    message = "فُعِّلَ العميلُ 24 ساعة"
+                        + (sub.Plan != null
+                            ? $" — أيامٌ مجانيةٌ معلَّقةٌ للخصمِ من التجديدِ القادم: {sub.TempDaysGranted}"
+                            : "")
+                        + (radiusDateApplied && radiusEnabled
+                            ? ""
+                            : " — لكن بطاقةَ RADIUS لم تُحدَّثْ بالكامل، فأعِدِ التفعيلَ من شاشةِ المشتركِ"),
+                    newEndDate = sub.EndDate,
+                    tempDaysGranted = sub.TempDaysGranted,
+                    radiusDateApplied = radiusDateApplied,
+                    radiusEnabled = radiusEnabled,
+                    sessionState = sessionState.ToString()
+                }));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        public class BulkBranchDto
+        {
+            public List<int> ClientIds { get; set; }
+
+            /// <summary>صفرٌ أو null = سحبُ المركز (بلا مركز).</summary>
+            public int? BranchId { get; set; }
+        }
+
+        /// <summary>
+        /// إسنادُ مركزٍ لمجموعةٍ مختارة: مدرسةٌ أو حيٌّ يُنقل بكاملِهِ لا اسماً اسماً.
+        /// النقلُ بين المراكز قرارُ مالكٍ في هذا النظام (كما في تعديلِ البطاقةِ الواحدة)،
+        /// فلا يمرّ من موظّفٍ مُقيَّدٍ بمركزٍ واحد. والمركزُ المطلوبُ يُتحقَّق من وجوده
+        /// قبل الكتابة، والمركزُ نفسه لا يُعاد كتابتُه على من هو فيه سلفاً.
+        /// </summary>
+        [HttpPost("bulk-branch")]
+        [Authorize(Roles = "Admin,Employee")]
+        public async Task<IActionResult> BulkAssignBranch([FromBody] BulkBranchDto dto)
+        {
+            if (dto?.ClientIds == null || dto.ClientIds.Count == 0)
+                return BadRequest(ApiResponse<string>.Fail("حدّد عميلاً واحداً على الأقل"));
+
+            var scope = await _branches.ResolveAsync(User);
+            if (!scope.Unrestricted)
+                return new ObjectResult(new
+                {
+                    success = false,
+                    message = "نقل العملاء بين المراكز من صلاحية المالك"
+                }) { StatusCode = 403 };
+
+            int? target = dto.BranchId.HasValue && dto.BranchId.Value > 0 ? dto.BranchId : null;
+            string branchName = null;
+            if (target.HasValue)
+            {
+                var branch = await _context.Branches.AsNoTracking()
+                    .FirstOrDefaultAsync(b => b.Id == target.Value);
+                if (branch == null)
+                    return BadRequest(ApiResponse<string>.Fail("المركز المحدد غير موجود"));
+                branchName = branch.Name;
+            }
+
+            var ids = dto.ClientIds.Distinct().ToList();
+            // القائمةُ قد تحمل معرّفاً حُذف بين النقر والإرسال: يُنقلُ الموجودُ
+            // ويُقال بوضوحٍ كم وُجِد، لا تفشلُ الدفعةُ كلُّها لأجل صفٍّ واحدٍ ذهب.
+            var clients = await _context.Clients.Where(c => ids.Contains(c.Id)).ToListAsync();
+            if (clients.Count == 0)
+                return BadRequest(ApiResponse<string>.Fail("لا عميل من القائمة المرسلة موجود في الدفتر"));
+
+            var moved = clients.Count(c => c.BranchId != target);
+            foreach (var c in clients) c.BranchId = target;
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("BulkBranch", "Client", target ?? 0,
+                $"نُقل {moved} عميلاً إلى {branchName ?? "بلا مركز"} (طُلب {ids.Count}، ووُجد {clients.Count})");
+
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                requested = ids.Count,
+                found = clients.Count,
+                moved,
+                branchId = target,
+                branchName
+            }, moved == 0
+                ? "كل العملاء المختارين في هذا المركز سلفاً"
+                : $"نُقل {moved} عميلاً إلى {branchName ?? "بلا مركز"}"));
         }
 
         // ==================== التراجعُ عن تجديدٍ بالخطأِ ====================
@@ -1882,9 +2068,6 @@ namespace ISPSystem.Controllers
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
 
-            if (await BelongsToAppliedImportAsync(id))
-                return BadRequest(ApiResponse<string>.Fail(ImportedClientDeleteMessage));
-
             // بلا هذا الحاجز يقع الحذف استثناءً خاماً من MySQL (مفتاح أجنبي بلا cascade)
             // وتُظهر اللوحة «فشل» بلا سبب: من اشترى فاتورةً لا يُحذف بزرّ.
             var blocking = await BlockingRecordsAsync(id);
@@ -1914,18 +2097,40 @@ namespace ISPSystem.Controllers
                     "لم تُغلَقْ بطاقةُ RADIUS لهذا العميلِ، فالحذفُ يتركوها حيّةً لا سبيلَ إلى إقفالِها من اللوحةِ. " +
                     "أصلحْ وصولَ التطبيقِ إلى قاعدةِ RADIUS ثمَّ أعدِ الحذفَ."));
 
+            // فصلُ العميلِ عن دفعةِ الاستيرادِ بدلَ ردِّ الحذفِ: السجلُّ الباقي يشيرُ
+            // إلى عميلٍ مذكورٍ فيُوقف تراجعَ الدفعةِ كلِّها، والعميلُ المحذوفُ يبقى
+            // «صفّاً مفقوداً» عند أولِ تراجعٍ. الفصلُ يُزيلُ سجلَّهُ ويُخفضُ العدّادَ
+            // في الحفظةِ نفسِها التي تحذفُهُ — فتبقى بقيّةُ الدفعةِ قابلةً للتراجعِ.
+            var detached = DetachFromAppliedImports(id);
             _context.Clients.Remove(client);
             await _context.SaveChangesAsync();
-            await _audit.Log("Delete", "Client", id);
+            await _audit.Log("Delete", "Client", id,
+                detached > 0
+                    ? $"فُصِلَ عن {detached} سجلِّ استيرادٍ قبلَ الحذفِ وبقيتِ الدفعةُ قابلةً للتراجعِ عن سواه"
+                    : null);
 
             return Ok(ApiResponse<string>.Ok("تم حذف العميل بنجاح"));
         }
 
-        private const string ImportedClientDeleteMessage =
-            "هذا العميل تابع لدفعة استيراد مطبّقة؛ تراجع الدفعة من شاشة استيراد المشتركين قبل حذفه حتى لا يفقد السجل القدرة على التراجع الآمن.";
+        /// <summary>
+        /// يُزيلُ سجلَّ هذا العميلِ من دفعاتِ الاستيرادِ المطبَّقةِ ويُخفضُ عدّادَ كلِّ
+        /// دفعةٍ بعددِ سجلاتِها المفصولة. التغييرُ في الكيانِ لا يُحفَظُ هنا: الحذفُ
+        /// الذي يستدعيهِ يحفظُ الاثنينِ في معاملةٍ واحدةٍ فلا يبقى فصلٌ بلا حذفٍ.
+        /// </summary>
+        private int DetachFromAppliedImports(int clientId)
+        {
+            var records = _context.SubscriberImportRecords
+                .Include(r => r.Batch)
+                .Where(r => r.ClientId == clientId && r.Batch.Status == "Applied")
+                .ToList();
+            if (records.Count == 0) return 0;
 
-        private Task<bool> BelongsToAppliedImportAsync(int clientId) =>
-            _context.SubscriberImportRecords.AnyAsync(x => x.ClientId == clientId && x.Batch.Status == "Applied");
+            foreach (var group in records.GroupBy(r => r.Batch))
+                group.Key.RecordCount = Math.Max(0, group.Key.RecordCount - group.Count());
+
+            _context.SubscriberImportRecords.RemoveRange(records);
+            return records.Count;
+        }
 
         /// <summary>
         /// ما يمنع حذف العميل: صفوف مرتبطة به بمفتاح أجنبي بلا cascade، وحذفها يعني
@@ -1959,9 +2164,6 @@ namespace ISPSystem.Controllers
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
-
-            if (await BelongsToAppliedImportAsync(id))
-                return BadRequest(ApiResponse<string>.Fail(ImportedClientDeleteMessage));
 
             // الفحص قبل لمس RADIUS: الحذف النهائي لا رجعة فيه، والرفض يجب أن يسبق أي أثر
             var blockingRows = await BlockingRecordsAsync(id);
@@ -2011,12 +2213,19 @@ namespace ISPSystem.Controllers
                 // var tickets = _context.Tickets.Where(t => t.ClientId == id);
                 // _context.Tickets.RemoveRange(tickets);
 
-                // 3. حذف العميل
+                // 3. فصل العميل عن دفعة الاستيراد ثم حذفه — الاثنان في حفظةٍ واحدةٍ
+                // داخل المعاملة: فصلٌ بلا حذفٍ يُبقي الدفعةَ ناقصةً، وحذفٌ بلا فصلٍ
+                // يُوقف تراجعَها كلَّها بسبب عميلٍ واحدٍ اختفى.
+                var detached = DetachFromAppliedImports(id);
+
                 _context.Clients.Remove(client);
                 await _context.SaveChangesAsync();
 
                 await transaction.CommitAsync();
-                await _audit.Log("DeletePermanent", "Client", id);
+                await _audit.Log("DeletePermanent", "Client", id,
+                    detached > 0
+                        ? $"فُصِلَ عن {detached} سجلِّ استيرادٍ قبلَ الحذفِ وبقيتِ الدفعةُ قابلةً للتراجعِ عن سواه"
+                        : null);
 
                 return Ok(ApiResponse<object>.Ok(new
                 {

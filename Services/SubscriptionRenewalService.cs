@@ -159,6 +159,9 @@ namespace ISPSystem.Services
                 sub.QuotaUsedBytes = snap.OldQuotaUsedBytes;
                 sub.QuotaCutAt = snap.OldQuotaCutAt;
                 sub.QuotaCheckedAt = snap.OldQuotaCheckedAt;
+                // الدينُ المجانيُّ يعودُ كما كان: التجديدُ صفّرهُ بعدَ القصِّ، والرجوعُ
+                // يمحو القصَّ كلَّهُ فلا يبقى اليومُ الممنوحُ ضائعاً في تجديدٍ أُلغي.
+                sub.TempDaysGranted = snap.OldTempDaysGranted;
 
                 // الحالةُ تُرجَعُ إن كانتْ يدٌ أخرى لم تغيّرْها بعدَ التجديدِ: كتابةُ
                 // «الموقوفِ» على عميلٍ أوقفَهُ اليومَ سببٌ آخرُ تمحوهُ اللوحةُ بصمتٍ.

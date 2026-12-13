@@ -31,6 +31,7 @@ import {
     InputLabel,
     Select,
     Grid,
+    Checkbox,
 } from '@mui/material';
 import {
     Add as AddIcon,
@@ -51,7 +52,9 @@ import {
     VisibilityOff as VisibilityOffIcon,
     VerifiedUser as VerifyIcon,
     CopyAll as CopyAllIcon,
-    Wifi as WifiIcon,
+    Event as EventIcon,
+    Schedule as ScheduleIcon,
+    DriveFileMove as MoveIcon,
     Pageview as OverviewIcon,
     Link as LinkIcon,
     ContentCopy as CopyIcon,
@@ -63,7 +66,6 @@ import { useDebouncedValue } from '../services/debounce';
 import { noteRead, noteUnread } from '../services/readState';
 import { ReceivePointFields } from '../components/ReceivePointFields';
 import UndoRenewalDialog from '../components/UndoRenewalDialog';
-import { onlineColors, onlineLabels, onlineNote, onlineTone } from '../services/liveState';
 import { useAuth } from '../context/AuthContext';
 import { boxCurrency, currencySymbol, isForeign, lira, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
 
@@ -80,9 +82,13 @@ interface Subscription {
     planId?: number;
     planName: string;
     planSpeed?: string;
+    startDate?: string;
     endDate: string;
     isActive: boolean;
     daysRemaining?: number;
+    // أيام «تفعيل 24 ساعة» المعلَّقة، وما ستُضيفه الدورة التالية بعد خصمها.
+    tempDaysGranted?: number;
+    tempRenewalDays?: number;
 }
 
 interface Client {
@@ -172,13 +178,25 @@ export default function Clients() {
     // يُدفَعَ صاحبُهُ إلى صالةٍ لا بابَ له فيها.
     const [pwVisible, setPwVisible] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
-    const [liveStats, setLiveStats] = useState<any>(null);
-    const [statusDialogOpen, setStatusDialogOpen] = useState(false);
-    const [statusLoading, setStatusLoading] = useState(false);
-    const [pingResult, setPingResult] = useState<any>(null);
-    const [pingLoading, setPingLoading] = useState(false);
     const [subDates, setSubDates] = useState({ startDate: '', endDate: '' });
+    // تواريخُ الاشتراكِ إجراءٌ مستقلٌّ عن بطاقةِ البياناتِ: تعديلُها يمسُّ RADIUS
+    // والجلسةَ الحيّةَ في الخادم، فلا يُخلَطُ بحفظِ الاسمِ والهاتفِ في نموذجٍ واحد.
+    const [datesDialogOpen, setDatesDialogOpen] = useState(false);
     const [savingDates, setSavingDates] = useState(false);
+    // مدى تاريخِ التفعيلِ والانتهاءِ يُرسَلُ للخادمِ: قائمةُ «مَن فعّلَ هذا الشهر»
+    // تُصنَعُ من الدفترِ كلِّهِ لا من الصفحةِ المعروضةِ وحدَها.
+    const [activatedFrom, setActivatedFrom] = useState('');
+    const [activatedTo, setActivatedTo] = useState('');
+    const [expiresFrom, setExpiresFrom] = useState('');
+    const [expiresTo, setExpiresTo] = useState('');
+    // التحديدُ الجماعيُّ لإسنادِ مركزٍ: مدرسةٌ أو حيٌّ يُنقل بكاملِهِ لا اسماً اسماً.
+    // لا يُعرضُ إلا للمالكِ (نطاقٌ غيرُ مُقيَّد) — النقلُ بين المراكز قرارُه.
+    const [selectedIds, setSelectedIds] = useState<number[]>([]);
+    const [bulkBranchOpen, setBulkBranchOpen] = useState(false);
+    const [bulkBranchId, setBulkBranchId] = useState('');
+    // تفعيلُ 24 ساعة: يومٌ مجانيٌّ يُسجَّلُ ديناً يُخصَمُ من التجديدِ المدفوعِ القادم.
+    const [activate24Open, setActivate24Open] = useState(false);
+    const [activate24Loading, setActivate24Loading] = useState(false);
     const [detailMode, setDetailMode] = useState<'view' | 'edit'>('view');
     const [newSpeed, setNewSpeed] = useState('10M/10M');
     const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
@@ -193,12 +211,16 @@ export default function Clients() {
     const canSeeDuplicates = hasPermission('clients.duplicates');
     const canLink = hasPermission('clients.password.reset');
     const canUndoRenewals = hasPermission('clients.renew.undo');
+    const canRenew = hasPermission('clients.renew');
 
     useEffect(() => {
+        // التحديدُ لا يعبر الصفحةَ ولا ترشيحاً: صفٌّ اختفى من العين لا يُنقل بيدٍ ثانية.
+        setSelectedIds([]);
         fetchClients();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [page, rowsPerPage, settledSearch, branchFilter, statusFilter, verificationFilter,
-        connectionFilter, subscriptionFilter, planFilter]);
+        connectionFilter, subscriptionFilter, planFilter,
+        activatedFrom, activatedTo, expiresFrom, expiresTo]);
 
     useEffect(() => {
         fetchPlans();
@@ -247,6 +269,10 @@ export default function Clients() {
                     connection: connectionFilter || undefined,
                     subscription: subscriptionFilter || undefined,
                     planId: planFilter ? Number(planFilter) : undefined,
+                    activatedFrom: activatedFrom || undefined,
+                    activatedTo: activatedTo || undefined,
+                    expiresFrom: expiresFrom || undefined,
+                    expiresTo: expiresTo || undefined,
                 },
             });
 
@@ -283,6 +309,12 @@ export default function Clients() {
                                 ?? (c.activeSubscription ?? c.ActiveSubscription).IsActive,
                             daysRemaining: (c.activeSubscription ?? c.ActiveSubscription).daysRemaining
                                 ?? (c.activeSubscription ?? c.ActiveSubscription).DaysRemaining,
+                            startDate: (c.activeSubscription ?? c.ActiveSubscription).startDate
+                                ?? (c.activeSubscription ?? c.ActiveSubscription).StartDate,
+                            tempDaysGranted: (c.activeSubscription ?? c.ActiveSubscription).tempDaysGranted
+                                ?? (c.activeSubscription ?? c.ActiveSubscription).TempDaysGranted,
+                            tempRenewalDays: (c.activeSubscription ?? c.ActiveSubscription).tempRenewalDays
+                                ?? (c.activeSubscription ?? c.ActiveSubscription).TempRenewalDays,
                         }
                         : null,
                 }));
@@ -381,27 +413,6 @@ export default function Clients() {
                 mergedIntoId: d.mergedIntoId ?? d.MergedIntoId ?? null,
                 mergedIntoName: d.mergedIntoName ?? d.MergedIntoName ?? '',
             });
-            // تواريخ الاشتراك
-            const sub = d.activeSubscription ?? d.ActiveSubscription;
-            if (sub) {
-                const sd = (sub.startDate ?? sub.StartDate ?? '').toString().slice(0, 10);
-                const ed = (sub.endDate ?? sub.EndDate ?? '').toString().slice(0, 10);
-                setSubDates({ startDate: sd, endDate: ed });
-            } else {
-                setSubDates({ startDate: '', endDate: '' });
-            }
-
-            // إحصاءات حية
-            try {
-                const ls = await api.get(`/clients/${selectedClient.id}/live-stats`);
-                const body2 = ls.data;
-                setLiveStats(body2?.data ?? body2?.Data ?? body2);
-                noteRead('الجلسة الحيّة');
-            } catch (err) {
-                noteUnread('الجلسة الحيّة', err);
-                setLiveStats(null);
-            }
-            setPingResult(null);
         } catch (err: any) {
             setError(err.response?.data?.message || 'فشل تحميل بيانات العميل');
         } finally {
@@ -409,20 +420,17 @@ export default function Clients() {
         }
     };
 
-    const handlePing = async () => {
-        const id = selectedClient?.id ?? editFormData?.id;
-        if (!id) return;
-        setPingLoading(true);
-        setPingResult(null);
-        try {
-            const res = await api.post(`/clients/${id}/ping?count=4`);
-            const body = res.data;
-            setPingResult(body?.data ?? body?.Data ?? body);
-        } catch (err: any) {
-            setError(err.response?.data?.message || err.response?.data?.Message || 'فشل الـ Ping');
-        } finally {
-            setPingLoading(false);
-        }
+    // تواريخُ الاشتراكِ من بطاقةِ القائمةِ لحظةَ فتحِ الحوار؛ وكلُّ تعديلٍ يحدّثُ
+    // القائمةَ فوراً، فلا تُقرأ تواريخُ جلسةٍ مرَّ عليها التجديدُ.
+    const openDatesDialog = () => {
+        if (!selectedClient) return;
+        const sub = selectedClient.activeSubscription;
+        setSubDates({
+            startDate: (sub?.startDate ?? '').toString().slice(0, 10),
+            endDate: (sub?.endDate ?? '').toString().slice(0, 10),
+        });
+        setDatesDialogOpen(true);
+        handleMenuClose();
     };
 
     const handleSaveSubDates = async () => {
@@ -456,9 +464,7 @@ export default function Clients() {
                         ? ' — لكن سطرَ التاريخِ في RADIUS لم يُكتَبْ، فأعِدِ المحاولةَ أو افصلْهُ من البطاقةِ'
                         : '')));
             setTimeout(() => setSuccess(''), 3000);
-            // أعد تحميل الإحصاءات
-            const ls = await api.get(`/clients/${id}/live-stats`);
-            setLiveStats(ls.data?.data ?? ls.data?.Data ?? ls.data);
+            setDatesDialogOpen(false);
             fetchClients();
         } catch (err: any) {
             setError(err.response?.data?.message || err.response?.data?.Message || 'فشل تحديث التواريخ');
@@ -470,22 +476,68 @@ export default function Clients() {
     const handleEditClick = () => openClientDetail('edit');
     const handleViewClick = () => openClientDetail('view');
 
-    const handleClientStatusClick = async () => {
-        if (!selectedClient) return;
+    // ========== تفعيل 24 ساعة ==========
+    const openActivate24 = () => {
+        setActivate24Open(true);
         handleMenuClose();
-        setStatusDialogOpen(true);
-        setStatusLoading(true);
-        setLiveStats(null);
-        setPingResult(null);
+    };
+
+    const handleActivate24Confirm = async () => {
+        if (!selectedClient) return;
+        setActivate24Loading(true);
         setError('');
         try {
-            const ls = await api.get(`/clients/${selectedClient.id}/live-stats`);
-            const body = ls.data;
-            setLiveStats(body?.data ?? body?.Data ?? body);
+            const res = await api.post(`/clients/${selectedClient.id}/activate-24h`);
+            const d = res.data?.data ?? res.data?.Data ?? res.data;
+            setSuccess(d?.message || 'فُعِّلَ العميلُ 24 ساعة');
+            setTimeout(() => setSuccess(''), 6000);
+            setActivate24Open(false);
+            fetchClients();
         } catch (err: any) {
-            setError(err.response?.data?.message || err.response?.data?.Message || 'فشل تحميل حالة العميل');
+            setError(err.response?.data?.message || err.response?.data?.Message || 'فشل تفعيل 24 ساعة');
         } finally {
-            setStatusLoading(false);
+            setActivate24Loading(false);
+        }
+    };
+
+    // ========== إسناد مركز لمجموعة مختارة ==========
+    const toggleSelect = (id: number) =>
+        setSelectedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
+
+    const allOnPageSelected = clients.length > 0 && clients.every((c) => selectedIds.includes(c.id));
+
+    const toggleSelectAllOnPage = () =>
+        setSelectedIds((prev) => allOnPageSelected
+            ? prev.filter((id) => !clients.some((c) => c.id === id))
+            : Array.from(new Set([...prev, ...clients.map((c) => c.id)])));
+
+    const openBulkBranch = () => {
+        setBulkBranchId('');
+        setBulkBranchOpen(true);
+    };
+
+    const handleBulkBranchConfirm = async () => {
+        if (selectedIds.length === 0) {
+            setError('حدّد عميلاً واحداً على الأقل');
+            return;
+        }
+        setSubmitting(true);
+        setError('');
+        try {
+            const res = await api.post('/clients/bulk-branch', {
+                clientIds: selectedIds,
+                branchId: bulkBranchId ? Number(bulkBranchId) : 0,
+            });
+            const body = res.data;
+            setSuccess(body?.message || body?.Message || 'أُسند المركز للمجموعة المختارة');
+            setTimeout(() => setSuccess(''), 5000);
+            setBulkBranchOpen(false);
+            setSelectedIds([]);
+            fetchClients();
+        } catch (err: any) {
+            setError(err.response?.data?.message || err.response?.data?.Message || 'فشل إسناد المركز');
+        } finally {
+            setSubmitting(false);
         }
     };
 
@@ -638,6 +690,10 @@ export default function Clients() {
     const renewSettleCur = renewSelectedBox ? boxCurrency(renewSelectedBox) : renewPay.settlementCurrency;
     const renewPlan = plans.find((p) => String(p.id) === String(renewPlanId));
     const { rate: renewSettleRate } = useLatestRate(renewSettleCur);
+    // أيامُ «24 ساعة» المعلَّقةُ على العميل: تُقصَرُ بها الدورةُ المدفوعةُ القادمة.
+    const tempDaysPending = selectedClient?.activeSubscription?.tempDaysGranted ?? 0;
+    const renewPlanDays = renewPlan?.durationDays || 30;
+    const renewDaysAfterDebt = Math.max(1, renewPlanDays - tempDaysPending);
 
     const handleRenewClick = () => {
         const currentPlanId = selectedClient?.activeSubscription?.planId;
@@ -1100,6 +1156,40 @@ const handleResetPasswordConfirm = async () => {
                         ))}
                     </Select>
 
+                    <Divider orientation="vertical" flexItem sx={{ mx: 0.5 }} />
+                    <TextField
+                        size="small" type="date" label="تفعيل من" InputLabelProps={{ shrink: true }}
+                        value={activatedFrom}
+                        onChange={(e) => { setActivatedFrom(e.target.value); setPage(0); }}
+                        sx={{ width: 150 }}
+                    />
+                    <TextField
+                        size="small" type="date" label="تفعيل إلى" InputLabelProps={{ shrink: true }}
+                        value={activatedTo}
+                        onChange={(e) => { setActivatedTo(e.target.value); setPage(0); }}
+                        sx={{ width: 150 }}
+                    />
+                    <TextField
+                        size="small" type="date" label="انتهاء من" InputLabelProps={{ shrink: true }}
+                        value={expiresFrom}
+                        onChange={(e) => { setExpiresFrom(e.target.value); setPage(0); }}
+                        sx={{ width: 150 }}
+                    />
+                    <TextField
+                        size="small" type="date" label="انتهاء إلى" InputLabelProps={{ shrink: true }}
+                        value={expiresTo}
+                        onChange={(e) => { setExpiresTo(e.target.value); setPage(0); }}
+                        sx={{ width: 150 }}
+                    />
+                    {(activatedFrom || activatedTo || expiresFrom || expiresTo) && (
+                        <Button size="small" onClick={() => {
+                            setActivatedFrom(''); setActivatedTo('');
+                            setExpiresFrom(''); setExpiresTo(''); setPage(0);
+                        }}>
+                            مسح تواريخ البحث
+                        </Button>
+                    )}
+
                     {canSeeDuplicates && (
                         <Button size="small" variant="outlined" startIcon={<VerifyIcon />}
                             onClick={() => navigate('/clients/duplicates')}>
@@ -1109,11 +1199,41 @@ const handleResetPasswordConfirm = async () => {
                 </Box>
             </Paper>
 
+            {/* شريطُ التحديدِ الجماعي: للمالكِ وحدَهُ — النقلُ بين المراكزِ قرارُه */}
+            {seeAllBranches && (
+                <Paper sx={{ p: 1, mb: 1, display: 'flex', alignItems: 'center', gap: 1, flexWrap: 'wrap' }}>
+                    <Typography variant="body2" color="text.secondary">
+                        {selectedIds.length > 0
+                            ? `محدَّد: ${selectedIds.length} عميل`
+                            : 'حدّد عملاء من الجدول لإسناد مركزٍ لهم دفعةً واحدة'}
+                    </Typography>
+                    {selectedIds.length > 0 && (
+                        <>
+                            <Button size="small" variant="contained" startIcon={<MoveIcon />} onClick={openBulkBranch}>
+                                إسناد مركز للمحدَّد
+                            </Button>
+                            <Button size="small" onClick={() => setSelectedIds([])}>إلغاء التحديد</Button>
+                        </>
+                    )}
+                </Paper>
+            )}
+
             {/* Table */}
             <TableContainer component={Paper}>
                 <Table size="small">
                     <TableHead>
                         <TableRow>
+                            {seeAllBranches && (
+                                <TableCell padding="checkbox">
+                                    <Checkbox
+                                        size="small"
+                                        checked={allOnPageSelected}
+                                        indeterminate={selectedIds.length > 0 && !allOnPageSelected}
+                                        onChange={toggleSelectAllOnPage}
+                                        inputProps={{ 'aria-label': 'تحديد كل عملاء الصفحة' }}
+                                    />
+                                </TableCell>
+                            )}
                             <TableCell>اسم المستخدم</TableCell>
                             <TableCell>الاسم الكامل</TableCell>
                             <TableCell>الحالة</TableCell>
@@ -1129,13 +1249,13 @@ const handleResetPasswordConfirm = async () => {
                     <TableBody>
                         {loading ? (
                             <TableRow>
-                                <TableCell colSpan={10} align="center">
+                                <TableCell colSpan={seeAllBranches ? 11 : 10} align="center">
                                     <CircularProgress size={32} />
                                 </TableCell>
                             </TableRow>
                         ) : clients.length === 0 ? (
                             <TableRow>
-                                <TableCell colSpan={10} align="center">
+                                <TableCell colSpan={seeAllBranches ? 11 : 10} align="center">
                                     لا يوجد عملاء
                                 </TableCell>
                             </TableRow>
@@ -1152,7 +1272,18 @@ const handleResetPasswordConfirm = async () => {
                                             payStatus === 'Paid' ? 'success' :
                                             payStatus === 'Overdue' ? 'error' : 'warning';
                                         return (
-                                            <TableRow key={client.id} hover>
+                                            <TableRow key={client.id} hover
+                                                selected={seeAllBranches && selectedIds.includes(client.id)}>
+                                                {seeAllBranches && (
+                                                    <TableCell padding="checkbox">
+                                                        <Checkbox
+                                                            size="small"
+                                                            checked={selectedIds.includes(client.id)}
+                                                            onChange={() => toggleSelect(client.id)}
+                                                            inputProps={{ 'aria-label': `تحديد ${client.username}` }}
+                                                        />
+                                                    </TableCell>
+                                                )}
                                                 <TableCell>
                                                     <Typography variant="body2" fontWeight={600} dir="ltr">
                                                         {client.username}
@@ -1303,17 +1434,17 @@ const handleResetPasswordConfirm = async () => {
                         <ListItemText>كرار هذا العميل؟</ListItemText>
                     </MenuItem>
                 )}
-                <MenuItem onClick={handleClientStatusClick}>
-                    <ListItemIcon>
-                        <WifiIcon fontSize="small" color="primary" />
-                    </ListItemIcon>
-                    <ListItemText>حالة العميل</ListItemText>
-                </MenuItem>
                 <MenuItem onClick={handleEditClick}>
                     <ListItemIcon>
                         <EditIcon fontSize="small" />
                     </ListItemIcon>
                     <ListItemText>تعديل البيانات</ListItemText>
+                </MenuItem>
+                <MenuItem onClick={openDatesDialog}>
+                    <ListItemIcon>
+                        <EventIcon fontSize="small" color="info" />
+                    </ListItemIcon>
+                    <ListItemText>تواريخ الاشتراك</ListItemText>
                 </MenuItem>
                     <MenuItem onClick={handleViewPassword}>
                         <ListItemIcon><VisibilityIcon fontSize="small" /></ListItemIcon>
@@ -1326,6 +1457,15 @@ const handleResetPasswordConfirm = async () => {
                     </ListItemIcon>
                     <ListItemText>تجديد الاشتراك</ListItemText>
                 </MenuItem>
+
+                {canRenew && (
+                    <MenuItem onClick={openActivate24}>
+                        <ListItemIcon>
+                            <ScheduleIcon fontSize="small" color="success" />
+                        </ListItemIcon>
+                        <ListItemText>تفعيل 24 ساعة</ListItemText>
+                    </MenuItem>
+                )}
 
                 {canUndoRenewals && (
                     <MenuItem onClick={() => { setUndoRenewalsOpen(true); handleMenuClose(); }}>
@@ -1507,32 +1647,6 @@ const handleResetPasswordConfirm = async () => {
                                 {editFormData.verificationNote && (
                                     <Typography variant="body2" sx={{ mt: 1 }}>{editFormData.verificationNote}</Typography>
                                 )}
-                            </Paper>
-
-                            {/* تواريخ الاشتراك */}
-                            <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-                                <Typography variant="subtitle2" fontWeight={700} gutterBottom>تواريخ الاشتراك</Typography>
-                                <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr 1fr' }} gap={2} alignItems="center">
-                                    <TextField
-                                        fullWidth size="small" type="date" label="تاريخ البداية"
-                                        value={subDates.startDate}
-                                        onChange={(e) => setSubDates((p) => ({ ...p, startDate: e.target.value }))}
-                                        InputLabelProps={{ shrink: true }}
-                                        InputProps={{ readOnly: detailMode === 'view' }}
-                                    />
-                                    <TextField
-                                        fullWidth size="small" type="date" label="تاريخ النهاية"
-                                        value={subDates.endDate}
-                                        onChange={(e) => setSubDates((p) => ({ ...p, endDate: e.target.value }))}
-                                        InputLabelProps={{ shrink: true }}
-                                        InputProps={{ readOnly: detailMode === 'view' }}
-                                    />
-                                    {detailMode === 'edit' && (
-                                        <Button variant="contained" size="small" onClick={handleSaveSubDates} disabled={savingDates}>
-                                            {savingDates ? <CircularProgress size={18} /> : 'حفظ التواريخ'}
-                                        </Button>
-                                    )}
-                                </Box>
                             </Paper>
 
                             <Typography variant="subtitle2" fontWeight={700} gutterBottom>الحساب</Typography>
@@ -1726,138 +1840,138 @@ const handleResetPasswordConfirm = async () => {
             </Dialog>
 
 
-            {/* ========== حالة العميل (شبكة واستهلاك) ========== */}
+            {/* ========== تواريخ الاشتراك: إجراءٌ مستقلٌّ عن بطاقةِ البيانات ========== */}
             <Dialog
-                open={statusDialogOpen}
-                onClose={() => setStatusDialogOpen(false)}
+                open={datesDialogOpen}
+                onClose={() => setDatesDialogOpen(false)}
                 maxWidth="sm"
                 fullWidth
             >
-                <DialogTitle>
-                    حالة العميل
-                    {selectedClient && (
-                        <Typography variant="body2" color="text.secondary">
-                            {selectedClient.fullName} — <span dir="ltr">{selectedClient.username}</span>
-                        </Typography>
+                <DialogTitle>تواريخ الاشتراك</DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" fontWeight={600} dir="ltr" gutterBottom>
+                        {selectedClient?.username}
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                        {selectedClient?.fullName}
+                    </Typography>
+                    {!selectedClient?.activeSubscription && (
+                        <Alert severity="warning" sx={{ mb: 2 }}>
+                            لا اشتراكَ لهذا العميل — أنشئ باقةً له أولاً ثمَّ عدّل تواريخَها.
+                        </Alert>
                     )}
-                </DialogTitle>
-                <DialogContent dividers>
-                    {statusLoading ? (
-                        <Box display="flex" justifyContent="center" p={4}>
-                            <CircularProgress />
-                        </Box>
-                    ) : (
-                        <Box sx={{ direction: 'rtl' }}>
-                            <Box display="flex" gap={1} mb={2} flexWrap="wrap">
-                                <Chip
-                                    size="small"
-                                    label={onlineLabels[onlineTone(liveStats)]}
-                                    color={onlineColors[onlineTone(liveStats)]}
-                                    title={onlineNote(liveStats)}
-                                />
-                                {liveStats?.configuredRate && (
-                                    <Chip size="small" label={`الحد: ${liveStats.configuredRate}`} variant="outlined" />
-                                )}
-                            </Box>
-                            <Box
-                                display="grid"
-                                gridTemplateColumns={{ xs: '1fr 1fr', sm: '1fr 1fr 1fr' }}
-                                gap={2}
-                            >
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">IP المتصل</Typography>
-                                    <Typography fontWeight={700} dir="ltr" color="primary.main">
-                                        {liveStats?.onlineIp || '—'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">استهلاك الجلسة</Typography>
-                                    <Typography fontWeight={700}>
-                                        {liveStats?.sessionUsageHuman || liveStats?.usage?.sessionTotalHuman || '0 B'}
-                                    </Typography>
-                                    <Typography variant="caption" color="text.secondary" display="block">
-                                        ↓ {liveStats?.sessionDownloadHuman || '—'} / ↑ {liveStats?.sessionUploadHuman || '—'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">الاستهلاك الكلي</Typography>
-                                    <Typography fontWeight={700}>
-                                        {liveStats?.totalUsageHuman || liveStats?.usage?.totalHuman || liveStats?.sessionUsageHuman || '0 B'}
-                                    </Typography>
-                                    <Typography variant="caption" color="text.secondary" display="block">
-                                        ↓ {liveStats?.totalDownloadHuman || '—'} / ↑ {liveStats?.totalUploadHuman || '—'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">السرعة اللحظية تحميل</Typography>
-                                    <Typography fontWeight={700}>
-                                        {liveStats?.downloadSpeed || '0 bps'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">السرعة اللحظية رفع</Typography>
-                                    <Typography fontWeight={700} color="secondary.main">
-                                        {liveStats?.uploadSpeed || '0 bps'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">السرعة المُعدّة (الحد)</Typography>
-                                    <Typography fontWeight={700}>
-                                        {liveStats?.configuredRate || liveStats?.planSpeed || '—'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">أجهزة متصلة (تقديري)</Typography>
-                                    <Typography fontWeight={700}>
-                                        {liveStats?.connectedDevicesEstimate ?? '—'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">مدة الاتصال</Typography>
-                                    <Typography fontWeight={700} dir="ltr">
-                                        {liveStats?.uptime || '—'}
-                                    </Typography>
-                                </Box>
-                                <Box>
-                                    <Typography variant="caption" color="text.secondary">MAC / Caller-ID</Typography>
-                                    <Typography fontWeight={700} dir="ltr" fontSize={13}>
-                                        {liveStats?.callerId || '—'}
-                                    </Typography>
-                                </Box>
-                            </Box>
-                            {pingResult && (
-                                <Alert severity="info" sx={{ mt: 2 }}>
-                                    Ping {pingResult.address}: {pingResult.received}/{pingResult.sent}
-                                    {' '}— فقد {pingResult.packetLossPercent}%
-                                    {' '}— متوسط {pingResult.avgMs ?? '—'} ms
-                                </Alert>
-                            )}
-                        </Box>
+                    <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={2}>
+                        <TextField
+                            fullWidth size="small" type="date" label="تاريخ البداية"
+                            InputLabelProps={{ shrink: true }}
+                            value={subDates.startDate}
+                            onChange={(e) => setSubDates((p) => ({ ...p, startDate: e.target.value }))}
+                        />
+                        <TextField
+                            fullWidth size="small" type="date" label="تاريخ النهاية"
+                            InputLabelProps={{ shrink: true }}
+                            value={subDates.endDate}
+                            onChange={(e) => setSubDates((p) => ({ ...p, endDate: e.target.value }))}
+                        />
+                    </Box>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1.5 }}>
+                        تاريخُ النهاية يُثبَّتُ على الظهر (12:00). إن مرَّ على الماضي عُلِّق الاشتراكُ وفُصلت الجلسةُ الحيّة،
+                        وإن عاد سارياً فُعِّل الحسابُ في RADIUS من جديد.
+                    </Typography>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setDatesDialogOpen(false)} startIcon={<CloseIcon />}>إلغاء</Button>
+                    <Button
+                        onClick={handleSaveSubDates}
+                        variant="contained"
+                        disabled={savingDates || !subDates.startDate || !subDates.endDate || !selectedClient?.activeSubscription}
+                        startIcon={<SaveIcon />}
+                    >
+                        {savingDates ? <CircularProgress size={18} /> : 'حفظ التواريخ'}
+                    </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* ========== تفعيل 24 ساعة ========== */}
+            <Dialog
+                open={activate24Open}
+                onClose={() => setActivate24Open(false)}
+                maxWidth="xs"
+                fullWidth
+            >
+                <DialogTitle>تفعيل 24 ساعة</DialogTitle>
+                <DialogContent>
+                    <Typography sx={{ mb: 1 }}>
+                        العميل: <strong>{selectedClient?.fullName}</strong>
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        يُضاف يومٌ واحدٌ إلى الاشتراك الآن ويُفعَّل الحسابُ في RADIUS، بلا قبضٍ ولا فاتورة.
+                        هذا اليومُ دَينٌ يُخصَمُ من مدّة التجديد المدفوع القادم: كلُّ تفعيلِ 24 ساعةٍ يقصُرُ الدورةَ التالية يوماً واحداً.
+                    </Typography>
+                    {tempDaysPending > 0 && (
+                        <Alert severity="warning" sx={{ mt: 2 }}>
+                            أيامٌ مجانيةٌ معلَّقةٌ حالياً: {tempDaysPending}
+                            {selectedClient?.activeSubscription?.tempRenewalDays != null
+                                ? ` — التجديدُ القادمُ سيمنح ${selectedClient?.activeSubscription?.tempRenewalDays} يوماً بدل مدّة الباقة.`
+                                : ' — تُخصَمُ من التجديد القادم.'}
+                        </Alert>
                     )}
                 </DialogContent>
                 <DialogActions>
+                    <Button onClick={() => setActivate24Open(false)}>إلغاء</Button>
                     <Button
-                        onClick={async () => {
-                            if (!selectedClient) return;
-                            setStatusLoading(true);
-                            try {
-                                const ls = await api.get(`/clients/${selectedClient.id}/live-stats`);
-                                setLiveStats(ls.data?.data ?? ls.data?.Data ?? ls.data);
-                            } finally {
-                                setStatusLoading(false);
-                            }
-                        }}
+                        onClick={handleActivate24Confirm}
+                        variant="contained"
+                        color="success"
+                        disabled={activate24Loading}
+                        startIcon={<ScheduleIcon />}
                     >
-                        تحديث الإحصاءات
+                        {activate24Loading ? <CircularProgress size={18} /> : 'تفعيل 24 ساعة'}
                     </Button>
+                </DialogActions>
+            </Dialog>
+
+            {/* ========== إسناد مركز لمجموعة مختارة ========== */}
+            <Dialog
+                open={bulkBranchOpen}
+                onClose={() => setBulkBranchOpen(false)}
+                maxWidth="xs"
+                fullWidth
+            >
+                <DialogTitle>إسناد مركز للمجموعة</DialogTitle>
+                <DialogContent>
+                    <Typography variant="body2" sx={{ mb: 2 }}>
+                        سيُنسب {selectedIds.length} عميلاً إلى المركز المختار.
+                    </Typography>
+                    <FormControl fullWidth size="small">
+                        <InputLabel>المركز</InputLabel>
+                        <Select
+                            label="المركز"
+                            value={bulkBranchId}
+                            onChange={(e) => setBulkBranchId(e.target.value)}
+                        >
+                            <MenuItem value="">— بلا مركز —</MenuItem>
+                            {branches.map((b) => (
+                                <MenuItem key={b.id} value={String(b.id)}>{b.name}</MenuItem>
+                            ))}
+                        </Select>
+                    </FormControl>
+                    {bulkBranchId === '' && (
+                        <Alert severity="info" sx={{ mt: 2 }}>
+                            «بلا مركز» تسحبُ المركزَ من المحدَّدين، فلا يراهم موظّفو المراكز وتُرحَّل فوترتُهم للصندوق المشترك.
+                        </Alert>
+                    )}
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setBulkBranchOpen(false)}>إلغاء</Button>
                     <Button
-                        variant="outlined"
-                        onClick={handlePing}
-                        disabled={pingLoading || !liveStats?.isOnline}
+                        onClick={handleBulkBranchConfirm}
+                        variant="contained"
+                        disabled={submitting}
+                        startIcon={<MoveIcon />}
                     >
-                        {pingLoading ? <CircularProgress size={18} /> : 'Ping لراوتر العميل'}
+                        {submitting ? <CircularProgress size={18} /> : 'إسناد'}
                     </Button>
-                    <Button onClick={() => setStatusDialogOpen(false)}>إغلاق</Button>
                 </DialogActions>
             </Dialog>
 
@@ -1930,6 +2044,14 @@ const handleResetPasswordConfirm = async () => {
                                 ? `وتُقبَض قيمتُها في جيبٍ بـ${currencySymbol(renewSettleCur)} بسعرِ يومِها.`
                                 : 'وهي الليرةُ نفسها التي تدخل الصندوق.'}
                         </Typography>
+                    )}
+                    {tempDaysPending > 0 && (
+                        <Alert severity="warning" sx={{ mt: 2 }}>
+                            لهذا العميل {tempDaysPending} يوماً من «تفعيل 24 ساعة» معلَّقة —
+                            {renewPlan
+                                ? ` ستُخصَم من الباقة المختارة فيُضاف ${renewDaysAfterDebt} يوماً بدل ${renewPlanDays}.`
+                                : ' تُخصَم من مدّة الباقة المختارة عند التجديد.'}
+                        </Alert>
                     )}
                 </DialogContent>
                 <DialogActions>

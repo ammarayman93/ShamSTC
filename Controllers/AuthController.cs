@@ -258,6 +258,10 @@ using Microsoft.AspNetCore.Http;
             _context.Users.Add(newUser);
             await _context.SaveChangesAsync();
 
+            // أول مستخدمٍ يُنشأ هنا بعد الإقلاع (SeedData لم يكن يعرفه وقت البذر)،
+            // فبلا هذا السطر يبقى المالك بلا جيبِ عهدةٍ حتى إعادة التشغيل.
+            await ISPSystem.Services.CustodyBoxes.EnsureForUserAsync(_context, newUser);
+
             await _audit.LogSecurity("UserRegistered", "Success",
                 $"إنشاء مستخدم: {newUser.Username} بدور {newUser.Role} — " +
                 (hasUsers ? "بواسطة مدير مسجّل" : "تجهيز أول مستخدم على قاعدة فاضية"));

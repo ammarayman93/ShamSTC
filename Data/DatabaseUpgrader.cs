@@ -2547,6 +2547,15 @@ namespace ISPSystem.Data
                         Exec("ALTER TABLE Subscriptions ADD COLUMN QuotaCheckedAt datetime(6) NULL");
                 }
 
+                // ===== أيامُ «تفعيل 24 ساعة» =====
+                // عدّادٌ افتراضيُّ الصفرِ: كلُّ بطاقةٍ قائمةٍ لم تُمنَحْ شيئاً بعدُ، فلا
+                // تاريخَ يُعادُ حسابُهُ لأحدٍ عند الترقية. اللقطةُ تحفظُ العدّادَ القديمَ
+                // ليعيدَهُ التراجعُ ديناً كما كان، لا هديةً مبتورة.
+                if (TableExists("Subscriptions") && !ColumnExists("Subscriptions", "TempDaysGranted"))
+                    Exec("ALTER TABLE Subscriptions ADD COLUMN TempDaysGranted INT NOT NULL DEFAULT 0");
+                if (TableExists("SubscriptionRenewals") && !ColumnExists("SubscriptionRenewals", "OldTempDaysGranted"))
+                    Exec("ALTER TABLE SubscriptionRenewals ADD COLUMN OldTempDaysGranted INT NOT NULL DEFAULT 0");
+
                 // ===== جداولُ النموذجِ التي لا توجدُ في القاعدةِ =====
                 // EnsureCreated لا يبني شيئاً فوقَ قاعدةٍ فيها جدولٌ واحدٌ، فاستعادةُ نسخةٍ
                 // من كودٍ أقدمَ تتركُ الشاشةَ تنكسرُ عند أولِ نداءٍ بلا سببٍ مكتوب. الفحصُ

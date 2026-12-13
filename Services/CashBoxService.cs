@@ -79,7 +79,20 @@ namespace ISPSystem.Services
             // الصندوق العام وصندوق مركزه وعهدَةُ يده — وما عداها صندوقُ جار.
             if (visible != null) q = q.Where(b => visible.Contains(b.Id));
 
-            return await MapAsync(await q.OrderBy(b => b.Id).ToListAsync());
+            // ترتيبٌ يقرأه المحاسبُ من أعلى: صناديق الشركة أولاً (الرئيسي منها في
+            // القمّة)، ثم عهدُ الموظفين مجموعةً واحدةً لكلِّ حاملٍ، وفي كلِّ عهدةٍ
+            // الليرةُ قبل الدولار. الترتيبُ بالمعرّفِ وحده كان يخلط العهد بين
+            // صناديق الشركة كلّما أُنشئ موظّفٌ جديد.
+            var rows = await q.ToListAsync();
+            rows = rows
+                .OrderBy(b => b.CustodianUserId.HasValue ? 1 : 0)
+                .ThenByDescending(b => b.IsMain)
+                .ThenBy(b => b.CustodianUserId ?? 0)
+                .ThenBy(b => string.Equals(b.Currency, "SYP", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                .ThenBy(b => b.Id)
+                .ToList();
+
+            return await MapAsync(rows);
         }
 
         public async Task<CashBoxDto> GetById(int id)

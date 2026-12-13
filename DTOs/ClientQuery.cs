@@ -45,5 +45,17 @@ namespace ISPSystem.DTOs
         /// الباقةَ قبلَ عامٍ ضمنَ أهلِها يُفسدُ قائمةَ رفعِ السرعةِ أو تنبيهَ التجديدِ.
         /// </summary>
         public int? PlanId { get; set; }
+
+        /// <summary>بدايةُ مدى تاريخِ التفعيل: اشتراكُ الاسمِ الحاكمِ (StartDate).</summary>
+        public DateTime? ActivatedFrom { get; set; }
+
+        /// <summary>نهايةُ مدى تاريخِ التفعيل، وتشملُ اليومَ كاملاً.</summary>
+        public DateTime? ActivatedTo { get; set; }
+
+        /// <summary>بدايةُ مدى تاريخِ انتهاءِ الاشتراك (EndDate).</summary>
+        public DateTime? ExpiresFrom { get; set; }
+
+        /// <summary>نهايةُ مدى تاريخِ انتهاءِ الاشتراك، وتشملُ اليومَ كاملاً.</summary>
+        public DateTime? ExpiresTo { get; set; }
     }
 }

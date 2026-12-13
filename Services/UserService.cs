@@ -115,6 +115,12 @@ namespace ISPSystem.Services{
             await _context.SaveChangesAsync();
             await _audit.Log("Create", "User", user.Id);
 
+            // الموظّف الجديد يولد بجيبيه: قبضُه المباشر يُقيَّد في عهدته ثم يُصفّى،
+            // لا في الصندوق المشترك — فجردُ كل يدٍ يبقى منفصلاً من أول ليرة.
+            var wallets = await CustodyBoxes.EnsureForUserAsync(_context, user);
+            if (wallets > 0)
+                _logger.LogInformation("أُنشئت {Count} عهدةٌ للموظّف {User}", wallets, user.Username);
+
             return user;
         }
 
@@ -138,6 +144,11 @@ namespace ISPSystem.Services{
             await ApplyBranchAsync(user, dto.BranchId, dto.BranchScope);
 
             await _context.SaveChangesAsync();
+
+            // جيبا العهدة يُطمأنُ عليهما مع كل تعديل: من عُيّن بعد إقلاعٍ سابقٍ بلا
+            // جيبٍ يُدرَك هنا، ومن نُقل بين المراكز تنتقل عهدته معه.
+            await CustodyBoxes.EnsureForUserAsync(_context, user);
+
             // كلمةُ المرورِ جزءٌ من البطاقةِ لا زينةٌ فيها: بلا هذهِ التفاصيلِ لا يجدُ
             // من يسألُ «هل بُدِّلتْ كلمةُ مرورِ هذا الحسابِ يومَ كذا؟» غيرَ سطرٍ يقولُ
             // إنَّ البطاقةَ لُمِسَتْ. والعددُ مكتوبٌ بلا تسميةِ سرٍّ لاتينيةٍ قبلَهُ لأنَّ

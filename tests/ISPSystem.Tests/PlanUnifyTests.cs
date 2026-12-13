@@ -104,8 +104,13 @@ public sealed class PlanUnifyTests : IAsyncLifetime
         var payload = Payload(await Controller().SpeedGroups());
         var items = payload.GetProperty("items").EnumerateArray().ToList();
 
-        Assert.Equal(2, Count(items, "4M"));
+        // سطرٌ واحدٌ لكلِّ سرعةٍ عندَ الراوترِ، وعدّادُهُ كم بطاقةً تحملُها — «4M» و«4M/4M»
+        // سرعتانِ منفصلتانِ ولو بدتا متقاربتينِ في القراءة.
+        Assert.Equal(2, items.Count);
+        Assert.Equal(1, Count(items, "4M"));
         Assert.Equal(1, Count(items, "4M/4M"));
+        Assert.Equal(2, items.Single(i => i.GetProperty("speed").GetString() == "4M")
+            .GetProperty("subscribers").GetInt32());
         Assert.Equal(3, payload.GetProperty("total").GetInt32());
     }
 
