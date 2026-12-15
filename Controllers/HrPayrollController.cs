@@ -33,12 +33,15 @@ namespace ISPSystem.Controllers
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
         private readonly HrService _hr;
+        private readonly BranchScopeService _branches;
 
-        public HrPayrollController(AppDbContext context, AuditService audit, HrService hr)
+        public HrPayrollController(AppDbContext context, AuditService audit, HrService hr,
+            BranchScopeService branches)
         {
             _context = context;
             _audit = audit;
             _hr = hr;
+            _branches = branches;
         }
 
         private int? UserId =>
@@ -82,9 +85,14 @@ namespace ISPSystem.Controllers
                 .ToListAsync();
 
             var boxIds = rows.Where(r => r.CashBoxId.HasValue).Select(r => r.CashBoxId.Value).Distinct().ToList();
-            var boxNames = await _context.CashBoxes.AsNoTracking()
-                .Where(c => boxIds.Contains(c.Id))
-                .ToDictionaryAsync(c => c.Id, c => c.Name);
+            var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
+            var boxQuery = _context.CashBoxes.AsNoTracking().Where(c => boxIds.Contains(c.Id));
+            if (visible != null)
+            {
+                var ids = visible;
+                boxQuery = boxQuery.Where(c => ids.Contains(c.Id));
+            }
+            var boxNames = await boxQuery.ToDictionaryAsync(c => c.Id, c => c.Name);
 
             var runs = rows.Select(r => new
             {
@@ -146,12 +154,18 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
-            var cashBoxName = run.CashBoxId.HasValue
-                ? await _context.CashBoxes.AsNoTracking()
-                    .Where(c => c.Id == run.CashBoxId.Value)
-                    .Select(c => c.Name)
-                    .FirstOrDefaultAsync()
-                : null;
+            string cashBoxName = null;
+            if (run.CashBoxId.HasValue)
+            {
+                var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
+                var boxQuery = _context.CashBoxes.AsNoTracking().Where(c => c.Id == run.CashBoxId.Value);
+                if (visible != null)
+                {
+                    var ids = visible;
+                    boxQuery = boxQuery.Where(c => ids.Contains(c.Id));
+                }
+                cashBoxName = await boxQuery.Select(c => c.Name).FirstOrDefaultAsync();
+            }
 
             return Ok(ApiResponse<object>.Ok(new
             {
@@ -290,8 +304,15 @@ namespace ISPSystem.Controllers
         [HttpGet("cashboxes")]
         public async Task<IActionResult> CashBoxes()
         {
-            var boxes = await _context.CashBoxes.AsNoTracking()
-                .Where(c => c.IsActive)
+            // عهدةُ الزميل لا تظهر في قائمة صرف الرواتب: القائمة ترشَّح كرؤية الصندوق.
+            var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
+            var q = _context.CashBoxes.AsNoTracking().Where(c => c.IsActive);
+            if (visible != null)
+            {
+                var ids = visible;
+                q = q.Where(c => ids.Contains(c.Id));
+            }
+            var boxes = await q
                 .OrderBy(c => c.Name)
                 .Select(c => new { c.Id, c.Code, c.Name, c.Balance, c.Currency, c.BranchId })
                 .ToListAsync();

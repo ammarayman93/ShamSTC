@@ -3,6 +3,7 @@ using ISPSystem.DTOs;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 using System;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace ISPSystem.Services
@@ -34,7 +35,7 @@ namespace ISPSystem.Services
             _branches = branches;
         }
 
-        public async Task<Expense> Create(CreateExpenseDto dto, int? userId)
+        public async Task<Expense> Create(CreateExpenseDto dto, int? userId, bool actorIsSupervisor = false)
         {
             if (dto == null)
                 throw new Exception("بيانات المصروف غير صالحة");
@@ -45,13 +46,28 @@ namespace ISPSystem.Services
             int? cashBoxId = dto.CashBoxId;
             if (cashBoxId == null)
             {
-                var box = await _context.CashBoxes.FirstOrDefaultAsync(
-                    c => c.Code == DefaultCashBoxCode && c.IsActive);
-                // بلا صندوق لا حركة صندوق، وبلا حركة يبقى الدفتر والميزان النقدي
-                // متباعدين بلا سبب مسموع — فالرفض أفصح من الصمت.
-                if (box == null)
-                    throw new Exception($"لا يوجد صندوق مصروفات نشط بالرمز {DefaultCashBoxCode} — أنشئه أو حدّد صندوقاً صريحاً");
-                cashBoxId = box.Id;
+                // عهدةُ المنفّذ أولاً عند وجودها: المصروف يخرج من جيب من صرفه،
+                // وتُفضَّل الليرة لأنها عملة الدفاتر، ثم الأقدم تحديداً.
+                if (userId.HasValue)
+                {
+                    var custody = await _context.CashBoxes.AsNoTracking()
+                        .Where(c => c.IsActive && c.CustodianUserId == userId.Value)
+                        .OrderByDescending(c => c.Currency == "SYP")
+                        .ThenBy(c => c.Id)
+                        .Select(c => new { c.Id })
+                        .FirstOrDefaultAsync();
+                    if (custody != null) cashBoxId = custody.Id;
+                }
+                if (cashBoxId == null)
+                {
+                    var box = await _context.CashBoxes.FirstOrDefaultAsync(
+                        c => c.Code == DefaultCashBoxCode && c.IsActive && c.CustodianUserId == null);
+                    // بلا صندوق لا حركة صندوق، وبلا حركة يبقى الدفتر والميزان النقدي
+                    // متباعدين بلا سبب مسموع — فالرفض أفصح من الصمت.
+                    if (box == null)
+                        throw new Exception($"لا يوجد صندوق مصروفات نشط بالرمز {DefaultCashBoxCode} — أنشئه أو حدّد صندوقاً صريحاً");
+                    cashBoxId = box.Id;
+                }
             }
 
             // الصندوق معروفٌ الآن قطعاً، فمركزُ السند مركزُ ما دفع: لا يحتاج الموظّف
@@ -87,7 +103,8 @@ namespace ISPSystem.Services
                     "Expense",
                     expense.Id,
                     $"مصروف: {dto.Reason} ({dto.Category})",
-                    userId);
+                    userId,
+                    actorIsSupervisor);
 
                 // الصورةُ تُلتقط من الحركة نفسها لا من الصندوق: من صرفَ خمسين دولاراً
                 // في صندوقٍ دولاريٍّ يريدُ تقريرُه أن يقول خمسين دولاراً تساوي كذا

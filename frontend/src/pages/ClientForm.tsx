@@ -243,6 +243,7 @@ export default function ClientForm() {
   const [welcomeLink, setWelcomeLink] = useState('');
   const [cardMissing, setCardMissing] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [savedMessage, setSavedMessage] = useState('تم حفظ تعديلات العميل بنجاح');
 
   useEffect(() => {
     // الباقاتُ تُقرأُ قبلَ أن يُسمِّيَ أحدٌ «لا باقاتٍ»: فارغٌ هنا يعني مشتركاً بلا
@@ -471,6 +472,7 @@ export default function ClientForm() {
     if (!form.firstName.trim()) return setError('الاسم الأول مطلوب'), false;
     if (!form.lastName.trim()) return setError('الاسم الأخير مطلوب'), false;
     if (!form.phone.trim()) return setError('الهاتف مطلوب'), false;
+    if (editing && !form.username.trim()) return setError('اسم المستخدم مطلوب'), false;
     if (!editing) {
       if (!form.fatherName.trim()) return setError('اسم الأب مطلوب'), false;
       if (!form.motherName.trim()) return setError('اسم الأم مطلوب'), false;
@@ -543,7 +545,7 @@ export default function ClientForm() {
           : (editing ? 0 : null),
         boxNumber: form.receiveType === 'Box' ? form.boxNumber.trim() : null,
       };
-      const payload = editing ? common : {
+      const payload = editing ? { ...common, username: form.username.trim() } : {
         ...common,
         username: form.username || null,
         password: form.password || null,
@@ -565,6 +567,7 @@ export default function ClientForm() {
         return;
       }
       if (editing) {
+        setSavedMessage(body?.message || body?.Message || 'تم حفظ تعديلات العميل بنجاح');
         setSaved(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
@@ -619,7 +622,7 @@ export default function ClientForm() {
         </Box>
       )}
 
-      {saved && <Alert severity="success" sx={{ mb: 2 }}>تم حفظ تعديلات العميل بنجاح</Alert>}
+      {saved && <Alert severity="success" sx={{ mb: 2 }}>{savedMessage}</Alert>}
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>
@@ -660,7 +663,7 @@ export default function ClientForm() {
         <Paper sx={{ p: 3 }}>
           <Alert severity="info" sx={{ mb: 3 }}>
             {editing
-              ? 'تعديل البيانات الأساسية والعنوان ونقطة الاستقبال. الباقة وكلمة المرور والحالة تُدار من أزرارها الخاصة حتى تبقى متزامنة مع RADIUS.'
+              ? 'تعديل البيانات الأساسية والعنوان ونقطة الاستقبال. تغيير اسم المستخدم ينقل الحساب في RADIUS ويفصل الجلسة الحيّة، فحدّثه في جهاز العميل بعد الحفظ. الباقة وكلمة المرور والحالة تُدار من أزرارها الخاصة حتى تبقى متزامنة مع RADIUS.'
               : 'مشترك جديد: أكمل جميع الحقول المطلوبة وصور الهوية لإنشاء المستخدم المحلي وحساب Radius.'}
             <Chip label={form.nationalId} size="small" sx={{ ml: 1 }} color="error" variant="outlined" />
           </Alert>
@@ -668,13 +671,16 @@ export default function ClientForm() {
           {/* معلومات الاشتراك */}
           <Typography variant="subtitle1" fontWeight={700} mb={2}>معلومات الاشتراك</Typography>
           <Grid container spacing={2} mb={3}>
+            <Grid item xs={12} md={6}>
+              <TextField fullWidth label="اسم المستخدم" value={form.username}
+                onChange={(e) => set('username', e.target.value)}
+                error={editing && !form.username.trim()}
+                helperText={editing
+                  ? 'تغييره ينقله في RADIUS ويفصل الجلسة الحيّة — حدّثه في جهاز العميل بعد الحفظ'
+                  : 'تلقائي: الرقم الوطني-التسلسل@sham.net (يزيد إن وُجد حساب سابق)'} />
+            </Grid>
             {!editing && (
               <>
-                <Grid item xs={12} md={6}>
-                  <TextField fullWidth label="اسم المستخدم" value={form.username}
-                    onChange={(e) => set('username', e.target.value)}
-                    helperText="تلقائي: الرقم الوطني-التسلسل@sham.net (يزيد إن وُجد حساب سابق)" />
-                </Grid>
                 <Grid item xs={12} md={6}>
                   <TextField fullWidth select label="الباقة" value={form.planId}
                     disabled={form.freeSubscription}

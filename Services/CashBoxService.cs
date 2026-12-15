@@ -110,7 +110,7 @@ namespace ISPSystem.Services
         private async Task EnsureBoxVisibleAsync(int cashBoxId)
         {
             var scope = await _branches.CurrentAsync();
-            if (scope == null || scope.Unrestricted) return;
+            if (scope == null) return;
 
             var box = await _context.CashBoxes.AsNoTracking()
                 .Where(b => b.Id == cashBoxId)
@@ -269,8 +269,8 @@ namespace ISPSystem.Services
             if (box == null || !box.IsActive)
                 throw new Exception("الصندوق غير موجود أو غير نشط");
             // الحركة يدٌ تدخل الصندوق: لا تُقرأ دفاترُ الجار فحسب، لا تُكتب أيضاً.
-            _branches.EnsureAssetVisible(await _branches.CurrentAsync(), box.BranchId, "الصندوق", box.CustodianUserId);
             EnsureCustodyAllowed(box, userId, actorIsSupervisor);
+            _branches.EnsureAssetVisible(await _branches.CurrentAsync(), box.BranchId, "الصندوق", box.CustodianUserId);
 
             var dir = dto.Direction?.Trim();
             if (dir != "In" && dir != "Out")
@@ -360,12 +360,12 @@ namespace ISPSystem.Services
                 throw new Exception("أحد الصندوقين غير موجود");
             // التحويل ينقل نقداً بين طرفين: أحدهما خارج مراكزه فالتحويل تسريبٌ لا
             // تسوية، ويُرفَض قبل أن تُفتح المعاملة.
-            var scope = await _branches.CurrentAsync();
-            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
-            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
             // وجهةُ المال هنا: صندوقُ عهدةٍ لا يُفرَّغ ولا يُملأ بيدٍ غير حاملها.
             EnsureCustodyAllowed(from, userId, actorIsSupervisor);
             EnsureCustodyAllowed(to, userId, actorIsSupervisor);
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
+            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
             if (!from.IsActive || !to.IsActive)
                 throw new Exception("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
@@ -409,6 +409,171 @@ namespace ISPSystem.Services
             }
         }
 
+        /// <summary>
+        /// تفريغُ عهدةِ موظّفٍ بسندٍ من مرحلتين: الصندوقُ يُصفَّر من رصيده الكتابيّ كلِّه،
+        /// والصندوقُ الرئيسي يستلم المعدودَ فعلاً فقط، والفرقُ يُقيَّد ذمةً على الموظف
+        /// (1402 عجزاً) أو إيراداً مسجَّلاً (4202 زيادةً). الحركاتُ والقيدُ في معاملة
+        /// المستدعي نفسها: فشلُ القيد يُسقط الحركة ولا يترك نقداً بلا قيد.
+        /// </summary>
+        public async Task<(CashBox From, CashBox To, decimal BookAmount, CashBoxTransaction OutTrx, CashBoxTransaction InTrx)> HandoverPairAsync(
+            int fromId, int toId, decimal countedAmount, int referenceId,
+            string notes, int? userId, bool actorIsSupervisor = true)
+        {
+            if (fromId == toId)
+                throw new Exception("لا يمكن التحويل لنفس الصندوق");
+            countedAmount = Math.Round(countedAmount, 2);
+            if (countedAmount < 0m)
+                throw new Exception("المبلغ المعدود لا يكون سالباً");
+
+            var from = await LockBoxAsync(fromId);
+            var to = await LockBoxAsync(toId);
+            if (from == null || to == null)
+                throw new Exception("أحد الصندوقين غير موجود");
+            EnsureCustodyAllowed(from, userId, actorIsSupervisor);
+            EnsureCustodyAllowed(to, userId, actorIsSupervisor);
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
+            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
+            if (!from.IsActive || !to.IsActive)
+                throw new Exception("أحد الصندوقين غير نشط");
+            if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
+                throw new Exception("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
+
+            var bookAmount = Math.Round(from.Balance, 2);
+            if (bookAmount <= 0m)
+                throw new Exception($"لا رصيد في «{from.Name}» لتفريغه");
+
+            var reference = $"AUTO-STL-{referenceId}";
+            if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference))
+                throw new Exception($"قيد السند «{reference}» مرحَّل من قبل — السند لا يُعتمد مرتين");
+
+            var note = (notes ?? "").Trim();
+            var outTrx = await AddTransactionInternal(from, "Out", bookAmount, null, "Settlement",
+                referenceId, $"تفريغ عهدة — {note}".Trim(), userId);
+            CashBoxTransaction inTrx = null;
+            if (countedAmount > 0m)
+                inTrx = await AddTransactionInternal(to, "In", countedAmount, null, "Settlement",
+                    referenceId, $"استلام عهدة — {note}".Trim(), userId);
+
+            var bookBase = outTrx.BaseAmount != 0m ? outTrx.BaseAmount : bookAmount;
+            var countedBase = inTrx != null
+                ? (inTrx.BaseAmount != 0m ? inTrx.BaseAmount : countedAmount)
+                : 0m;
+
+            var currency = InvoiceCurrency.Normalize(from.Currency);
+            var fallback = InvoiceCurrency.LedgerAccountFor(currency, InvoiceCurrency.Cash);
+            var (fromCode, toCode) = await ResolveAccountCodesAsync(
+                from.AccountId, fallback, to.AccountId, fallback);
+
+            var debits = new Dictionary<string, decimal>();
+            var credits = new Dictionary<string, decimal>();
+            if (bookAmount > countedAmount)
+            {
+                // عجز: المدينُ الصندوقُ الرئيسي بالمعدود + ذممُ الموظفين بالفرق، والدائنُ العهدةُ بالكتابي.
+                if (countedBase > 0m) debits[toCode] = countedBase;
+                debits["1402"] = Math.Round(bookBase - countedBase, 2);
+                credits[fromCode] = bookBase;
+            }
+            else if (countedAmount > bookAmount)
+            {
+                // زيادة: المدينُ الرئيسيُّ بالمعدود، والدائنُ العهدةُ بالكتابي + إيرادُ زيادة الصندوق بالفرق.
+                debits[toCode] = countedBase;
+                credits[fromCode] = bookBase;
+                credits["4202"] = Math.Round(countedBase - bookBase, 2);
+            }
+            else
+            {
+                debits[toCode] = countedBase;
+                credits[fromCode] = bookBase;
+            }
+
+            await _accounting.PostJournalEntryAsync(
+                $"تفريغ عهدة: {from.Name} ← {to.Name} — كتابي {bookAmount:N2} / معدود {countedAmount:N2}" +
+                (note.Length == 0 ? "" : $" — {note}"),
+                debits, credits, DateTime.Now, "auto:cashbox", reference);
+
+            return (from, to, bookAmount, outTrx, inTrx);
+        }
+
+        /// <summary>
+        /// تراجعٌ عن تفريغ عهدةٍ بمرحلتين: يعيد الكتابيَّ كاملاً إلى العهدة، ويستردّ
+        /// المعدودَ من الصندوق الرئيسي، ويعكس ذمةَ العجز (1402) أو إيرادَ الزيادة (4202)
+        /// في القيد نفسه، كلُّه داخل معاملة المستدعي.
+        /// </summary>
+        public async Task ReverseHandoverAsync(
+            int fromId, int toId, decimal bookAmount, decimal countedAmount,
+            decimal shortageAmount, decimal surplusAmount, int referenceId,
+            string notes, int? userId, bool actorIsSupervisor = true)
+        {
+            if (fromId == toId)
+                throw new Exception("لا يمكن التحويل لنفس الصندوق");
+            bookAmount = Math.Round(bookAmount, 2);
+            countedAmount = Math.Round(countedAmount, 2);
+            if (bookAmount <= 0m)
+                throw new Exception("مبلغ التراجع يجب أن يكون أكبر من صفر");
+
+            var from = await LockBoxAsync(fromId);
+            var to = await LockBoxAsync(toId);
+            if (from == null || to == null)
+                throw new Exception("أحد الصندوقين غير موجود");
+            EnsureCustodyAllowed(from, userId, actorIsSupervisor);
+            EnsureCustodyAllowed(to, userId, actorIsSupervisor);
+            var scope = await _branches.CurrentAsync();
+            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
+            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
+            if (!from.IsActive || !to.IsActive)
+                throw new Exception("أحد الصندوقين غير نشط");
+            if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
+                throw new Exception("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
+
+            var reference = $"AUTO-STL-REV-{referenceId}";
+            if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference))
+                throw new Exception($"قيد تراجع السند «{reference}» مرحَّل من قبل");
+
+            var note = (notes ?? "").Trim();
+            var fromInTrx = await AddTransactionInternal(from, "In", bookAmount, null, "Settlement",
+                referenceId, $"تراجع عن تفريغ عهدة — {note}".Trim(), userId);
+            CashBoxTransaction toOutTrx = null;
+            if (countedAmount > 0m)
+                toOutTrx = await AddTransactionInternal(to, "Out", countedAmount, null, "Settlement",
+                    referenceId, $"تراجع عن استلام عهدة — {note}".Trim(), userId);
+
+            var bookBase = fromInTrx.BaseAmount != 0m ? fromInTrx.BaseAmount : bookAmount;
+            var countedBase = toOutTrx != null
+                ? (toOutTrx.BaseAmount != 0m ? toOutTrx.BaseAmount : countedAmount)
+                : 0m;
+
+            var currency = InvoiceCurrency.Normalize(from.Currency);
+            var fallback = InvoiceCurrency.LedgerAccountFor(currency, InvoiceCurrency.Cash);
+            var (fromCode, toCode) = await ResolveAccountCodesAsync(
+                from.AccountId, fallback, to.AccountId, fallback);
+
+            var debits = new Dictionary<string, decimal>();
+            var credits = new Dictionary<string, decimal>();
+            if (shortageAmount > 0m)
+            {
+                debits[fromCode] = bookBase;
+                if (countedBase > 0m) credits[toCode] = countedBase;
+                credits["1402"] = Math.Round(bookBase - countedBase, 2);
+            }
+            else if (surplusAmount > 0m)
+            {
+                debits[fromCode] = bookBase;
+                debits["4202"] = Math.Round(countedBase - bookBase, 2);
+                credits[toCode] = countedBase;
+            }
+            else
+            {
+                debits[fromCode] = bookBase;
+                credits[toCode] = countedBase;
+            }
+
+            await _accounting.PostJournalEntryAsync(
+                $"تراجع عن تفريغ عهدة: {to.Name} ← {from.Name} — {bookAmount:N2}" +
+                (note.Length == 0 ? "" : $" — {note}"),
+                debits, credits, DateTime.Now, "auto:cashbox", reference);
+        }
+
         public async Task<List<CashBoxTransactionDto>> GetTransactions(int cashBoxId, int page = 1, int pageSize = 50)
         {
             await EnsureBoxVisibleAsync(cashBoxId);
@@ -449,7 +614,7 @@ namespace ISPSystem.Services
         public async Task<CashBoxTransaction> PostReference(
             int cashBoxId, string direction, decimal amount,
             int? accountId, string referenceType, int? referenceId,
-            string notes, int? userId)
+            string notes, int? userId, bool actorIsSupervisor = false)
         {
             var box = await _context.CashBoxes.AsNoTracking()
                 .Where(b => b.Id == cashBoxId)
@@ -459,7 +624,8 @@ namespace ISPSystem.Services
 
             return await SettleReferenceAsync(
                 cashBoxId, direction, amount, box.Currency, box.Currency,
-                accountId, referenceType, referenceId, notes, userId);
+                accountId, referenceType, referenceId, notes, userId,
+                actorIsSupervisor: actorIsSupervisor);
         }
 
         /// <summary>صندوقٌ مُرشَّحٌ لتسوية مستند: الرصيدُ لا يتحرّك هنا، الصندوقُ يُختار فقط.</summary>
@@ -531,7 +697,7 @@ namespace ISPSystem.Services
             }
 
             var box = await _context.CashBoxes
-                .FirstOrDefaultAsync(c => c.Code == fallbackCode && c.IsActive);
+                .FirstOrDefaultAsync(c => c.Code == fallbackCode && c.IsActive && c.CustodianUserId == null);
             if (box == null)
                 throw new Exception($"صندوق التفعيلات ({fallbackCode}) غير موجود — أعد تهيئة المحاسبة");
             return box;
@@ -613,7 +779,7 @@ namespace ISPSystem.Services
                               : (preferredCode ?? "").Trim().ToUpperInvariant();
 
             var rows = await _context.CashBoxes.AsNoTracking()
-                .Where(c => c.IsActive && c.Currency == cur)
+                .Where(c => c.IsActive && c.Currency == cur && c.CustodianUserId == null)
                 .Select(c => new { c.Id, c.Code, c.Currency, c.BranchId })
                 .ToListAsync();
 
@@ -667,9 +833,9 @@ namespace ISPSystem.Services
                 var box = await LockBoxAsync(cashBoxId);
                 if (box == null || !box.IsActive)
                     throw new Exception("الصندوق غير موجود أو غير نشط");
+                EnsureCustodyAllowed(box, userId, actorIsSupervisor);
                 _branches.EnsureAssetVisible(await _branches.CurrentAsync(),
                     box.BranchId, "الصندوق", box.CustodianUserId);
-                EnsureCustodyAllowed(box, userId, actorIsSupervisor);
                 if (direction == "Out" && box.Balance < boxAmount)
                     throw new Exception($"رصيد {box.Name} غير كافٍ");
 

@@ -76,6 +76,12 @@ namespace ISPSystem.Services
                        ?? boxes.FirstOrDefault(b => b.IsMain && b.IsActive);
 
             var settledBy = await SettledSumsAsync(null);
+            var poolIds = pool.Select(b => b.Id).ToList();
+            var pendingBoxIds = (await _context.BranchSettlements.AsNoTracking()
+                    .Where(s => s.Status == "Pending" && poolIds.Contains(s.FromCashBoxId))
+                    .Select(s => s.FromCashBoxId)
+                    .ToListAsync())
+                .ToHashSet();
             // التصفيةُ تحويلٌ بين الصندوق وصندوق الشركة: بعملتين لا يمرّ، فصندوقٌ
             // دولارٌ لا يُصفّى في جيبٍ ليرِيّ — الشاشة تُريه لا يُصفّى وسببُه ظاهر.
             var mainCurrency = main == null ? null : InvoiceCurrency.Normalize(main.Currency);
@@ -95,6 +101,7 @@ namespace ISPSystem.Services
                     CustodianName = b.CustodianUserId != null ? names.GetValueOrDefault(b.CustodianUserId.Value) : null,
                     Kind = b.CustodianUserId != null ? "Custodian" : "Branch",
                     Settled = settledBy.GetValueOrDefault(b.Id),
+                    HasPending = pendingBoxIds.Contains(b.Id),
                     Settlable = b.Balance > 0m && mainCurrency != null
                                 && InvoiceCurrency.Normalize(b.Currency) == mainCurrency
                 })
@@ -106,6 +113,7 @@ namespace ISPSystem.Services
                 mainBox = main == null ? null : new { main.Id, main.Code, main.Name, main.Balance, main.Currency },
                 boxes = rows,
                 branches = await _branches.OptionsAsync(scope),
+                pendingCount = pendingBoxIds.Count,
                 canSettle = main != null && rows.Any(r => r.Settlable),
                 reason = main == null
                     ? "لا صندوق رئيسي نشط — حدّد صندوق الشركة الرئيسي قبل التصفية"
@@ -120,13 +128,11 @@ namespace ISPSystem.Services
             if (pageSize < 1 || pageSize > 200) pageSize = 25;
 
             var scope = await _branches.CurrentAsync();
-            _branches.EnsureFilter(scope, branchId, "المركز");
-            if (custodianUserId != null && !scope.Unrestricted)
-            {
-                var home = await _branches.StaffBranchAsync(custodianUserId);
-                if (!scope.Sees(home) && custodianUserId.Value != scope.UserId)
-                    throw new BranchScopeException("عهدةُ هذا الموظّف خارج مراكزك المصرّح بها");
-            }
+            if (!IsSupervisorScope(scope))
+                _branches.EnsureFilter(scope, branchId, "المركز");
+            var supervisor = IsSupervisorScope(scope);
+            if (custodianUserId != null && !supervisor && custodianUserId.Value != scope.UserId)
+                throw new BranchScopeException("عهدةُ هذا الموظّف خارج نطاقك — يرى الموظف صندوقه وحده");
 
             var visible = await _branches.VisibleCashBoxIdsAsync(scope);
 
@@ -145,9 +151,18 @@ namespace ISPSystem.Services
             // في الصندوق المشترك للشركة، فلو عُدَّ الطرفان لقرأ كلُّ مركزٍ تصفياتِ غيره.
             if (visible != null)
             {
-                var ids = scope.BranchIds;
-                q = q.Where(s => (s.BranchId != null && ids.Contains(s.BranchId.Value))
-                                 || visible.Contains(s.FromCashBoxId));
+                if (scope.Unrestricted)
+                {
+                    // موظّفٌ بنطاقٍ مفتوح يقرأ تصفيات الشركة كلها، أما سندات العهدة
+                    // فلا يرى منها إلا ما انطلق من صندوقٍ يملك رؤيته.
+                    q = q.Where(s => s.Kind != "Custodian" || visible.Contains(s.FromCashBoxId));
+                }
+                else
+                {
+                    var ids = scope.BranchIds;
+                    q = q.Where(s => (s.Kind != "Custodian" && s.BranchId != null && ids.Contains(s.BranchId.Value))
+                                     || visible.Contains(s.FromCashBoxId));
+                }
             }
 
             var total = await q.CountAsync();
@@ -164,20 +179,25 @@ namespace ISPSystem.Services
         public async Task<object> StatementAsync(int branchId, DateTime? from, DateTime? to)
         {
             var scope = await _branches.CurrentAsync();
-            _branches.EnsureVisible(scope, branchId, "المركز");
+            if (!IsSupervisorScope(scope))
+                _branches.EnsureVisible(scope, branchId, "المركز");
 
             // عُهدُ موظّفي المركز تُرى في كشفه: الصندوق في يد حامله لا في فرعِه،
             // والكشفُ بلا عهدةِ موظّفيه كشفٌ ناقص عن مالٍ موجود.
             var centerStaff = await _context.Users.AsNoTracking()
                 .Where(u => u.BranchId == branchId).Select(u => u.Id).ToListAsync();
 
-            var boxes = await _context.CashBoxes.AsNoTracking()
+            var boxesRaw = await _context.CashBoxes.AsNoTracking()
                 .Where(b => b.BranchId == branchId ||
                             (b.BranchId == null && b.CustodianUserId != null &&
                              centerStaff.Contains(b.CustodianUserId.Value)))
                 .OrderBy(b => b.Name)
-                .Select(b => new { b.Id, b.Code, b.Name, b.Balance, b.Currency, b.IsMain, b.CustodianUserId })
+                .Select(b => new { b.Id, b.Code, b.Name, b.Balance, b.Currency, b.IsMain, b.BranchId, b.CustodianUserId })
                 .ToListAsync();
+            // عهدةُ الزميل لا تظهر في كشف المركز إلا لمشرف: الموظف يرى صندوقه وحده.
+            var boxes = boxesRaw
+                .Where(b => BranchScopeService.SeesAsset(scope, b.BranchId, b.CustodianUserId))
+                .ToList();
 
             var ids = boxes.Select(b => b.Id).ToList();
 
@@ -197,6 +217,11 @@ namespace ISPSystem.Services
             var settledBy = await SettledSumsAsync(branchId);
 
             var q = _context.BranchSettlements.AsNoTracking().Where(s => s.BranchId == branchId);
+            if (!IsSupervisorScope(scope))
+            {
+                var visibleBoxIds = ids;
+                q = q.Where(s => s.Kind != "Custodian" || visibleBoxIds.Contains(s.FromCashBoxId));
+            }
             if (from != null) q = q.Where(s => s.Date >= from.Value.Date);
             if (to != null)
             {
@@ -307,7 +332,12 @@ namespace ISPSystem.Services
                 if (!string.Equals(want, actual, StringComparison.OrdinalIgnoreCase))
                     throw new Exception($"هذا الصندوق عهدةُ {actual} — ليست تصفية {want}");
             }
-            _branches.EnsureVisible(scope, branchId, "المركز");
+            // عهدةُ الموظف لا تُفرَّغ بتصفيةٍ مباشرةٍ تتجاوز المرحلتين: طلبٌ من الحامل
+            // يراجعه المحاسب ويعدّه ويعتمده بسندٍ يحمل ApprovedByUserId والفرق.
+            if (custodian != null)
+                throw new Exception("تفريغ عهدة الموظف يمرّ بسندٍ من مرحلتين: طلبٌ من الحامل ثم اعتمادُ المحاسب بالعدّ");
+            if (!IsSupervisorScope(scope))
+                _branches.EnsureVisible(scope, branchId, "المركز");
 
             var amount = dto.Full ? from.Balance : Math.Round(dto.Amount, 2);
             if (dto.Full && amount <= 0m)
@@ -374,16 +404,22 @@ namespace ISPSystem.Services
             var scope = await _branches.CurrentAsync();
             var s = await _context.BranchSettlements.FirstOrDefaultAsync(x => x.Id == id);
             if (s == null) return null;
+            if (s.Status == "Pending") throw new Exception("طلب التفريغ المعلّق يُرفض ولا يُتراجع عنه");
+            if (s.Status == "Rejected") throw new Exception("سند التفريغ المرفوض لا يُتراجع عنه");
             if (s.Status == "Reverted") throw new Exception("هذه التصفية مُتراجع عنها سابقاً");
+            if (s.Status != "Settled") throw new Exception($"حالة السند «{s.Status}» لا تسمح بالتراجع");
 
             var from = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.FromCashBoxId);
             var to = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.ToCashBoxId);
             if (from == null || to == null) throw new Exception("أحد صندوقَي التصفية غير موجود");
             _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
             _branches.EnsureAssetVisible(scope, to.BranchId, "صندوق الاستلام", to.CustodianUserId);
-            _branches.EnsureVisible(scope, s.BranchId, "المركز");
+            if (!IsSupervisorScope(scope))
+                _branches.EnsureVisible(scope, s.BranchId, "المركز");
 
             var why = Truncate((reason ?? "").Trim(), 200);
+            if (s.CountedAmount != null)
+                return await UndoHandoverAsync(s, from, to, userId, username, why);
             using var tx = await _context.Database.BeginTransactionAsync();
             CashBoxTransaction inTrx;
             try
@@ -414,7 +450,265 @@ namespace ISPSystem.Services
             return (await MapAsync(new List<BranchSettlement> { s })).First();
         }
 
+        // ==================== سندُ التفريغ من مرحلتين ====================
+
+        /// <summary>
+        /// المرحلة الأولى: حاملُ العهدة يطلب تفريغ صندوقه. السندُ يُولد بحالة Pending
+        /// ولا تتحرّك ليرة: الرصيدُ الكتابيُّ يُلتقط للحفظ، والاعتمادُ وحده يفرّغ.
+        /// </summary>
+        public async Task<SettlementDto> RequestHandoverAsync(HandoverRequestDto dto, int? userId, bool actorIsSupervisor = false)
+        {
+            if (dto == null) throw new Exception("طلب التفريغ فارغ");
+            var scope = await _branches.CurrentAsync();
+            var from = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == dto.CashBoxId);
+            if (from == null) throw new Exception("صندوق العهدة غير موجود");
+            if (from.CustodianUserId == null)
+                throw new Exception("طلب تفريغ العهدة خاصٌّ بصناديق عهدة الموظفين — تصفية المركز تمرّ من التصفية المباشرة");
+            if (!actorIsSupervisor && from.CustodianUserId != userId)
+                throw new Exception($"«{from.Name}» عهدَةُ موظّفٍ آخر — لا يُطلب تفريغها إلا حاملُها أو مشرف");
+            _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
+            if (!from.IsActive) throw new Exception($"«{from.Name}» صندوقٌ معطّل");
+            if (from.IsMain)
+                throw new Exception("الصندوق الرئيسي هو وجهة التحصيل — لا يُفرَّغ إلى نفسه");
+            var book = Math.Round(from.Balance, 2);
+            if (book <= 0m)
+                throw new Exception($"لا شيء في «{from.Name}» لتفريغه");
+
+            var branchId = from.BranchId ?? await _branches.StaffBranchAsync(from.CustodianUserId);
+            if (branchId == null)
+                throw new Exception($"«{from.Name}» غير مُنسَب إلى مركزٍ ولا إلى عهدة موظّف — لا تُعرف تصفيتُه");
+            if (!IsSupervisorScope(scope))
+                _branches.EnsureVisible(scope, branchId, "المركز");
+
+            var toId = await MainBoxIdAsync();
+            var to = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == toId);
+            if (to == null)
+                throw new Exception("الصندوق الرئيسي غير موجود");
+            if (InvoiceCurrency.Normalize(to.Currency) != InvoiceCurrency.Normalize(from.Currency))
+                throw new Exception($"لا تُفرَّغ عهدةٌ بـ{InvoiceCurrency.Normalize(from.Currency)} في صندوقٍ رئيسيٍّ بـ{InvoiceCurrency.Normalize(to.Currency)} — غيّر عملة الصندوق أو استخدم صرفاً مستقلاً");
+
+            var pending = await _context.BranchSettlements.AsNoTracking()
+                .Where(x => x.FromCashBoxId == from.Id && x.Status == "Pending")
+                .Select(x => x.Number).FirstOrDefaultAsync();
+            if (pending != null)
+                throw new Exception($"لصندوق «{from.Name}» طلبُ تفريغٍ معلّقٌ بالفعل ({pending}) — انتظر اعتماد المحاسب أو رفضه");
+
+            var note = Truncate((dto.Notes ?? "").Trim(), 300);
+            var now = DateTime.Now;
+            var s = new BranchSettlement
+            {
+                Number = await NextNumberAsync(),
+                Kind = "Custodian",
+                BranchId = branchId,
+                CustodianUserId = from.CustodianUserId,
+                FromCashBoxId = from.Id,
+                ToCashBoxId = to.Id,
+                Amount = 0m,
+                BalanceBefore = book,
+                BalanceAfter = book,
+                Status = "Pending",
+                Date = now,
+                Method = "Cash",
+                Notes = note.Length == 0 ? null : note,
+                CreatedBy = userId,
+                CreatedAt = now
+            };
+            _context.BranchSettlements.Add(s);
+            await _context.SaveChangesAsync();
+            return (await MapAsync(new List<BranchSettlement> { s })).First();
+        }
+
+        /// <summary>
+        /// المرحلة الثانية: المحاسب يعدّ النقد فعلاً ويعتمد الاستلام. المعاملةُ الذرّية
+        /// تُصفّر العهدة بالكتابي، تُدخل المعدودَ إلى الرئيسي، تُسجّل العجزَ ذمةً (1402)
+        /// أو الزيادةَ إيراداً (4202)، وتُكتب القيدُ في المعاملة نفسها قبل الالتزام.
+        /// </summary>
+        public async Task<SettlementDto> ApproveHandoverAsync(int id, ApproveHandoverDto dto, int? userId, bool actorIsSupervisor)
+        {
+            if (!actorIsSupervisor)
+                throw new Exception("اعتماد استلام العهدة قرار المحاسب أو الإدارة");
+            if (dto == null) throw new Exception("بيانات الاعتماد فارغة");
+            var counted = Math.Round(dto.CountedAmount, 2);
+            if (counted < 0m)
+                throw new Exception("المبلغ المعدود لا يكون سالباً");
+
+            var scope = await _branches.CurrentAsync();
+            using var tx = await _context.Database.BeginTransactionAsync();
+            BranchSettlement s;
+            try
+            {
+                s = await _context.BranchSettlements
+                    .FromSqlInterpolated($"SELECT * FROM `BranchSettlements` WHERE `Id` = {id} LIMIT 1 FOR UPDATE")
+                    .FirstOrDefaultAsync();
+                if (s == null)
+                {
+                    await tx.RollbackAsync();
+                    return null;
+                }
+                if (s.Kind != "Custodian")
+                    throw new Exception("هذا السند ليس سند تفريغ عهدة موظف");
+                if (s.Status == "Settled")
+                    throw new Exception("سند التفريغ معتمدٌ سابقاً");
+                if (s.Status == "Rejected")
+                    throw new Exception("سند التفريغ مرفوض — يُطلب سندٌ جديد");
+                if (s.Status != "Pending")
+                    throw new Exception($"حالة السند «{s.Status}» لا تسمح بالاعتماد");
+
+                var from = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.FromCashBoxId);
+                var to = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.ToCashBoxId);
+                if (from == null || to == null)
+                    throw new Exception("أحد صندوقَي التفريغ غير موجود");
+                _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
+                _branches.EnsureAssetVisible(scope, to.BranchId, "صندوق الاستلام", to.CustodianUserId);
+                if (s.BranchId != null && !IsSupervisorScope(scope))
+                    _branches.EnsureVisible(scope, s.BranchId, "المركز");
+
+                var method = string.IsNullOrWhiteSpace(dto.Method) || !Methods.Contains(dto.Method.Trim())
+                    ? "Cash" : dto.Method.Trim();
+                var approvalNote = (dto.Notes ?? "").Trim();
+
+                var result = await _cash.HandoverPairAsync(from.Id, to.Id, counted, s.Id,
+                    $"سند {s.Number}", userId, actorIsSupervisor: true);
+
+                var book = result.BookAmount;
+                var shortage = book > counted ? Math.Round(book - counted, 2) : 0m;
+                var surplus = counted > book ? Math.Round(counted - book, 2) : 0m;
+                var now = DateTime.Now;
+
+                s.Amount = counted;
+                s.BalanceBefore = book;
+                s.BalanceAfter = 0m;
+                s.CountedAmount = counted;
+                s.ShortageAmount = shortage;
+                s.SurplusAmount = surplus;
+                s.Status = "Settled";
+                s.Method = method;
+                s.ApprovedByUserId = userId;
+                s.ApprovedAt = now;
+                if (approvalNote.Length > 0)
+                {
+                    var merged = (string.IsNullOrWhiteSpace(s.Notes) ? "" : s.Notes + " | ") + "اعتماد: " + approvalNote;
+                    s.Notes = Truncate(merged, 300);
+                }
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+
+            return (await MapAsync(new List<BranchSettlement> { s })).First();
+        }
+
+        /// <summary>رفضُ طلب التفريغ: لا يحرّك مالاً، ويُبقي الطلبَ شاهداً بحالة Rejected.</summary>
+        public async Task<SettlementDto> RejectHandoverAsync(int id, string reason, int? userId, string username, bool actorIsSupervisor = false)
+        {
+            if (!actorIsSupervisor)
+                throw new Exception("رفض طلب تفريغ العهدة قرار المحاسب أو الإدارة");
+            var why = Truncate((reason ?? "").Trim(), 200);
+            if (why.Length < 2)
+                throw new Exception("سبب الرفض مطلوب");
+
+            var scope = await _branches.CurrentAsync();
+            var s = await _context.BranchSettlements.FirstOrDefaultAsync(x => x.Id == id);
+            if (s == null) return null;
+            if (s.Kind != "Custodian")
+                throw new Exception("هذا السند ليس سند تفريغ عهدة موظف");
+            if (s.Status != "Pending")
+                throw new Exception("لا يُرفض إلا طلبُ تفريغٍ معلّق");
+            if (s.BranchId != null && !IsSupervisorScope(scope))
+                _branches.EnsureVisible(scope, s.BranchId, "المركز");
+
+            var by = string.IsNullOrWhiteSpace(username) ? "system" : username;
+            var trail = $"رفض {by}: {why}" +
+                        (string.IsNullOrWhiteSpace(s.Notes) ? "" : $" | {s.Notes}");
+            s.Status = "Rejected";
+            s.Notes = Truncate(trail, 300);
+            await _context.SaveChangesAsync();
+            return (await MapAsync(new List<BranchSettlement> { s })).First();
+        }
+
+        /// <summary>
+        /// سلفة/عهدة إضافية: حركةٌ واردةٌ صريحةٌ إلى عهدة الموظف مقابل ذمةٍ تُسجَّل في
+        /// حساب ذمم الموظفين / عجز الصندوق (1402). لا يُفتح بذلك رصيدٌ سالبٌ عام، ولا يُسمح بها
+        /// إلا للمحاسب أو الإدارة.
+        /// </summary>
+        public async Task<CustodyAdvanceResultDto> RecordCustodyAdvanceAsync(CustodyAdvanceDto dto, int? userId, bool actorIsSupervisor)
+        {
+            if (!actorIsSupervisor)
+                throw new Exception("تسجيل السلفة/العهدة الإضافية قرار المحاسب أو الإدارة");
+            if (dto == null) throw new Exception("بيانات السلفة فارغة");
+            var amount = Math.Round(dto.Amount, 2);
+            if (amount <= 0m)
+                throw new Exception("مبلغ السلفة/العهدة الإضافية يجب أن يكون أكبر من صفر");
+            var note = (dto.Notes ?? "").Trim();
+            if (note.Length < 2)
+                throw new Exception("سبب السلفة/العهدة الإضافية مطلوب");
+
+            var scope = await _branches.CurrentAsync();
+            var box = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == dto.CashBoxId);
+            if (box == null) throw new Exception("صندوق العهدة غير موجود");
+            if (box.CustodianUserId == null)
+                throw new Exception("السلفة/العهدة الإضافية تُسجَّل على صندوق عهدة موظّف فقط");
+            if (!box.IsActive) throw new Exception($"«{box.Name}» صندوقٌ معطّل");
+            _branches.EnsureAssetVisible(scope, box.BranchId, "صندوق العهدة", box.CustodianUserId);
+
+            var receivable = await _context.Accounts.FirstOrDefaultAsync(a => a.Code == "1402");
+            if (receivable == null || !receivable.IsActive)
+                throw new Exception("حساب ذمم الموظفين / عجز الصندوق (1402) غير موجود أو معطّل");
+
+            var trx = await _cash.SettleReferenceAsync(
+                box.Id, "In", amount, box.Currency, box.Currency, receivable.Id,
+                "CustodyAdvance", null, Truncate($"سلفة/عهدة إضافية — {note}", 240), userId,
+                actorIsSupervisor: true);
+
+            return new CustodyAdvanceResultDto
+            {
+                TransactionId = trx.Id,
+                CashBoxId = trx.CashBoxId,
+                Amount = trx.Amount,
+                Currency = InvoiceCurrency.Normalize(trx.Currency),
+                BalanceAfter = trx.BalanceAfter
+            };
+        }
+
+        private async Task<SettlementDto> UndoHandoverAsync(
+            BranchSettlement s, CashBox from, CashBox to, int? userId, string username, string why)
+        {
+            using var tx = await _context.Database.BeginTransactionAsync();
+            try
+            {
+                var counted = s.CountedAmount ?? s.Amount;
+                await _cash.ReverseHandoverAsync(from.Id, to.Id, s.BalanceBefore, counted,
+                    s.ShortageAmount, s.SurplusAmount, s.Id,
+                    $"تراجع عن سند {s.Number}" + (why.Length == 0 ? "" : $": {why}"),
+                    userId, actorIsSupervisor: true);
+
+                s.Status = "Reverted";
+                s.UndoneAt = DateTime.Now;
+                s.UndoneBy = Truncate(string.IsNullOrWhiteSpace(username) ? "system" : username, 120);
+                var trail = $"تراجع {s.UndoneBy}: {why}" +
+                            (string.IsNullOrWhiteSpace(s.Notes) ? "" : $" | {s.Notes}");
+                s.Notes = Truncate(trail, 300);
+                await _context.SaveChangesAsync();
+                await tx.CommitAsync();
+            }
+            catch
+            {
+                await tx.RollbackAsync();
+                throw;
+            }
+
+            return (await MapAsync(new List<BranchSettlement> { s })).First();
+        }
+
         // ==================== أدوات داخلية ====================
+
+        /// <summary>المدير والمحاسب (أو سياق نظامي بلا هوية) مشرفون يرون كل العهد.</summary>
+        private static bool IsSupervisorScope(BranchScope scope) =>
+            scope == null || scope.UserId == null || BranchScopeService.IsSupervisorRole(scope.Role);
 
         private static string Truncate(string v, int max) =>
             string.IsNullOrEmpty(v) || v.Length <= max ? v : v.Substring(0, max);
@@ -479,6 +773,7 @@ namespace ISPSystem.Services
 
             var userIds = rows.Where(r => r.CustodianUserId != null).Select(r => r.CustodianUserId.Value)
                 .Concat(rows.Where(r => r.CreatedBy != null).Select(r => r.CreatedBy.Value))
+                .Concat(rows.Where(r => r.ApprovedByUserId != null).Select(r => r.ApprovedByUserId.Value))
                 .Distinct().ToList();
             var users = userIds.Count == 0
                 ? new Dictionary<int, string>()
@@ -503,6 +798,12 @@ namespace ISPSystem.Services
                 Currency = boxCurrencies.GetValueOrDefault(s.FromCashBoxId),
                 BalanceBefore = s.BalanceBefore,
                 BalanceAfter = s.BalanceAfter,
+                CountedAmount = s.CountedAmount,
+                ShortageAmount = s.ShortageAmount,
+                SurplusAmount = s.SurplusAmount,
+                ApprovedByUserId = s.ApprovedByUserId,
+                ApprovedByName = s.ApprovedByUserId != null ? users.GetValueOrDefault(s.ApprovedByUserId.Value) : null,
+                ApprovedAt = s.ApprovedAt,
                 Status = s.Status,
                 Date = s.Date,
                 Method = s.Method,

@@ -14,10 +14,11 @@ namespace ISPSystem.Services
     /// <summary>
     /// علب Ubiquiti (Rocket / PowerBeam / LiteBeam / NS / LTU) على واجهتها الويب.
     ///
-    /// airOS تكلّم لهجتين حسب الجيل: JSON-RPC في 5.6 و6 (‎/session ثم ‎/rpc.cgi)،
-    /// وصور CGI الأقدم (‎/cgi-bin/ap_info.cgi وap_set.cgi). تُجرَّب اللهجتان كلَّ
-    /// عملية، وتُعلَّم الناجحةُ في Extra["dialect"] حتى تظهر الحقيقة في الشاشة بدل
-    /// أن يُخمنها من يقرأ السجل بعد شهر.
+    /// airOS تكلّم ثلاث لهجات حسب الجيل: الواجهة الجديدة في 8 (‎/api/auth ثم
+    /// ‎/status.cgi وgetcfg.cgi بترويسة X-CSRF-ID)، وJSON-RPC في 5.6 و6
+    /// (‎/session ثم ‎/rpc.cgi)، وصور CGI الأقدم (‎/cgi-bin/ap_info.cgi وap_set.cgi).
+    /// تُجرَّب اللهجات كلَّ عملية، وتُعلَّم الناجحةُ في Extra["dialect"] حتى تظهر
+    /// الحقيقة في الشاشة بدل أن يُخمنها من يقرأ السجل بعد شهر.
     /// </summary>
     public sealed class RadioAirOsDriver : IRadioDriver
     {
@@ -44,6 +45,12 @@ namespace ISPSystem.Services
         {
             using var session = new RadioHttpSession(t, _timeout);
             var dialect = await LoginAsync(session, t, ct);
+
+            // الكتابةُ عبر واجهة airOS 8 تحتاج مساراً لم يُختبر على جهازٍ حيّ بعد،
+            // ورفضُها برسالةٍ صريحة أصدقُ من كتابةٍ عمياء على هواءٍ عامل.
+            if (dialect == "api8")
+                throw new Exception($"{t.Label}: نظام airOS 8 مدعومٌ للقراءة فقط حالياً — "
+                    + "الكتابة تحتاج مسار /api/cfg ولم تُثبت على جهاز بعد");
 
             var wireless = new Dictionary<string, object>();
             if (desired.FrequencyMHz != null) wireless["channel"] = desired.FrequencyMHz.Value;
@@ -94,10 +101,14 @@ namespace ISPSystem.Services
 
         private static readonly string[] ProbePaths = { "/cgi-bin/ap_info.cgi", "/cgi-bin/sta_info.cgi", "/systeminfo" };
 
-        /// <summary>«rpc» أو «cgi-ap» أو «cgi-sta» — الدخولُ يحدّدها، لا الإعداد.</summary>
+        /// <summary>«api8» أو «rpc» أو «cgi-ap» أو «cgi-sta» — الدخولُ يحدّدها، لا الإعداد.</summary>
         private async Task<string> LoginAsync(RadioHttpSession session, RadioTarget t, CancellationToken ct)
         {
             var denied = false;
+
+            // 0) airOS 8: نموذجُ الدخول ثم ترويسةُ X-CSRF-ID
+            var api8 = await TryLoginApi8Async(session, t, ct);
+            if (api8 != null) return api8;
 
             // 1) airOS 5.6 / 6: جلسة JSON ثم rpc
             var status = await SendAsync(session, t, ct, HttpMethod.Post, "/session",
@@ -129,8 +140,49 @@ namespace ISPSystem.Services
             throw RadioFail.Protocol(t, "/session و login.cgi");
         }
 
+        /// <summary>
+        /// الواجهةُ الجديدة (airOS 8): الدخولُ نموذجٌ إلى ‎/api/auth، والردُّ الناجح
+        /// يحمل ترويسةَ X-CSRF-ID التي تُلزم كلَّ طلبٍ بعده — بلا حفظها تُرفض قراءةُ
+        /// الحالة بـ403 فتُقرأ البطاقةُ «مرفوضة» وبياناتُها صحيحة. يعيد «api8» عند
+        /// النجاح، وnull إن كان الجهاز على لهجةٍ أقدم (404 أو تحويل).
+        /// </summary>
+        private async Task<string> TryLoginApi8Async(RadioHttpSession session, RadioTarget t, CancellationToken ct)
+        {
+            try
+            {
+                using var req = Request(HttpMethod.Post, t, "/api/auth",
+                    Form(new Dictionary<string, string> { ["username"] = User(t), ["password"] = t.Password ?? "" }));
+                using var res = await session.Http.SendAsync(req, ct);
+                var body = await res.Content.ReadAsStringAsync(ct);
+
+                if ((int)res.StatusCode is 401 or 403 || HasJsonError(body))
+                    throw RadioFail.Auth(t);
+                if (!res.IsSuccessStatusCode) return null;
+
+                session.CsrfId = res.Headers.TryGetValues("X-CSRF-ID", out var values)
+                    ? values.FirstOrDefault()
+                    : null;
+                return "api8";
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+            {
+                throw Translate(ex, t);
+            }
+        }
+
+        private static bool HasJsonError(string body)
+        {
+            using var doc = RadioJson.Parse(body);
+            return doc != null && doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("error", out var err)
+                && err.ValueKind != JsonValueKind.Null;
+        }
+
         private async Task<RadioSettings> SnapshotAsync(RadioHttpSession session, RadioTarget t, string dialect, CancellationToken ct)
         {
+            if (dialect == "api8")
+                return await SnapshotApi8Async(session, t, ct);
+
             string json = null;
             if (dialect == "rpc")
             {
@@ -149,6 +201,154 @@ namespace ISPSystem.Services
             var s = Map(doc.RootElement);
             s.Extra["dialect"] = dialect;
             return s;
+        }
+
+        /// <summary>
+        /// قراءة airOS 8: ‎/status.cgi يردّ جُسوناً حيّاً (freq/chanbw/txpower/ssid)،
+        /// و‎/getcfg.cgi يردّ نصّاً سطرياً «مفتاح=قيمة»، فيُدمج الاثنان: الحالةُ تعطي
+        /// ما على الهواء، والإعدادُ يعطي وصلَ الراديو والنطاق والطراز. إن لم يُفهم
+        /// أيٌّ منهما فالعطلُ في الجهاز لا في الأسرار.
+        /// </summary>
+        private async Task<RadioSettings> SnapshotApi8Async(RadioHttpSession session, RadioTarget t, CancellationToken ct)
+        {
+            RadioSettings s = null;
+
+            var status = await GetApi8TextAsync(session, t, ct, "/status.cgi");
+            using (var doc = RadioJson.Parse(status))
+            {
+                if (doc != null) s = Map(doc.RootElement);
+            }
+
+            // الإعدادُ النصّي يكمل ما لا يعطيه ‎/status.cgi: وصلُ الراديو والنطاق
+            // والطراز، وهو أيضاً بديلٌ كاملٌ إن كان ردُّ الحالة غير مفهوم.
+            var cfg = await GetApi8TextAsync(session, t, ct, "/getcfg.cgi");
+            var flat = ParseFlat(cfg);
+            if (flat.Count > 0)
+                s = Merge(s, MapFlat(flat));
+
+            if (s == null || (s.FrequencyMHz == null && s.Ssid == null && s.ChannelWidthMHz == null))
+                throw RadioFail.Protocol(t, "airOS 8 (/status.cgi و /getcfg.cgi)");
+
+            // صفحةُ الطراز عامةٌ بلا دخول، وهي أوثقُ مصدرٍ لاسم الجهاز
+            var pub = await TryGetJsonAsync(session, t, ct, "/api/info/public");
+            using (var doc = RadioJson.Parse(pub))
+            {
+                if (doc != null)
+                    s.Model ??= RadioJson.Text(RadioJson.Find(doc.RootElement, "product_name", "productName"));
+            }
+
+            s.Extra["dialect"] = "api8";
+            return s;
+        }
+
+        /// <summary>طلبُ GET بعد الدخول: ترويسةُ الحماية إلزامية، و401/403 رفضُ سرٍّ لا عطلُ شبكة.</summary>
+        private async Task<string> GetApi8TextAsync(RadioHttpSession session, RadioTarget t, CancellationToken ct, string path)
+        {
+            try
+            {
+                using var req = Request(HttpMethod.Get, t, path, content: null);
+                if (!string.IsNullOrEmpty(session.CsrfId))
+                    req.Headers.TryAddWithoutValidation("X-CSRF-ID", session.CsrfId);
+                using var res = await session.Http.SendAsync(req, ct);
+                if ((int)res.StatusCode is 401 or 403) throw RadioFail.Auth(t);
+                if (!res.IsSuccessStatusCode) return null;
+                return await res.Content.ReadAsStringAsync(ct);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or HttpRequestException)
+            {
+                throw Translate(ex, t);
+            }
+        }
+
+        private static RadioSettings Merge(RadioSettings primary, RadioSettings fallback)
+        {
+            if (primary == null) return fallback;
+            if (fallback == null) return primary;
+
+            primary.FrequencyMHz ??= fallback.FrequencyMHz;
+            primary.ChannelWidthMHz ??= fallback.ChannelWidthMHz;
+            primary.TxPowerDbm ??= fallback.TxPowerDbm;
+            primary.Ssid ??= fallback.Ssid;
+            primary.Mode ??= fallback.Mode;
+            primary.RadioEnabled ??= fallback.RadioEnabled;
+            primary.Model ??= fallback.Model;
+            primary.MacAddress ??= fallback.MacAddress;
+            primary.Firmware ??= fallback.Firmware;
+            primary.SerialNumber ??= fallback.SerialNumber;
+            foreach (var kv in fallback.Extra)
+                if (!primary.Extra.ContainsKey(kv.Key)) primary.Extra[kv.Key] = kv.Value;
+            return primary;
+        }
+
+        // ==== الإعدادُ النصّي (airOS 8) ====
+
+        /// <summary>«radio.1.freq=5180» سطراً سطراً — بلا تفسيرٍ زائد ولا حساسيةٍ لحالة الحرف.</summary>
+        private static Dictionary<string, string> ParseFlat(string text)
+        {
+            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var raw in (text ?? "").Split('\n'))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line[0] == '#') continue;
+                var eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                map[line.Substring(0, eq).Trim()] = line.Substring(eq + 1).Trim();
+            }
+            return map;
+        }
+
+        /// <summary>يقرأ «قسم.فهرس.اسم» من الإعداد المسطّح، بأول اسمٍ مطابق.</summary>
+        private static string PickFlat(IDictionary<string, string> cfg, string section, params string[] names)
+        {
+            foreach (var name in names)
+                foreach (var kv in cfg)
+                {
+                    var parts = kv.Key.Split('.');
+                    if (parts.Length == 3
+                        && parts[0].Equals(section, StringComparison.OrdinalIgnoreCase)
+                        && parts[2].Equals(name, StringComparison.OrdinalIgnoreCase))
+                        return string.IsNullOrWhiteSpace(kv.Value) ? null : kv.Value.Trim();
+                }
+            return null;
+        }
+
+        private static RadioSettings MapFlat(IDictionary<string, string> cfg)
+        {
+            var s = new RadioSettings
+            {
+                FrequencyMHz = IntOf(PickFlat(cfg, "radio", "freq", "frequency")),
+                ChannelWidthMHz = IntOf(PickFlat(cfg, "radio", "chanbw", "bandwidth")),
+                TxPowerDbm = IntOf(PickFlat(cfg, "radio", "txpower", "outputPower")),
+                Ssid = PickFlat(cfg, "wireless", "ssid", "essid"),
+                Mode = NormalizeMode(PickFlat(cfg, "wireless", "mode")),
+                Model = PickFlat(cfg, "board", "board_name", "model", "product_name"),
+                MacAddress = PickFlat(cfg, "board", "mac", "macaddr")
+            };
+
+            s.RadioEnabled = FlagOf(PickFlat(cfg, "radio", "status", "enabled"))
+                             ?? FlagOf(PickFlat(cfg, "wireless", "status"));
+
+            var country = PickFlat(cfg, "radio", "countrycode", "country");
+            if (country != null) s.Extra["country"] = country;
+
+            return s;
+        }
+
+        private static int? IntOf(string v)
+        {
+            var digits = new string((v ?? "").Where(c => char.IsDigit(c) || c == '-').ToArray());
+            return int.TryParse(digits, out var n) ? n : null;
+        }
+
+        private static bool? FlagOf(string v)
+        {
+            var t = (v ?? "").Trim().ToLowerInvariant();
+            return t switch
+            {
+                "1" or "yes" or "true" or "on" or "enabled" or "up" => true,
+                "0" or "no" or "false" or "off" or "disabled" or "down" => false,
+                _ => null
+            };
         }
 
         private async Task<string> RpcAsync(RadioHttpSession session, RadioTarget t, CancellationToken ct,
@@ -296,9 +496,9 @@ namespace ISPSystem.Services
         {
             var s = new RadioSettings
             {
-                FrequencyMHz = RadioJson.Int(RadioJson.Find(root, "channel", "frequency", "centerFreq")),
-                ChannelWidthMHz = RadioJson.Int(RadioJson.Find(root, "bandwidth", "channelWidth", "width")),
-                TxPowerDbm = RadioJson.Int(RadioJson.Find(root, "outputPower", "txPower", "power")),
+                FrequencyMHz = RadioJson.Int(RadioJson.Find(root, "channel", "frequency", "centerFreq", "freq")),
+                ChannelWidthMHz = RadioJson.Int(RadioJson.Find(root, "bandwidth", "channelWidth", "width", "chanbw")),
+                TxPowerDbm = RadioJson.Int(RadioJson.Find(root, "outputPower", "txPower", "power", "txpower")),
                 Ssid = RadioJson.Text(RadioJson.Find(root, "ssid", "essid", "network_name")),
                 Mode = NormalizeMode(RadioJson.Text(RadioJson.Find(root, "mode", "operationMode"))),
                 Polarity = NormalizePolarity(RadioJson.Text(RadioJson.Find(root, "polarity", "antenna"))),
@@ -308,14 +508,14 @@ namespace ISPSystem.Services
                 SerialNumber = RadioJson.Text(RadioJson.Find(root, "serialNumber", "serialNumberFormatted", "serial")),
                 Firmware = RadioJson.Text(RadioJson.Find(root, "firmwareVersion", "softwareVersion", "version")),
                 SignalDbm = RadioJson.Double(RadioJson.Find(root, "signalLevel", "rssi", "signal")),
-                TxRateMbps = RadioJson.Double(RadioJson.Find(root, "txRate", "currentTxRate", "txThroughput")),
-                RxRateMbps = RadioJson.Double(RadioJson.Find(root, "rxRate", "currentRxRate", "rxThroughput")),
+                TxRateMbps = RadioJson.Double(RadioJson.Find(root, "txRate", "currentTxRate", "txThroughput", "tx_rate")),
+                RxRateMbps = RadioJson.Double(RadioJson.Find(root, "rxRate", "currentRxRate", "rxThroughput", "rx_rate")),
             };
 
             s.RadioEnabled = RadioJson.Flag(RadioJson.Find(root, "enabled", "radioEnabled"))
                              ?? Invert(RadioJson.Flag(RadioJson.Find(root, "disabled", "txDisabled")));
 
-            var clients = RadioJson.Find(root, "associatedDevices", "connectedStations", "stations", "clients");
+            var clients = RadioJson.Find(root, "associatedDevices", "connectedStations", "stations", "clients", "sta_count", "staCount");
             if (clients != null)
                 s.ConnectedClients = clients.Value.ValueKind == JsonValueKind.Array
                     ? clients.Value.GetArrayLength()
@@ -338,10 +538,11 @@ namespace ISPSystem.Services
             return m switch
             {
                 "" => null,
-                "ap" or "nap" => "AP",
-                "sta" or "ptp-sta" or "station" => "Station",
+                "ap" or "nap" or "master" => "AP",
+                "sta" or "ptp-sta" or "station" or "managed" => "Station",
                 "ptp" => "PtP",
                 "bridge" => "Bridge",
+                "monitor" => "Monitor",
                 _ => raw.Trim()
             };
         }

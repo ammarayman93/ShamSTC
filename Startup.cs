@@ -148,6 +148,9 @@ services.AddSingleton<UsageRollupService>();
 services.AddHostedService(sp => sp.GetRequiredService<UsageRollupService>());
 // رقيبُ الحِصص: مُطفأٌ افتراضياً لأنَّهُ يقطعُ مشتركاً حيّاً لا يُلخِّصُ أرقاماً.
 services.AddHostedService<QuotaGuardService>();
+// جمعاتُ الراحةِ الأسبوعية: «حاضر» لكلِّ موظفٍ نشطٍ من تاريخِ تعيينه، يتخطّى
+// كلَّ يومٍ له سجلٌ أو بصمة — فإعادةُ تشغيلِ الحاويةِ لا تُضاعفُ شيئاً.
+services.AddHostedService<HrFridayGrantWorker>();
 
             // Singleton Services
             services.AddSingleton<JwtService>();

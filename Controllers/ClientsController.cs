@@ -2,7 +2,9 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
+using MySqlConnector;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
@@ -799,6 +801,33 @@ namespace ISPSystem.Controllers
             var networkError = UserService.ValidateNetworkFields(dto.MacAddress, dto.IpAddress);
             if (networkError != null) return BadRequest(ApiResponse<string>.Fail(networkError));
 
+            string newUsername = null;
+            if (dto.Username != null)
+            {
+                newUsername = dto.Username.Trim();
+                var usernameError = RadiusService.ValidateUsernamePolicy(newUsername);
+                if (usernameError != null) return BadRequest(ApiResponse<string>.Fail(usernameError));
+                if (string.Equals(newUsername, client.Username, StringComparison.Ordinal))
+                    newUsername = null;
+            }
+
+            if (newUsername != null)
+            {
+                // نقلُ الاسم في RADIUS ومعاملةُ البطاقةِ في القاعدة نفسِها: لو اختلفتا
+                // صار الاسمُ الجديدُ بطاقةً بلا عميلٍ أو عميلاً بلا بطاقة.
+                if (!_radius.SharesDatabase(_context.Database.GetConnectionString()))
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "تعذّر تغيير اسم المستخدم: قاعدةُ RADIUS ليست القاعدةَ نفسَها، فلا يمكن نقلُ الحسابِ في معاملةٍ واحدةٍ"));
+
+                // الفحص بالهوية لا بالعمود: «user» و«user@sham.net» شخصٌ واحد عند الراوتر.
+                var newBare = RadiusService.IdentityKey(newUsername);
+                var takenByOther = await _context.Clients.AnyAsync(c => c.Id != id && c.Username != null &&
+                    (c.Username == newUsername || c.Username == newBare ||
+                     c.Username.StartsWith(newBare + "@")));
+                if (takenByOther)
+                    return BadRequest(ApiResponse<string>.Fail("اسم المستخدم الجديد مستخدمٌ لعميلٍ آخر"));
+            }
+
             if (dto.FullName != null) client.FullName = dto.FullName.Trim();
             if (dto.FirstName != null) client.FirstName = dto.FirstName.Trim();
             if (dto.LastName != null) client.LastName = dto.LastName.Trim();
@@ -908,6 +937,79 @@ namespace ISPSystem.Controllers
                 var built = $"{client.FirstName} {client.LastName}".Trim();
                 if (!string.IsNullOrWhiteSpace(built))
                     client.FullName = built;
+            }
+
+            var oldUsername = client.Username;
+            if (newUsername != null)
+            {
+                await _context.Database.OpenConnectionAsync();
+                await using (var transaction = await _context.Database.BeginTransactionAsync())
+                {
+                    try
+                    {
+                        var connection = (MySqlConnection)_context.Database.GetDbConnection();
+                        var dbTransaction = (MySqlTransaction)transaction.GetDbTransaction();
+                        var rename = await _radius.RenameIdentityInTransactionAsync(
+                            connection, dbTransaction, oldUsername, newUsername);
+                        if (!rename.Renamed)
+                        {
+                            await transaction.RollbackAsync();
+                            // لا تُترك الكياناتُ المعدَّلةُ معلَّقةً في السياق: سجلُّ التدقيق
+                            // يحفظ على السياق نفسِه فيُسرّب تعديلاً لم تقبلهُ RADIUS.
+                            _context.ChangeTracker.Clear();
+                            await _audit.Log("Update", "Client", id,
+                                $"رُفض تغيير اسم المستخدم من {oldUsername} إلى {newUsername}: {rename.Error}", "Denied");
+                            return BadRequest(ApiResponse<string>.Fail(rename.Error));
+                        }
+
+                        client.Username = newUsername;
+
+                        // سجلُّ الاستيراد يحمل الاسم الذي كُتب به الحساب؛ إبقاؤه على القديم
+                        // يجعل تراجعَ الدفعةِ يبحث عن هويةٍ لم تبقَ لها أسطر.
+                        var oldBare = RadiusService.IdentityKey(oldUsername);
+                        var importRecords = await _context.SubscriberImportRecords
+                            .Where(r => r.ClientId == id).ToListAsync();
+                        foreach (var record in importRecords)
+                        {
+                            var applied = record.AppliedUsername ?? "";
+                            if (string.Equals(applied, oldUsername, StringComparison.OrdinalIgnoreCase)
+                                || string.Equals(applied, oldBare, StringComparison.OrdinalIgnoreCase)
+                                || applied.StartsWith(oldBare + "@", StringComparison.OrdinalIgnoreCase))
+                                record.AppliedUsername = newUsername;
+                        }
+
+                        await _context.SaveChangesAsync();
+                        await transaction.CommitAsync();
+                    }
+                    catch (Exception ex)
+                    {
+                        try { await transaction.RollbackAsync(); }
+                        catch (Exception rollbackError)
+                        {
+                            _logger.LogWarning(rollbackError, "Update client {Id}: تعذّر التراجعُ عن معاملةِ نقلِ الاسم.", id);
+                        }
+                        _context.ChangeTracker.Clear();
+                        _logger.LogError(ex, "Update client {Id}: فشل نقلُ اسم المستخدم في RADIUS، وأُلغي التعديل.", id);
+                        return BadRequest(ApiResponse<string>.Fail(
+                            "تعذّر تغيير اسم المستخدم فأُلغي التعديلُ كلُّه — لم يُحفَظ شيءٌ في النظامِ ولا في RADIUS"));
+                    }
+                }
+
+                // الجلسةُ الحيّةُ على الراوتر تحملُ الاسمَ القديمَ بعد النقل، فلا بدَّ من
+                // فصلها به وإلا بقيتْ تعملُ حتى انتهاءِ حدِّها القديم.
+                var session = await KickClientSession(client, oldUsername);
+                await _audit.Log("Update", "Client", id,
+                    $"تغيير اسم المستخدم: {oldUsername} → {newUsername}");
+                var message = $"تم تحديث بيانات العميل وتغيير اسم المستخدم إلى «{newUsername}» — " +
+                    "حدّث اسم المستخدم في جهاز العميل ليُكمل الاتصال. " + SessionClause(session);
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    client.Id,
+                    client.Username,
+                    client.FullName,
+                    usernameChanged = true,
+                    oldUsername
+                }, message));
             }
 
             await _context.SaveChangesAsync();
@@ -2259,9 +2361,10 @@ namespace ISPSystem.Controllers
         /// واحدةٍ: لا جلسةَ، أو جلسةٌ بقيتْ لم تُقفَلْ، أو راوترٌ لم يُجِبْ — والثالثةُ ليستْ
         /// «خارجٌ»، والثانيةُ تُبقي صاحبَها على حدِّهِ القديمِ وهو يظنُّ أنَّ اللوحةَ عدَّلَتْهُ.
         /// </summary>
-        private async Task<PppSessionState> KickClientSession(Client client)
+        private async Task<PppSessionState> KickClientSession(Client client, string username = null)
         {
-            if (client == null || string.IsNullOrWhiteSpace(client.Username))
+            var target = !string.IsNullOrWhiteSpace(username) ? username : client?.Username;
+            if (client == null || string.IsNullOrWhiteSpace(target))
                 return PppSessionState.None;
             try
             {
@@ -2269,7 +2372,7 @@ namespace ISPSystem.Controllers
                 if (client.MikroTikServerId.HasValue && client.MikroTikServerId.Value > 0)
                 {
                     fromAssigned = await _mikroTik.KickActiveUserByDeviceIdAndCheck(
-                        client.Username,
+                        target,
                         client.MikroTikServerId.Value);
                     if (fromAssigned == PppSessionState.Dropped)
                         return PppSessionState.Dropped;
@@ -2277,7 +2380,7 @@ namespace ISPSystem.Controllers
 
                 // العميل القديم أو ذو الربط الخاطئ: حدّد جلسة PPP أولاً ثم افصلها
                 // من الراوتر الذي توجد عليه، بدلاً من افتراض الراوتر الافتراضي.
-                var across = await _mikroTik.KickActiveUserAcrossDevicesAndCheck(client.Username);
+                var across = await _mikroTik.KickActiveUserAcrossDevicesAndCheck(target);
                 if (across == PppSessionState.Dropped)
                     return PppSessionState.Dropped;
 
@@ -2291,7 +2394,7 @@ namespace ISPSystem.Controllers
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "فصلُ جلسةِ {User}: لم تُقرَأْ قائمةُ الجلساتِ من الراوترِ", client.Username);
+                _logger.LogWarning(ex, "فصلُ جلسةِ {User}: لم تُقرَأْ قائمةُ الجلساتِ من الراوترِ", target);
                 return PppSessionState.Unknown;
             }
         }

@@ -102,6 +102,122 @@ namespace ISPSystem.Services
             cmd.Parameters.AddWithValue("@probe", IdentityKey(u) + "@%");
         }
 
+        /// <summary>
+        /// قواعد الاسم التي ترفضها سياسة FreeRADIUS نفسها (filter_username)، مضافاً
+        /// إليها حدُّ العمود في جداول RADIUS: اسمٌ يقبله النموذجُ ثم يردُّه الراديوس
+        /// أو يُبتر عند الكتابة يترك العميلَ خارجَ الشبكةِ بلا سببٍ ظاهر.
+        /// </summary>
+        public static string ValidateUsernamePolicy(string username)
+        {
+            if (string.IsNullOrWhiteSpace(username))
+                return "اسم المستخدم مطلوب";
+            var value = username.Trim();
+            if (value.Length > 64)
+                return "اسم المستخدم أطول من 64 محرفاً — وهو حدُّ خانةِ الاسمِ في RADIUS";
+            foreach (var ch in value)
+            {
+                if (char.IsWhiteSpace(ch) || char.IsControl(ch))
+                    return "اسم المستخدم لا يحوي مسافات ولا محارف تحكّم";
+            }
+            if (value.StartsWith("@", StringComparison.Ordinal))
+                return "اسم المستخدم لا يبدأ بـ @";
+            if (value.Contains("%%{", StringComparison.Ordinal))
+                return "اسم المستخدم يحوي تسلسل تفسير مرفوضاً في RADIUS";
+            if (value.Contains("..", StringComparison.Ordinal))
+                return "اسم المستخدم يحوي نقطتين متتاليتين";
+            if (value.EndsWith(".", StringComparison.Ordinal))
+                return "اسم المستخدم لا ينتهي بنقطة";
+            if (value.EndsWith("@", StringComparison.Ordinal))
+                return "اسم المستخدم لا ينتهي بـ @ — لاحقة النطاق فارغة";
+            var firstAt = value.IndexOf('@');
+            if (firstAt >= 0 && value.IndexOf('@', firstAt + 1) >= 0)
+                return "اسم المستخدم يحوي أكثر من @ واحد";
+            if (value.Contains("@.", StringComparison.Ordinal))
+                return "اسم المستخدم يحوي @ تليها نقطة مباشرة";
+            return null;
+        }
+
+        public sealed record RenameIdentityResult(bool Renamed, string Error, int ClosedSessions);
+
+        /// <summary>
+        /// نقلُ هويةٍ في RADIUS من اسمٍ إلى آخر داخل معاملةٍ قائمةٍ على قاعدة التطبيق
+        /// نفسها: أسطرُ radcheck وradreply وradusergroup تنتقل كما هي (بلا مسحٍ ولا
+        /// إعادةِ بناءٍ تفقد السرعةَ أو الحصةَ أو تاريخ الانتهاء)، وسجلُّ radacct ينتقل
+        /// معها فتبقى الحصةُ والتاريخُ للمشترك نفسِه، والجلساتُ المفتوحةُ تُغلق أولاً.
+        /// الاسمُ الجديد المحجوزُ بحسابٍ حيّ أو بسجلِّ استخدامٍ يُرفض ولا يُدمج.
+        /// </summary>
+        public async Task<RenameIdentityResult> RenameIdentityInTransactionAsync(
+            MySqlConnection connection,
+            MySqlTransaction transaction,
+            string oldUsername,
+            string newUsername)
+        {
+            if (connection == null) throw new ArgumentNullException(nameof(connection));
+            if (transaction == null) throw new ArgumentNullException(nameof(transaction));
+
+            var oldValue = (oldUsername ?? "").Trim();
+            var newValue = (newUsername ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(oldValue))
+                return new RenameIdentityResult(false, "اسم المستخدم القديم فارغ", 0);
+            var policyError = ValidateUsernamePolicy(newValue);
+            if (policyError != null)
+                return new RenameIdentityResult(false, policyError, 0);
+            if (string.Equals(oldValue, newValue, StringComparison.Ordinal))
+                return new RenameIdentityResult(true, null, 0);
+
+            var oldSpellings = await GetIdentitySpellingsInTransactionAsync(connection, transaction, oldValue);
+            if (oldSpellings.Count > 1)
+                return new RenameIdentityResult(false,
+                    "لهذا الاسم أكثر من صيغةٍ في RADIUS — وحّد الصيغة قبل تغيير الاسم", 0);
+
+            var sameBare = string.Equals(IdentityKey(oldValue), IdentityKey(newValue), StringComparison.OrdinalIgnoreCase);
+            if (!sameBare)
+            {
+                var takenSpellings = await GetIdentitySpellingsInTransactionAsync(connection, transaction, newValue);
+                if (takenSpellings.Count > 0)
+                    return new RenameIdentityResult(false,
+                        "اسم المستخدم الجديد محجوزٌ في RADIUS — اختر اسماً آخر", 0);
+
+                await using (var acctProbe = new MySqlCommand(
+                    "SELECT 1 FROM radacct WHERE " + IdentityWhere + " LIMIT 1 FOR UPDATE",
+                    connection, transaction))
+                {
+                    AddIdentityParams(acctProbe, newValue);
+                    if (await acctProbe.ExecuteScalarAsync() != null)
+                        return new RenameIdentityResult(false,
+                            "اسم المستخدم الجديد له سجلُّ استخدامٍ قديم في RADIUS — اختر اسماً آخر", 0);
+                }
+            }
+
+            var closed = 0;
+            await using (var close = new MySqlCommand(
+                "UPDATE radacct SET acctstoptime = NOW(), acctterminatecause = 'Admin-Reset' " +
+                "WHERE acctstoptime IS NULL AND " + IdentityWhere, connection, transaction))
+            {
+                AddIdentityParams(close, oldValue);
+                closed = await close.ExecuteNonQueryAsync();
+            }
+
+            await using (var moveAcct = new MySqlCommand(
+                "UPDATE radacct SET username=@new WHERE " + IdentityWhere, connection, transaction))
+            {
+                AddIdentityParams(moveAcct, oldValue);
+                moveAcct.Parameters.AddWithValue("@new", newValue);
+                await moveAcct.ExecuteNonQueryAsync();
+            }
+
+            foreach (var table in new[] { "radcheck", "radreply", "radusergroup" })
+            {
+                await using var move = new MySqlCommand(
+                    $"UPDATE {table} SET username=@new WHERE " + IdentityWhere, connection, transaction);
+                AddIdentityParams(move, oldValue);
+                move.Parameters.AddWithValue("@new", newValue);
+                await move.ExecuteNonQueryAsync();
+            }
+
+            return new RenameIdentityResult(true, null, closed);
+        }
+
         public async Task<bool> CreateUser(string username, string password, string speed,
             DateTime? expiration = null, int? quotaGB = null)
         {

@@ -7,7 +7,8 @@ import {
 } from '@mui/material';
 import {
   Refresh as RefreshIcon, AccountBalance as BankIcon, Undo as UndoIcon,
-  Savings as SaveIcon,
+  Savings as SaveIcon, Send as RequestIcon, CheckCircleOutline as ApproveIcon,
+  Close as RejectIcon, AddCard as AdvanceIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -26,6 +27,7 @@ interface BoxRow {
   kind: 'Custodian' | 'Branch';
   settled?: number | null;
   settlable: boolean;
+  hasPending?: boolean;
 }
 
 interface Options {
@@ -33,6 +35,7 @@ interface Options {
   boxes: BoxRow[];
   branches: Array<{ id: number; name: string; code?: string }>;
   canSettle: boolean;
+  pendingCount?: number;
   reason?: string | null;
 }
 
@@ -50,6 +53,12 @@ interface Row {
   currency?: string | null;
   balanceBefore?: number;
   balanceAfter?: number;
+  countedAmount?: number | null;
+  shortageAmount?: number;
+  surplusAmount?: number;
+  approvedByUserId?: number | null;
+  approvedByName?: string | null;
+  approvedAt?: string | null;
   status: string;
   date: string;
   method?: string | null;
@@ -76,6 +85,12 @@ interface Statement {
 
 const KIND_LABEL: Record<string, string> = { Custodian: 'عهدة موظف', Branch: 'مركز' };
 const METHOD_LABEL: Record<string, string> = { Cash: 'نقداً', Bank: 'قباض/بنك', Wire: 'حوالة' };
+const STATUS_LABEL: Record<string, string> = {
+  Pending: 'بانتظار الاعتماد', Settled: 'مصفّاة', Rejected: 'مرفوضة', Reverted: 'متراجع عنها',
+};
+const STATUS_COLOR: Record<string, 'warning' | 'success' | 'error' | 'default'> = {
+  Pending: 'warning', Settled: 'success', Rejected: 'error', Reverted: 'default',
+};
 
 /** تفريغُ خرائط العملات من الخادم: الصفرُ لا شريحةَ له، والخريطة الفارغة ليرةٌ صفرية. */
 function currencyParts(totals: Record<string, number> | undefined): Array<[string, number]> {
@@ -110,6 +125,7 @@ export default function Settlements() {
   // يدير الصناديق يصفّي أيضاً. والتراجعُ قرارٌ إشرافيٌّ لا يمرّ من هذه الصلاحية.
   const canSettle = isAdmin || hasPermission('cashboxes.settle') || hasPermission('cashboxes.manage');
   const canUndo = isAdmin || hasPermission('cashboxes.manage');
+  const canApprove = isAdmin || hasPermission('cashboxes.manage');
 
   const [tab, setTab] = useState(0);
   const [options, setOptions] = useState<Options | null>(null);
@@ -128,6 +144,15 @@ export default function Settlements() {
   });
   const [undoRow, setUndoRow] = useState<Row | null>(null);
   const [undoReason, setUndoReason] = useState('');
+
+  const [requestOpen, setRequestOpen] = useState(false);
+  const [requestForm, setRequestForm] = useState({ cashBoxId: '', notes: '' });
+  const [approveRow, setApproveRow] = useState<Row | null>(null);
+  const [approveForm, setApproveForm] = useState({ countedAmount: '', method: 'Cash', notes: '' });
+  const [rejectRow, setRejectRow] = useState<Row | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [advanceOpen, setAdvanceOpen] = useState(false);
+  const [advanceForm, setAdvanceForm] = useState({ cashBoxId: '', amount: '', notes: '' });
 
   const [stmtBranch, setStmtBranch] = useState('');
   const [stmt, setStmt] = useState<Statement | null>(null);
@@ -203,6 +228,20 @@ export default function Settlements() {
   const previewAmount = settleForm.full
     ? Number(selectedBox?.balance ?? 0)
     : Number(settleForm.amount || 0);
+  const branchBoxes = (options?.boxes ?? []).filter((b) => b.kind === 'Branch');
+  const custodyBoxes = (options?.boxes ?? []).filter((b) => b.kind === 'Custodian');
+  const requestBox = options?.boxes.find((b) => String(b.id) === requestForm.cashBoxId);
+  const requestCurrencyClash = !!requestBox && !!mainCurrency && boxCurrency(requestBox) !== mainCurrency;
+  const advanceBox = options?.boxes.find((b) => String(b.id) === advanceForm.cashBoxId);
+  const approveBook = Number(approveRow?.balanceBefore ?? 0);
+  const approveCounted = Number(approveForm.countedAmount || 0);
+  const approveShortage = approveBook > approveCounted ? approveBook - approveCounted : 0;
+  const approveSurplus = approveCounted > approveBook ? approveCounted - approveBook : 0;
+
+  const openApprove = (r: Row) => {
+    setApproveRow(r);
+    setApproveForm({ countedAmount: String(r.balanceBefore ?? 0), method: 'Cash', notes: '' });
+  };
 
   const submitSettle = async () => {
     if (!selectedBox) return;
@@ -239,6 +278,69 @@ export default function Settlements() {
     }
   };
 
+  const submitRequest = async () => {
+    if (!requestBox) return;
+    try {
+      const res = await api.post('/settlements/request', {
+        cashBoxId: requestBox.id,
+        notes: requestForm.notes || null,
+      });
+      setSuccess(res.data?.message || 'تم إرسال طلب تفريغ العهدة');
+      setRequestOpen(false);
+      setRequestForm({ cashBoxId: '', notes: '' });
+      await Promise.all([loadOptions(), loadRows()]);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'فشل إرسال طلب التفريغ');
+    }
+  };
+
+  const submitApprove = async () => {
+    if (!approveRow) return;
+    try {
+      const res = await api.post(`/settlements/${approveRow.id}/approve`, {
+        countedAmount: Number(approveForm.countedAmount || 0),
+        method: approveForm.method,
+        notes: approveForm.notes || null,
+      });
+      setSuccess(res.data?.message || 'تم اعتماد استلام العهدة');
+      setApproveRow(null);
+      setApproveForm({ countedAmount: '', method: 'Cash', notes: '' });
+      await Promise.all([loadOptions(), loadRows()]);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'فشل اعتماد الاستلام');
+    }
+  };
+
+  const submitReject = async () => {
+    if (!rejectRow) return;
+    try {
+      const res = await api.post(`/settlements/${rejectRow.id}/reject`, { reason: rejectReason });
+      setSuccess(res.data?.message || 'تم رفض طلب تفريغ العهدة');
+      setRejectRow(null);
+      setRejectReason('');
+      await Promise.all([loadOptions(), loadRows()]);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'فشل رفض الطلب');
+    }
+  };
+
+  const submitAdvance = async () => {
+    if (!advanceBox) return;
+    try {
+      const res = await api.post('/settlements/advance', {
+        cashBoxId: advanceBox.id,
+        amount: Number(advanceForm.amount || 0),
+        notes: advanceForm.notes,
+      });
+      setSuccess(res.data?.message || 'سُجّلت السلفة/العهدة الإضافية');
+      setAdvanceOpen(false);
+      setAdvanceForm({ cashBoxId: '', amount: '', notes: '' });
+      await Promise.all([loadOptions(), loadRows()]);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'فشل تسجيل السلفة/العهدة الإضافية');
+    }
+  };
+
   const held = (options?.boxes ?? []).reduce<Record<string, number>>((acc, b) => {
     const cur = boxCurrency(b);
     acc[cur] = (acc[cur] || 0) + Number(b.balance || 0);
@@ -254,12 +356,30 @@ export default function Settlements() {
             نقدُ المراكز وعهدُ الموظفين يُسلَّم إلى الصندوق الرئيسي بسندٍ قابل للتراجع.
           </Typography>
         </Box>
-        <Box display="flex" gap={1} alignItems="center">
+        <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
           <IconButton onClick={() => { loadOptions(); loadRows(); }}><RefreshIcon /></IconButton>
-          <Button variant="contained" startIcon={<SaveIcon />}
-            disabled={!canSettle || !options?.canSettle}
+          {canApprove && (
+            <Button variant="outlined" startIcon={<AdvanceIcon />}
+              disabled={custodyBoxes.length === 0}
+              onClick={() => {
+                setAdvanceOpen(true);
+                setAdvanceForm({ cashBoxId: '', amount: '', notes: '' });
+              }}>
+              سلفة/عهدة إضافية
+            </Button>
+          )}
+          <Button variant="contained" startIcon={<RequestIcon />}
+            disabled={!canSettle || !options?.canSettle || custodyBoxes.length === 0}
+            onClick={() => {
+              setRequestOpen(true);
+              setRequestForm({ cashBoxId: '', notes: '' });
+            }}>
+            طلب تفريغ عهدة
+          </Button>
+          <Button variant="outlined" startIcon={<SaveIcon />}
+            disabled={!canSettle || !options?.canSettle || branchBoxes.length === 0}
             onClick={() => setSettleOpen(true)}>
-            تصفية عهدة
+            تصفية مركز
           </Button>
         </Box>
       </Box>
@@ -279,6 +399,9 @@ export default function Settlements() {
             label={`الوجهة: ${options.mainBox.name} — ${currencyLabel(boxCurrency(options.mainBox))} · ${priced(options.mainBox.balance, options.mainBox.currency)}`} />
           {groupChips('في صناديق المراكز والعُهد', currencyParts(held), 'warning', 'outlined')}
           <Chip variant="outlined" label={`عدد ما يُصفّى اليوم: ${(options.boxes ?? []).filter((b) => b.settlable).length}`} />
+          {(options.pendingCount ?? 0) > 0 && (
+            <Chip color="warning" variant="outlined" label={`بانتظار الاعتماد: ${options.pendingCount}`} />
+          )}
           {(options.boxes ?? []).filter((b) => !b.settlable && Number(b.balance) > 0).length > 0 && (
             <Chip color="error" variant="outlined"
               label={`محتجَب بعملةٍ أو برصيد: ${(options.boxes ?? []).filter((b) => !b.settlable && Number(b.balance) > 0).length}`} />
@@ -315,7 +438,9 @@ export default function Settlements() {
               <TextField fullWidth select size="small" label="الحالة"
                 value={filters.status} onChange={(e) => { setFilters({ ...filters, status: e.target.value }); setPage(0); }}>
                 <MenuItem value="">الكل</MenuItem>
+                <MenuItem value="Pending">بانتظار الاعتماد</MenuItem>
                 <MenuItem value="Settled">مصفّاة</MenuItem>
+                <MenuItem value="Rejected">مرفوضة</MenuItem>
                 <MenuItem value="Reverted">متراجع عنها</MenuItem>
               </TextField>
             </Grid>
@@ -345,7 +470,7 @@ export default function Settlements() {
                   <TableCell>من ← إلى</TableCell>
                   <TableCell align="right">المبلغ</TableCell>
                   <TableCell>الحالة</TableCell>
-                  <TableCell width={60} />
+                  <TableCell width={90} />
                 </TableRow>
               </TableHead>
               <TableBody>
@@ -354,7 +479,7 @@ export default function Settlements() {
                     لا سندات في هذا النطاق — التصفيةُ تُنشأ من صندوقٍ فيه رصيد.
                   </TableCell></TableRow>
                 ) : rows.map((r) => (
-                  <TableRow key={r.id} hover sx={{ opacity: r.status === 'Reverted' ? 0.65 : 1 }}>
+                  <TableRow key={r.id} hover sx={{ opacity: r.status === 'Reverted' || r.status === 'Rejected' ? 0.65 : 1 }}>
                     <TableCell>{r.number}</TableCell>
                     <TableCell>{new Date(r.date).toLocaleString('ar-EG')}</TableCell>
                     <TableCell>
@@ -364,27 +489,63 @@ export default function Settlements() {
                     <TableCell>{r.kind === 'Custodian' ? (r.custodianName || '—') : (r.branchName || '—')}</TableCell>
                     <TableCell>{`${r.fromCashBoxName || '—'} ← ${r.toCashBoxName || '—'}`}</TableCell>
                     <TableCell align="right">
-                      <Tooltip title={r.balanceBefore != null
-                        ? `الرصيد قبل: ${priced(r.balanceBefore, r.currency)} ← بعد: ${priced(r.balanceAfter ?? 0, r.currency)}`
-                        : ''}>
-                        <span>{priced(r.amount, r.currency)}</span>
+                      <Tooltip title={
+                        `الرصيد قبل: ${priced(r.balanceBefore ?? 0, r.currency)} ← بعد: ${priced(r.balanceAfter ?? 0, r.currency)}` +
+                        (r.countedAmount != null ? ` · المعدود: ${priced(r.countedAmount, r.currency)}` : '')
+                      }>
+                        <span>{r.status === 'Pending' ? priced(r.balanceBefore ?? 0, r.currency) : priced(r.amount, r.currency)}</span>
                       </Tooltip>
+                      {r.status === 'Pending' && (
+                        <Typography variant="caption" color="text.secondary" display="block">الرصيد الدفتري عند الطلب</Typography>
+                      )}
+                      {Number(r.shortageAmount || 0) > 0 && (
+                        <Typography variant="caption" color="error.main" display="block">
+                          عجز: {priced(r.shortageAmount || 0, r.currency)}
+                        </Typography>
+                      )}
+                      {Number(r.surplusAmount || 0) > 0 && (
+                        <Typography variant="caption" color="success.main" display="block">
+                          زيادة: {priced(r.surplusAmount || 0, r.currency)}
+                        </Typography>
+                      )}
+                    </TableCell>
+                    <TableCell>
+                      <Box display="flex" gap={0.5} alignItems="center" flexWrap="wrap">
+                        <Chip size="small" color={STATUS_COLOR[r.status] || 'default'}
+                          label={STATUS_LABEL[r.status] || r.status} />
+                        {r.method && <Typography variant="caption" color="text.secondary">{METHOD_LABEL[r.method] || r.method}</Typography>}
+                      </Box>
+                      {r.approvedByName && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          اعتماد: {r.approvedByName}
+                        </Typography>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Box display="flex" gap={0.5} alignItems="center">
-                        <Chip size="small" color={r.status === 'Settled' ? 'success' : 'default'}
-                          label={r.status === 'Settled' ? 'مصفّاة' : 'متراجع عنها'} />
-                        {r.method && <Typography variant="caption" color="text.secondary">{METHOD_LABEL[r.method] || r.method}</Typography>}
+                        {r.status === 'Pending' && canApprove && (
+                          <>
+                            <Tooltip title="اعتماد الاستلام بعد العدّ الفعلي">
+                              <IconButton size="small" color="success" onClick={() => openApprove(r)}>
+                                <ApproveIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                            <Tooltip title="رفض طلب التفريغ">
+                              <IconButton size="small" color="error"
+                                onClick={() => { setRejectRow(r); setRejectReason(''); }}>
+                                <RejectIcon fontSize="small" />
+                              </IconButton>
+                            </Tooltip>
+                          </>
+                        )}
+                        {r.status === 'Settled' && canUndo && (
+                          <Tooltip title="تراجع — يعود المبلغ للصندوق ويُبطَل القيد">
+                            <IconButton size="small" onClick={() => { setUndoRow(r); setUndoReason(''); }}>
+                              <UndoIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
                       </Box>
-                    </TableCell>
-                    <TableCell>
-                      {r.status === 'Settled' && canUndo && (
-                        <Tooltip title="تراجع — يعود المبلغ للصندوق ويُبطَل القيد">
-                          <IconButton size="small" onClick={() => { setUndoRow(r); setUndoReason(''); }}>
-                            <UndoIcon fontSize="small" />
-                          </IconButton>
-                        </Tooltip>
-                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -464,25 +625,25 @@ export default function Settlements() {
       )}
 
       <Dialog open={settleOpen} onClose={() => setSettleOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle>تصفية عهدة إلى الصندوق الرئيسي</DialogTitle>
+        <DialogTitle>تصفية صندوق مركز إلى الصندوق الرئيسي</DialogTitle>
         <DialogContent>
           {options && (
             <Grid container spacing={2} sx={{ mt: 0.5 }}>
               <Grid item xs={12}>
-                <TextField fullWidth select size="small" label="الصندوق المُصفَّى" value={settleForm.fromCashBoxId}
+                <TextField fullWidth select size="small" label="صندوق المركز المُصفَّى" value={settleForm.fromCashBoxId}
                   onChange={(e) => setSettleForm({ ...settleForm, fromCashBoxId: e.target.value, amount: '' })}>
-                  {options.boxes.map((b) => (
+                  {branchBoxes.map((b) => (
                     <MenuItem key={b.id} value={b.id}
                       disabled={!!mainCurrency && boxCurrency(b) !== mainCurrency}>
-                      {`${b.name} — ${KIND_LABEL[b.kind]}${b.kind === 'Custodian' ? ` (${b.custodianName || ''})` : ` (${b.branchName || ''})`} · ${currencyLabel(boxCurrency(b))} · ${priced(b.balance, b.currency)}`}
+                      {`${b.name}${b.branchName ? ` (${b.branchName})` : ''} · ${currencyLabel(boxCurrency(b))} · ${priced(b.balance, b.currency)}`}
                     </MenuItem>
                   ))}
                 </TextField>
               </Grid>
-              {options.boxes.length === 0 && (
+              {branchBoxes.length === 0 && (
                 <Grid item xs={12}>
                   <Alert severity="info">
-                    لا صناديق عُهد في نطاقك: أنشئ صندوقاً لمركزٍ أو أسند عهدةً لموظفٍ من شاشة الصناديق.
+                    لا صناديق مراكز في نطاقك — تفريغ عهدة الموظف يمرّ بسندٍ من مرحلتين: «طلب تفريغ عهدة» ثم اعتماد المحاسب.
                   </Alert>
                 </Grid>
               )}
@@ -538,12 +699,192 @@ export default function Settlements() {
         </DialogActions>
       </Dialog>
 
+      <Dialog open={requestOpen} onClose={() => setRequestOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>طلب تفريغ عهدة</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" gutterBottom>
+            يُرسَل الطلب إلى المحاسب ليراجع ويعُدّ المبلغ فعلياً ثم يعتمده؛ ولا يتغيّر رصيد صندوقك قبل الاعتماد.
+          </Typography>
+          <Grid container spacing={2} sx={{ mt: 0.25 }}>
+            <Grid item xs={12}>
+              <TextField fullWidth select size="small" label="صندوق العهدة" value={requestForm.cashBoxId}
+                onChange={(e) => setRequestForm({ ...requestForm, cashBoxId: e.target.value })}>
+                {custodyBoxes.map((b) => (
+                  <MenuItem key={b.id} value={b.id}
+                    disabled={b.hasPending || Number(b.balance) <= 0 || (!!mainCurrency && boxCurrency(b) !== mainCurrency)}>
+                    {`${b.name}${b.custodianName ? ` (${b.custodianName})` : ''} · ${currencyLabel(boxCurrency(b))} · ${priced(b.balance, b.currency)}`}
+                    {b.hasPending ? ' — طلب معلّق' : Number(b.balance) <= 0 ? ' — فارغ' : ''}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            {custodyBoxes.length === 0 && (
+              <Grid item xs={12}>
+                <Alert severity="info">لا صناديق عهدة في نطاقك.</Alert>
+              </Grid>
+            )}
+            {requestBox && (
+              <Grid item xs={12}>
+                <Alert severity={requestCurrencyClash ? 'error' : requestBox.hasPending ? 'warning' : 'info'}>
+                  {requestCurrencyClash
+                    ? `لا تُصفّى عملةٌ في صندوقٍ بعملةٍ غيرها: هذا ${currencyLabel(boxCurrency(requestBox))} والوجهةُ ${currencyLabel(mainCurrency || 'SYP')}.`
+                    : requestBox.hasPending
+                      ? 'لهذا الصندوق طلبُ تفريغٍ معلّق بانتظار المحاسب.'
+                      : `الرصيدُ الدفتري الآن ${priced(requestBox.balance, requestBox.currency)}؛ يُعتمد المبلغُ المعدودُ فعلياً عند الاستلام، والفارقُ يُسجَّل عجزاً على الموظف أو زيادةً مسجَّلة.`}
+                </Alert>
+              </Grid>
+            )}
+            <Grid item xs={12}>
+              <TextField fullWidth size="small" multiline minRows={2} label="ملاحظات (اختياري)"
+                inputProps={{ maxLength: 300 }} value={requestForm.notes}
+                onChange={(e) => setRequestForm({ ...requestForm, notes: e.target.value })} />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRequestOpen(false)}>إلغاء</Button>
+          <Button variant="contained" startIcon={<RequestIcon />} onClick={submitRequest}
+            disabled={!requestBox || requestBox.hasPending || Number(requestBox.balance) <= 0 || requestCurrencyClash}>
+            إرسال الطلب
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!approveRow} onClose={() => setApproveRow(null)} maxWidth="sm" fullWidth>
+        <DialogTitle>اعتماد استلام عهدة — سند {approveRow?.number}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" gutterBottom>
+            {approveRow?.custodianName ? `${approveRow.custodianName} · ` : ''}
+            {approveRow?.fromCashBoxName || 'صندوق العهدة'} ← {approveRow?.toCashBoxName || 'الصندوق الرئيسي'}
+            {' · '}الرصيدُ الدفتري {priced(approveBook, approveRow?.currency)}
+          </Typography>
+          <Grid container spacing={2} sx={{ mt: 0.25 }}>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth size="small" type="number" required
+                label={`المبلغ المعدود فعلياً (${currencySymbol(approveRow?.currency || 'SYP')})`}
+                inputProps={{ min: 0, step: approveRow?.currency && approveRow.currency !== 'SYP' ? 1 : 100 }}
+                value={approveForm.countedAmount}
+                onChange={(e) => setApproveForm({ ...approveForm, countedAmount: e.target.value })}
+                helperText="أدخل ما عُدَّ نقداً بيد المحاسب، لا الرصيد الدفتري" />
+            </Grid>
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth select size="small" label="الوسيلة" value={approveForm.method}
+                onChange={(e) => setApproveForm({ ...approveForm, method: e.target.value })}>
+                <MenuItem value="Cash">نقداً</MenuItem>
+                <MenuItem value="Bank">قباض/بنك</MenuItem>
+                <MenuItem value="Wire">حوالة</MenuItem>
+              </TextField>
+            </Grid>
+            {approveShortage > 0 && (
+              <Grid item xs={12}>
+                <Alert severity="error">
+                  عجزٌ في العهدة: {priced(approveShortage, approveRow?.currency)} — يُقيَّد ذمةً على الموظف (حساب ذمم الموظفين / عجز الصندوق)
+                  ويُفرَّغ الصندوق بكامل رصيده الدفتري.
+                </Alert>
+              </Grid>
+            )}
+            {approveSurplus > 0 && (
+              <Grid item xs={12}>
+                <Alert severity="warning">
+                  زيادةٌ في العهدة: {priced(approveSurplus, approveRow?.currency)} — تُسجَّل في حساب زيادة الصندوق (فروقات نقدية)
+                  ويُضاف المعدودُ كاملاً إلى الصندوق الرئيسي.
+                </Alert>
+              </Grid>
+            )}
+            <Grid item xs={12}>
+              <TextField fullWidth size="small" multiline minRows={2} label="ملاحظات العدّ (اختياري)"
+                inputProps={{ maxLength: 300 }} value={approveForm.notes}
+                onChange={(e) => setApproveForm({ ...approveForm, notes: e.target.value })} />
+            </Grid>
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setApproveRow(null)}>إلغاء</Button>
+          <Button variant="contained" color="success" startIcon={<ApproveIcon />} onClick={submitApprove}
+            disabled={approveForm.countedAmount === '' || Number.isNaN(approveCounted) || approveCounted < 0}>
+            اعتماد الاستلام ({priced(approveCounted, approveRow?.currency)})
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={!!rejectRow} onClose={() => setRejectRow(null)} maxWidth="xs" fullWidth>
+        <DialogTitle>رفض طلب تفريغ العهدة — سند {rejectRow?.number}</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" gutterBottom>
+            يبقى المالُ في صندوق {rejectRow?.custodianName || 'الموظف'}، ويُسجَّل سببُ الرفض في السند.
+          </Typography>
+          <TextField fullWidth size="small" multiline minRows={2} margin="normal" label="سبب الرفض" required
+            inputProps={{ maxLength: 240 }} value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} />
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setRejectRow(null)}>إلغاء</Button>
+          <Button color="error" variant="contained" startIcon={<RejectIcon />} onClick={submitReject}
+            disabled={rejectReason.trim().length < 2}>رفض الطلب</Button>
+        </DialogActions>
+      </Dialog>
+
+      <Dialog open={advanceOpen} onClose={() => setAdvanceOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>سلفة/عهدة إضافية لموظف</DialogTitle>
+        <DialogContent>
+          <Typography variant="body2" color="text.secondary" gutterBottom>
+            حركةٌ واردةٌ صريحةٌ إلى صندوق العهدة مقابل ذمةٍ في حساب ذمم الموظفين / عجز الصندوق (1402)، تُقيَّد في الصندوق والدفتر مباشرةً.
+          </Typography>
+          <Grid container spacing={2} sx={{ mt: 0.25 }}>
+            <Grid item xs={12}>
+              <TextField fullWidth select size="small" label="صندوق العهدة" value={advanceForm.cashBoxId}
+                onChange={(e) => setAdvanceForm({ ...advanceForm, cashBoxId: e.target.value })}>
+                {custodyBoxes.map((b) => (
+                  <MenuItem key={b.id} value={b.id}>
+                    {`${b.name}${b.custodianName ? ` (${b.custodianName})` : ''} · ${currencyLabel(boxCurrency(b))} · ${priced(b.balance, b.currency)}`}
+                  </MenuItem>
+                ))}
+              </TextField>
+            </Grid>
+            {custodyBoxes.length === 0 && (
+              <Grid item xs={12}>
+                <Alert severity="info">لا صناديق عهدة في نطاقك.</Alert>
+              </Grid>
+            )}
+            <Grid item xs={12} sm={6}>
+              <TextField fullWidth size="small" type="number" required
+                label={`المبلغ (${currencySymbol(advanceBox ? boxCurrency(advanceBox) : 'SYP')})`}
+                inputProps={{ min: 0, step: advanceBox && boxCurrency(advanceBox) !== 'SYP' ? 1 : 100 }}
+                value={advanceForm.amount}
+                onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })} />
+            </Grid>
+            <Grid item xs={12}>
+              <TextField fullWidth size="small" multiline minRows={2} required label="البيان / سبب السلفة"
+                inputProps={{ maxLength: 300 }} value={advanceForm.notes}
+                onChange={(e) => setAdvanceForm({ ...advanceForm, notes: e.target.value })}
+                helperText="البيان إلزامي ويُسجَّل في حركة الصندوق وقيد الدفتر" />
+            </Grid>
+            {advanceBox && Number(advanceForm.amount || 0) > 0 && (
+              <Grid item xs={12}>
+                <Alert severity="info">
+                  بعد التسجيل: رصيد {advanceBox.name} يصبح {priced(Number(advanceBox.balance) + Number(advanceForm.amount || 0), advanceBox.currency)}
+                  {' '}وتُسجَّل ذمةٌ في حساب ذمم الموظفين / عجز الصندوق بمقدار {priced(Number(advanceForm.amount || 0), advanceBox.currency)}.
+                </Alert>
+              </Grid>
+            )}
+          </Grid>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setAdvanceOpen(false)}>إلغاء</Button>
+          <Button variant="contained" startIcon={<AdvanceIcon />} onClick={submitAdvance}
+            disabled={!advanceBox || Number(advanceForm.amount || 0) <= 0 || advanceForm.notes.trim().length < 2}>
+            تسجيل السلفة/العهدة
+          </Button>
+        </DialogActions>
+      </Dialog>
+
       <Dialog open={!!undoRow} onClose={() => setUndoRow(null)} maxWidth="xs" fullWidth>
         <DialogTitle>التراجع عن سند {undoRow?.number}</DialogTitle>
         <DialogContent>
           <Typography variant="body2" color="text.secondary" gutterBottom>
-            يعود {priced(undoRow?.amount ?? 0, undoRow?.currency)} إلى «{undoRow?.fromCashBoxName}» ويُبطل القيد.
-            السببُ يُخزَن لأن الوصلَ الملغى يبقى شاهداً.
+            {undoRow?.countedAmount != null
+              ? `يعود ${priced(undoRow?.balanceBefore ?? 0, undoRow?.currency)} إلى «${undoRow?.fromCashBoxName}»، ويُخصم ${priced(undoRow?.countedAmount ?? 0, undoRow?.currency)} من الوجهة، ويُعكس قيد العجز/الزيادة.`
+              : `يعود ${priced(undoRow?.amount ?? 0, undoRow?.currency)} إلى «${undoRow?.fromCashBoxName}» ويُبطل القيد.`}
+            {' '}السببُ يُخزَن لأن الوصلَ الملغى يبقى شاهداً.
           </Typography>
           <TextField fullWidth size="small" multiline minRows={2} margin="normal" label="سبب التراجع"
             inputProps={{ maxLength: 240 }} value={undoReason} onChange={(e) => setUndoReason(e.target.value)} />

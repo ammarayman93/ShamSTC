@@ -547,6 +547,11 @@ export default function Clients() {
         if (!selectedClient && !editFormData?.id) return;
         const id = selectedClient?.id ?? editFormData.id;
         const newPass = String(editFormData.newPassword ?? '').trim();
+        const newUsername = String(editFormData.username ?? '').trim();
+        if (!newUsername) {
+            setError('اسم المستخدم مطلوب');
+            return;
+        }
         // الحدُّ يُقالُ هنا لا بعدَ أن يضيعَ نصفُ العملِ في طلبٍ مرفوض.
         if (newPass && (newPass.length < 4 || newPass.length > 64)) {
             setError('كلمة المرور يجب أن تكون بين 4 و64 محرفاً');
@@ -557,6 +562,7 @@ export default function Clients() {
         let dataSaved = false;
         try {
             const payload = {
+                username: newUsername,
                 fullName: editFormData.fullName,
                 firstName: editFormData.firstName,
                 lastName: editFormData.lastName,
@@ -595,12 +601,12 @@ export default function Clients() {
                 distributionPointId: editFormData.receiveType === 'Box' ? Number(editFormData.distributionPointId || 0) : 0,
                 boxNumber: editFormData.receiveType === 'Box' ? (editFormData.boxNumber || '') : '',
             };
-            await api.put(`/clients/${id}`, payload);
+            const saved = await api.put(`/clients/${id}`, payload);
             dataSaved = true;
             // الكلمةُ تُرسَلُ بعدَ البياناتِ وبمنفذِها الخاصِّ لا داخلَ نفسِ الطلبِ: ذلكَ
             // المسارُ هو الذي يكتبُ radcheck ويبلّغُ إن لم يُكتَبْ، فخلطُها ببطاقةِ العميلِ
             // يُضيّعُ الخبرَ الأهمَّ — «البوابةُ تعرفُ كلمةً والإنترنتُ لا يعرفُها».
-            let note = 'تم تحديث بيانات العميل بنجاح';
+            let note = saved?.data?.message || 'تم تحديث بيانات العميل بنجاح';
             if (newPass) {
                 const pr = await api.put(`/clients/${id}/password`, { password: newPass });
                 note = `${note} — ${pr.data?.message || 'تم ضبط كلمة المرور'}`;
@@ -1651,7 +1657,19 @@ const handleResetPasswordConfirm = async () => {
 
                             <Typography variant="subtitle2" fontWeight={700} gutterBottom>الحساب</Typography>
                             <Box display="grid" gridTemplateColumns={{ xs: '1fr', sm: '1fr 1fr' }} gap={2} mb={2}>
-                                <TextField fullWidth size="small" label="اسم المستخدم" value={editFormData.username || ''} InputProps={{ readOnly: true }} />
+                                <TextField
+                                    fullWidth size="small"
+                                    label="اسم المستخدم"
+                                    value={editFormData.username || ''}
+                                    onChange={(e) => setEditField('username', e.target.value)}
+                                    InputProps={{ readOnly: detailMode === 'view' }}
+                                    error={detailMode === 'edit' && !String(editFormData.username ?? '').trim()}
+                                    helperText={
+                                        detailMode === 'edit'
+                                            ? 'تغييره ينقل الحساب في RADIUS ويفصل الجلسة الحيّة — حدّثه في جهاز العميل بعد الحفظ'
+                                            : undefined
+                                    }
+                                />
                                 {/* الحقلُ للمديرِ وحدَهُ لا للواجهةِ: منفذُ الضبطِ Adminٌ، فحقلٌ
                                     يراهُ الموظفُ ثم يردُّهُ «ممنوعٌ» خانةٌ تُضيّعُ وقتَ الصالة. */}
                                 {detailMode === 'edit' && isAdmin ? (

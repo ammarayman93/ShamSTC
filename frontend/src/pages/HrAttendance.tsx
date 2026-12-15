@@ -55,7 +55,7 @@ const DOW_INDEX: Record<string, number> = {
 };
 
 const SOURCE_LABEL: Record<string, string> = {
-    Device: 'من الجهاز', Manual: 'تصحيح يدوي', Auto: 'غياب تلقائي',
+    Device: 'من الجهاز', Manual: 'تصحيح يدوي', Auto: 'غياب تلقائي', Friday: 'راحة أسبوعية',
 };
 
 const emptyDayForm = {

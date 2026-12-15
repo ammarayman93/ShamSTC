@@ -299,7 +299,8 @@ namespace ISPSystem.backend.Controllers
             {
                 // من /ExpenseService لا من هنا مباشرة: الصفّ وحده بلا خصم صندوق كان
                 // يترك الدفتر والميزان النقدي متباعدين في كل سند تُدخله صفحة المالية.
-                var expense = await _expenses.Create(dto, UserId);
+                var expense = await _expenses.Create(dto, UserId,
+                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
                 return Ok(ApiResponse<Expense>.Ok(expense, "تم تسجيل المصروف وخصمه من الصندوق"));
             }
             catch (BranchScopeException) { throw; }

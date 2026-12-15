@@ -178,6 +178,12 @@ namespace ISPSystem.Services
     {
         private readonly HttpClient _http;
 
+        /// <summary>
+        /// ترويسةُ airOS 8 التي تصدر مع الدخول ويلزم إرسالها في كل طلبٍ بعده.
+        /// تُحفظ في الجلسة لا في البطاقة: مُهلةٌ مع الوصلة، ولا تُخزَّن ولا تُسجَّل.
+        /// </summary>
+        public string CsrfId { get; set; }
+
         public RadioHttpSession(RadioTarget target, TimeSpan timeout)
         {
             var handler = new SocketsHttpHandler

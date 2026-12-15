@@ -83,7 +83,22 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
-            return Ok(ApiResponse<object>.Ok(new { data, total, page, pageSize }));
+            // اسمُ المنفّذ يُقرأ من جدول المستخدمين دفعةً واحدة بدل ربطٍ لكل صف.
+            var creatorIds = data.Where(e => e.CreatedBy != null).Select(e => e.CreatedBy.Value).Distinct().ToList();
+            var creators = creatorIds.Count == 0
+                ? new System.Collections.Generic.Dictionary<int, string>()
+                : (await _context.Users.AsNoTracking().Where(u => creatorIds.Contains(u.Id))
+                        .Select(u => new { u.Id, u.FullName, u.Username }).ToListAsync())
+                    .ToDictionary(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? u.Username : u.FullName);
+            var named = data.Select(e => new
+            {
+                e.Id, e.Amount, e.Currency, e.ExchangeRate, e.BaseAmount, e.Reason, e.Category,
+                e.Date, e.ReferenceNumber, e.Notes, e.CreatedBy,
+                CreatedByName = e.CreatedBy != null ? creators.GetValueOrDefault(e.CreatedBy.Value) : null,
+                e.CashBoxId, e.CashBoxName, e.AccountId, e.AccountName, e.BranchId
+            }).ToList();
+
+            return Ok(ApiResponse<object>.Ok(new { data = named, total, page, pageSize }));
         }
 
         [HttpPost]
@@ -92,7 +107,8 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var expense = await _expenses.Create(dto, UserId);
+                var expense = await _expenses.Create(dto, UserId,
+                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
                 return Ok(ApiResponse<object>.Ok(expense, "تم تسجيل المصروف وخصمه من الصندوق"));
             }
             // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود

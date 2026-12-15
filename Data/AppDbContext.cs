@@ -494,6 +494,9 @@ namespace ISPSystem.Data
             modelBuilder.Entity<BranchSettlement>().Property(p => p.Amount).HasPrecision(18, 2);
             modelBuilder.Entity<BranchSettlement>().Property(p => p.BalanceBefore).HasPrecision(18, 2);
             modelBuilder.Entity<BranchSettlement>().Property(p => p.BalanceAfter).HasPrecision(18, 2);
+            modelBuilder.Entity<BranchSettlement>().Property(p => p.CountedAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<BranchSettlement>().Property(p => p.ShortageAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<BranchSettlement>().Property(p => p.SurplusAmount).HasPrecision(18, 2);
 
             // شبكة وأبراج + IPAM + موزعون
             modelBuilder.Entity<TowerSite>().HasIndex(t => t.Code).IsUnique();

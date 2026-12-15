@@ -89,6 +89,83 @@ namespace ISPSystem.Controllers
             }
         }
 
+        [HttpPost("request")]
+        [HasPermission("cashboxes.settle", "cashboxes.manage")]
+        public async Task<IActionResult> RequestHandover([FromBody] HandoverRequestDto dto)
+        {
+            try
+            {
+                var s = await _service.RequestHandoverAsync(dto, CurrentUserId, IsSupervisor);
+                await _audit.Log("RequestHandover", "BranchSettlement", s.Id,
+                    $"طلب تفريغ عهدة {s.Number}: {s.FromCashBoxName} — الرصيد الدفتري {s.BalanceBefore:N2}");
+                return Ok(ApiResponse<SettlementDto>.Ok(s,
+                    "تم إرسال طلب تفريغ العهدة — بانتظار مراجعة المحاسب وعدّه واعتماده"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("{id}/approve")]
+        [Authorize(Roles = "Admin,Accountant")]
+        public async Task<IActionResult> ApproveHandover(int id, [FromBody] ApproveHandoverDto dto)
+        {
+            try
+            {
+                var s = await _service.ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor);
+                if (s == null) return NotFound(ApiResponse<string>.Fail("سند التفريغ غير موجود"));
+                await _audit.Log("ApproveHandover", "BranchSettlement", s.Id,
+                    $"اعتماد استلام عهدة {s.Number}: معدود {s.CountedAmount:N2} من كتابي {s.BalanceBefore:N2}" +
+                    (s.ShortageAmount > 0 ? $" — عجز {s.ShortageAmount:N2} ذمة على الموظف" : "") +
+                    (s.SurplusAmount > 0 ? $" — زيادة {s.SurplusAmount:N2}" : ""));
+                return Ok(ApiResponse<SettlementDto>.Ok(s, "تم اعتماد استلام العهدة وتفريغ الصندوق"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("{id}/reject")]
+        [Authorize(Roles = "Admin,Accountant")]
+        public async Task<IActionResult> RejectHandover(int id, [FromBody] RejectHandoverDto dto)
+        {
+            try
+            {
+                var s = await _service.RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName, IsSupervisor);
+                if (s == null) return NotFound(ApiResponse<string>.Fail("سند التفريغ غير موجود"));
+                await _audit.Log("RejectHandover", "BranchSettlement", s.Id,
+                    $"رفض طلب تفريغ عهدة {s.Number} — {dto?.Reason}");
+                return Ok(ApiResponse<SettlementDto>.Ok(s, "تم رفض طلب تفريغ العهدة"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpPost("advance")]
+        [Authorize(Roles = "Admin,Accountant")]
+        public async Task<IActionResult> CustodyAdvance([FromBody] CustodyAdvanceDto dto)
+        {
+            try
+            {
+                var r = await _service.RecordCustodyAdvanceAsync(dto, CurrentUserId, IsSupervisor);
+                await _audit.Log("CustodyAdvance", "CashBox", r.CashBoxId,
+                    $"سلفة/عهدة إضافية {r.Amount:N2} {r.Currency} — الرصيد بعدها {r.BalanceAfter:N2} — {dto?.Notes}");
+                return Ok(ApiResponse<CustodyAdvanceResultDto>.Ok(r, "سُجّلت السلفة/العهدة الإضافية حركةً واردةً مقابل ذمة الموظف"));
+            }
+            catch (BranchScopeException) { throw; }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
         [HttpPost("{id}/undo")]
         [Authorize(Roles = "Admin,Accountant")]
         public async Task<IActionResult> Undo(int id, [FromBody] UndoSettlementDto dto)

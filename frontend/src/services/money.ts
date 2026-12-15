@@ -108,6 +108,7 @@ export interface BoxLite {
   balance?: number | null;
   currency?: string | null;
   branchId?: number | null;
+  custodianUserId?: number | null;
 }
 
 export const boxCurrency = (b?: Pick<BoxLite, 'currency'> | null) =>

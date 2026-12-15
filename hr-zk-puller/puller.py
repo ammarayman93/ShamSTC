@@ -58,6 +58,10 @@ ZK_COMM_KEY_RAW = os.environ.get("ZK_COMM_KEY", "").strip()
 BATCH_SIZE = max(1, min(5000, int(os.environ.get("ZK_BATCH_SIZE", "1000"))))
 CURSOR_FILE = Path(os.environ.get("CURSOR_FILE", str(BASE_DIR / "cursor.json")))
 OVERLAP = timedelta(days=1)
+# ساعةُ الجهاز قد تقفزُ إلى سنةٍ قادمةٍ فتُكتب بصمةٌ بتاريخٍ مستقبليّ. لو حُسبَ
+# المؤشّرُ منها لَتَقدَّمَ إلى 2027 وصارَ كلُّ بصمةٍ حقيقيةٍ «أقدمَ من الحدّ» فلا
+# تُسحَبُ أبداً. نُهملُ ما يزيدُ على ساعتين في المستقبل، ونُبقي الحدّ صالحاً.
+FUTURE_TOLERANCE = timedelta(hours=2)
 
 
 def log(message):
@@ -181,7 +185,14 @@ def pull_device(device, comm_key, cursors):
         except ValueError:
             floor = None
 
-    selected = [r for r in records if r.timestamp and (floor is None or r.timestamp >= floor)]
+    selected = [r for r in records if r.timestamp
+                and r.timestamp <= datetime.now() + FUTURE_TOLERANCE
+                and (floor is None or r.timestamp >= floor)]
+    future = [r for r in records if r.timestamp
+              and r.timestamp > datetime.now() + FUTURE_TOLERANCE]
+    if future:
+        log(f"الجهاز #{device_id}: تجاهل {len(future)} بصمة بتاريخ مستقبلي "
+            f"(أقصاها {max(r.timestamp for r in future):%Y-%m-%d %H:%M:%S}) — اضبط ساعة الجهاز")
     selected.sort(key=lambda r: r.timestamp)
 
     seen = set()

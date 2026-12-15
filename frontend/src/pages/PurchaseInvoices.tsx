@@ -6,6 +6,7 @@ import {
 } from '@mui/material';
 import { Add, Refresh, Delete, Visibility, Print, ContentCopy } from '@mui/icons-material';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import {
@@ -21,6 +22,7 @@ interface Line {
 
 export default function PurchaseInvoices() {
   const ask = useConfirm();
+  const { user } = useAuth();
   const [list, setList] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -87,11 +89,23 @@ export default function PurchaseInvoices() {
     const cd = c?.data?.data ?? c?.data ?? [];
     const boxes = Array.isArray(cd) ? cd : [];
     setCashBoxes(boxes);
-    const pur = boxes.find((x: any) => x.code === 'PUR');
-    if (pur) setForm((f) => ({ ...f, cashBoxId: String(pur.id) }));
   };
 
   useEffect(() => { load(); loadLookups(); }, [page]);
+
+  // الصندوق الافتراضي: عهدة المنفّذ إن كانت له عهدة نشطة (الليرة أولاً لمطابقة
+  // عملة التسوية الافتراضية)، وإلا صندوق المشتريات العام كما كان.
+  useEffect(() => {
+    if (cashBoxes.length === 0) return;
+    setForm((f) => {
+      if (f.cashBoxId) return f;
+      const mine = cashBoxes.find((x: any) => user?.id != null && x.custodianUserId === user.id && boxCurrency(x) === (f.settlementCurrency || 'SYP'))
+        || cashBoxes.find((x: any) => user?.id != null && x.custodianUserId === user.id);
+      const pur = cashBoxes.find((x: any) => x.code === 'PUR');
+      const pick = mine || pur;
+      return pick ? { ...f, cashBoxId: String(pick.id) } : f;
+    });
+  }, [cashBoxes, user]);
 
   const subTotal = lines.reduce((s, l) => s + (Number(l.quantity) || 0) * (Number(l.unitCost) || 0), 0);
   const grand = Math.max(0, subTotal + (Number(form.tax) || 0) - (Number(form.discount) || 0));
@@ -282,13 +296,14 @@ export default function PurchaseInvoices() {
                 <TableCell>العملة</TableCell>
                 <TableCell>الدفع</TableCell>
                 <TableCell>الصندوق</TableCell>
+                <TableCell>المنفّذ</TableCell>
                 <TableCell>بنود</TableCell>
                 <TableCell align="center">إجراءات</TableCell>
               </TableRow>
             </TableHead>
             <TableBody>
               {list.length === 0 ? (
-                <TableRow><TableCell colSpan={9} align="center">لا توجد فواتير</TableCell></TableRow>
+                <TableRow><TableCell colSpan={10} align="center">لا توجد فواتير</TableCell></TableRow>
               ) : list.map((r) => (
                 <TableRow key={r.id} hover>
                   <TableCell>{r.invoiceNumber}</TableCell>
@@ -305,6 +320,7 @@ export default function PurchaseInvoices() {
                   </TableCell>
                   <TableCell><Chip size="small" color={statusColor(r.paymentStatus) as any} label={statusLabel(r.paymentStatus)} /></TableCell>
                   <TableCell>{r.cashBoxName || '—'}</TableCell>
+                  <TableCell>{r.createdByName || '—'}</TableCell>
                   <TableCell>{r.itemsCount}</TableCell>
                   <TableCell align="center">
                     <IconButton size="small" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
@@ -442,7 +458,10 @@ export default function PurchaseInvoices() {
               <Grid item xs={4}><TextField fullWidth type="number" label="المبلغ المدفوع" value={form.paidAmount} onChange={(e) => setForm({ ...form, paidAmount: e.target.value })} /></Grid>
             )}
             <Grid item xs={4}>
-              <TextField fullWidth select label="الصندوق" value={form.cashBoxId} onChange={(e) => setForm({ ...form, cashBoxId: e.target.value })}>
+              <TextField fullWidth select label="الصندوق" value={form.cashBoxId} onChange={(e) => setForm({ ...form, cashBoxId: e.target.value })}
+                helperText={user?.id != null && cashBoxes.some((b) => b.custodianUserId === user.id)
+                  ? 'الافتراضي عهدتك، ويُسجَّل المنفّذ على الفاتورة.'
+                  : 'يُسجَّل المنفّذ على الفاتورة.'}>
                 {cashBoxes.map((b) => <MenuItem key={b.id} value={b.id}>{b.name} — {currencySymbol(boxCurrency(b))}</MenuItem>)}
               </TextField>
             </Grid>
@@ -504,6 +523,7 @@ export default function PurchaseInvoices() {
               )}
               <Typography>الدفع: {statusLabel(detail.paymentStatus)} ({Number(detail.paidAmount).toLocaleString()})</Typography>
               <Typography>الصندوق: {detail.cashBoxName || '—'}</Typography>
+              <Typography>المنفّذ: {detail.createdByName || '—'}</Typography>
               {(detail.paymentChannel && detail.paymentChannel !== 'Cash') || detail.paymentReference ? (
                 <Typography>
                   طريقة الدفع: {detail.paymentChannelLabel || channelLabel(detail.paymentChannel)}

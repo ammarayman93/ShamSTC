@@ -211,6 +211,87 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// يضمن تسجيل الجمعة «حاضراً» — راحةً أسبوعية مدفوعة — لكل موظف نشط، من تاريخ تعيينه
+        /// حتى اليوم. لا يلمس يوماً فيه سجل سابق بأي مصدر ولا يوماً فيه بصمة، والقيد الفريد
+        /// (الموظف، اليوم) يحمي من التكرار حتى لو تزامنت دورتان. يعيد المُنشأ وعدد المشمولين.
+        /// </summary>
+        public async Task<(int Created, int Employees)> EnsurePaidFridaysAsync(DateTime through)
+        {
+            var end = through.Date;
+
+            var employees = await _context.Employees.AsNoTracking()
+                .Where(e => e.Status == "Active" && e.HireDate <= end)
+                .Select(e => new { e.Id, e.HireDate })
+                .ToListAsync();
+            if (employees.Count == 0) return (0, 0);
+
+            var ids = employees.Select(e => e.Id).ToList();
+            var start = employees.Min(e => e.HireDate.Date);
+
+            var booked = (await _context.AttendanceRecords.AsNoTracking()
+                    .Where(a => ids.Contains(a.EmployeeId) && a.CheckDate >= start && a.CheckDate <= end)
+                    .Select(a => new { a.EmployeeId, a.CheckDate })
+                    .ToListAsync())
+                .Select(a => (a.EmployeeId, a.CheckDate.Date))
+                .ToHashSet();
+
+            // البصمة يومُ حضور حقيقي: إعادةُ الاحتساب تكتبه من الجهاز، فلا نضع فوقه راحةً.
+            foreach (var punch in await _context.AttendanceLogs.AsNoTracking()
+                         .Where(l => l.EmployeeId != null && ids.Contains(l.EmployeeId.Value)
+                                     && l.PunchTime >= start && l.PunchTime < end.AddDays(1))
+                         .Select(l => new { l.EmployeeId, l.PunchTime })
+                         .ToListAsync())
+                booked.Add((punch.EmployeeId.Value, punch.PunchTime.Date));
+
+            var now = DateTime.Now;
+            var months = new HashSet<(int Year, int Month)>();
+            var created = 0;
+
+            foreach (var employee in employees)
+            {
+                for (var day = employee.HireDate.Date; day <= end; day = day.AddDays(1))
+                {
+                    if (day.DayOfWeek != DayOfWeek.Friday) continue;
+                    if (!booked.Add((employee.Id, day))) continue;
+
+                    _context.AttendanceRecords.Add(new AttendanceRecord
+                    {
+                        EmployeeId = employee.Id,
+                        CheckDate = day,
+                        FirstCheckIn = day.AddHours(8),
+                        LastCheckOut = null,
+                        WorkedMinutes = 0,
+                        Status = "Present",
+                        Source = "Friday",
+                        Notes = "راحة أسبوعية مدفوعة — تلقائي",
+                        CreatedAt = now
+                    });
+                    months.Add((day.Year, day.Month));
+                    created++;
+                }
+            }
+
+            if (created == 0) return (0, employees.Count);
+
+            await _context.SaveChangesAsync();
+
+            await _audit.Log("FridayGrant", "AttendanceRecord", 0,
+                $"{created} يوم جمعة «حاضر» راحةً مدفوعة لـ{employees.Count} موظف حتى {end:yyyy-MM-dd}");
+
+            // مسودة الرواتب على شهرٍ مُسَّ تغيّرت أيامُ حضورها، فتُعاد من نفس أرقام الحضور.
+            foreach (var (year, month) in months)
+            {
+                var drafts = await _context.PayrollRuns
+                    .Where(r => r.Status == "Draft" && r.Year == year && r.Month == month)
+                    .Select(r => r.Id)
+                    .ToListAsync();
+                foreach (var runId in drafts) await RecalcRunAsync(runId);
+            }
+
+            return (created, employees.Count);
+        }
+
+        /// <summary>
         /// غياب تلقائي لأيام العمل التي لا بصمة فيها — ولموظف ختم مرة واحدة على الأقل في الفترة،
         /// حتى لا يتحوّل موظف بلا جهاز بصمة إلى غائب طوال الشهر.
         /// </summary>

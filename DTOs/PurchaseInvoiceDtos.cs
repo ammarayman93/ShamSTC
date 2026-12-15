@@ -85,6 +85,8 @@ namespace ISPSystem.DTOs
         public string CashBoxName { get; set; }
         public int? BranchId { get; set; }
         public int ItemsCount { get; set; }
+        public int? CreatedBy { get; set; }
+        public string CreatedByName { get; set; }
     }
 
     public class PurchaseInvoiceDetailDto
@@ -116,6 +118,8 @@ namespace ISPSystem.DTOs
         public string WarehouseName { get; set; }
         public int? BranchId { get; set; }
         public string Notes { get; set; }
+        public int? CreatedBy { get; set; }
+        public string CreatedByName { get; set; }
         public DateTime CreatedAt { get; set; }
         public List<PurchaseInvoiceItemDetailDto> Items { get; set; }
     }

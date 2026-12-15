@@ -8,6 +8,8 @@ namespace ISPSystem.DTOs
         public string? LastName { get; set; }
         public string? DisplayName { get; set; }
         public string? Title { get; set; }
+        /// <summary>اسم المستخدم في RADIUS؛ null = لا تغيير، وعند التغيير يُنقل الحساب كاملاً</summary>
+        public string? Username { get; set; }
         public string? Phone { get; set; }
         public string? SecondaryPhone { get; set; }
         public string? Email { get; set; }

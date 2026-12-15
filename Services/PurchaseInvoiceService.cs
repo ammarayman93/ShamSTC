@@ -81,9 +81,23 @@ namespace ISPSystem.Services
                     PaymentChannel = i.PaymentChannel,
                     CashBoxName = i.CashBox != null ? i.CashBox.Name : null,
                     BranchId = i.BranchId,
-                    ItemsCount = i.Items.Count
+                    ItemsCount = i.Items.Count,
+                    CreatedBy = i.CreatedBy
                 })
                 .ToListAsync();
+
+            var userIds = data.Where(d => d.CreatedBy != null).Select(d => d.CreatedBy.Value).Distinct().ToList();
+            if (userIds.Count > 0)
+            {
+                var names = (await _context.Users.AsNoTracking().Where(u => userIds.Contains(u.Id))
+                        .Select(u => new { u.Id, u.FullName, u.Username }).ToListAsync())
+                    .ToDictionary(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? u.Username : u.FullName);
+                foreach (var row in data)
+                {
+                    if (row.CreatedBy != null)
+                        row.CreatedByName = names.GetValueOrDefault(row.CreatedBy.Value);
+                }
+            }
 
             return new { data, total, page, pageSize };
         }
@@ -98,7 +112,15 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync(x => x.Id == id);
             if (i == null) return null;
             _branches.EnsureVisible(scope, i.BranchId, "فاتورة المشتريات");
-            return MapDetail(i);
+            var detail = MapDetail(i);
+            if (i.CreatedBy != null)
+            {
+                detail.CreatedByName = await _context.Users.AsNoTracking()
+                    .Where(u => u.Id == i.CreatedBy.Value)
+                    .Select(u => string.IsNullOrWhiteSpace(u.FullName) ? u.Username : u.FullName)
+                    .FirstOrDefaultAsync();
+            }
+            return detail;
         }
 
         public async Task<PurchaseInvoiceDetailDto> Create(CreatePurchaseInvoiceDto dto, int? userId,
@@ -234,7 +256,8 @@ namespace ISPSystem.Services
                 var box = (paid > 0 || dto.CashBoxId.HasValue)
                     ? await _cashBoxes.PickSettlementBoxAsync(dto.CashBoxId, branchId,
                         askedSettle ?? currency, channel, "PUR",
-                        actorUserId: userId, actorIsSupervisor: actorIsSupervisor)
+                        actorUserId: userId, actorIsSupervisor: actorIsSupervisor,
+                        preferCustody: true)
                     : null;
                 if (box != null && dto.CashBoxId.HasValue)
                     _branches.EnsureVisible(scope, box.BranchId, "صندوق الدفع");
@@ -528,6 +551,7 @@ namespace ISPSystem.Services
             WarehouseName = i.Warehouse?.Name,
             BranchId = i.BranchId,
             Notes = i.Notes,
+            CreatedBy = i.CreatedBy,
             CreatedAt = i.CreatedAt,
             Items = i.Items?.Select(x => new PurchaseInvoiceItemDetailDto
             {

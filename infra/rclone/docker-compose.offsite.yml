@@ -30,9 +30,7 @@ services:
       RCLONE_CONFIG: /root/.config/rclone/rclone.conf
       RCLONE_CONFIG_DRIVE_TYPE: ${RCLONE_CONFIG_DRIVE_TYPE:-drive}
       RCLONE_CONFIG_DRIVE_SCOPE: ${RCLONE_CONFIG_DRIVE_SCOPE:-drive}
-      RCLONE_CONFIG_DRIVE_TOKEN: ${RCLONE_CONFIG_DRIVE_TOKEN:-}
-      # لمن يفضّل خدمةَ حسابات Google على سيرفرَ بلا متصفح: املأ المسارَ في .env
-      # وأضف سطراً تحتَه في volumes يركّب الملفَ للقراءة فقط.
-      RCLONE_CONFIG_DRIVE_SERVICE_ACCOUNT_FILE: ${RCLONE_CONFIG_DRIVE_SERVICE_ACCOUNT_FILE:-}
+      # لا يُمرَّر التوكنُ فارغاً من هنا: متغيّرُ البيئةِ الفارغُ يتقدّمُ على الملفِّ في
+      # rclone فيفشلُ بـ«empty token found». التوكنُ يُقرأُ من rclone.conf المركَّبِ أعلاه.
       # أن يُلغيَ الخِيارُ القديمُ بعضَهُ: الدفعُ بلا صلاحياتِ عرضٍ لا يعني شيئاً.
       RCLONE_CONFIG_DRIVE_ROOT_FOLDER_ID: ${RCLONE_CONFIG_DRIVE_ROOT_FOLDER_ID:-}

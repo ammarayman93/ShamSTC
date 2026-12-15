@@ -541,23 +541,32 @@ namespace ISPSystem.Services
         // ==================== الرفوف والصناديق ====================
 
         /// <summary>
+        /// المشرفُ المالي (المدير أو المحاسب) يرى كلَّ عهدةٍ في الشركة بغضّ النظر عن
+        /// المركز المسند إليه دوره.
+        /// </summary>
+        public static bool IsSupervisorRole(string role) =>
+            string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(role, "Accountant", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>
         /// الرفّ والصندوق حالةٌ مختلفة عن العميل: كثيرٌ منهما لم يُقسَّم بين المراكز بعد
-        /// (الرفّ الرئيسي، الصندوق العام)، وعهدةُ الموظّف في يد حامله لا في فرعِه. حجبُ
-        /// المشترك اليوم يوقف العمل بلا بديل — لا رفّ آخر ولا صندوق آخر — بينما ما
-        /// يُنسَب لمركزٍ جارٍ يبقى محجوباً.
+        /// (الرفّ الرئيسي، الصندوق العام)، فيبقى لغير المشرف مقيَّداً بمراكزه المسندة.
         ///
-        /// العهدةُ استثناءٌ مكتوبٌ لا مُستنتَج: صندوقٌ في يدِ موظّفٍ ليس رفّاً مشتركاً،
-        /// فرؤيتُه كانت تنسلخ من «لا مركز له» إلى «كل المراكز تراه»، فصار كشفُ مالِ
-        /// الجار بيد من يعرف اسمَه. صاحبُه يراه، ومركزُه يراه إن كان للصندوق مركز —
-        /// وإلا بقي في يد حامله وحدَه، لا في قائمةِ فرعٍ لم يُنسَب إليه.
+        /// العهدةُ استثناءٌ صريح: صندوقٌ في يدِ موظّفٍ لا يراه إلا حاملُه أو المشرفُ
+        /// (المدير أو المحاسب)، ولو كان زميلَه في المركز نفسه. السياق النظامي بلا هوية
+        /// موظّف يبقى مفتوحاً للمهام الخلفية.
         /// </summary>
         public static bool SeesAsset(BranchScope scope, int? branchId, int? custodianId = null)
         {
-            if (scope == null || scope.Unrestricted) return true;
-            if (custodianId == null)
-                return branchId == null || scope.BranchIds.Contains(branchId.Value);
-            if (scope.UserId != null && custodianId.Value == scope.UserId.Value) return true;
-            return branchId != null && scope.BranchIds.Contains(branchId.Value);
+            if (scope == null) return true;
+            if (custodianId != null)
+            {
+                if (scope.UserId == null) return true;
+                if (custodianId.Value == scope.UserId.Value) return true;
+                return IsSupervisorRole(scope.Role);
+            }
+            if (scope.Unrestricted) return true;
+            return branchId == null || scope.BranchIds.Contains(branchId.Value);
         }
 
         public void EnsureAssetVisible(BranchScope scope, int? branchId, string what, int? custodianId = null)
@@ -578,10 +587,11 @@ namespace ISPSystem.Services
             return rows.Where(w => SeesAsset(scope, w.BranchId)).Select(w => w.Id).ToList();
         }
 
-        /// <summary>العهدَةُ تُتابِع حاملها: صندوقُ الموظّف في يده يراه هو وحده ومالكُه.</summary>
+        /// <summary>معرّفات الصناديق المرئية: للمشرف والنظام بلا تضييق، وللموظف صندوقه وعهدته فقط.</summary>
         public async Task<List<int>> VisibleCashBoxIdsAsync(BranchScope scope)
         {
-            if (scope == null || scope.Unrestricted) return null;
+            if (scope == null || scope.UserId == null) return null;
+            if (scope.Unrestricted && IsSupervisorRole(scope.Role)) return null;
             var rows = await _context.CashBoxes.AsNoTracking()
                 .Select(b => new { b.Id, b.BranchId, b.CustodianUserId }).ToListAsync();
             return rows.Where(b => SeesAsset(scope, b.BranchId, b.CustodianUserId)).Select(b => b.Id).ToList();

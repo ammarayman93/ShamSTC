@@ -108,6 +108,35 @@ describe('Clients edit', () => {
         );
     });
 
+    it('sends the edited username and shows the server rename warning', async () => {
+        api.put.mockResolvedValue({
+            data: {
+                success: true,
+                message: 'تم تحديث بيانات العميل وتغيير اسم المستخدم إلى «client7-new» — حدّث اسم المستخدم في جهاز العميل',
+            },
+        });
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openEdit(user);
+        const username = await screen.findByLabelText('اسم المستخدم');
+        expect(username).not.toHaveAttribute('readonly');
+        await user.clear(username);
+        await user.type(username, 'client7-new');
+        await user.click(screen.getByRole('button', { name: 'حفظ التعديلات' }));
+
+        await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+        expect(api.put).toHaveBeenCalledWith(
+            '/clients/7',
+            expect.objectContaining({ username: 'client7-new' }),
+        );
+        expect(await screen.findByText(/تغيير اسم المستخدم إلى «client7-new»/)).toBeInTheDocument();
+    });
+
     it('names the session it cut when the new end date suspends the client', async () => {
         api.put.mockImplementation(async (url: string) => (url === '/clients/7/subscription-dates'
             ? { data: { success: true, data: { isActive: false, sessionKicked: true } } }

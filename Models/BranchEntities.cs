@@ -73,7 +73,23 @@ namespace ISPSystem.Models
 
         public decimal BalanceAfter { get; set; }
 
-        /// <summary>Settled | Reverted</summary>
+        /// <summary>
+        /// المبلغُ المعدودُ فعلياً عند الاستلام. فارغٌ للسندات القديمة التي أُنشئت
+        /// بتصفيةٍ مباشرة، ورقمٌ (قد يكون صفراً) لكلِّ سندِ تفريغٍ من مرحلتين.
+        /// </summary>
+        public decimal? CountedAmount { get; set; }
+
+        /// <summary>عجزُ العهدة: كتابيٌّ ناقصٌ عن المعدود، ذمةٌ على الموظف (1402).</summary>
+        public decimal ShortageAmount { get; set; }
+
+        /// <summary>زيادةٌ في المعدود عن الكتابي، تُسجَّل إيراداً (4202) ولا تُصفَّر بصمت.</summary>
+        public decimal SurplusAmount { get; set; }
+
+        /// <summary>مَن اعتمد الاستلام ومتى — شاهدٌ على إقفال دورة العهدة.</summary>
+        public int? ApprovedByUserId { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+
+        /// <summary>Pending | Settled | Rejected | Reverted</summary>
         [MaxLength(16)]
         public string Status { get; set; } = "Settled";
 

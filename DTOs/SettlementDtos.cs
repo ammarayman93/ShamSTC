@@ -43,6 +43,59 @@ namespace ISPSystem.DTOs
         public string Reason { get; set; }
     }
 
+    /// <summary>طلبُ تفريغ عهدة من حاملها: المرحلة الأولى قبل العدّ والاعتماد.</summary>
+    public class HandoverRequestDto
+    {
+        [Required]
+        public int CashBoxId { get; set; }
+
+        [StringLength(300)]
+        public string Notes { get; set; }
+    }
+
+    /// <summary>اعتمادُ الاستلام بعد العدّ الفعلي: المبلغُ المعدود قد يخالف الكتابي عجزاً أو زيادة.</summary>
+    public class ApproveHandoverDto
+    {
+        [Required]
+        public decimal CountedAmount { get; set; }
+
+        [StringLength(20)]
+        public string Method { get; set; }
+
+        [StringLength(300)]
+        public string Notes { get; set; }
+    }
+
+    public class RejectHandoverDto
+    {
+        [Required]
+        [StringLength(240)]
+        public string Reason { get; set; }
+    }
+
+    /// <summary>سلفة/عهدة إضافية: حركةٌ واردةٌ صريحةٌ إلى عهدة الموظف مقابل ذمةٍ عليها.</summary>
+    public class CustodyAdvanceDto
+    {
+        [Required]
+        public int CashBoxId { get; set; }
+
+        [Required]
+        public decimal Amount { get; set; }
+
+        [Required]
+        [StringLength(300)]
+        public string Notes { get; set; }
+    }
+
+    public class CustodyAdvanceResultDto
+    {
+        public int TransactionId { get; set; }
+        public int CashBoxId { get; set; }
+        public decimal Amount { get; set; }
+        public string Currency { get; set; }
+        public decimal BalanceAfter { get; set; }
+    }
+
     public class SettlementDto
     {
         public int Id { get; set; }
@@ -60,6 +113,12 @@ namespace ISPSystem.DTOs
         public string Currency { get; set; }
         public decimal BalanceBefore { get; set; }
         public decimal BalanceAfter { get; set; }
+        public decimal? CountedAmount { get; set; }
+        public decimal ShortageAmount { get; set; }
+        public decimal SurplusAmount { get; set; }
+        public int? ApprovedByUserId { get; set; }
+        public string ApprovedByName { get; set; }
+        public DateTime? ApprovedAt { get; set; }
         public string Status { get; set; }
         public DateTime Date { get; set; }
         public string Method { get; set; }

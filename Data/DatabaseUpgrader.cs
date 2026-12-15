@@ -1882,6 +1882,11 @@ namespace ISPSystem.Data
                         Amount DECIMAL(18,2) NOT NULL,
                         BalanceBefore DECIMAL(18,2) NOT NULL DEFAULT 0,
                         BalanceAfter DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        CountedAmount DECIMAL(18,2) NULL,
+                        ShortageAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        SurplusAmount DECIMAL(18,2) NOT NULL DEFAULT 0,
+                        ApprovedByUserId INT NULL,
+                        ApprovedAt datetime(6) NULL,
                         Status VARCHAR(16) NOT NULL DEFAULT 'Settled',
                         Date datetime(6) NOT NULL,
                         Method VARCHAR(20) NULL,
@@ -1903,6 +1908,23 @@ namespace ISPSystem.Data
                         CONSTRAINT FK_BranchSettlements_ToCashBox FOREIGN KEY (ToCashBoxId)
                             REFERENCES CashBoxes (Id) ON DELETE RESTRICT
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
+                // ===== سندُ التفريغ بمرحلتين: أعمدةٌ إضافيةٌ لا تلمس الصفوفَ القديمة =====
+                // السنداتُ التاريخية أُنشئت بتصفيةٍ مباشرة: CountedAmount يبقى NULL فيها،
+                // والعجزُ والزيادةُ صفراً، والاعتمادُ فارغاً، وحالتُها Settled كما سُجِّلت.
+                if (TableExists("BranchSettlements"))
+                {
+                    if (!ColumnExists("BranchSettlements", "CountedAmount"))
+                        Exec("ALTER TABLE BranchSettlements ADD COLUMN CountedAmount DECIMAL(18,2) NULL");
+                    if (!ColumnExists("BranchSettlements", "ShortageAmount"))
+                        Exec("ALTER TABLE BranchSettlements ADD COLUMN ShortageAmount DECIMAL(18,2) NOT NULL DEFAULT 0");
+                    if (!ColumnExists("BranchSettlements", "SurplusAmount"))
+                        Exec("ALTER TABLE BranchSettlements ADD COLUMN SurplusAmount DECIMAL(18,2) NOT NULL DEFAULT 0");
+                    if (!ColumnExists("BranchSettlements", "ApprovedByUserId"))
+                        Exec("ALTER TABLE BranchSettlements ADD COLUMN ApprovedByUserId INT NULL");
+                    if (!ColumnExists("BranchSettlements", "ApprovedAt"))
+                        Exec("ALTER TABLE BranchSettlements ADD COLUMN ApprovedAt datetime(6) NULL");
                 }
 
                 // ===== طبقة التلخيص التحليلي (radacct → ساعي/يومي) =====
@@ -2506,7 +2528,8 @@ namespace ISPSystem.Data
                         ("InvoiceItems", "Price"), ("Payments", "Amount"), ("Expenses", "Amount"),
                         ("Plans", "Price"), ("Subscriptions", "PaidAmount"),
                         ("BranchSettlements", "Amount"), ("BranchSettlements", "BalanceBefore"),
-                        ("BranchSettlements", "BalanceAfter"),
+                        ("BranchSettlements", "BalanceAfter"), ("BranchSettlements", "CountedAmount"),
+                        ("BranchSettlements", "ShortageAmount"), ("BranchSettlements", "SurplusAmount"),
                     };
                     foreach (var (table, column) in money)
                     {
