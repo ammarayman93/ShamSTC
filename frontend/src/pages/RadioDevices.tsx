@@ -8,7 +8,7 @@ import {
 } from '@mui/material';
 import {
   Add as AddIcon, Bolt as PowerIcon, CellTower as AirIcon, Close as CloseIcon, Delete as DeleteIcon,
-  Edit as EditIcon, PlayArrow as ReadIcon, Radar as RadioIcon, Refresh as RefreshIcon,
+  Edit as EditIcon, Info as InfoIcon, PlayArrow as ReadIcon, Radar as RadioIcon, Refresh as RefreshIcon,
   Save as SaveIcon, Tune as TuneIcon, Visibility as PreviewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
@@ -18,6 +18,20 @@ import { useConfirm } from '../components/Confirm';
 const VENDORS = ['MikroTik', 'Ubiquiti', 'Mimosa', 'Cambium', 'TaRdya', 'Generic'];
 const ROLES = [{ value: 'Unknown', label: 'لم يُحدّد' }, { value: 'Transmitter', label: 'مرسِل' }, { value: 'Receiver', label: 'مستقبِل' }];
 const KINDS = ['Unknown', 'PtP', 'Sector', 'Omni', 'CPE', 'Dish'];
+const CATEGORIES = [
+  { value: 'all', label: 'كل الأجهزة' },
+  { value: 'ptp', label: 'PTP' },
+  { value: 'transmitters', label: 'المرسِلات' },
+  { value: 'receivers', label: 'المستقبِلات' },
+];
+const LIFECYCLES = [
+  { value: 'Approved', label: 'معتمد' },
+  { value: 'Pending', label: 'قيد المراجعة' },
+  { value: 'Rejected', label: 'مرفوض' },
+];
+const LIFECYCLE_LABEL: Record<string, string> = {
+  Approved: 'معتمد', Pending: 'قيد المراجعة', Rejected: 'مرفوض',
+};
 const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
   Online: 'success', Unreachable: 'error', Rejected: 'warning', Unknown: 'info', NeedsConfig: 'warning',
 };
@@ -29,6 +43,7 @@ const emptyCard: any = {
   name: '', vendor: 'MikroTik', role: 'Transmitter', kind: 'PtP', model: '', serialNumber: '',
   macAddress: '', managementIp: '', port: '', useTls: false, username: '', password: '',
   radioName: '', templateId: '', towerSiteId: '', clientId: '', notes: '',
+  parentDeviceId: '', lifecycle: 'Approved',
 };
 
 const emptySettings: any = {
@@ -69,8 +84,17 @@ export default function RadioDevices() {
   const [q, setQ] = useState('');
   const [towerFilter, setTowerFilter] = useState(params.get('towerId') || '');
   const [vendorFilter, setVendorFilter] = useState('');
+  const [modelFilter, setModelFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [lifecycleFilter, setLifecycleFilter] = useState('');
+  const [ipFilter, setIpFilter] = useState('');
+  const [category, setCategory] = useState(params.get('category') || 'all');
+  const [meta, setMeta] = useState<any>({ vendors: [], models: [], statuses: [], kinds: [], roles: [], lifecycles: [] });
+  const [transmitters, setTransmitters] = useState<any[]>([]);
   const [refreshRows, setRefreshRows] = useState<any[] | null>(null);
+
+  const [detail, setDetail] = useState<any>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
 
   const [card, setCard] = useState<any>(null);
   const [form, setForm] = useState<any>(emptyCard);
@@ -91,7 +115,11 @@ export default function RadioDevices() {
       const res = await api.get('/radios', {
         params: {
           towerId: towerFilter || undefined, vendor: vendorFilter || undefined,
+          model: modelFilter || undefined,
           status: statusFilter || undefined, search: q || undefined,
+          lifecycle: lifecycleFilter || undefined,
+          ipRange: ipFilter.trim() || undefined,
+          category: category && category !== 'all' ? category : undefined,
         },
       });
       setRadios(res.data?.data ?? []);
@@ -110,7 +138,7 @@ export default function RadioDevices() {
   };
 
   const loadRefs = async () => {
-    const [t, c, tpl] = await Promise.all([
+    const [t, c, tpl, m, tx] = await Promise.all([
       api.get('/network/towers')
         .then((r) => { noteRead('الأبراج'); return r; })
         .catch((err) => { noteUnread('الأبراج', err); return null; }),
@@ -122,10 +150,20 @@ export default function RadioDevices() {
       api.get('/radios/templates')
         .then((r) => { noteRead('قوالب الراديو'); return r; })
         .catch((err) => { noteUnread('قوالب الراديو', err); return null; }),
+      api.get('/radios/meta')
+        .then((r) => r?.data?.data ?? null)
+        .catch(() => null),
+      api.get('/radios', { params: { category: 'transmitters' } })
+        .then((r) => r?.data?.data ?? [])
+        .catch(() => []),
     ]);
     setTowers(t?.data?.data ?? []);
     setClients((c?.data?.data ?? []).map((x: any) => ({ id: x.id, fullName: x.fullName })));
     setTemplates(tpl?.data?.data ?? []);
+    setMeta(m && typeof m === 'object' && !Array.isArray(m)
+      ? { vendors: m.vendors ?? [], models: m.models ?? [], statuses: m.statuses ?? [], kinds: m.kinds ?? [], roles: m.roles ?? [], lifecycles: m.lifecycles ?? [] }
+      : { vendors: [], models: [], statuses: [], kinds: [], roles: [], lifecycles: [] });
+    setTransmitters(Array.isArray(tx) ? tx : []);
   };
 
   useEffect(() => {
@@ -133,7 +171,7 @@ export default function RadioDevices() {
     return () => clearTimeout(t);
   }, [search]);
 
-  useEffect(() => { load(); }, [towerFilter, vendorFilter, statusFilter, q]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [towerFilter, vendorFilter, modelFilter, statusFilter, lifecycleFilter, ipFilter, category, q]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadGate(); loadRefs(); }, []);
 
   const counts = useMemo(() => radios.reduce((a: any, r) => {
@@ -151,10 +189,25 @@ export default function RadioDevices() {
       ...Object.fromEntries(Object.keys(emptyCard).map((k) => [k, r[k] ?? emptyCard[k]])),
       password: '',
       towerSiteId: r.towerSiteId ?? '', clientId: r.clientId ?? '', templateId: r.templateId ?? '',
+      parentDeviceId: r.parentDeviceId ?? '',
+      lifecycle: r.lifecycle || 'Approved',
       port: r.port ?? '',
     });
     setClearSecret(false);
     setCard(r);
+  };
+
+  const openDetail = async (r: any) => {
+    setDetailLoading(true);
+    setError('');
+    try {
+      const res = await api.get(`/radios/${r.id}/detail`);
+      setDetail(res.data?.data ?? null);
+    } catch (e: any) {
+      setError(e.response?.data?.message || 'فشل تحميل تفاصيل الجهاز');
+    } finally {
+      setDetailLoading(false);
+    }
   };
 
   const saveCard = async () => {
@@ -169,6 +222,8 @@ export default function RadioDevices() {
       // السرُّ كتابةٌ فقط: null = لا تغيير، "" = حذف ما هو محفوظ
       password: clearSecret ? '' : (form.password || null),
       towerSiteId: num(form.towerSiteId), clientId: num(form.clientId), templateId: num(form.templateId),
+      parentDeviceId: form.role === 'Receiver' ? num(form.parentDeviceId) : null,
+      lifecycle: form.lifecycle || null,
     };
     try {
       if (card.id) await api.put(`/radios/${card.id}`, payload);
@@ -365,22 +420,49 @@ export default function RadioDevices() {
       {error && <Alert severity="error" sx={{ mb: 2 }} onClose={() => setError('')}>{error}</Alert>}
       {success && <Alert severity="success" sx={{ mb: 2 }} onClose={() => setSuccess('')}>{success}</Alert>}
 
+      <Box display="flex" gap={1} mb={1.5} flexWrap="wrap" alignItems="center">
+        {CATEGORIES.map((c) => (
+          <Chip key={c.value} label={c.label} clickable
+            color={category === c.value ? 'primary' : 'default'}
+            variant={category === c.value ? 'filled' : 'outlined'}
+            onClick={() => setCategory(c.value)} />
+        ))}
+      </Box>
+
       <Box display="flex" gap={1} mb={2} flexWrap="wrap">
         {['', ...Object.keys(STATUS_COLOR)].map((s) => (
           <Chip key={s || 'all'} label={s ? `${STATUS_LABEL[s] ?? s} ${counts[s] || 0}` : `الكل ${radios.length}`}
             color={STATUS_COLOR[s] || 'primary'}
             variant={statusFilter === s ? 'filled' : 'outlined'} onClick={() => setStatusFilter(s)} />
         ))}
-        <TextField select size="small" value={towerFilter} sx={{ minWidth: 160 }}
+        <TextField select size="small" label="البرج" value={towerFilter} sx={{ minWidth: 160 }}
+          InputLabelProps={{ shrink: true }}
           onChange={(e) => setTowerFilter(e.target.value)}>
           <MenuItem value="">كل الأبراج</MenuItem>
           {towers.map((t) => <MenuItem key={t.id} value={t.id}>{t.name}</MenuItem>)}
         </TextField>
-        <TextField select size="small" value={vendorFilter} sx={{ minWidth: 140 }}
+        <TextField select size="small" label="الشركة" value={vendorFilter} sx={{ minWidth: 140 }}
+          InputLabelProps={{ shrink: true }}
           onChange={(e) => setVendorFilter(e.target.value)}>
-          <MenuItem value="">كل الماركات</MenuItem>
-          {VENDORS.map((v) => <MenuItem key={v} value={v}>{v}</MenuItem>)}
+          <MenuItem value="">كل الشركات</MenuItem>
+          {(meta.vendors.length ? meta.vendors : VENDORS).map((v: string) => <MenuItem key={v} value={v}>{v}</MenuItem>)}
         </TextField>
+        <TextField select size="small" label="الموديل" value={modelFilter} sx={{ minWidth: 150 }}
+          InputLabelProps={{ shrink: true }}
+          onChange={(e) => setModelFilter(e.target.value)}>
+          <MenuItem value="">كل الموديلات</MenuItem>
+          {(meta.models || []).map((m: string) => <MenuItem key={m} value={m}>{m}</MenuItem>)}
+        </TextField>
+        <TextField select size="small" label="الاعتماد" value={lifecycleFilter} sx={{ minWidth: 140 }}
+          InputLabelProps={{ shrink: true }}
+          onChange={(e) => setLifecycleFilter(e.target.value)}>
+          <MenuItem value="">كل حالات الاعتماد</MenuItem>
+          {LIFECYCLES.map((l) => <MenuItem key={l.value} value={l.value}>{l.label}</MenuItem>)}
+        </TextField>
+        <TextField size="small" label="نطاق IP" value={ipFilter} sx={{ minWidth: 190 }}
+          placeholder="10.0.0.0/24 أو 10.0.0.1-10.0.0.50"
+          InputLabelProps={{ shrink: true }}
+          onChange={(e) => setIpFilter(e.target.value)} />
         <Button size="small" variant="text" startIcon={<SaveIcon />}
           onClick={() => setTplDialog({ id: 0, name: '', description: '', loginPath: '/login', loginBody: '{"username":"${user}","password":"${pass}"}', readPath: '/', writeVerb: 'POST', writePath: '', writeBody: '', enablePath: '', disablePath: '', fieldMap: '{}', isActive: true })}>
           قوالب الأوامر ({templates.length})
@@ -432,6 +514,12 @@ export default function RadioDevices() {
                       {r.kind && <Chip size="small" variant="outlined" label={r.kind === 'Unknown' ? 'نوع غير محدّد' : r.kind} />}
                       {r.towerSiteName && <Chip size="small" label={r.towerSiteName} color="info" />}
                       {r.clientName && <Chip size="small" label={r.clientName} />}
+                      {r.parentDeviceName && <Chip size="small" label={`مرتبط بـ ${r.parentDeviceName}`} color="secondary" />}
+                      {r.lifecycle && r.lifecycle !== 'Approved' && (
+                        <Chip size="small" color={r.lifecycle === 'Rejected' ? 'error' : 'warning'}
+                          label={LIFECYCLE_LABEL[r.lifecycle] || r.lifecycle} />
+                      )}
+                      {r.needsRelationReview && <Chip size="small" color="warning" variant="outlined" label="يحتاج مراجعة" />}
                     </Box>
                   </TableCell>
                   <TableCell>
@@ -470,6 +558,11 @@ export default function RadioDevices() {
                     </Typography>
                   </TableCell>
                   <TableCell align="center">
+                    <Tooltip title="تفاصيل الجهاز وعلاقاته"><span>
+                      <IconButton size="small" aria-label="تفاصيل الجهاز" onClick={() => openDetail(r)}>
+                        <InfoIcon fontSize="small" />
+                      </IconButton>
+                    </span></Tooltip>
                     <Tooltip title="قراءة حيّة"><span>
                       <IconButton size="small" aria-label="قراءة حيّة" onClick={() => readOne(r)} disabled={busy !== 0}>
                         {busy === r.id ? <CircularProgress size={16} /> : <ReadIcon fontSize="small" />}
@@ -516,8 +609,27 @@ export default function RadioDevices() {
             </Grid>
             <Grid item xs={6} md={3}>
               <TextField select fullWidth label="الدور" value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value })}>
+                onChange={(e) => setForm({ ...form, role: e.target.value, parentDeviceId: e.target.value === 'Receiver' ? form.parentDeviceId : '' })}>
                 {ROLES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
+              </TextField>
+            </Grid>
+
+            {form.role === 'Receiver' && (
+              <Grid item xs={12} md={6}>
+                <TextField select fullWidth label="المرسِل المرتبط" value={form.parentDeviceId}
+                  helperText="لا يُخمَّن تلقائياً: إن لم تُحدَّد العلاقة يظهر الجهاز للمراجعة"
+                  onChange={(e) => setForm({ ...form, parentDeviceId: e.target.value })}>
+                  <MenuItem value="">— غير محدَّدة (للمراجعة) —</MenuItem>
+                  {transmitters.filter((t: any) => t.id !== card?.id).map((t: any) => (
+                    <MenuItem key={t.id} value={t.id}>{t.name}{t.managementIp ? ` — ${t.managementIp}` : ''}</MenuItem>
+                  ))}
+                </TextField>
+              </Grid>
+            )}
+            <Grid item xs={6} md={3}>
+              <TextField select fullWidth label="حالة الاعتماد" value={form.lifecycle || 'Approved'}
+                onChange={(e) => setForm({ ...form, lifecycle: e.target.value })}>
+                {LIFECYCLES.map((l) => <MenuItem key={l.value} value={l.value}>{l.label}</MenuItem>)}
               </TextField>
             </Grid>
 
@@ -608,6 +720,119 @@ export default function RadioDevices() {
         <DialogActions>
           <Button onClick={() => setCard(null)} color="inherit">إلغاء</Button>
           <Button variant="contained" disabled={saving} onClick={saveCard}>{saving ? 'حفظ…' : 'حفظ'}</Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* تفاصيل الجهاز وعلاقاته */}
+      <Dialog open={detailLoading || !!detail} onClose={() => { if (!detailLoading) setDetail(null); }} maxWidth="md" fullWidth scroll="body">
+        <DialogTitle>{detail?.device?.name ? `تفاصيل الجهاز: ${detail.device.name}` : 'تفاصيل الجهاز'}</DialogTitle>
+        <DialogContent>
+          {detailLoading ? <LinearProgress /> : detail && (
+            <>
+              {(detail.reviewNotes || []).length > 0 && (
+                <Alert severity="warning" sx={{ mb: 2 }}>
+                  {(detail.reviewNotes || []).map((n: string, i: number) => (
+                    <Typography key={i} variant="body2">{n}</Typography>
+                  ))}
+                </Alert>
+              )}
+
+              <Typography variant="subtitle2" gutterBottom>بيانات الجهاز</Typography>
+              <Grid container spacing={1.5} sx={{ mb: 2 }}>
+                {(() => {
+                  const d = detail.device || {};
+                  const rows: [string, any][] = [
+                    ['الاسم', d.name],
+                    ['الدور', ROLES.find((x) => x.value === d.role)?.label || d.role],
+                    ['النوع', d.kind === 'Unknown' ? 'نوع غير محدّد' : d.kind],
+                    ['الشركة', d.vendor],
+                    ['الموديل', d.model || '—'],
+                    ['الرقم التسلسلي', d.serialNumber || '—'],
+                    ['MAC', d.macAddress || '—'],
+                    ['IP الإدارة', `${d.managementIp || '—'}:${d.port ?? '—'} ${d.useTls ? 'https' : 'http'}`],
+                    ['اسم المستخدم', d.username || '—'],
+                    ['السر', d.hasPassword ? 'محفوظ مشفّراً' : 'غير محفوظ'],
+                    ['البرج', d.towerSiteName || '—'],
+                    ['المشترك', d.clientName || '—'],
+                    ['المرسِل المرتبط', d.parentDeviceName || '—'],
+                    ['حالة الاعتماد', LIFECYCLE_LABEL[d.lifecycle] || d.lifecycle || '—'],
+                    ['مصدر التسجيل', d.discoverySource || '—'],
+                    ['الحالة', STATUS_LABEL[d.status] ?? d.status ?? '—'],
+                    ['آخر قراءة', when(d.configReadAt)],
+                    ['التردد', d.frequencyMHz == null ? '—' : `${d.frequencyMHz} MHz`],
+                    ['عرض القناة', d.channelWidthMHz == null ? '—' : `${d.channelWidthMHz} MHz`],
+                    ['القدرة', d.txPowerDbm == null ? '—' : `${d.txPowerDbm} dBm`],
+                    ['SSID', d.ssid || '—'],
+                    ['الوضع', d.mode || '—'],
+                    ['الاستقطاب', d.polarity || '—'],
+                    ['فاصل الحماية', d.guardInterval || '—'],
+                    ['الإشارة', d.signalDbm == null ? '—' : `${d.signalDbm} dBm`],
+                    ['الضوضاء', d.noiseDbm == null ? '—' : `${d.noiseDbm} dBm`],
+                    ['نسبة الإشارة للضوضاء', d.snrDb == null ? '—' : `${d.snrDb} dB`],
+                    ['مدة التشغيل', d.uptimeSeconds == null ? '—' : `${d.uptimeSeconds} ثانية`],
+                    ['حمل المعالج', d.cpuLoadPercent == null ? '—' : `${d.cpuLoadPercent}%`],
+                    ['ذاكرة مستعملة', d.memoryUsedPercent == null ? '—' : `${d.memoryUsedPercent}%`],
+                    ['الأجهزة المتصلة', d.connectedClients == null ? '—' : `${d.connectedClients} جهاز`],
+                    ['ملاحظات', d.notes || '—'],
+                  ];
+                  return rows.map(([label, value]) => (
+                    <Grid item xs={6} md={4} key={label}>
+                      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
+                      <Typography variant="body2">{value === '' || value == null ? '—' : String(value)}</Typography>
+                    </Grid>
+                  ));
+                })()}
+              </Grid>
+
+              <Divider sx={{ my: 1.5 }} />
+              <Typography variant="subtitle2" gutterBottom>العلاقات</Typography>
+              <Typography variant="body2" sx={{ mb: 0.5 }}>
+                <strong>المرسِل المرتبط:</strong>{' '}
+                {detail.parent ? `${detail.parent.name} (${detail.parent.managementIp || '—'})` : 'غير محدَّد'}
+              </Typography>
+              <Typography variant="body2" sx={{ mb: 0.5 }}>
+                <strong>المستقبِلات التابعة:</strong>{' '}
+                {(detail.children || []).length === 0
+                  ? 'لا شيء'
+                  : (detail.children || []).map((c: any) => `${c.name} (${c.managementIp || '—'})`).join('، ')}
+              </Typography>
+              <Box mt={1}>
+                <Typography variant="body2" gutterBottom><strong>وصلات PTP المرتبطة:</strong></Typography>
+                {(detail.ptpLinks || []).length === 0 ? (
+                  <Typography variant="body2" color="text.secondary">لا وصلات مرتبطة بهذا الجهاز</Typography>
+                ) : (
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>الوصلة</TableCell>
+                        <TableCell>الطرف الآخر</TableCell>
+                        <TableCell>من ← إلى</TableCell>
+                        <TableCell>الحالة</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(detail.ptpLinks || []).map((l: any) => (
+                        <TableRow key={`${l.linkId}-${l.side}`}>
+                          <TableCell>{l.name}</TableCell>
+                          <TableCell>{l.peerDeviceName || (l.peerTowerName || '—')}</TableCell>
+                          <TableCell>{l.fromTowerName || '—'} ← {l.toTowerName || '—'}</TableCell>
+                          <TableCell>
+                            {STATUS_LABEL[l.status] ?? l.status}
+                            {(!l.fromLinked || !l.toLinked) && (
+                              <Chip size="small" color="warning" variant="outlined" label="طرف غير مرتبط" sx={{ ml: 0.5 }} />
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </Box>
+            </>
+          )}
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => setDetail(null)} color="inherit">إغلاق</Button>
         </DialogActions>
       </Dialog>
 

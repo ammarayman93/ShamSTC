@@ -32,7 +32,8 @@ const BANDS = ['5 GHz', '6 GHz', '11 GHz', '18 GHz', '23 GHz', '60 GHz', 'أخر
 const STATUSES = ['Online', 'Offline', 'Degraded', 'Unknown'];
 
 const emptyForm: any = {
-  name: '', fromTowerSiteId: '', toTowerSiteId: '', fromEndpoint: '', toEndpoint: '',
+  name: '', fromTowerSiteId: '', toTowerSiteId: '', fromDeviceId: '', toDeviceId: '',
+  fromEndpoint: '', toEndpoint: '',
   isExternalTower: false, isBackup: false, linkRole: 'Backbone',
   band: '', frequency: '', channelWidth: '', modulation: '', distanceKm: '', capacityMbps: '',
   status: 'Unknown', notes: '',
@@ -47,6 +48,7 @@ export default function PtpLinks() {
   const ask = useConfirm();
   const [links, setLinks] = useState<any[]>([]);
   const [towers, setTowers] = useState<any[]>([]);
+  const [radios, setRadios] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
@@ -84,8 +86,19 @@ export default function PtpLinks() {
     }
   };
 
+  const loadRadioOptions = async () => {
+    try {
+      const res = await api.get('/radios');
+      const data = res.data?.data;
+      setRadios(Array.isArray(data) ? data : []);
+    } catch (err) {
+      noteUnread('أجهزة الراديو', err);
+      setRadios([]);
+    }
+  };
+
   useEffect(() => { load(); }, [towerFilter, status]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { loadTowers(); }, []);
+  useEffect(() => { loadTowers(); loadRadioOptions(); }, []);
 
   const counts = useMemo(() => links.reduce((a: any, l) => {
     a[l.status] = (a[l.status] || 0) + 1;
@@ -103,6 +116,7 @@ export default function PtpLinks() {
       ...emptyForm,
       ...Object.fromEntries(Object.keys(emptyForm).map((k) => [k, l[k] ?? emptyForm[k]])),
       name: l.name, fromTowerSiteId: l.fromTowerId ?? '', toTowerSiteId: l.toTowerId ?? '',
+      fromDeviceId: l.fromDeviceId ?? '', toDeviceId: l.toDeviceId ?? '',
       fromEndpoint: l.fromTowerName && !l.fromTowerId ? l.fromTowerName : '',
       toEndpoint: l.toTowerName && !l.toTowerId ? l.toTowerName : '',
       fromPassword: '', toPassword: '', fromUnlockKey: '', toUnlockKey: '',
@@ -141,6 +155,8 @@ export default function PtpLinks() {
       ...form,
       fromTowerSiteId: num(form.fromTowerSiteId),
       toTowerSiteId: num(form.toTowerSiteId),
+      fromDeviceId: num(form.fromDeviceId),
+      toDeviceId: num(form.toDeviceId),
       distanceKm: num(form.distanceKm),
       capacityMbps: num(form.capacityMbps),
       fromEndpoint: form.fromEndpoint || null,
@@ -175,13 +191,24 @@ export default function PtpLinks() {
     }
   };
 
-  const sideSelect = (idKey: string, label: string, endpointKey: string) => (
+  const sideSelect = (idKey: string, deviceKey: string, label: string, endpointKey: string) => (
     <>
       <TextField select fullWidth size="small" label={label} value={form[idKey]}
         helperText="أو اكتب اسماً حراً بالأسفل لغير المسجّل"
         onChange={(e) => setForm({ ...form, [idKey]: e.target.value })}>
         <MenuItem value="">— برج حر / غير مسجّل —</MenuItem>
         {towers.map((t) => <MenuItem key={t.id} value={t.id}>{t.name}{t.code ? ` (${t.code})` : ''}</MenuItem>)}
+      </TextField>
+      <TextField select fullWidth size="small" label={`${label} — جهاز مسجَّل`} value={form[deviceKey]}
+        helperText="رابطٌ ببطاقة جهاز راديو؛ اتركه فارغاً إن لم تتأكّد العلاقة"
+        onChange={(e) => setForm({ ...form, [deviceKey]: e.target.value })}>
+        <MenuItem value="">— غير مرتبط (للمراجعة) —</MenuItem>
+        {radios.filter((r: any) => String(r.id) !== String(deviceKey === 'fromDeviceId' ? form.toDeviceId : form.fromDeviceId))
+          .map((r: any) => (
+            <MenuItem key={r.id} value={r.id}>
+              {r.name}{r.managementIp ? ` — ${r.managementIp}` : ''}
+            </MenuItem>
+          ))}
       </TextField>
       <TextField fullWidth size="small" label="اسم الطرف" value={form[endpointKey]}
         onChange={(e) => setForm({ ...form, [endpointKey]: e.target.value })} />
@@ -306,11 +333,19 @@ export default function PtpLinks() {
                           {l.isExternalTower && <Chip size="small" color="warning" label="برج الغير" />}
                           {l.stale && <Chip size="small" label="بلا قياس" />}
                           {(!l.fromTowerName || !l.toTowerName) && <Chip size="small" color="warning" label="طرف غير مؤكّد" />}
+                          {l.relationReview && <Chip size="small" color="warning" variant="outlined" label="يحتاج مراجعة" />}
                         </Box>
                       </Box>
                     </Box>
                   </TableCell>
-                  <TableCell>{l.fromTowerName || '—'} ← {l.toTowerName || '—'}</TableCell>
+                  <TableCell>
+                    <Typography variant="body2">{l.fromDeviceName || l.fromTowerName || '—'} ← {l.toDeviceName || l.toTowerName || '—'}</Typography>
+                    {(l.fromDeviceName || l.toDeviceName) && (
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        {l.fromTowerName || '—'} ← {l.toTowerName || '—'}
+                      </Typography>
+                    )}
+                  </TableCell>
                   <TableCell>{ROLES.find((r) => r.value === l.linkRole)?.label.split(' —')[0] || l.linkRole}</TableCell>
                   <TableCell>
                     <Typography variant="caption">
@@ -365,10 +400,10 @@ export default function PtpLinks() {
             </Grid>
 
             <Grid item xs={12} md={3}>
-              {sideSelect('fromTowerSiteId', 'البرج الأول', 'fromEndpoint')}
+              {sideSelect('fromTowerSiteId', 'fromDeviceId', 'البرج الأول', 'fromEndpoint')}
             </Grid>
             <Grid item xs={12} md={3}>
-              {sideSelect('toTowerSiteId', 'البرج الثاني', 'toEndpoint')}
+              {sideSelect('toTowerSiteId', 'toDeviceId', 'البرج الثاني', 'toEndpoint')}
             </Grid>
             <Grid item xs={12} md={6}>
               <Grid container spacing={1}>

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using ISPSystem.Data;
@@ -31,6 +32,7 @@ namespace ISPSystem.Services
     {
         private static readonly string[] KnownVendors =
             { "MikroTik", "Ubiquiti", "Mimosa", "Cambium", "TaRdya", "Generic" };
+        private static readonly string[] Lifecycles = { "Approved", "Pending", "Rejected" };
 
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
@@ -88,15 +90,63 @@ namespace ISPSystem.Services
         // السجل: قائمة + بطاقة
         // =========================================================
 
-        public async Task<List<RadioDevice>> GetDevices(int? towerId, string vendor, string status, string search)
+        public async Task<List<RadioDevice>> GetDevices(int? towerId, string vendor, string status, string search,
+            string model = null, string ipRange = null, string role = null, string kind = null,
+            string lifecycle = null, string category = null)
         {
             var q = _context.RadioDevices.AsNoTracking().AsQueryable();
 
             if (towerId != null) q = q.Where(d => d.TowerSiteId == towerId);
             if (!string.IsNullOrWhiteSpace(vendor))
-                q = q.Where(d => d.Vendor == vendor);
+            {
+                var v = vendor.Trim();
+                q = q.Where(d => d.Vendor == v);
+            }
             if (!string.IsNullOrWhiteSpace(status))
-                q = q.Where(d => d.Status == status);
+            {
+                var st = status.Trim();
+                q = q.Where(d => d.Status == st);
+            }
+            if (!string.IsNullOrWhiteSpace(model))
+            {
+                var m = model.Trim();
+                q = q.Where(d => d.Model == m);
+            }
+            if (!string.IsNullOrWhiteSpace(kind))
+            {
+                var k = kind.Trim();
+                q = q.Where(d => d.Kind == k);
+            }
+            if (!string.IsNullOrWhiteSpace(role))
+            {
+                var r = RoleOr(role);
+                if (string.Equals(role.Trim(), "Unknown", StringComparison.OrdinalIgnoreCase))
+                    q = q.Where(d => d.Role != "Transmitter" && d.Role != "Receiver");
+                else if (r == "Unknown")
+                    throw new Exception("دور غير معروف — استخدم Transmitter أو Receiver أو Unknown");
+                else
+                    q = q.Where(d => d.Role == r);
+            }
+            if (!string.IsNullOrWhiteSpace(lifecycle))
+            {
+                var lc = NormalizeLifecycleOrNull(lifecycle);
+                if (lc == null)
+                    throw new Exception("نمط الحياة غير معروف — استخدم Approved أو Pending أو Rejected");
+                q = q.Where(d => d.Lifecycle == lc);
+            }
+            if (!string.IsNullOrWhiteSpace(category))
+            {
+                var c = category.Trim().ToLowerInvariant();
+                if (c == "transmitters" || c == "transmitter")
+                    q = q.Where(d => d.Role == "Transmitter");
+                else if (c == "receivers" || c == "receiver")
+                    q = q.Where(d => d.Role == "Receiver");
+                else if (c == "ptp" || c == "ptp-links" || c == "ptplinks")
+                    q = q.Where(d => d.Kind == "PtP"
+                        || _context.PtpLinks.Any(l => l.FromDeviceId == d.Id || l.ToDeviceId == d.Id));
+                else if (c != "all")
+                    throw new Exception("تصنيف غير معروف");
+            }
             if (!string.IsNullOrWhiteSpace(search))
             {
                 var s = search.Trim();
@@ -105,7 +155,82 @@ namespace ISPSystem.Services
                                  || d.MacAddress.Contains(s) || d.SerialNumber.Contains(s));
             }
 
-            return await q.OrderBy(d => d.TowerSiteId).ThenBy(d => d.Name).ToListAsync();
+            var list = await q.OrderBy(d => d.TowerSiteId).ThenBy(d => d.Name).ToListAsync();
+            if (!string.IsNullOrWhiteSpace(ipRange))
+            {
+                var matches = IpRangePredicate(ipRange);
+                list = list.Where(d => matches(d.ManagementIp)).ToList();
+            }
+            return list;
+        }
+
+        /// <summary>
+        /// مصفاة نطاق IP: عنوانٌ واحد أو CIDR أو مدى بشرطة أو بادئة تنتهي بنقطة.
+        /// تُطابق نصَّ الإدارة كما هو مخزَّن، ولا تُخمَّن عناوين الجهاز من حقولٍ أخرى.
+        /// </summary>
+        public static Func<string, bool> IpRangePredicate(string spec)
+        {
+            if (string.IsNullOrWhiteSpace(spec)) return _ => true;
+            var text = spec.Trim();
+            if (text.EndsWith(".", StringComparison.Ordinal))
+                return ip => !string.IsNullOrWhiteSpace(ip) && ip.Trim().StartsWith(text, StringComparison.OrdinalIgnoreCase);
+
+            if (text.Contains('/'))
+            {
+                var parts = text.Split('/', 2);
+                if (!IPAddress.TryParse(parts[0].Trim(), out var network) || !int.TryParse(parts[1].Trim(), out var prefix))
+                    throw new Exception("صيغة نطاق IP غير صالحة — استخدم CIDR مثل 10.0.0.0/24 أو مدى مثل 10.0.0.1-10.0.0.50");
+                var nb = network.GetAddressBytes();
+                if (prefix < 0 || prefix > nb.Length * 8)
+                    throw new Exception("طول بادئة CIDR غير صالح");
+                return ip =>
+                {
+                    if (!IPAddress.TryParse((ip ?? "").Trim(), out var addr)) return false;
+                    var ab = addr.GetAddressBytes();
+                    if (ab.Length != nb.Length) return false;
+                    int full = prefix / 8, rem = prefix % 8;
+                    for (int i = 0; i < full; i++) if (ab[i] != nb[i]) return false;
+                    if (rem > 0)
+                    {
+                        int mask = (0xFF << (8 - rem)) & 0xFF;
+                        if ((ab[full] & mask) != (nb[full] & mask)) return false;
+                    }
+                    return true;
+                };
+            }
+
+            if (text.Contains('-'))
+            {
+                var parts = text.Split('-', 2);
+                if (!IPAddress.TryParse(parts[0].Trim(), out var first) || !IPAddress.TryParse(parts[1].Trim(), out var last))
+                    throw new Exception("صيغة نطاق IP غير صالحة — استخدم CIDR مثل 10.0.0.0/24 أو مدى مثل 10.0.0.1-10.0.0.50");
+                var sb = first.GetAddressBytes();
+                var eb = last.GetAddressBytes();
+                if (sb.Length != eb.Length || CompareBytes(sb, eb) > 0)
+                    throw new Exception("مدى IP غير صالح: البداية يجب أن تسبق النهاية");
+                return ip =>
+                {
+                    if (!IPAddress.TryParse((ip ?? "").Trim(), out var addr)) return false;
+                    var ab = addr.GetAddressBytes();
+                    if (ab.Length != sb.Length) return false;
+                    return CompareBytes(ab, sb) >= 0 && CompareBytes(ab, eb) <= 0;
+                };
+            }
+
+            if (!IPAddress.TryParse(text, out var single))
+                throw new Exception("صيغة نطاق IP غير صالحة — أدخل عنواناً أو CIDR أو مدى");
+            var target = single.GetAddressBytes();
+            return ip => IPAddress.TryParse((ip ?? "").Trim(), out var addr)
+                         && CompareBytes(addr.GetAddressBytes(), target) == 0;
+        }
+
+        private static int CompareBytes(byte[] a, byte[] b)
+        {
+            for (int i = 0; i < a.Length && i < b.Length; i++)
+            {
+                if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
+            }
+            return a.Length.CompareTo(b.Length);
         }
 
         public async Task<RadioDevice> GetDevice(int id)
@@ -115,6 +240,7 @@ namespace ISPSystem.Services
         public async Task<RadioDevice> Create(RadioDevice input)
         {
             await using var gate = await DiscoveryInventory.EnterAsync(_context);
+            if (RoleOr(input.Role) != "Receiver") input.ParentDeviceId = null;
             await Validate(input, null);
 
             var device = new RadioDevice
@@ -135,6 +261,12 @@ namespace ISPSystem.Services
                 TemplateId = input.TemplateId,
                 TowerSiteId = input.TowerSiteId,
                 ClientId = input.ClientId,
+                ParentDeviceId = input.ParentDeviceId,
+                Lifecycle = NormalizeLifecycleOrNull(input.Lifecycle) ?? "Approved",
+                DiscoverySource = Trim(input.DiscoverySource) ?? "Manual",
+                DiscoveredAt = input.DiscoveredAt,
+                ApprovedAt = input.ApprovedAt,
+                ApprovedByUserId = input.ApprovedByUserId,
                 Status = "Unknown",
                 Notes = Trim(input.Notes),
                 CreatedAt = DateTime.Now
@@ -156,6 +288,7 @@ namespace ISPSystem.Services
             if (device == null) return null;
 
             input.TemplateId = input.TemplateId ?? device.TemplateId;
+            if (RoleOr(input.Role) != "Receiver") input.ParentDeviceId = null;
             await Validate(input, id);
 
             await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.RadioKind, device.Id,
@@ -181,6 +314,9 @@ namespace ISPSystem.Services
             device.TemplateId = input.TemplateId;
             device.TowerSiteId = input.TowerSiteId;
             device.ClientId = input.ClientId;
+            device.ParentDeviceId = input.ParentDeviceId;
+            var lifecycle = NormalizeLifecycleOrNull(input.Lifecycle);
+            if (lifecycle != null) device.Lifecycle = lifecycle;
             device.Notes = Trim(input.Notes);
             device.UpdatedAt = DateTime.Now;
             await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.RadioKind, device.Id,
@@ -200,6 +336,11 @@ namespace ISPSystem.Services
             await using var gate = await DiscoveryInventory.EnterAsync(_context);
             var device = await _context.RadioDevices.FirstOrDefaultAsync(d => d.Id == id);
             if (device == null) return false;
+
+            if (await _context.RadioDevices.AnyAsync(d => d.ParentDeviceId == id))
+                throw new Exception("لا يمكن حذف الجهاز: توجد مستقبلات مرتبطة به — افصل العلاقة أولاً");
+            if (await _context.PtpLinks.AnyAsync(l => l.FromDeviceId == id || l.ToDeviceId == id))
+                throw new Exception("لا يمكن حذف الجهاز: مرتبط بوصلة PTP — افصل الوصلة أولاً");
 
             await DiscoveryInventory.MarkAsync(_context, DiscoveryInventory.RadioKind, device.Id,
                 device.TowerSiteId, device.MacAddress, device.ManagementIp, deleted: true);
@@ -557,7 +698,7 @@ namespace ISPSystem.Services
         {
             if (d == null) return null;
 
-            string towerName = null, clientName = null, templateName = null;
+            string towerName = null, clientName = null, templateName = null, parentName = null;
 
             if (d.TowerSiteId != null)
                 towerName = await _context.TowerSites.Where(t => t.Id == d.TowerSiteId)
@@ -565,6 +706,9 @@ namespace ISPSystem.Services
             if (d.ClientId != null)
                 clientName = await _context.Clients.Where(c => c.Id == d.ClientId)
                     .Select(c => c.FullName).FirstOrDefaultAsync();
+            if (d.ParentDeviceId != null)
+                parentName = await _context.RadioDevices.Where(x => x.Id == d.ParentDeviceId)
+                    .Select(x => x.Name).FirstOrDefaultAsync();
 
             var templateId = d.TemplateId ?? (await _context.RadioDevices
                 .Where(x => x.Id == d.Id).Select(x => x.TemplateId).FirstOrDefaultAsync());
@@ -573,7 +717,7 @@ namespace ISPSystem.Services
                     .Select(t => t.Name).FirstOrDefaultAsync();
 
             return RadioDeviceResponse.From(d, towerName, clientName, templateName,
-                DriverFor(d).Name, DateTime.Now);
+                DriverFor(d).Name, DateTime.Now, parentName);
         }
 
         public async Task<List<RadioDeviceResponse>> ShapeMany(List<RadioDevice> devices)
@@ -583,6 +727,7 @@ namespace ISPSystem.Services
             var towerIds = devices.Where(d => d.TowerSiteId != null).Select(d => d.TowerSiteId.Value).Distinct().ToList();
             var clientIds = devices.Where(d => d.ClientId != null).Select(d => d.ClientId.Value).Distinct().ToList();
             var templateIds = devices.Where(d => d.TemplateId != null).Select(d => d.TemplateId.Value).Distinct().ToList();
+            var parentIds = devices.Where(d => d.ParentDeviceId != null).Select(d => d.ParentDeviceId.Value).Distinct().ToList();
 
             var towers = await _context.TowerSites.Where(t => towerIds.Contains(t.Id))
                 .ToDictionaryAsync(t => t.Id, t => t.Name);
@@ -590,13 +735,137 @@ namespace ISPSystem.Services
                 .ToDictionaryAsync(c => c.Id, c => c.FullName);
             var templates = await _context.RadioCommandTemplates.Where(t => templateIds.Contains(t.Id))
                 .ToDictionaryAsync(t => t.Id, t => t.Name);
+            var parents = await _context.RadioDevices.Where(p => parentIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.Name);
 
             var now = DateTime.Now;
             return devices.Select(d => RadioDeviceResponse.From(d,
                 d.TowerSiteId != null && towers.TryGetValue(d.TowerSiteId.Value, out var tn) ? tn : null,
                 d.ClientId != null && clients.TryGetValue(d.ClientId.Value, out var cn) ? cn : null,
                 d.TemplateId != null && templates.TryGetValue(d.TemplateId.Value, out var tm) ? tm : null,
-                DriverFor(d).Name, now)).ToList();
+                DriverFor(d).Name, now,
+                d.ParentDeviceId != null && parents.TryGetValue(d.ParentDeviceId.Value, out var pn) ? pn : null)).ToList();
+        }
+
+        public async Task<RadioDeviceDetailResponse> GetDetail(int id)
+        {
+            var device = await GetDevice(id);
+            if (device == null) return null;
+
+            var parent = device.ParentDeviceId == null
+                ? null
+                : await _context.RadioDevices.AsNoTracking().FirstOrDefaultAsync(d => d.Id == device.ParentDeviceId);
+
+            var children = await _context.RadioDevices.AsNoTracking()
+                .Where(d => d.ParentDeviceId == id)
+                .OrderBy(d => d.Name).ToListAsync();
+
+            var links = await _context.PtpLinks.AsNoTracking()
+                .Include(l => l.FromDevice)
+                .Include(l => l.ToDevice)
+                .Include(l => l.FromTowerSite)
+                .Include(l => l.ToTowerSite)
+                .Where(l => l.FromDeviceId == id || l.ToDeviceId == id)
+                .OrderBy(l => l.Name).ToListAsync();
+
+            var towerIds = new HashSet<int>();
+            void AddTower(int? towerId) { if (towerId != null) towerIds.Add(towerId.Value); }
+            AddTower(device.TowerSiteId);
+            if (parent != null) AddTower(parent.TowerSiteId);
+            foreach (var child in children) AddTower(child.TowerSiteId);
+            foreach (var link in links)
+            {
+                AddTower(link.FromDevice?.TowerSiteId);
+                AddTower(link.ToDevice?.TowerSiteId);
+                AddTower(link.FromTowerSiteId);
+                AddTower(link.ToTowerSiteId);
+            }
+            var towers = await _context.TowerSites.Where(t => towerIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, t => t.Name);
+            string TowerName(int? towerId)
+                => towerId != null && towers.TryGetValue(towerId.Value, out var tn) ? tn : null;
+
+            RadioDeviceSummary Summary(RadioDevice d) => new RadioDeviceSummary
+            {
+                Id = d.Id,
+                Name = d.Name,
+                Vendor = d.Vendor,
+                Role = d.Role,
+                Kind = d.Kind,
+                Model = d.Model,
+                ManagementIp = d.ManagementIp,
+                Status = d.Status,
+                Lifecycle = string.IsNullOrWhiteSpace(d.Lifecycle) ? "Approved" : d.Lifecycle,
+                TowerSiteId = d.TowerSiteId,
+                TowerSiteName = TowerName(d.TowerSiteId)
+            };
+
+            var detail = new RadioDeviceDetailResponse
+            {
+                Device = await Shape(device),
+                Parent = parent == null ? null : Summary(parent),
+                Children = children.Select(Summary).ToList(),
+                PtpLinks = links.Select(l =>
+                {
+                    var isFrom = l.FromDeviceId == id;
+                    var peer = isFrom ? l.ToDevice : l.FromDevice;
+                    return new RadioPtpRelation
+                    {
+                        LinkId = l.Id,
+                        Name = l.Name,
+                        LinkRole = l.LinkRole,
+                        Status = l.Status,
+                        Side = isFrom ? "From" : "To",
+                        PeerDeviceId = peer?.Id,
+                        PeerDeviceName = peer?.Name,
+                        PeerTowerName = peer != null ? TowerName(peer.TowerSiteId) : null,
+                        FromTowerName = l.FromDevice != null
+                            ? (TowerName(l.FromDevice.TowerSiteId) ?? l.FromTowerSite?.Name ?? l.FromEndpoint)
+                            : (l.FromTowerSite?.Name ?? l.FromEndpoint),
+                        ToTowerName = l.ToDevice != null
+                            ? (TowerName(l.ToDevice.TowerSiteId) ?? l.ToTowerSite?.Name ?? l.ToEndpoint)
+                            : (l.ToTowerSite?.Name ?? l.ToEndpoint),
+                        FromLinked = l.FromDeviceId != null,
+                        ToLinked = l.ToDeviceId != null
+                    };
+                }).ToList()
+            };
+
+            var role = RoleOr(device.Role);
+            if (role == "Receiver" && device.ParentDeviceId == null)
+                detail.ReviewNotes.Add("مستقبِل بلا مرسِل مرتبط: العلاقة غير محدَّدة وتحتاج مراجعة يدوية");
+            if (role != "Transmitter" && role != "Receiver")
+                detail.ReviewNotes.Add("دور الجهاز غير محدَّد: صُنِّف للمراجعة دون تخمين");
+            if (parent != null && RoleOr(parent.Role) != "Transmitter")
+                detail.ReviewNotes.Add("الجهاز المرتبط ليس مرسِلاً: راجع العلاقة");
+            foreach (var link in links)
+            {
+                if (link.FromDeviceId == null || link.ToDeviceId == null)
+                    detail.ReviewNotes.Add($"وصلة «{link.Name}» فيها طرفٌ غير مرتبط بجهاز مسجَّل: راجعها دون تخمين");
+            }
+
+            return detail;
+        }
+
+        public async Task<RadioInventoryMetaResponse> GetMeta()
+        {
+            return new RadioInventoryMetaResponse
+            {
+                Vendors = await _context.RadioDevices.AsNoTracking()
+                    .Where(d => d.Vendor != null && d.Vendor != "")
+                    .Select(d => d.Vendor).Distinct().OrderBy(v => v).ToListAsync(),
+                Models = await _context.RadioDevices.AsNoTracking()
+                    .Where(d => d.Model != null && d.Model != "")
+                    .Select(d => d.Model).Distinct().OrderBy(m => m).ToListAsync(),
+                Statuses = await _context.RadioDevices.AsNoTracking()
+                    .Where(d => d.Status != null && d.Status != "")
+                    .Select(d => d.Status).Distinct().OrderBy(s => s).ToListAsync(),
+                Kinds = await _context.RadioDevices.AsNoTracking()
+                    .Where(d => d.Kind != null && d.Kind != "")
+                    .Select(d => d.Kind).Distinct().OrderBy(k => k).ToListAsync(),
+                Roles = new List<string> { "Transmitter", "Receiver", "Unknown" },
+                Lifecycles = Lifecycles.ToList()
+            };
         }
 
         // =========================================================
@@ -757,6 +1026,38 @@ namespace ISPSystem.Services
             if (input.TemplateId != null && !await _context.RadioCommandTemplates.AnyAsync(t => t.Id == input.TemplateId))
                 throw new Exception("القالب المحدد غير موجود");
 
+            if (!string.IsNullOrWhiteSpace(input.Lifecycle) && NormalizeLifecycleOrNull(input.Lifecycle) == null)
+                throw new Exception("نمط الحياة غير معروف — استخدم Approved أو Pending أو Rejected");
+
+            if (input.ParentDeviceId != null)
+            {
+                if (RoleOr(input.Role) != "Receiver")
+                    throw new Exception("لا يُربط بمرسلٍ إلا جهازٌ دورُه مستقبِل");
+                if (currentId != null && input.ParentDeviceId == currentId)
+                    throw new Exception("لا يرتبط الجهاز بنفسه");
+
+                var parent = await _context.RadioDevices.AsNoTracking()
+                    .Where(d => d.Id == input.ParentDeviceId)
+                    .Select(d => new { d.Id, d.Role, d.ParentDeviceId })
+                    .FirstOrDefaultAsync();
+                if (parent == null)
+                    throw new Exception("الجهاز المرسِل المحدد غير موجود");
+                if (RoleOr(parent.Role) != "Transmitter")
+                    throw new Exception("الجهاز المرتبط يجب أن يكون مرسِلاً");
+
+                var walkId = parent.ParentDeviceId;
+                var guard = 0;
+                while (walkId != null && guard++ < 64)
+                {
+                    if (currentId != null && walkId == currentId)
+                        throw new Exception("دورة في علاقة الأجهزة — لا يُربط الجهاز بسلسلةٍ تعود إليه");
+                    walkId = await _context.RadioDevices.AsNoTracking()
+                        .Where(d => d.Id == walkId)
+                        .Select(d => d.ParentDeviceId)
+                        .FirstOrDefaultAsync();
+                }
+            }
+
             var vendor = VendorOr(input.Vendor);
             if (!KnownVendors.Contains(vendor, StringComparer.OrdinalIgnoreCase) && input.TemplateId == null)
                 throw new Exception($"ماركة غير معروفة: {vendor} — اختر واحدة من القائمة أو اربط البطاقة بقالب أوامر");
@@ -881,6 +1182,13 @@ namespace ISPSystem.Services
             if (string.Equals(t, "Receiver", StringComparison.OrdinalIgnoreCase)) return "Receiver";
             if (string.Equals(t, "Transmitter", StringComparison.OrdinalIgnoreCase)) return "Transmitter";
             return "Unknown";
+        }
+
+        private static string NormalizeLifecycleOrNull(string value)
+        {
+            var t = Trim(value);
+            if (t == null) return null;
+            return Lifecycles.FirstOrDefault(l => string.Equals(l, t, StringComparison.OrdinalIgnoreCase));
         }
 
         private static int PortOr(int? port, bool useTls)

@@ -31,10 +31,14 @@ namespace ISPSystem.Services
             var q = _context.PtpLinks
                 .Include(l => l.FromTowerSite)
                 .Include(l => l.ToTowerSite)
+                .Include(l => l.FromDevice).ThenInclude(d => d.TowerSite)
+                .Include(l => l.ToDevice).ThenInclude(d => d.TowerSite)
                 .AsQueryable();
 
             if (towerId != null)
-                q = q.Where(l => l.FromTowerSiteId == towerId || l.ToTowerSiteId == towerId);
+                q = q.Where(l => l.FromTowerSiteId == towerId || l.ToTowerSiteId == towerId
+                    || (l.FromDevice != null && l.FromDevice.TowerSiteId == towerId)
+                    || (l.ToDevice != null && l.ToDevice.TowerSiteId == towerId));
             if (!string.IsNullOrWhiteSpace(status) && Statuses.Contains(status))
                 q = q.Where(l => l.Status == status);
             if (!string.IsNullOrWhiteSpace(search))
@@ -46,7 +50,9 @@ namespace ISPSystem.Services
                     || (l.FromSerial != null && l.FromSerial.Contains(s))
                     || (l.ToSerial != null && l.ToSerial.Contains(s))
                     || (l.FromTowerSite != null && l.FromTowerSite.Name.Contains(s))
-                    || (l.ToTowerSite != null && l.ToTowerSite.Name.Contains(s)));
+                    || (l.ToTowerSite != null && l.ToTowerSite.Name.Contains(s))
+                    || (l.FromDevice != null && (l.FromDevice.Name.Contains(s) || l.FromDevice.ManagementIp.Contains(s)))
+                    || (l.ToDevice != null && (l.ToDevice.Name.Contains(s) || l.ToDevice.ManagementIp.Contains(s))));
             }
 
             return await q.OrderBy(l => l.Name).ToListAsync();
@@ -57,6 +63,8 @@ namespace ISPSystem.Services
             return await _context.PtpLinks
                 .Include(l => l.FromTowerSite)
                 .Include(l => l.ToTowerSite)
+                .Include(l => l.FromDevice).ThenInclude(d => d.TowerSite)
+                .Include(l => l.ToDevice).ThenInclude(d => d.TowerSite)
                 .FirstOrDefaultAsync(l => l.Id == id);
         }
 
@@ -65,6 +73,7 @@ namespace ISPSystem.Services
             await using var gate = await DiscoveryInventory.EnterAsync(_context);
             Validate(input);
             await EnsureTowers(input);
+            await EnsureDevices(input);
 
             var link = new PtpLink { CreatedAt = DateTime.Now, Status = "Unknown" };
             Apply(link, input);
@@ -84,6 +93,7 @@ namespace ISPSystem.Services
             var discovered = await _context.DiscoveryOwnerships.AnyAsync(o => o.Kind == DiscoveryInventory.PtpKind && o.TargetId == id);
             Validate(input, discovered);
             await EnsureTowers(input);
+            await EnsureDevices(input);
 
             await MarkOwnership(link);
             Apply(link, input);
@@ -121,6 +131,8 @@ namespace ISPSystem.Services
             link.Name = input.Name.Trim();
             link.FromTowerSiteId = input.FromTowerSiteId;
             link.ToTowerSiteId = input.ToTowerSiteId;
+            link.FromDeviceId = input.FromDeviceId;
+            link.ToDeviceId = input.ToDeviceId;
             link.FromEndpoint = Trim(input.FromEndpoint);
             link.ToEndpoint = Trim(input.ToEndpoint);
             link.IsExternalTower = input.IsExternalTower;
@@ -160,13 +172,18 @@ namespace ISPSystem.Services
         {
             if (input == null || string.IsNullOrWhiteSpace(input.Name))
                 throw new Exception("اسم الوصلة مطلوب");
-            if (!allowDraft && input.FromTowerSiteId == null && string.IsNullOrWhiteSpace(input.FromEndpoint))
-                throw new Exception("حدّد برج أو اسم الطرف الأول");
-            if (!allowDraft && input.ToTowerSiteId == null && string.IsNullOrWhiteSpace(input.ToEndpoint))
-                throw new Exception("حدّد برج أو اسم الطرف الثاني");
+            if (!allowDraft && input.FromTowerSiteId == null && string.IsNullOrWhiteSpace(input.FromEndpoint)
+                && input.FromDeviceId == null)
+                throw new Exception("حدّد برجاً أو جهازاً مسجَّلاً أو اسم الطرف الأول");
+            if (!allowDraft && input.ToTowerSiteId == null && string.IsNullOrWhiteSpace(input.ToEndpoint)
+                && input.ToDeviceId == null)
+                throw new Exception("حدّد برجاً أو جهازاً مسجَّلاً أو اسم الطرف الثاني");
             if (input.FromTowerSiteId != null && input.ToTowerSiteId != null
                 && input.FromTowerSiteId == input.ToTowerSiteId)
                 throw new Exception("الوصلة لا تربط البرج بنفسه");
+            if (input.FromDeviceId != null && input.ToDeviceId != null
+                && input.FromDeviceId == input.ToDeviceId)
+                throw new Exception("طرفا الوصلة لا يكونان الجهاز نفسه");
             if (input.CapacityMbps != null && input.CapacityMbps <= 0)
                 throw new Exception("السعة يجب أن تكون أكبر من صفر");
             if (input.DistanceKm != null && input.DistanceKm <= 0)
@@ -181,6 +198,14 @@ namespace ISPSystem.Services
                 throw new Exception("البرج الأول غير موجود");
             if (input.ToTowerSiteId != null && !await _context.TowerSites.AnyAsync(t => t.Id == input.ToTowerSiteId))
                 throw new Exception("البرج الثاني غير موجود");
+        }
+
+        private async Task EnsureDevices(PtpLinkInput input)
+        {
+            if (input.FromDeviceId != null && !await _context.RadioDevices.AnyAsync(d => d.Id == input.FromDeviceId))
+                throw new Exception("جهاز الطرف الأول غير موجود");
+            if (input.ToDeviceId != null && !await _context.RadioDevices.AnyAsync(d => d.Id == input.ToDeviceId))
+                throw new Exception("جهاز الطرف الثاني غير موجود");
         }
 
         private static string Trim(string v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
@@ -204,6 +229,8 @@ namespace ISPSystem.Services
         public string Name { get; set; }
         public int? FromTowerSiteId { get; set; }
         public int? ToTowerSiteId { get; set; }
+        public int? FromDeviceId { get; set; }
+        public int? ToDeviceId { get; set; }
         public string FromEndpoint { get; set; }
         public string ToEndpoint { get; set; }
         public bool IsExternalTower { get; set; }

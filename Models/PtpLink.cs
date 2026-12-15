@@ -25,6 +25,13 @@ namespace ISPSystem.Models
         public int? ToTowerSiteId { get; set; }
         public TowerSite ToTowerSite { get; set; }
 
+        /// <summary>الجهاز المسجَّل في طرف الوصلة — اختياري، والأعمدة القديمة تبقى كما هي.</summary>
+        public int? FromDeviceId { get; set; }
+        public RadioDevice FromDevice { get; set; }
+
+        public int? ToDeviceId { get; set; }
+        public RadioDevice ToDevice { get; set; }
+
         /// <summary>اسم الطرف إن لم يكن برجاً مسجّلاً في الجرد (موقع عميل، سطح غير مبرج)</summary>
         [MaxLength(120)]
         public string FromEndpoint { get; set; }

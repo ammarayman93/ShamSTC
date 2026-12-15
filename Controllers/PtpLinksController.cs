@@ -82,20 +82,41 @@ namespace ISPSystem.Controllers
         private static object Shape(ISPSystem.Models.PtpLink l)
         {
             var now = DateTime.Now;
+            var from = l.FromDevice;
+            var to = l.ToDevice;
             return new
             {
                 l.Id, l.Name,
-                fromTowerId = l.FromTowerSiteId,
-                fromTowerName = l.FromTowerSite?.Name ?? l.FromEndpoint,
-                toTowerId = l.ToTowerSiteId,
-                toTowerName = l.ToTowerSite?.Name ?? l.ToEndpoint,
+                fromTowerId = from?.TowerSiteId ?? l.FromTowerSiteId,
+                fromTowerName = from?.TowerSite?.Name ?? l.FromTowerSite?.Name ?? l.FromEndpoint,
+                toTowerId = to?.TowerSiteId ?? l.ToTowerSiteId,
+                toTowerName = to?.TowerSite?.Name ?? l.ToTowerSite?.Name ?? l.ToEndpoint,
                 l.IsExternalTower, l.IsBackup, l.LinkRole,
-                l.FromModel, l.FromIp, l.FromMac, l.FromSerial, l.FromPort, l.FromUsername,
-                l.ToModel, l.ToIp, l.ToMac, l.ToSerial, l.ToPort, l.ToUsername,
-                hasFromPassword = !string.IsNullOrEmpty(l.FromPassword),
-                hasToPassword = !string.IsNullOrEmpty(l.ToPassword),
+                fromDeviceId = l.FromDeviceId,
+                fromDeviceName = from?.Name,
+                fromDeviceRole = from?.Role,
+                toDeviceId = l.ToDeviceId,
+                toDeviceName = to?.Name,
+                toDeviceRole = to?.Role,
+                fromModel = from?.Model ?? l.FromModel,
+                fromIp = from?.ManagementIp ?? l.FromIp,
+                fromMac = from?.MacAddress ?? l.FromMac,
+                fromSerial = from?.SerialNumber ?? l.FromSerial,
+                l.FromPort,
+                fromUsername = from?.Username ?? l.FromUsername,
+                toModel = to?.Model ?? l.ToModel,
+                toIp = to?.ManagementIp ?? l.ToIp,
+                toMac = to?.MacAddress ?? l.ToMac,
+                toSerial = to?.SerialNumber ?? l.ToSerial,
+                l.ToPort,
+                toUsername = to?.Username ?? l.ToUsername,
+                hasFromPassword = !string.IsNullOrEmpty(from?.Password) || !string.IsNullOrEmpty(l.FromPassword),
+                hasToPassword = !string.IsNullOrEmpty(to?.Password) || !string.IsNullOrEmpty(l.ToPassword),
                 hasFromUnlockKey = !string.IsNullOrEmpty(l.FromUnlockKey),
                 hasToUnlockKey = !string.IsNullOrEmpty(l.ToUnlockKey),
+                fromLinked = l.FromDeviceId != null,
+                toLinked = l.ToDeviceId != null,
+                relationReview = l.FromDeviceId == null || l.ToDeviceId == null,
                 l.Band, l.Frequency, l.ChannelWidth, l.Modulation,
                 l.DistanceKm, l.CapacityMbps, l.Status, l.LastSeenAt,
                 l.TxMbps, l.RxMbps, l.UtilizationPercent, l.SignalDbm, l.ErrorSeconds,
@@ -111,6 +132,8 @@ namespace ISPSystem.Controllers
         public string Name { get; set; }
         public int? FromTowerSiteId { get; set; }
         public int? ToTowerSiteId { get; set; }
+        public int? FromDeviceId { get; set; }
+        public int? ToDeviceId { get; set; }
         public string FromEndpoint { get; set; }
         public string ToEndpoint { get; set; }
         public bool IsExternalTower { get; set; }
@@ -148,6 +171,7 @@ namespace ISPSystem.Controllers
         {
             Name = Name,
             FromTowerSiteId = FromTowerSiteId, ToTowerSiteId = ToTowerSiteId,
+            FromDeviceId = FromDeviceId, ToDeviceId = ToDeviceId,
             FromEndpoint = FromEndpoint, ToEndpoint = ToEndpoint,
             IsExternalTower = IsExternalTower,
             FromModel = FromModel, FromIp = FromIp, FromMac = FromMac, FromSerial = FromSerial,

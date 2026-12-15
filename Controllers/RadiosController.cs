@@ -38,10 +38,32 @@ namespace ISPSystem.Controllers
 
         [HttpGet]
         public async Task<IActionResult> GetDevices([FromQuery] int? towerId, [FromQuery] string vendor,
-            [FromQuery] string status, [FromQuery] string search)
+            [FromQuery] string status, [FromQuery] string search, [FromQuery] string model,
+            [FromQuery] string ipRange, [FromQuery] string role, [FromQuery] string kind,
+            [FromQuery] string lifecycle, [FromQuery] string category)
         {
-            var devices = await _service.GetDevices(towerId, vendor, status, search);
-            return Ok(ApiResponse<object>.Ok(await _service.ShapeMany(devices)));
+            try
+            {
+                var devices = await _service.GetDevices(towerId, vendor, status, search,
+                    model, ipRange, role, kind, lifecycle, category);
+                return Ok(ApiResponse<object>.Ok(await _service.ShapeMany(devices)));
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+
+        [HttpGet("meta")]
+        public async Task<IActionResult> GetMeta()
+            => Ok(ApiResponse<object>.Ok(await _service.GetMeta()));
+
+        [HttpGet("{id:int}/detail")]
+        public async Task<IActionResult> GetDetail(int id)
+        {
+            var detail = await _service.GetDetail(id);
+            if (detail == null) return NotFound(ApiResponse<string>.Fail("جهاز الراديو غير موجود"));
+            return Ok(ApiResponse<object>.Ok(detail));
         }
 
         /// <summary>

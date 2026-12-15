@@ -7,8 +7,7 @@ using ISPSystem.Services;
 
 namespace ISPSystem.DTOs
 {
-    /// <summary>
-    /// بطاقة جهاز راديو كما ترسمها الشاشة. كلمة المرور حقلٌ كتابةٌ فقط: تدخل عند
+    /// <summary>بطاقة جهاز الراديو كما ترسمها الشاشة. كلمة المرور حقلٌ كتابةٌ فقط: تدخل عند
     /// الحفظ وتختفي في الردّ — لا نقطة API في هذه الوحدة تُرجع سرّاً، لأن قائمة
     /// الأبراج تُقرأ بصلاحيات أوسع بكثير من صلاحيات الدخول إليها.
     /// </summary>
@@ -33,6 +32,8 @@ namespace ISPSystem.DTOs
         public int? TemplateId { get; set; }
         public int? TowerSiteId { get; set; }
         public int? ClientId { get; set; }
+        public int? ParentDeviceId { get; set; }
+        public string Lifecycle { get; set; }
         public string Notes { get; set; }
 
         public RadioDevice ToEntity() => new RadioDevice
@@ -53,6 +54,8 @@ namespace ISPSystem.DTOs
             TemplateId = TemplateId,
             TowerSiteId = TowerSiteId,
             ClientId = ClientId,
+            ParentDeviceId = ParentDeviceId,
+            Lifecycle = Lifecycle,
             Notes = Notes
         };
     }
@@ -82,6 +85,14 @@ namespace ISPSystem.DTOs
         public string TowerSiteName { get; set; }
         public int? ClientId { get; set; }
         public string ClientName { get; set; }
+        public int? ParentDeviceId { get; set; }
+        public string ParentDeviceName { get; set; }
+        public string Lifecycle { get; set; }
+        public string DiscoverySource { get; set; }
+        public DateTime? DiscoveredAt { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public int? ApprovedByUserId { get; set; }
+        public bool NeedsRelationReview { get; set; }
         public string Status { get; set; }
         public DateTime? LastSeenAt { get; set; }
         public string LastError { get; set; }
@@ -99,6 +110,13 @@ namespace ISPSystem.DTOs
         public double? TxMbps { get; set; }
         public double? RxMbps { get; set; }
         public int? ConnectedClients { get; set; }
+        public double? NoiseDbm { get; set; }
+        public double? SnrDb { get; set; }
+        public long? UptimeSeconds { get; set; }
+        public double? CpuLoadPercent { get; set; }
+        public double? MemoryUsedPercent { get; set; }
+        public long? TrafficInBytes { get; set; }
+        public long? TrafficOutBytes { get; set; }
         public DateTime? ConfigReadAt { get; set; }
 
         /// <summary>الأرقام المعروضة بقايا من قراءةٍ قديمة — الشاشة تُميّز الحيّ عن الميت.</summary>
@@ -115,15 +133,16 @@ namespace ISPSystem.DTOs
         public DateTime? UpdatedAt { get; set; }
 
         public static RadioDeviceResponse From(RadioDevice r, string towerName, string clientName,
-            string templateName, string driver, DateTime now)
+            string templateName, string driver, DateTime now, string parentDeviceName = null)
         {
             var readAt = r.ConfigReadAt;
+            var role = r.Role;
             return new RadioDeviceResponse
             {
                 Id = r.Id,
                 Name = r.Name,
                 Vendor = r.Vendor,
-                Role = r.Role,
+                Role = role,
                 Kind = r.Kind,
                 Model = r.Model,
                 SerialNumber = r.SerialNumber,
@@ -140,6 +159,16 @@ namespace ISPSystem.DTOs
                 TowerSiteName = towerName,
                 ClientId = r.ClientId,
                 ClientName = clientName,
+                ParentDeviceId = r.ParentDeviceId,
+                ParentDeviceName = parentDeviceName,
+                Lifecycle = string.IsNullOrWhiteSpace(r.Lifecycle) ? "Approved" : r.Lifecycle,
+                DiscoverySource = r.DiscoverySource,
+                DiscoveredAt = r.DiscoveredAt,
+                ApprovedAt = r.ApprovedAt,
+                ApprovedByUserId = r.ApprovedByUserId,
+                NeedsRelationReview = (string.Equals(role, "Receiver", StringComparison.OrdinalIgnoreCase) && r.ParentDeviceId == null)
+                    || !(string.Equals(role, "Transmitter", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(role, "Receiver", StringComparison.OrdinalIgnoreCase)),
                 Status = r.Status,
                 LastSeenAt = r.LastSeenAt,
                 LastError = r.LastError,
@@ -156,6 +185,13 @@ namespace ISPSystem.DTOs
                 TxMbps = r.TxMbps,
                 RxMbps = r.RxMbps,
                 ConnectedClients = r.ConnectedClients,
+                NoiseDbm = r.NoiseDbm,
+                SnrDb = r.SnrDb,
+                UptimeSeconds = r.UptimeSeconds,
+                CpuLoadPercent = r.CpuLoadPercent,
+                MemoryUsedPercent = r.MemoryUsedPercent,
+                TrafficInBytes = r.TrafficInBytes,
+                TrafficOutBytes = r.TrafficOutBytes,
                 ConfigReadAt = readAt,
                 IsStale = readAt == null || (now - readAt.Value) > StaleWindow,
                 IsUnreachableConfig = string.IsNullOrWhiteSpace(r.ManagementIp),
@@ -351,5 +387,55 @@ namespace ISPSystem.DTOs
                 UsedByCount = usedByCount,
                 Warnings = warnings ?? new List<string>()
             };
+    }
+
+    public class RadioDeviceSummary
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Vendor { get; set; }
+        public string Role { get; set; }
+        public string Kind { get; set; }
+        public string Model { get; set; }
+        public string ManagementIp { get; set; }
+        public string Status { get; set; }
+        public string Lifecycle { get; set; }
+        public int? TowerSiteId { get; set; }
+        public string TowerSiteName { get; set; }
+    }
+
+    public class RadioPtpRelation
+    {
+        public int LinkId { get; set; }
+        public string Name { get; set; }
+        public string LinkRole { get; set; }
+        public string Status { get; set; }
+        public string Side { get; set; }
+        public int? PeerDeviceId { get; set; }
+        public string PeerDeviceName { get; set; }
+        public string PeerTowerName { get; set; }
+        public string FromTowerName { get; set; }
+        public string ToTowerName { get; set; }
+        public bool FromLinked { get; set; }
+        public bool ToLinked { get; set; }
+    }
+
+    public class RadioDeviceDetailResponse
+    {
+        public RadioDeviceResponse Device { get; set; }
+        public RadioDeviceSummary Parent { get; set; }
+        public List<RadioDeviceSummary> Children { get; set; } = new();
+        public List<RadioPtpRelation> PtpLinks { get; set; } = new();
+        public List<string> ReviewNotes { get; set; } = new();
+    }
+
+    public class RadioInventoryMetaResponse
+    {
+        public List<string> Vendors { get; set; } = new();
+        public List<string> Models { get; set; } = new();
+        public List<string> Statuses { get; set; } = new();
+        public List<string> Kinds { get; set; } = new();
+        public List<string> Roles { get; set; } = new();
+        public List<string> Lifecycles { get; set; } = new();
     }
 }

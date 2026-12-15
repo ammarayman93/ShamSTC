@@ -574,6 +574,18 @@ namespace ISPSystem.Data
                 .WithMany()
                 .HasForeignKey(l => l.ToTowerSiteId)
                 .OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<PtpLink>().HasIndex(l => l.FromDeviceId);
+            modelBuilder.Entity<PtpLink>().HasIndex(l => l.ToDeviceId);
+            modelBuilder.Entity<PtpLink>()
+                .HasOne(l => l.FromDevice)
+                .WithMany()
+                .HasForeignKey(l => l.FromDeviceId)
+                .OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<PtpLink>()
+                .HasOne(l => l.ToDevice)
+                .WithMany()
+                .HasForeignKey(l => l.ToDeviceId)
+                .OnDelete(DeleteBehavior.SetNull);
             // كلمات مرور الراديو ومفاتيح الترخيص مشفّرة بنفس مُحوِّل أجهزة MikroTik
             modelBuilder.Entity<PtpLink>().Property(l => l.FromPassword).HasMaxLength(500).HasConversion(secretConverter);
             modelBuilder.Entity<PtpLink>().Property(l => l.ToPassword).HasMaxLength(500).HasConversion(secretConverter);
@@ -592,7 +604,14 @@ namespace ISPSystem.Data
             modelBuilder.Entity<RadioDevice>().HasIndex(r => r.ManagementIp);
             modelBuilder.Entity<RadioDevice>().HasIndex(r => new { r.Status, r.Vendor });
             modelBuilder.Entity<RadioDevice>().HasIndex(r => r.TowerSiteId);
+            modelBuilder.Entity<RadioDevice>().HasIndex(r => r.ParentDeviceId);
+            modelBuilder.Entity<RadioDevice>().HasIndex(r => new { r.Lifecycle, r.Role });
             modelBuilder.Entity<RadioDevice>().Property(r => r.Password).HasMaxLength(500).HasConversion(secretConverter);
+            modelBuilder.Entity<RadioDevice>()
+                .HasOne(r => r.ParentDevice)
+                .WithMany(r => r.ChildDevices)
+                .HasForeignKey(r => r.ParentDeviceId)
+                .OnDelete(DeleteBehavior.SetNull);
             modelBuilder.Entity<RadioDevice>()
                 .HasOne(r => r.TowerSite)
                 .WithMany()

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 
 namespace ISPSystem.Models
@@ -71,6 +72,25 @@ namespace ISPSystem.Models
         public int? ClientId { get; set; }
         public Client Client { get; set; }
 
+        /// <summary>المرسلُ الذي يرتبط به هذا المستقبل — علاقةٌ يدوية موثوقة لا تُخمَّن.</summary>
+        public int? ParentDeviceId { get; set; }
+        public RadioDevice ParentDevice { get; set; }
+
+        /// <summary>المستقبلات المرتبطة بهذا المرسل.</summary>
+        public ICollection<RadioDevice> ChildDevices { get; set; }
+
+        /// <summary>Approved | Pending | Rejected — سجل الجرد المعتمد أو المنتظر مراجعة الاكتشاف.</summary>
+        [MaxLength(16)]
+        public string Lifecycle { get; set; } = "Approved";
+
+        /// <summary>مصدر البطاقة: Manual أو مصدر الاكتشاف حين يُفعَّل لاحقاً.</summary>
+        [MaxLength(32)]
+        public string DiscoverySource { get; set; }
+
+        public DateTime? DiscoveredAt { get; set; }
+        public DateTime? ApprovedAt { get; set; }
+        public int? ApprovedByUserId { get; set; }
+
         /// <summary>Unknown | Online | Unreachable | Rejected — يحدّثه القارئ الحيّ لا المشغّل.</summary>
         [MaxLength(16)]
         public string Status { get; set; } = "Unknown";
@@ -107,6 +127,13 @@ namespace ISPSystem.Models
         public double? TxMbps { get; set; }
         public double? RxMbps { get; set; }
         public int? ConnectedClients { get; set; }
+        public double? NoiseDbm { get; set; }
+        public double? SnrDb { get; set; }
+        public long? UptimeSeconds { get; set; }
+        public double? CpuLoadPercent { get; set; }
+        public double? MemoryUsedPercent { get; set; }
+        public long? TrafficInBytes { get; set; }
+        public long? TrafficOutBytes { get; set; }
 
         /// <summary>لحظة القراءة الناجحة: بلا هذا لا تعرف الشاشة إن كانت الأرقام حيّةً أو بقايا.</summary>
         public DateTime? ConfigReadAt { get; set; }

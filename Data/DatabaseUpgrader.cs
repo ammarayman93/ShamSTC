@@ -535,6 +535,8 @@ namespace ISPSystem.Data
                         Name VARCHAR(150) NOT NULL,
                         FromTowerSiteId INT NULL,
                         ToTowerSiteId INT NULL,
+                        FromDeviceId INT NULL,
+                        ToDeviceId INT NULL,
                         FromEndpoint VARCHAR(120) NULL,
                         ToEndpoint VARCHAR(120) NULL,
                         IsExternalTower TINYINT(1) NOT NULL,
@@ -2406,6 +2408,12 @@ namespace ISPSystem.Data
                         TemplateId INT NULL,
                         TowerSiteId INT NULL,
                         ClientId INT NULL,
+                        ParentDeviceId INT NULL,
+                        Lifecycle VARCHAR(16) NOT NULL DEFAULT 'Approved',
+                        DiscoverySource VARCHAR(32) NULL,
+                        DiscoveredAt datetime(6) NULL,
+                        ApprovedAt datetime(6) NULL,
+                        ApprovedByUserId INT NULL,
                         Status VARCHAR(16) NOT NULL DEFAULT 'Unknown',
                         LastSeenAt datetime(6) NULL,
                         LastError VARCHAR(300) NULL,
@@ -2422,6 +2430,13 @@ namespace ISPSystem.Data
                         TxMbps DOUBLE NULL,
                         RxMbps DOUBLE NULL,
                         ConnectedClients INT NULL,
+                        NoiseDbm DOUBLE NULL,
+                        SnrDb DOUBLE NULL,
+                        UptimeSeconds BIGINT NULL,
+                        CpuLoadPercent DOUBLE NULL,
+                        MemoryUsedPercent DOUBLE NULL,
+                        TrafficInBytes BIGINT NULL,
+                        TrafficOutBytes BIGINT NULL,
                         ConfigReadAt datetime(6) NULL,
                         Notes VARCHAR(300) NULL,
                         CreatedAt datetime(6) NOT NULL,
@@ -2448,6 +2463,57 @@ namespace ISPSystem.Data
                     && !HasForeignKeyTo("RadioDevices", "TemplateId", "RadioCommandTemplates"))
                 {
                     Exec("ALTER TABLE RadioDevices ADD CONSTRAINT `FK_RadioDevices_RadioCommandTemplates` FOREIGN KEY (TemplateId) REFERENCES RadioCommandTemplates (Id) ON DELETE RESTRICT");
+                }
+
+                // ===== المرحلة الأولى للبنية اللاسلكية: ربط الأجهزة ووصلات PTP =====
+                // إضافاتٌ فقط: لا حذف ولا إعادة تسمية، وكلُّ عمودٍ يُضاف مرةً واحدةً بحارس
+                // وجودهِ، والقيمُ التاريخيةُ لا تُمسُّ (نمطُ الحياة يرث Approved للصفوف القائمة).
+                if (TableExists("RadioDevices"))
+                {
+                    if (!ColumnExists("RadioDevices", "ParentDeviceId"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN ParentDeviceId INT NULL");
+                    if (!ColumnExists("RadioDevices", "Lifecycle"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN Lifecycle VARCHAR(16) NOT NULL DEFAULT 'Approved'");
+                    if (!ColumnExists("RadioDevices", "DiscoverySource"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN DiscoverySource VARCHAR(32) NULL");
+                    if (!ColumnExists("RadioDevices", "DiscoveredAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN DiscoveredAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "ApprovedAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN ApprovedAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "ApprovedByUserId"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN ApprovedByUserId INT NULL");
+                    if (!ColumnExists("RadioDevices", "NoiseDbm"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN NoiseDbm DOUBLE NULL");
+                    if (!ColumnExists("RadioDevices", "SnrDb"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN SnrDb DOUBLE NULL");
+                    if (!ColumnExists("RadioDevices", "UptimeSeconds"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN UptimeSeconds BIGINT NULL");
+                    if (!ColumnExists("RadioDevices", "CpuLoadPercent"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN CpuLoadPercent DOUBLE NULL");
+                    if (!ColumnExists("RadioDevices", "MemoryUsedPercent"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN MemoryUsedPercent DOUBLE NULL");
+                    if (!ColumnExists("RadioDevices", "TrafficInBytes"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN TrafficInBytes BIGINT NULL");
+                    if (!ColumnExists("RadioDevices", "TrafficOutBytes"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN TrafficOutBytes BIGINT NULL");
+                    CreateIndex("RadioDevices", "IX_RadioDevices_ParentDeviceId", "(ParentDeviceId)");
+                    CreateIndex("RadioDevices", "IX_RadioDevices_Lifecycle_Role", "(Lifecycle, Role)");
+                    if (!HasForeignKeyTo("RadioDevices", "ParentDeviceId", "RadioDevices"))
+                        Exec("ALTER TABLE `RadioDevices` ADD CONSTRAINT `FK_RadioDevices_ParentDevice` FOREIGN KEY (ParentDeviceId) REFERENCES RadioDevices (Id) ON DELETE SET NULL");
+                }
+
+                if (TableExists("PtpLinks"))
+                {
+                    if (!ColumnExists("PtpLinks", "FromDeviceId"))
+                        Exec("ALTER TABLE PtpLinks ADD COLUMN FromDeviceId INT NULL");
+                    if (!ColumnExists("PtpLinks", "ToDeviceId"))
+                        Exec("ALTER TABLE PtpLinks ADD COLUMN ToDeviceId INT NULL");
+                    CreateIndex("PtpLinks", "IX_PtpLinks_FromDeviceId", "(FromDeviceId)");
+                    CreateIndex("PtpLinks", "IX_PtpLinks_ToDeviceId", "(ToDeviceId)");
+                    if (TableExists("RadioDevices") && !HasForeignKeyTo("PtpLinks", "FromDeviceId", "RadioDevices"))
+                        Exec("ALTER TABLE `PtpLinks` ADD CONSTRAINT `FK_PtpLinks_FromDevice` FOREIGN KEY (FromDeviceId) REFERENCES RadioDevices (Id) ON DELETE SET NULL");
+                    if (TableExists("RadioDevices") && !HasForeignKeyTo("PtpLinks", "ToDeviceId", "RadioDevices"))
+                        Exec("ALTER TABLE `PtpLinks` ADD CONSTRAINT `FK_PtpLinks_ToDevice` FOREIGN KEY (ToDeviceId) REFERENCES RadioDevices (Id) ON DELETE SET NULL");
                 }
 
                 // ===== فهارس المسارات المالية =====

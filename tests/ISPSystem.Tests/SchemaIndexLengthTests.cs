@@ -22,6 +22,7 @@ namespace ISPSystem.Tests;
 /// ونصٌّ طويلٌ يضيفُهُ المرقّعُ نفسُهُ بـ ALTER على قاعدةٍ قائمةٍ — فالنموذجُ وحدهُ لا يكفي
 /// شاهداً. لذلكَ يسألُ هذا الحاجزُ النموذجَ والمخزنَ والعبارةَ المكتوبةَ، ولا يكتفي بواحدٍ.
 /// </summary>
+[Collection("DatabaseUpgrader")]
 public sealed class SchemaIndexLengthTests : IAsyncLifetime
 {
     private static readonly string[] TextTypes = { "tinytext", "text", "mediumtext", "longtext", "json" };
