@@ -53,10 +53,12 @@ namespace ISPSystem.Services
                 if (mysqldump == null)
                     throw new Exception("mysqldump غير موجود داخل الحاوية. ثبّت default-mysql-client في Dockerfile.");
 
+                var generatedColumns = await GetGeneratedColumnsAsync(builder);
+
                 var psi = new ProcessStartInfo
                 {
                     FileName = mysqldump,
-                    Arguments = $"--host={server} --port={port} --user={user} --single-transaction --routines --triggers --events{GtidPurgedFlag(mysqldump)} {database}",
+                    Arguments = $"--host={server} --port={port} --user={user} --single-transaction --routines --triggers --events --complete-insert{GtidPurgedFlag(mysqldump)} {database}",
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     UseShellExecute = false,
@@ -69,11 +71,12 @@ namespace ISPSystem.Services
                 process.Start();
 
                 await using (var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
-                await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)))
+                await using (var writer = new StreamWriter(fs, new UTF8Encoding(false)) { NewLine = "\n" })
                 {
-                    var stdoutTask = process.StandardOutput.BaseStream.CopyToAsync(fs);
                     var stderrTask = process.StandardError.ReadToEndAsync();
-                    await Task.WhenAll(stdoutTask, process.WaitForExitAsync());
+                    await CopyDumpFilteringGeneratedColumnsAsync(process.StandardOutput.BaseStream, writer, generatedColumns);
+                    await writer.FlushAsync();
+                    await process.WaitForExitAsync();
                     var error = await stderrTask;
 
                     if (process.ExitCode != 0)
@@ -296,6 +299,198 @@ namespace ISPSystem.Services
                 // تعذّر التعرّف: الخيار الآمن هو عدم تمريره، فالنسخُ بدونه يتمّ وقاعدةُ الإنتاج لا تستخدم GTID.
                 return "";
             }
+        }
+
+        internal static async Task<Dictionary<string, List<string>>> GetGeneratedColumnsAsync(MySqlConnectionStringBuilder builder)
+        {
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using var conn = new MySqlConnection(builder.ConnectionString);
+                await conn.OpenAsync();
+                using var cmd = new MySqlCommand(
+                    "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS " +
+                    "WHERE TABLE_SCHEMA = DATABASE() AND " +
+                    "GENERATION_EXPRESSION IS NOT NULL AND GENERATION_EXPRESSION <> '' " +
+                    "ORDER BY TABLE_NAME, ORDINAL_POSITION", conn);
+                using var reader = await cmd.ExecuteReaderAsync();
+                while (await reader.ReadAsync())
+                {
+                    var table = reader.GetString(0);
+                    if (!map.TryGetValue(table, out var cols))
+                    {
+                        cols = new List<string>();
+                        map[table] = cols;
+                    }
+                    cols.Add(reader.GetString(1));
+                }
+            }
+            catch
+            {
+                // فحصُ الأعمدةِ المولّدةِ تحسينٌ للتوافقِ؛ لا يُسقط النسخةَ إن تعذّر.
+            }
+            return map;
+        }
+
+        internal static async Task CopyDumpFilteringGeneratedColumnsAsync(
+            Stream source, TextWriter writer, Dictionary<string, List<string>> generatedByTable)
+        {
+            using var reader = new StreamReader(source, new UTF8Encoding(false), false, 64 * 1024, leaveOpen: true);
+            string line;
+            var pending = new StringBuilder();
+            var inGeneratedInsert = false;
+            while ((line = await reader.ReadLineAsync()) != null)
+            {
+                if (inGeneratedInsert)
+                {
+                    pending.Append('\n').Append(line);
+                    if (line.TrimEnd().EndsWith(";", StringComparison.Ordinal))
+                    {
+                        await writer.WriteLineAsync(RewriteGeneratedColumnInserts(pending.ToString(), generatedByTable));
+                        pending.Clear();
+                        inGeneratedInsert = false;
+                    }
+                    continue;
+                }
+                if (StartsGeneratedColumnInsert(line, generatedByTable))
+                {
+                    pending.Clear().Append(line);
+                    if (line.TrimEnd().EndsWith(";", StringComparison.Ordinal))
+                        await writer.WriteLineAsync(RewriteGeneratedColumnInserts(line, generatedByTable));
+                    else
+                        inGeneratedInsert = true;
+                    continue;
+                }
+                await writer.WriteLineAsync(line);
+            }
+            if (inGeneratedInsert)
+                await writer.WriteLineAsync(RewriteGeneratedColumnInserts(pending.ToString(), generatedByTable));
+        }
+
+        internal static bool StartsGeneratedColumnInsert(string line, Dictionary<string, List<string>> generatedByTable)
+        {
+            const string prefix = "INSERT INTO `";
+            if (generatedByTable.Count == 0 || !line.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            var tableEnd = line.IndexOf('`', prefix.Length);
+            if (tableEnd < 0) return false;
+            var table = line.Substring(prefix.Length, tableEnd - prefix.Length);
+            return generatedByTable.ContainsKey(table) && line.IndexOf('(', tableEnd + 1) > 0;
+        }
+
+        internal static string RewriteGeneratedColumnInserts(string line, Dictionary<string, List<string>> generatedByTable)
+        {
+            const string prefix = "INSERT INTO `";
+            if (generatedByTable.Count == 0 || !line.StartsWith(prefix, StringComparison.Ordinal)) return line;
+
+            var tableEnd = line.IndexOf('`', prefix.Length);
+            if (tableEnd < 0) return line;
+            var table = line.Substring(prefix.Length, tableEnd - prefix.Length);
+            if (!generatedByTable.TryGetValue(table, out var generatedColumns)) return line;
+
+            var p = line.IndexOf('(', tableEnd + 1);
+            if (p < 0) return line;
+            p++;
+            var columns = new List<string>();
+            while (p < line.Length && line[p] != ')')
+            {
+                if (line[p] == '`')
+                {
+                    p++;
+                    var name = new StringBuilder();
+                    var closed = false;
+                    while (p < line.Length)
+                    {
+                        if (line[p] == '`')
+                        {
+                            if (p + 1 < line.Length && line[p + 1] == '`')
+                            {
+                                name.Append('`');
+                                p += 2;
+                                continue;
+                            }
+                            p++;
+                            closed = true;
+                            break;
+                        }
+                        name.Append(line[p++]);
+                    }
+                    if (!closed) return line;
+                    columns.Add(name.ToString());
+                }
+                else p++;
+            }
+            if (p >= line.Length) return line;
+            p++;
+            var valuesAt = line.IndexOf("VALUES", p, StringComparison.Ordinal);
+            if (valuesAt < 0) return line;
+            p = valuesAt + 6;
+            while (p < line.Length && line[p] == ' ') p++;
+
+            var skip = new HashSet<int>();
+            for (var c = 0; c < columns.Count; c++)
+                if (generatedColumns.Contains(columns[c], StringComparer.OrdinalIgnoreCase))
+                    skip.Add(c);
+            if (skip.Count == 0) return line;
+
+            var sb = new StringBuilder(line.Length);
+            sb.Append(prefix).Append(table).Append("` (");
+            var wroteCol = false;
+            for (var c = 0; c < columns.Count; c++)
+            {
+                if (skip.Contains(c)) continue;
+                if (wroteCol) sb.Append(", ");
+                sb.Append('`').Append(columns[c].Replace("`", "``")).Append('`');
+                wroteCol = true;
+            }
+            sb.Append(") VALUES ");
+
+            while (p < line.Length)
+            {
+                if (line[p] != '(')
+                {
+                    sb.Append(line[p++]);
+                    continue;
+                }
+                sb.Append('(');
+                p++;
+                var valueIndex = 0;
+                var wroteValue = false;
+                while (p < line.Length)
+                {
+                    if (line[p] == ')')
+                    {
+                        sb.Append(')');
+                        p++;
+                        break;
+                    }
+                    var start = p;
+                    while (p < line.Length)
+                    {
+                        if (line[p] == '\'')
+                        {
+                            p++;
+                            while (p < line.Length)
+                            {
+                                if (line[p] == '\\') { p += p + 1 < line.Length ? 2 : 1; continue; }
+                                if (line[p] == '\'') { p++; break; }
+                                p++;
+                            }
+                            continue;
+                        }
+                        if (line[p] == ',' || line[p] == ')') break;
+                        p++;
+                    }
+                    if (!skip.Contains(valueIndex))
+                    {
+                        if (wroteValue) sb.Append(',');
+                        sb.Append(line, start, p - start);
+                        wroteValue = true;
+                    }
+                    valueIndex++;
+                    if (p < line.Length && line[p] == ',') p++;
+                }
+            }
+            return sb.ToString();
         }
 
         private static string FindTool(string name)
