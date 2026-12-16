@@ -3,7 +3,7 @@ import { lazy, Suspense, useState, useEffect, useMemo } from 'react';
 import { ThemeProvider, CssBaseline, GlobalStyles, Box, CircularProgress, Typography } from '@mui/material';
 import { lightTheme, darkTheme } from './theme/theme';
 import { globalStyles } from './theme/globalStyles';
-import { AuthProvider } from './context/AuthContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout';
 import Login from './pages/Login';
 import PrivateRoute from './components/PrivateRoute';
@@ -45,6 +45,10 @@ const Towers = lazy(() => import('./pages/Towers'));
 const PtpLinks = lazy(() => import('./pages/PtpLinks'));
 const DistributionPoints = lazy(() => import('./pages/DistributionPoints'));
 const RadioDevices = lazy(() => import('./pages/RadioDevices'));
+const RadioHistory = lazy(() => import('./pages/RadioHistory'));
+const RadioAlerts = lazy(() => import('./pages/RadioAlerts'));
+const RadioFirmware = lazy(() => import('./pages/RadioFirmware'));
+const RadioImpact = lazy(() => import('./pages/RadioImpact'));
 const NetworkTraffic = lazy(() => import('./pages/NetworkTraffic'));
 const RadiusSessions = lazy(() => import('./pages/RadiusSessions'));
 const IpPools = lazy(() => import('./pages/IpPools'));
@@ -79,6 +83,12 @@ const LoadingFallback = () => (
         </Typography>
     </Box>
 );
+
+function RadioReadRoute({ children }: { children: React.ReactNode }) {
+    const { isAdmin, hasPermission } = useAuth();
+    if (!isAdmin && !hasPermission('radio.view')) return <Typography role="alert">لا تملك صلاحية قراءة أجهزة الراديو</Typography>;
+    return <Suspense fallback={<LoadingFallback />}>{children}</Suspense>;
+}
 
 function App() {
     const [isDarkMode, setIsDarkMode] = useState(() => {
@@ -129,6 +139,10 @@ function App() {
                                 <Route path="ptp-links" element={<Suspense fallback={<LoadingFallback />}><PtpLinks /></Suspense>} />
                                 <Route path="distribution-points" element={<Suspense fallback={<LoadingFallback />}><DistributionPoints /></Suspense>} />
                                 <Route path="radios" element={<Suspense fallback={<LoadingFallback />}><RadioDevices /></Suspense>} />
+                                <Route path="radios/history" element={<RadioReadRoute><RadioHistory /></RadioReadRoute>} />
+                                <Route path="radios/alerts" element={<RadioReadRoute><RadioAlerts /></RadioReadRoute>} />
+                                <Route path="radios/firmware" element={<RadioReadRoute><RadioFirmware /></RadioReadRoute>} />
+                                <Route path="radios/impact" element={<RadioReadRoute><RadioImpact /></RadioReadRoute>} />
                                 <Route path="network-traffic" element={<Suspense fallback={<LoadingFallback />}><NetworkTraffic /></Suspense>} />
                                 <Route path="analytics" element={<Suspense fallback={<LoadingFallback />}><Analytics /></Suspense>} />
                                 <Route path="radius-sessions" element={<Suspense fallback={<LoadingFallback />}><RadiusSessions /></Suspense>} />

@@ -733,7 +733,9 @@ public sealed class TowerAdoptionTests
         Assert.Equal("NeedsConfig", read.Status);
         Assert.Contains("يلزم إعداد", read.LastError);
         Assert.Null(read.ConfigReadAt);
-        var response = await new ISPSystem.Controllers.RadiosController(service).Read(radio.Id, CancellationToken.None);
+        // الشاشةُ تسألُ القراءةَ وحدَها: خدماتُ التاريخِ والتنبيهاتِ لا تُلمَسُ في هذا المسار.
+        var response = await new ISPSystem.Controllers.RadiosController(service, null!, null!, null!, null!)
+            .Read(radio.Id, CancellationToken.None);
         Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(response);
         var result = Assert.Single(await service.Refresh(null, null!, CancellationToken.None));
         Assert.False(result.Ok);

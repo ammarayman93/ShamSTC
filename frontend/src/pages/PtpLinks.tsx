@@ -345,6 +345,20 @@ export default function PtpLinks() {
                         {l.fromTowerName || '—'} ← {l.toTowerName || '—'}
                       </Typography>
                     )}
+                    <Box display="flex" gap={0.5} flexWrap="wrap">
+                      {['from', 'to'].map((side) => l[`${side}Linked`] && l[`${side}DeviceId`] ? (
+                        <Box key={side}>
+                          <Button size="small" href={`/radios/history?deviceId=${l[`${side}DeviceId`]}`}>
+                            سجل {side === 'from' ? 'الطرف الأول' : 'الطرف الثاني'}
+                          </Button>
+                          <Button size="small" href={`/radios/impact?deviceId=${l[`${side}DeviceId`]}`}>
+                            تأثير {side === 'from' ? 'الطرف الأول' : 'الطرف الثاني'}
+                          </Button>
+                        </Box>
+                      ) : <Typography key={side} variant="caption" color="text.secondary">
+                        {side === 'from' ? 'الطرف الأول' : 'الطرف الثاني'} غير مرتبط — لا يُفترض له جهاز
+                      </Typography>)}
+                    </Box>
                   </TableCell>
                   <TableCell>{ROLES.find((r) => r.value === l.linkRole)?.label.split(' —')[0] || l.linkRole}</TableCell>
                   <TableCell>

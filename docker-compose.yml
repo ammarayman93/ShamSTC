@@ -325,6 +325,12 @@ services:
       Seed__AllowDemoAccounts: ${SEED_ALLOW_DEMO_ACCOUNTS:-false}
       Jwt__SessionHours: ${JWT_SESSION_HOURS:-5}
       Radio__MaxParallelReads: ${RADIO_MAX_PARALLEL_READS:-6}
+      # جامعُ القياسات التاريخية: موصدٌ افتراضياً في كل بناءٍ جديد، فلا دورةَ قراءةٍ
+      # في الخلفية ولا صفوفَ في التاريخ حتى يرفعه المشغّل ثم يُعيده كما فعلَ Control.
+      Radio__Telemetry__Enabled: ${RADIO_TELEMETRY_ENABLED:-false}
+      Radio__Telemetry__IntervalSeconds: ${RADIO_TELEMETRY_INTERVAL_SECONDS:-300}
+      Radio__Telemetry__SampleRetentionDays: ${RADIO_TELEMETRY_SAMPLE_RETENTION_DAYS:-30}
+      Radio__Telemetry__ClosedAlertRetentionDays: ${RADIO_TELEMETRY_CLOSED_ALERT_RETENTION_DAYS:-90}
       # رسائلُ المشتركين الخارجة (#140): القناةُ رابطُ واتساب ما لم تُعلَّم بوابةٌ في
       # البيئة، فلا طلبَ خروجٍ إلى طرفٍ ثالث إطلاقاً ما داما فارغَين. القيمةُ السرّية
       # تُملأ هنا لا في الملفات المتتبَّعة في git، ولا تظهر في أي ردّ API.

@@ -26,10 +26,19 @@ namespace ISPSystem.Controllers
     public class RadiosController : ControllerBase
     {
         private readonly RadioControlService _service;
+        private readonly RadioTelemetryService _telemetry;
+        private readonly RadioAlertService _alerts;
+        private readonly FirmwareCapabilityService _capabilities;
+        private readonly RadioBlastRadiusService _impact;
 
-        public RadiosController(RadioControlService service)
+        public RadiosController(RadioControlService service, RadioTelemetryService telemetry,
+            RadioAlertService alerts, FirmwareCapabilityService capabilities, RadioBlastRadiusService impact)
         {
             _service = service;
+            _telemetry = telemetry;
+            _alerts = alerts;
+            _capabilities = capabilities;
+            _impact = impact;
         }
 
         // =========================================================
@@ -299,6 +308,216 @@ namespace ISPSystem.Controllers
             var usage = await _service.TemplateUsage(new List<int> { id });
             return usage.TryGetValue(id, out var c) ? c : 0;
         }
+
+        // =========================================================
+        // تاريخُ القياساتِ والرسوم
+        // =========================================================
+
+        /// <summary>
+        /// حالةُ الجامع كما هي في الإعداداتِ والقاعدة: بوابةٌ مغلقةٌ تُعرَضُ مغلقة، لأنَّ
+        /// شاشةً تعرضُ منحنًى فارغاً بلا سببٍ تُرسِلُ صاحبَها يبحثُ عن عطلٍ في الشبكة.
+        /// </summary>
+        [HttpGet("telemetry/status")]
+        public async Task<IActionResult> TelemetryStatus(CancellationToken ct)
+            => Ok(ApiResponse<object>.Ok(await _telemetry.StatusAsync(ct)));
+
+        /// <summary>سلسلةُ بطاقةٍ على نافذة: 1h / 24h / 7d / 30d، بدلاءَ متساوينَ وفجواتٌ معلَنة.</summary>
+        [HttpGet("{id:int}/series")]
+        public async Task<IActionResult> GetSeries(int id, [FromQuery] string window, CancellationToken ct)
+        {
+            var series = await _telemetry.SeriesAsync(id, window, ct);
+            if (series.DeviceName == null) return NotFound(ApiResponse<string>.Fail("جهاز الراديو غير موجود"));
+            return Ok(ApiResponse<object>.Ok(series));
+        }
+
+        // =========================================================
+        // التنبيهاتُ وقواعدُها
+        // =========================================================
+
+        /// <summary>الحيُّ أولٌ بالشدة، ثمَّ التاريخ: الشاشةُ تُري ما لم يُنظَر فيه بعد.</summary>
+        [HttpGet("alerts")]
+        public async Task<IActionResult> GetAlerts([FromQuery] string status, [FromQuery] int? deviceId,
+            [FromQuery] int limit, CancellationToken ct)
+            => Ok(ApiResponse<object>.Ok(await _alerts.ListAsync(status, deviceId, limit, ct)));
+
+        /// <summary>
+        /// جولةُ تقييمٍ عند الطلب: للوحةٍ تريدُ الجوابَ الآن لا بعدَ الدورة. تقرأُ التاريخَ
+        /// ولا تسألُ العلَبَ شيئاً، فلا الهواءَ تُلمَسُ هنا ولا البطاقةَ تُطرَق.
+        /// </summary>
+        [HttpPost("alerts/evaluate")]
+        [HasPermission("radio.alerts")]
+        public async Task<IActionResult> EvaluateAlerts(CancellationToken ct)
+        {
+            try
+            {
+                var summary = await _alerts.EvaluateAsync(ct);
+                return Ok(ApiResponse<object>.Ok(summary,
+                    $"فُتِح {summary.Opened} وحُدِّث {summary.Updated} وأُغلِق {summary.Closed}"));
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
+        }
+
+        /// <summary>الاعترافُ إطفاءٌ باسمٍ وتاريخ: الجرسُ سكتَ والعطلُ باقٍ، والسجلُّ يقولُ من سكتَ لهُ.</summary>
+        [HttpPost("alerts/{id:long}/acknowledge")]
+        [HasPermission("radio.alerts")]
+        public async Task<IActionResult> AcknowledgeAlert(long id, CancellationToken ct)
+        {
+            var me = Me();
+            if (me == null) return BadRequest(ApiResponse<string>.Fail("لا تُعرَفُ هويّتُك، والاعترافُ بلا اسمٍ لا يُنسَبُ لأحد"));
+            if (!await _alerts.AcknowledgeAsync(id, me.Value, ct))
+                return NotFound(ApiResponse<string>.Fail("التنبيه غير موجود أو مغلق"));
+            return Ok(ApiResponse<string>.Ok(null, "اُعترف بالتنبيه"));
+        }
+
+        [HttpPost("alerts/{id:long}/close")]
+        [HasPermission("radio.alerts")]
+        public async Task<IActionResult> CloseAlert(long id, CancellationToken ct)
+        {
+            var me = Me();
+            if (me == null) return BadRequest(ApiResponse<string>.Fail("لا تُعرَفُ هويّتُك، والإغلاقُ قرارٌ يُنسَبُ لصاحبِه"));
+            if (!await _alerts.CloseAsync(id, me.Value, ct))
+                return NotFound(ApiResponse<string>.Fail("التنبيه غير موجود أو مغلق"));
+            return Ok(ApiResponse<string>.Ok(null, "أُغلق التنبيه يدوياً — السطرُ باقٍ للشهادة"));
+        }
+
+        [HttpGet("alert-rules")]
+        public async Task<IActionResult> GetAlertRules(CancellationToken ct)
+            => Ok(ApiResponse<object>.Ok(await _alerts.RulesAsync(ct)));
+
+        [HttpPost("alert-rules")]
+        [HasPermission("radio.alerts")]
+        public async Task<IActionResult> CreateAlertRule([FromBody] RadioAlertRuleInput input, CancellationToken ct)
+        {
+            try
+            {
+                var rule = await _alerts.SaveRuleAsync(null, input, ct);
+                return Ok(ApiResponse<object>.Ok(new { rule.Id }, "أُضيفت القاعدة"));
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
+        }
+
+        [HttpPut("alert-rules/{id:int}")]
+        [HasPermission("radio.alerts")]
+        public async Task<IActionResult> UpdateAlertRule(int id, [FromBody] RadioAlertRuleInput input,
+            CancellationToken ct)
+        {
+            try
+            {
+                var rule = await _alerts.SaveRuleAsync(id, input, ct);
+                return Ok(ApiResponse<object>.Ok(new { rule.Id }, "حُدّثت القاعدة"));
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
+        }
+
+        /// <summary>الحذفُ يُغلقُ الحيَّ ولا يمحو شاهداً: التنبيهاتُ القديمةُ تبقى للتاريخ.</summary>
+        [HttpDelete("alert-rules/{id:int}")]
+        [HasPermission("radio.alerts")]
+        public async Task<IActionResult> DeleteAlertRule(int id, CancellationToken ct)
+        {
+            var me = Me();
+            if (me == null) return BadRequest(ApiResponse<string>.Fail("لا تُعرَفُ هويّتُك، وحذفُ قاعدةٍ قرارٌ يُنسَب"));
+            if (!await _alerts.DeleteRuleAsync(id, me.Value, ct))
+                return NotFound(ApiResponse<string>.Fail("القاعدة غير موجودة"));
+            return Ok(ApiResponse<string>.Ok(null, "حُذفت القاعدة وأُغلقت تنبيهاتها الحيّة"));
+        }
+
+        // =========================================================
+        // Firmware ومصفوفةُ القدرات
+        // =========================================================
+
+        [HttpGet("firmware/fleet")]
+        public async Task<IActionResult> GetFleet(CancellationToken ct)
+            => Ok(ApiResponse<object>.Ok(await _capabilities.FleetAsync(ct)));
+
+        /// <summary>أين المجهولُ في الأسطول: سطرُ قدراتٍ ناقصٌ خبرٌ يُطلَبُ لا فراغٌ يُتجاهَل.</summary>
+        [HttpGet("firmware/gaps")]
+        public async Task<IActionResult> GetCapabilityGaps(CancellationToken ct)
+            => Ok(ApiResponse<object>.Ok(await _capabilities.GapsAsync(ct)));
+
+        /// <summary>قدرةُ بطاقةٍ بعينِها من تركيبتِها: المشغّلُ والطرازُ والنسخة، بلا توسيعٍ تخمينيّ.</summary>
+        [HttpGet("{id:int}/capabilities")]
+        public async Task<IActionResult> GetCapabilities(int id, CancellationToken ct)
+        {
+            var device = await _service.GetDevice(id);
+            if (device == null) return NotFound(ApiResponse<string>.Fail("جهاز الراديو غير موجود"));
+            return Ok(ApiResponse<object>.Ok(await _capabilities.MatchAsync(device.Vendor, device.Model,
+                device.Firmware, ct)));
+        }
+
+        /// <summary>سطرُ مصفوفةٍ يكتبُهُ إنسانٌ من وثيقة: لا يرفعُ برنامجاً ولا يأمُرُ علبة.</summary>
+        [HttpPost("firmware/capabilities")]
+        [HasPermission("radio.manage")]
+        public async Task<IActionResult> UpsertCapability([FromBody] RadioFirmwareCapabilityInput input,
+            CancellationToken ct)
+        {
+            var me = Me();
+            if (me == null) return BadRequest(ApiResponse<string>.Fail("لا تُعرَفُ هويّتُك، ومصفوفةُ القدرات تُنسَبُ لقارئِها"));
+            try
+            {
+                var row = await _capabilities.UpsertAsync(input, me.Value, ct);
+                return Ok(ApiResponse<object>.Ok(new { row.Id }, "حُفظت المصفوفة"));
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
+        }
+
+        // =========================================================
+        // دائرةُ الأثر
+        // =========================================================
+
+        /// <summary>صحةُ رسمِ التغذية: كم ضلعاً مسجَّلاً وكم وصلةً لا اتجاهَ لها. الجوابُ يبدأ من هنا.</summary>
+        [HttpGet("graph/health")]
+        public async Task<IActionResult> GetGraphHealth(CancellationToken ct)
+            => Ok(ApiResponse<object>.Ok(await _impact.HealthAsync(ct)));
+
+        [HttpGet("{id:int}/impact")]
+        public async Task<IActionResult> GetImpact(int id, CancellationToken ct)
+        {
+            var impact = await _impact.ForDeviceAsync(id, ct);
+            if (impact == null) return NotFound(ApiResponse<string>.Fail("جهاز الراديو غير موجود"));
+            return Ok(ApiResponse<object>.Ok(impact));
+        }
+
+        [HttpGet("sites/{siteId:int}/impact")]
+        public async Task<IActionResult> GetSiteImpact(int siteId, CancellationToken ct)
+        {
+            var impact = await _impact.ForSiteAsync(siteId, ct);
+            if (impact == null) return NotFound(ApiResponse<string>.Fail("الموقع غير موجود"));
+            return Ok(ApiResponse<object>.Ok(impact));
+        }
+
+        /// <summary>«ماذا لو» ببطاقاتٍ معدودة: الأثرُ مجموعةٌ واحدة، لأنَّ الطريقَ الثاني قد يسقطُ هو الآخر.</summary>
+        [HttpPost("impact/simulate")]
+        public async Task<IActionResult> SimulateImpact([FromBody] RadioImpactSimulateRequest request,
+            CancellationToken ct)
+        {
+            try
+            {
+                var impact = await _impact.SimulateAsync(request?.DeviceIds, ct);
+                if (impact == null) return NotFound(ApiResponse<string>.Fail("لا بطاقةً من الطلبِ في السجل"));
+                return Ok(ApiResponse<object>.Ok(impact));
+            }
+            catch (Exception ex)
+            {
+                return Fail(ex);
+            }
+        }
+
+        private int? Me()
+            => int.TryParse(User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var id)
+                ? id
+                : (int?)null;
 
         private IActionResult Fail(Exception ex)
             => BadRequest(ApiResponse<string>.Fail(ex.Message));

@@ -275,6 +275,13 @@ namespace ISPSystem.Services
             primary.MacAddress ??= fallback.MacAddress;
             primary.Firmware ??= fallback.Firmware;
             primary.SerialNumber ??= fallback.SerialNumber;
+            primary.NoiseDbm ??= fallback.NoiseDbm;
+            primary.SnrDb ??= fallback.SnrDb;
+            primary.UptimeSeconds ??= fallback.UptimeSeconds;
+            primary.CpuLoadPercent ??= fallback.CpuLoadPercent;
+            primary.MemoryUsedPercent ??= fallback.MemoryUsedPercent;
+            primary.TrafficInBytes ??= fallback.TrafficInBytes;
+            primary.TrafficOutBytes ??= fallback.TrafficOutBytes;
             foreach (var kv in fallback.Extra)
                 if (!primary.Extra.ContainsKey(kv.Key)) primary.Extra[kv.Key] = kv.Value;
             return primary;
@@ -327,6 +334,14 @@ namespace ISPSystem.Services
 
             s.RadioEnabled = FlagOf(PickFlat(cfg, "radio", "status", "enabled"))
                              ?? FlagOf(PickFlat(cfg, "wireless", "status"));
+
+            // قسمُ النظام في ملفِ الإعداد يعطي ما لا تعطيهِ صفحةُ الحالة عند بعض
+            // الأجيال: عمرُ الإقلاعُ والحِمل. وما لا يردُّهُ السطرُ يُترك فارغاً.
+            s.NoiseDbm = RadioMetrics.Dbm(PickFlat(cfg, "radio", "channel-noise", "noise", "chanoisefloor"));
+            s.UptimeSeconds = RadioMetrics.UptimeSeconds(PickFlat(cfg, "system", "uptime", "up_time"));
+            s.CpuLoadPercent = RadioMetrics.Percent(PickFlat(cfg, "system", "cpu", "cpu_load"));
+            s.MemoryUsedPercent = RadioMetrics.Percent(PickFlat(cfg, "system", "mem_usage", "memory_used"));
+            s.DeriveSnr();
 
             var country = PickFlat(cfg, "radio", "countrycode", "country");
             if (country != null) s.Extra["country"] = country;
@@ -521,6 +536,24 @@ namespace ISPSystem.Services
                     ? clients.Value.GetArrayLength()
                     : RadioJson.Int(clients);
 
+            // ==== قياساتٌ تُقرأ ولا تُكتب ====
+            //
+            // كلِّ جيلٍ يسمّي الحقلَ بغير ما سماه أخوه، فيُطلب كلُّ قياسٍ بعدّة أسماءَ
+            // من ردٍّ واحدٍ جاهز: ما لا يردّهُ الجهازُ يبقى فارغاً وتُسجّله مصفوفةُ
+            // القدرات «لا دعم»، بدل أن يُختلَق صفرٌ يقرأه المشغّل «هواءً نظيفاً».
+            s.NoiseDbm = RadioMetrics.Dbm(RadioJson.Text(RadioJson.Find(root,
+                "ambientNoise", "channelNoise", "noiseFloor", "noise", "noisefloor")));
+            s.SnrDb = RadioMetrics.Dbm(RadioJson.Text(RadioJson.Find(root, "cncr", "snr", "signalNoise")));
+            s.UptimeSeconds = RadioMetrics.UptimeSeconds(RadioJson.Text(RadioJson.Find(root, "uptime", "upTime")));
+            s.CpuLoadPercent = RadioMetrics.Percent(RadioJson.Text(RadioJson.Find(root, "cpuLoad", "cpuUsage", "cpu_used", "cpu")));
+            s.MemoryUsedPercent = UsedPercent(root);
+
+            // عدّادا الراديو تراكميّانِ منذ الإقلاع: صفرٌ عليهما بعد قراءةٍ سابقة يعني
+            // أن العلبة أعادت الإقلاع لا أنها لم تنقل شيئاً — وهذا هو خبرُ التنبيه.
+            s.TrafficInBytes = RadioMetrics.Bytes(RadioJson.Text(RadioJson.Find(root, "rxBytes", "rxBytesTotal", "rx_bytes")));
+            s.TrafficOutBytes = RadioMetrics.Bytes(RadioJson.Text(RadioJson.Find(root, "txBytes", "txBytesTotal", "tx_bytes")));
+            s.DeriveSnr();
+
             var country = RadioJson.Text(RadioJson.Find(root, "countryCode", "country"));
             if (country != null) s.Extra["country"] = country;
 
@@ -531,6 +564,22 @@ namespace ISPSystem.Services
         }
 
         private static bool? Invert(bool? v) => v == null ? null : !v.Value;
+
+        /// <summary>
+        /// نسبةُ المستخدَم من الذاكرة: جيلٌ يعطيها جاهزةً، وآخرُ يعطي الحرَّ والإجماليَّ.
+        /// الحرُّ وحدَه لا يُقرأ «فراغاً» على علبةٍ لم يبقَ فيها ميغابايتٌ واحد.
+        /// </summary>
+        private static double? UsedPercent(JsonElement root)
+        {
+            var direct = RadioMetrics.Percent(RadioJson.Text(
+                RadioJson.Find(root, "memUsage", "mem_usage", "memoryUsage", "memUsed")));
+            if (direct != null) return direct;
+
+            var total = RadioJson.Long(RadioJson.Find(root, "memTotal", "mem_total", "totalMemory"));
+            var free = RadioJson.Long(RadioJson.Find(root, "memFree", "mem_free", "freeMemory"));
+            if (total == null || free == null || total.Value <= 0 || free.Value > total.Value) return null;
+            return Math.Round((total.Value - free.Value) * 100.0 / total.Value, 2);
+        }
 
         private static string NormalizeMode(string raw)
         {

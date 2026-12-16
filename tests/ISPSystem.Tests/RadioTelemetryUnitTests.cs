@@ -1,0 +1,247 @@
+using System;
+using ISPSystem.Models;
+using ISPSystem.Services;
+using Xunit;
+
+namespace ISPSystem.Tests;
+
+/// <summary>
+/// اختباراتُ عقدِ القياسِ الخالص: تفسيقُ أرقامِ العلَب ونسخُ الصورةِ على البطاقة.
+///
+/// لا قاعدةَ هنا ولا جهاز: ما يُختبرُ هو القرارُ الذي اتُّخذ عند القراءة — متى يُكتب
+/// الرقمُ ومتى يُتركُ فراغاً. الفارقُ بين «لا دعم» و«صفر» هو الفرق بين برجٍ هادئٍ
+/// وبرجٍ لم يُسأل، وهو قرارٌ لا تراه عينا المُجمِّع حين يعمل بل تراهُ حين يخطئ.
+/// </summary>
+public class RadioTelemetryUnitTests
+{
+    // ==== عمرُ العلبة: ثلاثُ صيغٍ تُقبل وما عداها يُترك فراغاً ====
+
+    [Theory]
+    [InlineData("5w2d04:11:22", 3_211_882L)]      // MikroTik: أسابيعٌ وأيامٌ ثم ساعةٌ ودقيقةٌ وثانية
+    [InlineData("3d 2h 14m 18s", 267_258L)]       // أحرفُ وحداتٍ متفرّقة
+    [InlineData("5 days, 4:11:22", 447_082L)]     // airOS: أيامٌ بالنصّ ثم وقتٌ بالنقطتين
+    [InlineData("05:14:32", 18_872L)]             // وقتٌ بالنقطتين وحده
+    [InlineData("12:30", 750L)]                   // دقيقةٌ وثانية
+    [InlineData("00:00:45", 45L)]
+    [InlineData("12345", 12345L)]                 // عدّادٌ عارٍ: ثوانٍ
+    [InlineData("  42  ", 42L)]
+    public void UptimeSecondsParsesVendorFormatsIntoSeconds(string raw, long expected)
+        => Assert.Equal(expected, RadioMetrics.UptimeSeconds(raw));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("not-a-duration")]
+    [InlineData("04:11:22.75.9")]                 // خاناتٌ أكثرُ من يومٍ وساعةٍ ودقيقةٍ وثانية
+    [InlineData("4000000001")]                    // بعدَ قرنٍ ونصف: ليست ثوانٍ منذ الإقلاع
+    [InlineData("-5")]
+    [InlineData("ساعة")]
+    public void UptimeSecondsLeavesUnknownShapesEmptyInsteadOfGuessing(string raw)
+        => Assert.Null(RadioMetrics.UptimeSeconds(raw));
+
+    // ==== عدّاداتُ البايت: وحدتانِ معروفتانِ لا ترجمةٌ للاثنين ====
+
+    [Theory]
+    [InlineData("1234567890", 1234567890L)]
+    [InlineData("0", 0L)]
+    [InlineData("12MB", 12_000_000L)]             // العشريةُ كما يكتبها مصنعٌ
+    [InlineData("1.5 GiB", 1_610_612_736L)]       // والمثنّاةُ كما يكتبها آخر
+    [InlineData("2 KB", 2000L)]
+    [InlineData("99b", 99L)]
+    public void BytesAcceptsDecimalAndBinaryUnitsOnly(string raw, long expected)
+        => Assert.Equal(expected, RadioMetrics.Bytes(raw));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("12X")]                           // وحدةٌ مجهولةٌ تُترك، لا تُرجَّح على واحدة
+    [InlineData("-5")]
+    [InlineData("abc")]
+    public void BytesRefusesUnitsItCannotProve(string raw)
+        => Assert.Null(RadioMetrics.Bytes(raw));
+
+    [Theory]
+    [InlineData("45", 45.0)]
+    [InlineData("45%", 45.0)]
+    [InlineData("45.678", 45.68)]
+    [InlineData("0", 0.0)]
+    [InlineData("100", 100.0)]
+    public void PercentAcceptsOnlyRealRatios(string raw, double expected)
+        => Assert.Equal(expected, RadioMetrics.Percent(raw)!.Value, 2);
+
+    [Theory]
+    [InlineData("101")]
+    [InlineData("-1")]
+    [InlineData("")]
+    [InlineData(null)]
+    [InlineData("نص")]
+    public void PercentRefusesAnythingThatIsNotARatio(string raw)
+        => Assert.Null(RadioMetrics.Percent(raw));
+
+    [Theory]
+    [InlineData("-72 dBm", -72.0)]
+    [InlineData("-95.4", -95.4)]
+    [InlineData("18", 18.0)]
+    public void DbmKeepsWhatIsPhysicallyPossibleOnAir(string raw, double expected)
+        => Assert.Equal(expected, RadioMetrics.Dbm(raw)!.Value, 1);
+
+    [Theory]
+    [InlineData("-130")]                           // أقلُّ من أرضيةِ الكون: ليس ديسيبلًا
+    [InlineData("700")]
+    [InlineData("")]
+    [InlineData(null)]
+    public void DbmRefusesNumbersNoRadioEmits(string raw)
+        => Assert.Null(RadioMetrics.Dbm(raw));
+
+    // ==== النسبةُ من الإشارة والضجيج: تُؤخذ من الجهاز فإن لم يقدّمها تُحسب، بشروط ====
+
+    [Fact]
+    public void SnrIsComputedFromSignalAndNoiseWhenDeviceStaysSilent()
+    {
+        var s = new RadioSettings { SignalDbm = -50, NoiseDbm = -80 };
+        s.DeriveSnr();
+        Assert.Equal(30, s.SnrDb);
+    }
+
+    [Fact]
+    public void DeviceReportedSnrWinsOverArithmeticOne()
+    {
+        var s = new RadioSettings { SignalDbm = -50, NoiseDbm = -80, SnrDb = 27.5 };
+        s.DeriveSnr();
+        Assert.Equal(27.5, s.SnrDb);
+    }
+
+    [Theory]
+    [InlineData(-90d, -50d)]     // «الضجيجُ» أعلى من الإشارة: ليس أرضيةَ ضجيجٍ بل عتبةُ سكوت
+    [InlineData(-80d, 30d)]      // ضجيجٌ موجبٌ = خطأُ قراءة، ولا تُبنى عليه صيغة
+    [InlineData(null, -80d)]
+    [InlineData(-50d, null)]
+    public void SnrStaysEmptyWhenInputsCannotBeTrusteds(double? signal, double? noise)
+    {
+        var s = new RadioSettings { SignalDbm = signal, NoiseDbm = noise };
+        s.DeriveSnr();
+        Assert.Null(s.SnrDb);
+    }
+
+    [Fact]
+    public void CloneCarriesEveryTelemetryField()
+    {
+        var s = new RadioSettings
+        {
+            SignalDbm = -61, NoiseDbm = -92, SnrDb = 31, UptimeSeconds = 987_654L,
+            CpuLoadPercent = 12, MemoryUsedPercent = 44,
+            TrafficInBytes = 1_000_000L, TrafficOutBytes = 2_000_000L,
+            Firmware = "v7.14", Ssid = "sham", TxPowerDbm = 20
+        };
+
+        var c = s.Clone();
+
+        Assert.Equal(s.NoiseDbm, c.NoiseDbm);
+        Assert.Equal(s.SnrDb, c.SnrDb);
+        Assert.Equal(s.UptimeSeconds, c.UptimeSeconds);
+        Assert.Equal(s.CpuLoadPercent, c.CpuLoadPercent);
+        Assert.Equal(s.MemoryUsedPercent, c.MemoryUsedPercent);
+        Assert.Equal(s.TrafficInBytes, c.TrafficInBytes);
+        Assert.Equal(s.TrafficOutBytes, c.TrafficOutBytes);
+        Assert.Equal(s.SignalDbm, c.SignalDbm);
+        Assert.Equal(s.Firmware, c.Firmware);
+
+        s.TrafficInBytes = 5L;
+        Assert.Equal(1_000_000L, c.TrafficInBytes);
+    }
+
+    [Fact]
+    public void TelemetryFieldsAreNeverWritableSoApplyGuardStaysClosed()
+        => Assert.False(new RadioSettings
+        {
+            NoiseDbm = -90, SnrDb = 30, UptimeSeconds = 10, CpuLoadPercent = 5,
+            MemoryUsedPercent = 5, TrafficInBytes = 1, TrafficOutBytes = 1, SignalDbm = -50
+        }.HasWritable());
+
+    // ==== البطاقةُ مرآةُ آخرِ قراءة: تُكتبُ القياساتُ وتُؤرَّخُ أو تُتركُ جهلاً ====
+
+    private static readonly DateTime Now = new(2026, 12, 16, 9, 30, 0);
+
+    [Fact]
+    public void SnapshotWritesEveryMeasurementAndStampsTelemetry()
+    {
+        var d = new RadioDevice { Id = 7, Name = "برجٌ", Status = "Unknown" };
+        var s = new RadioSettings
+        {
+            RadioEnabled = true, FrequencyMHz = 5745, ChannelWidthMHz = 40, TxPowerDbm = 22,
+            Ssid = "sham-back", Mode = "PtP", Firmware = "v8.1.1", Model = "Rocket",
+            SignalDbm = -58, TxRateMbps = 300.5, RxRateMbps = 288.1, ConnectedClients = 3,
+            NoiseDbm = -96, SnrDb = 38, UptimeSeconds = 4_000_000L,
+            CpuLoadPercent = 9.5, MemoryUsedPercent = 61.25,
+            TrafficInBytes = 70_000_000L, TrafficOutBytes = 80_000_000L
+        };
+
+        RadioControlService.Snapshot(d, s, Now);
+
+        Assert.Equal("Online", d.Status);
+        Assert.Equal(Now, d.ConfigReadAt);
+        Assert.Equal(Now, d.TelemetryReadAt);
+        Assert.Equal(-96, d.NoiseDbm);
+        Assert.Equal(38, d.SnrDb);
+        Assert.Equal(4_000_000L, d.UptimeSeconds);
+        Assert.Equal(9.5, d.CpuLoadPercent);
+        Assert.Equal(61.25, d.MemoryUsedPercent);
+        Assert.Equal(70_000_000L, d.TrafficInBytes);
+        Assert.Equal(80_000_000L, d.TrafficOutBytes);
+        Assert.Equal("v8.1.1", d.Firmware);
+        Assert.Equal(Now, d.FirmwareSeenAt);
+        Assert.Null(d.FirmwareChangedAt);
+    }
+
+    [Fact]
+    public void SnapshotOfConfigOnlyReadLeavesTelemetryUntouchedButUnstamped()
+    {
+        var d = new RadioDevice
+        {
+            NoiseDbm = -90, SnrDb = 33, UptimeSeconds = 1000L, CpuLoadPercent = 7,
+            MemoryUsedPercent = 40, TrafficInBytes = 11L, TrafficOutBytes = 22L,
+            TelemetryReadAt = Now.AddHours(-3)
+        };
+
+        RadioControlService.Snapshot(d, new RadioSettings { FrequencyMHz = 5180 }, Now);
+
+        // القراءةُ التي لا تسألُ عن القياس تملؤها فراغاً على البطاقة…
+        Assert.Null(d.NoiseDbm);
+        Assert.Null(d.UptimeSeconds);
+        // …لكنها لا تدّعي أن القياسَ جرى الآن: وسمُ القياسِ يبقى على عهدِه السابق.
+        Assert.Equal(Now.AddHours(-3), d.TelemetryReadAt);
+        Assert.Equal(Now, d.ConfigReadAt);
+    }
+
+    [Fact]
+    public void FirmwareChangeIsStampedOnlyWhenTheCardAlreadyHadAVersion()
+    {
+        var first = new RadioDevice { Name = "بطاقةٌ جديدة" };
+        RadioControlService.Snapshot(first, new RadioSettings { Firmware = "5.6.4" }, Now);
+
+        Assert.Equal("5.6.4", first.Firmware);
+        Assert.Equal(Now, first.FirmwareSeenAt);
+        Assert.Null(first.FirmwareChangedAt);      // أولُ قراءةٍ ليست ترقيةً ولا انتكاسة
+
+        var moved = new RadioDevice { Firmware = "5.6.4", FirmwareSeenAt = Now.AddMinutes(-5) };
+        RadioControlService.Snapshot(moved, new RadioSettings { Firmware = "6.0.1" }, Now);
+
+        Assert.Equal("6.0.1", moved.Firmware);
+        Assert.Equal(Now, moved.FirmwareSeenAt);
+        Assert.Equal(Now, moved.FirmwareChangedAt);
+    }
+
+    [Fact]
+    public void SilentFirmwareKeepsLastKnownVersionWithoutClaimingFreshness()
+    {
+        var d = new RadioDevice { Firmware = "5.6.4", FirmwareSeenAt = Now.AddDays(-9) };
+
+        RadioControlService.Snapshot(d, new RadioSettings { SignalDbm = -70, UptimeSeconds = 60L }, Now);
+
+        Assert.Equal("5.6.4", d.Firmware);
+        Assert.Equal(Now.AddDays(-9), d.FirmwareSeenAt);
+        Assert.Null(d.FirmwareChangedAt);
+        Assert.Equal(Now, d.TelemetryReadAt);
+    }
+}

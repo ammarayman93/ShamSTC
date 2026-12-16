@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { createElement } from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
+import * as ts from 'typescript';
 import { clearUnreadLists, getUnreadLists, noteRead, noteUnread, unreadListsText, useUnreadLists } from './readState';
 
 // قائمةٌ مساندةٌ لم تصلْ تُرى في الشاشةِ قائمةً فارغةً، والفارغُ عند الموظفِ حكمٌ على
@@ -80,6 +81,160 @@ function braceBody(code: string, open: number): string {
         }
     }
     return code.slice(open);
+}
+
+function silentCatchLines(source: string): number[] {
+    return catchBlocks(codeOnly(source)).filter(({ body }) => {
+        if (/\b(?:noteUnread|set[A-Za-z0-9_]*Error)\s*\(/.test(body)) return false;
+        if (/^[@\s]*$/.test(body)) return false;
+        return /\bset[A-Za-z0-9_]+\s*\(\s*\[\s*\]/.test(body);
+    }).map(({ line }) => line);
+}
+
+type WrapperFunction = ts.ArrowFunction | ts.FunctionExpression;
+
+function awaitsBeforeCallback(wrapper: WrapperFunction, requestIndex: number, callbackIndex: number, checker: ts.TypeChecker): boolean {
+    if (!wrapper.modifiers?.some(m => m.kind === ts.SyntaxKind.AsyncKeyword) || !ts.isBlock(wrapper.body)) return false;
+    if (wrapper.parameters.some(p => !ts.isIdentifier(p.name) || p.initializer || p.dotDotDotToken)) return false;
+    const parameterCall = (index: number): ts.CallExpression | undefined => {
+        const parameter = wrapper.parameters[index];
+        if (!parameter) return;
+        const symbol = checker.getSymbolAtLocation(parameter.name);
+        if (!symbol) return;
+        const references: ts.Identifier[] = [];
+        const visit = (node: ts.Node) => {
+            if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === symbol) references.push(node);
+            ts.forEachChild(node, visit);
+        };
+        visit(wrapper.body);
+        if (references.length !== 1) return;
+        const reference = references[0];
+        return ts.isCallExpression(reference.parent) && reference.parent.expression === reference ? reference.parent : undefined;
+    };
+    const request = parameterCall(requestIndex);
+    const callback = parameterCall(callbackIndex);
+    if (!request || request.arguments.length || !callback || !ts.isAwaitExpression(request.parent)) return false;
+    const awaited = request.parent;
+    let requestStatement: ts.Node = awaited.parent;
+    if (ts.isVariableDeclaration(requestStatement) && requestStatement.initializer === awaited) {
+        const list = requestStatement.parent;
+        if (!ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const) || list.declarations.length !== 1) return false;
+        requestStatement = list.parent;
+        if (!ts.isVariableStatement(requestStatement)) return false;
+    } else if (!ts.isExpressionStatement(requestStatement)) return false;
+    const callbackStatement = callback.parent;
+    if (!ts.isExpressionStatement(callbackStatement)) return false;
+    let block = requestStatement.parent;
+    if (block !== callbackStatement.parent || !ts.isBlock(block) || requestStatement.end > callbackStatement.getStart()) return false;
+    while (block !== wrapper.body) {
+        const parent = block.parent;
+        if (ts.isTryStatement(parent) && parent.tryBlock === block) block = parent.parent;
+        else if (ts.isBlock(parent)) block = parent;
+        else return false;
+        if (!ts.isBlock(block)) return false;
+    }
+    return true;
+}
+
+function isWriteCall(node: ts.Node): node is ts.CallExpression {
+    return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)
+        && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'api'
+        && /^(post|put|delete|patch)$/.test(node.expression.name.text);
+}
+
+function writeCalls(node: ts.Node): ts.CallExpression[] {
+    const calls: ts.CallExpression[] = [];
+    const visit = (child: ts.Node) => {
+        if (isWriteCall(child)) calls.push(child);
+        ts.forEachChild(child, visit);
+    };
+    visit(node);
+    return calls;
+}
+
+function returnedWrites(expression: ts.Expression): ts.CallExpression[] {
+    if (ts.isParenthesizedExpression(expression) || ts.isAwaitExpression(expression)) return returnedWrites(expression.expression);
+    if (ts.isConditionalExpression(expression)) {
+        const whenTrue = returnedWrites(expression.whenTrue);
+        const whenFalse = returnedWrites(expression.whenFalse);
+        return whenTrue.length && whenFalse.length ? [...whenTrue, ...whenFalse] : [];
+    }
+    return isWriteCall(expression) ? [expression] : [];
+}
+
+function awaitedCallbackRanges(source: string): { request: [number, number]; callback: [number, number] }[] {
+    const name = 'مصدر.tsx';
+    const file = ts.createSourceFile(name, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+    const host: ts.CompilerHost = {
+        getSourceFile: path => path === name ? file : undefined,
+        getDefaultLibFileName: () => '',
+        writeFile: () => {},
+        getCurrentDirectory: () => '',
+        getCanonicalFileName: path => path,
+        useCaseSensitiveFileNames: () => true,
+        getNewLine: () => '\n',
+        fileExists: path => path === name,
+        readFile: path => path === name ? source : undefined,
+    };
+    const program = ts.createProgram([name], { noLib: true, noResolve: true, jsx: ts.JsxEmit.Preserve }, host);
+    if (program.getSyntacticDiagnostics(file).length) return [];
+    const checker = program.getTypeChecker();
+    const ranges: { request: [number, number]; callback: [number, number] }[] = [];
+    const span = (node: ts.Node): [number, number] => [
+        codeOnly(source.slice(0, node.getStart(file))).length,
+        codeOnly(source.slice(0, node.end)).length,
+    ];
+    const inlineFunction = (node: ts.Node): node is WrapperFunction => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+    const visit = (node: ts.Node) => {
+        if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+            const declaration = checker.getSymbolAtLocation(node.expression)?.valueDeclaration;
+            if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
+                && ts.isVariableDeclarationList(declaration.parent) && declaration.parent.flags & ts.NodeFlags.Const
+                && inlineFunction(declaration.initializer)) {
+                const wrapper = declaration.initializer;
+                node.arguments.forEach((request, requestIndex) => {
+                    if (!inlineFunction(request)) return;
+                    const result = ts.isBlock(request.body)
+                        ? request.body.statements.length === 1 && ts.isReturnStatement(request.body.statements[0])
+                            ? request.body.statements[0].expression : undefined
+                        : request.body;
+                    const returned = result ? returnedWrites(result) : [];
+                    if (!returned.length || writeCalls(request.body).some(call => !returned.includes(call))) return;
+                    node.arguments.forEach((callback, callbackIndex) => {
+                        if (callbackIndex === requestIndex || !inlineFunction(callback) || writeCalls(callback.body).length) return;
+                        if (awaitsBeforeCallback(wrapper, requestIndex, callbackIndex, checker)) {
+                            ranges.push({ request: span(request), callback: span(callback) });
+                        }
+                    });
+                });
+            }
+        }
+        ts.forEachChild(node, visit);
+    };
+    visit(file);
+    return ranges;
+}
+
+function prematureSuccessLines(source: string): number[] {
+    const code = codeOnly(source);
+    const emits = /\b(?:flash|setToast|setMessage|setSuccess|setDone|notify)\s*\(/g;
+    const writes = /\bapi\.(post|put|delete|patch)\s*\(/g;
+    const candidates: { at: number; index: number; line: number }[] = [];
+    for (const m of code.matchAll(emits)) {
+        const window = code.slice(Math.max(0, m.index - 500), m.index);
+        const found = [...window.matchAll(writes)];
+        if (!found.length) continue;
+        const at = Math.max(0, m.index - 500) + found[found.length - 1].index;
+        const head = code.slice(Math.max(0, at - 60), at);
+        if (/await[^;{}]{0,30}$/.test(head)) continue;
+        if (/\.then\s*\(/.test(code.slice(at, m.index))) continue;
+        candidates.push({ at, index: m.index, line: code.slice(0, m.index).split('\n').length });
+    }
+    if (!candidates.length) return [];
+    const awaited = awaitedCallbackRanges(source);
+    return candidates.filter(({ at, index }) => !awaited.some(({ request, callback }) =>
+        at >= request[0] && at < request[1] && index >= callback[0] && index < callback[1],
+    )).map(({ line }) => line);
 }
 
 function sourcesIn(...dirs: string[]): string[] {
@@ -161,17 +316,24 @@ describe('readState', () => {
         // try/catch Statementُ كانَ يسمّرُ ما تسمّيه السلسلةُ: `catch { setRows([]) }`
         // لا يقعونِ تحتَ خطِّ الـ .catch، فبقيَ الفراغُ بلا اسمٍ في عشرينَ شاشةً.
         // الشاشةُ التي تقولُ «فشلَ التحميلُ» بنفسِها مُعفًى: المطلوبُ ألا يسكتَ فراغٌ.
-        const empties = /\bset[A-Za-z0-9_]+\s*\(\s*\[\s*\]/;
         const offenders: string[] = [];
         for (const file of sourcesIn('pages', 'components', 'services')) {
-            for (const block of catchBlocks(codeOnly(readFileSync(file, 'utf8')))) {
-                if (/noteUnread\s*\(|setError\s*\(/.test(block.body)) continue;
-                // جسمٌ لا شيءَ فيهِ غيرُ شرحِهُ: مُتسامَحٌ كما في حاجزِ السلسلةِ.
-                if (/^[@\s]*$/.test(block.body)) continue;
-                if (empties.test(block.body)) offenders.push(`${file.replace(/\\/g, '/')}:${block.line}`);
+            for (const line of silentCatchLines(readFileSync(file, 'utf8'))) {
+                offenders.push(`${file.replace(/\\/g, '/')}:${line}`);
             }
         }
         expect(offenders, `قوائمُ تُفرَّغُ بلا تسميةٍ في صيغةِ الأمرِ: ${offenders.join('، ')}`).toEqual([]);
+    });
+
+    it('يرفض تفريغ القائمة الصامت ويقبل التفريغ المصحوب بخطأ مسمى', () => {
+        expect(silentCatchLines('try {} catch { setRows([]); }')).toEqual([1]);
+        expect(silentCatchLines('try {} catch { setRows([]); resetMetaError(); }')).toEqual([1]);
+        expect(silentCatchLines('try {} catch { setRows([]); setErrorRows([]); }')).toEqual([1]);
+        for (const setter of ['setError', 'setMetaError', 'setInventoryError']) {
+            expect(silentCatchLines(`try {} catch (error) { setRows([]); ${setter}('تعذّر التحميل'); }`)).toEqual([]);
+            expect(silentCatchLines(`load().catch(() => { setRows([]); ${setter}('تعذّر التحميل'); });`)).toEqual([]);
+        }
+        expect(silentCatchLines("try {} catch { setRows([]); noteUnread('القائمة'); }")).toEqual([]);
     });
 
     it('التحذيرُ يُعرَضُ في الهيكلِ لا في كلِّ صفحةٍ على حدةٍ', () => {
@@ -253,27 +415,72 @@ describe('readState', () => {
         expect(offenders, `كتاباتٌ تُخطئُ صامتةً: ${offenders.join('، ')}`).toEqual([]);
     });
 
+    it('يقبل بشارة دالة الرد عندما ينتظر الغلاف الطلب المزوّد قبل استدعائها', () => {
+        const source = `
+            const finish = async (
+                send: () => Promise<{ data: unknown }>,
+                fallback: string,
+                accept: (body: unknown) => void,
+            ) => {
+                if (!allowed) return;
+                try {
+                    const response = await send();
+                    accept(checked(response.data));
+                    await refresh();
+                } catch (error) { setError(fallback); }
+            };
+            finish(() => api.post('/طلب'), 'تعذّر الحفظ', body => {
+                setSuccess('تم الحفظ');
+            });
+            finish(() => editing ? api.put('/طلب') : api.post('/طلب'), 'تعذّر الحفظ',
+                body => setToast('تم الحفظ'));
+        `;
+        expect(prematureSuccessLines(source)).toEqual([]);
+    });
+
+    it('يرفض بشارة الرد المبكر أو انتظار طلب آخر أو انتظاراً لا يشمل كل مسارات الرد', () => {
+        for (const body of [
+            'accept(); const response = await send();',
+            'const response = send(); accept(response);',
+            'await other(); accept(); send();',
+            'if (allowed) await send(); accept();',
+            'try { await send(); } catch {} accept();',
+            'const later = async () => { await send(); }; accept();',
+            'accept(); const response = await send(); accept(response);',
+        ]) {
+            const source = `const finish = async (send, accept) => { ${body} };\nfinish(() => api.post('/طلب'), () => setSuccess('تم الحفظ'));`;
+            expect(prematureSuccessLines(source)).toEqual([2]);
+        }
+    });
+
+    it('لا يعفي غلافاً محجوباً باسم مماثل ولا طلباً مرمياً ولا كتابة جديدة داخل الرد', () => {
+        const wrapper = 'const finish = async (send, accept) => { const response = await send(); accept(response); };';
+        expect(prematureSuccessLines(`${wrapper}\n{
+            const finish = async (send, accept) => { accept(); await send(); };
+            finish(() => api.post('/طلب'), () => setSuccess('تم الحفظ'));
+        }`)).toEqual([4]);
+        expect(prematureSuccessLines(`${wrapper}\nfinish(() => { api.post('/طلب'); }, () => setSuccess('تم الحفظ'));`)).toEqual([2]);
+        expect(prematureSuccessLines(`${wrapper}\nfinish(() => api.post('/طلب', api.delete('/آخر')), () => setSuccess('تم الحفظ'));`)).toEqual([2]);
+        expect(prematureSuccessLines(`${wrapper}\nfinish(() => api.post('/طلب'), () => { api.delete('/طلب'); setSuccess('تم الحفظ'); });`)).toEqual([2]);
+        expect(prematureSuccessLines(`${wrapper}\nfinish(() => api.post('/طلب'), () => { setSuccess('تم الحفظ'); api.delete('/طلب'); });`)).toEqual([2]);
+        expect(prematureSuccessLines(`${wrapper}\nfinish(() => api.post('/طلب'), setSuccess('تم الحفظ'));`)).toEqual([2]);
+    });
+
+    it('يبقي الكتابة المباشرة غير المنتظرة مرفوضة والرد المنتظر مقبولاً', () => {
+        expect(prematureSuccessLines("api.post('/طلب'); setSuccess('تم الحفظ');")).toEqual([1]);
+        expect(prematureSuccessLines("await api.post('/طلب'); setSuccess('تم الحفظ');")).toEqual([]);
+        expect(prematureSuccessLines("api.post('/طلب').then(() => setSuccess('تم الحفظ'));")).toEqual([]);
+    });
+
     it('حاجزٌ: لا بشارةَ نجاحٍ قبلَ أن يردَّ الطلبُ', () => {
         // عكسُ الكتابةِ الصامتةِ: شاشةٌ تكتبُ «تمَّ البيعُ» ثمَّ تُرسلُ الطلبَ — أو
         // تُرسلُهُ ولا تنتظرُهُ — تكونُ قد بشّرتْ بنجاحٍ لم يقعْ، فيطبعُ الموظفُ
         // الفاتورةَ ويطوي الصندوقَ والمبلغُ لم يُسجَّلْ. النجاحُ يُقالُ بعدَ await
         // أو في ردٍّ مُنتظَرٍ لا في سطرٍ سابقٍ عليهِ.
-        const emits = /\b(?:flash|setToast|setMessage|setSuccess|setDone|notify)\s*\(/g;
-        const writes = /\bapi\.(post|put|delete|patch)\s*\(/g;
         const offenders: string[] = [];
         for (const file of sourcesIn('pages', 'components', 'services')) {
-            const code = codeOnly(readFileSync(file, 'utf8'));
-            const rel = file.replace(/\\/g, '/');
-            for (const m of code.matchAll(emits)) {
-                const window = code.slice(Math.max(0, m.index - 500), m.index);
-                const found = [...window.matchAll(writes)];
-                if (!found.length) continue;
-                const at = Math.max(0, m.index - 500) + found[found.length - 1].index;
-                const head = code.slice(Math.max(0, at - 60), at);
-                // awaitedٌ — ولو داخل Promise.all/allSettled: الردُّ وصلَ قبلَ الكلمةِ.
-                if (/await[^;{}]{0,30}$/.test(head)) continue;
-                if (/\.then\s*\(/.test(code.slice(at, m.index))) continue;
-                offenders.push(`${rel}:${code.slice(0, m.index).split('\n').length}`);
+            for (const line of prematureSuccessLines(readFileSync(file, 'utf8'))) {
+                offenders.push(`${file.replace(/\\/g, '/')}:${line}`);
             }
         }
         expect(offenders, `نجاحٌ يُبشَّرُ بهِ قبلَ الردِّ: ${offenders.join('، ')}`).toEqual([]);

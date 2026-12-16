@@ -162,6 +162,13 @@ namespace ISPSystem.Data
                             {
                                 // EF emits indexes separately; a preserved table already has them.
                             }
+                            catch (MySqlException ex) when (ex.Number == 1072 && IsCreateIndex(command.CommandText))
+                            {
+                                // قاعدةٌ أقدمُ من المرحلةِ الأولى: الفرقُ يسبقُ الكتلةَ اليدوية، فعمودٌ
+                                // لم يُبذَر بعدُ يُسقطُ فهرسَهُ برقمِ 1072 — والفهرسُ هنا سابقٌ لا مفقود:
+                                // الكتلةُ أدناه تُضيفُ العمودَ ثم تُعيدُ بناءَ فهرسِها، وهو ما يثبتُهُ
+                                // اختبارُ الترقيةِ من نسخةٍ قديمةٍ جداً بأنَّ الفهرسَ موجودٌ في النهاية.
+                            }
                             catch (Exception ex)
                             {
                                 Fail(command.CommandText, ex);
@@ -2514,6 +2521,107 @@ namespace ISPSystem.Data
                         Exec("ALTER TABLE `PtpLinks` ADD CONSTRAINT `FK_PtpLinks_FromDevice` FOREIGN KEY (FromDeviceId) REFERENCES RadioDevices (Id) ON DELETE SET NULL");
                     if (TableExists("RadioDevices") && !HasForeignKeyTo("PtpLinks", "ToDeviceId", "RadioDevices"))
                         Exec("ALTER TABLE `PtpLinks` ADD CONSTRAINT `FK_PtpLinks_ToDevice` FOREIGN KEY (ToDeviceId) REFERENCES RadioDevices (Id) ON DELETE SET NULL");
+                }
+
+                // ===== المرحلة الثانية للبنية اللاسلكية: تاريخُ القياساتِ والتنبيهاتِ والقدرات =====
+                // الأعمدةُ والأطوالُ في الجداولِ الأربعةِ من النموذجِ (AppDbContext) يبنيها الفرقُ
+                // حين يفتقدُ جدولاً؛ واليدُ هنا ما لا يراهُ الفرقُ على جدولٍ قائم: أعمدةُ البطاقةِ
+                // الجديدة، وقيودٌ لا يضمنُ ترتيبُ بنائِها، وبذرٌ لمرةٍ واحدة. لا حذفَ ولا تعديلَ
+                // نوعٍ ولا لمسَ لصفٍّ قديم — إضافةٌ صرفةٌ تُعيدُ نفّذَ نفسَها بلا أثر.
+                if (TableExists("RadioDevices"))
+                {
+                    if (!ColumnExists("RadioDevices", "TelemetryReadAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN TelemetryReadAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "FirmwareSeenAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareSeenAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "FirmwareBaseline"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareBaseline VARCHAR(64) NULL");
+                    if (!ColumnExists("RadioDevices", "FirmwareChangedAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareChangedAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "LastUpAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN LastUpAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "LastDownAt"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN LastDownAt datetime(6) NULL");
+                    if (!ColumnExists("RadioDevices", "Availability30d"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN Availability30d DOUBLE NULL");
+                    if (!ColumnExists("RadioDevices", "Outages30d"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN Outages30d INT NULL");
+
+                    // الفهرسُ بعدَ العمودِ لا قبلَهُ: عبارةُ الفرقِ السابقةَ على قاعدةٍ قديمةٍ
+                    // قد سقطت بعمودٍ مجهول، والكتلةُ اليدويةُ هي الضامنُ لا المحاولةُ الأولى.
+                    CreateIndex("RadioDevices", "IX_RadioDevices_TelemetryReadAt", "(TelemetryReadAt)");
+                    CreateIndex("RadioDevices", "IX_RadioDevices_Firmware", $"({Indexed("RadioDevices", "Firmware", 64)})");
+                }
+
+                // الجداولُ الأربعةُ من النموذج: تُترَكُ الأسماءُ كما كتبَها النموذجُ، ولا تُبنى
+                // هنا بنصٍّ ثانٍ — مصدرُ الحقيقةِ واحدٌ للأعمدةِ والأطوال، واليدُ تُتمُّ ما نقص.
+                if (TableExists("RadioMetricSamples"))
+                {
+                    if (!IndexExists("RadioMetricSamples", "UX_RadioMetricSamples_Device_SampledAt"))
+                        Exec($"CREATE UNIQUE INDEX `UX_RadioMetricSamples_Device_SampledAt` ON RadioMetricSamples "
+                            + $"({Indexed("RadioMetricSamples", "DeviceId")}, {Indexed("RadioMetricSamples", "SampledAt")})");
+                    CreateIndex("RadioMetricSamples", "IX_RadioMetricSamples_SampledAt", "(SampledAt)");
+                    if (!HasForeignKeyTo("RadioMetricSamples", "DeviceId", "RadioDevices"))
+                        Exec("ALTER TABLE `RadioMetricSamples` ADD CONSTRAINT `FK_RadioMetricSamples_RadioDevices` FOREIGN KEY (DeviceId) REFERENCES RadioDevices (Id) ON DELETE CASCADE");
+                }
+
+                if (TableExists("RadioAlerts"))
+                {
+                    // الفهرسُ الفريدُ على الحيِّ وحدَه: الفارغُ يتكرّرُ في MySQL بلا حدّ،
+                    // فتبقى المغلقةُ مكدَّسةً ولا يُفتح توأمٌ حيٌّ لجهازٍ بقاعدةٍ واحدة.
+                    if (!IndexExists("RadioAlerts", "UX_RadioAlerts_ActiveKey"))
+                        Exec($"CREATE UNIQUE INDEX `UX_RadioAlerts_ActiveKey` ON RadioAlerts ({Indexed("RadioAlerts", "ActiveKey")})");
+                    CreateIndex("RadioAlerts", "IX_RadioAlerts_Device_Status", "(DeviceId, Status)");
+                    CreateIndex("RadioAlerts", "IX_RadioAlerts_Status_StartedAt", "(Status, StartedAt)");
+                    CreateIndex("RadioAlerts", "IX_RadioAlerts_RuleId", "(RuleId)");
+                    if (!HasForeignKeyTo("RadioAlerts", "DeviceId", "RadioDevices"))
+                        Exec("ALTER TABLE `RadioAlerts` ADD CONSTRAINT `FK_RadioAlerts_RadioDevices` FOREIGN KEY (DeviceId) REFERENCES RadioDevices (Id) ON DELETE CASCADE");
+                    if (TableExists("RadioAlertRules") && !HasForeignKeyTo("RadioAlerts", "RuleId", "RadioAlertRules"))
+                        Exec("ALTER TABLE `RadioAlerts` ADD CONSTRAINT `FK_RadioAlerts_RadioAlertRules` FOREIGN KEY (RuleId) REFERENCES RadioAlertRules (Id) ON DELETE SET NULL");
+                }
+
+                if (TableExists("RadioAlertRules"))
+                {
+                    CreateIndex("RadioAlertRules", "IX_RadioAlertRules_Enabled_Metric", "(Enabled, Metric)");
+                    if (!IndexExists("RadioAlertRules", "IX_RadioAlertRules_Name"))
+                        Exec($"CREATE UNIQUE INDEX `IX_RadioAlertRules_Name` ON RadioAlertRules ({Indexed("RadioAlertRules", "Name")})");
+
+                    // سبعُ قواعدَ جاهزةٍ ببذرٍ لمرةٍ واحدة: الحارسُ اسمُ القاعدةِ لا عدُّ الصفوف،
+                    // فإضافةُ المشغّلِ قاعدةً ثامنةً يجبُ ألّا تُسكِتَ البذرَ بعدَ إقلاعٍ ثانٍ.
+                    // العتباتُ من شبكةٍ تعمل لا من كتاب: إشارةٌ تحت الخامسةِ والسبعين تُنهي
+                    // وصلةً، وضجيجٌ فوق الخامسةِ والستّين يأكُلُ الهامش، والفرقُ بين الجرسِ
+                    // والصراخِ هو عددُ العيناتِ المتتالية.
+                    Exec(@"INSERT INTO RadioAlertRules
+                        (Name, Metric, Operator, Threshold, ConsecutiveSamples, Severity, VendorScope, KindScope, Enabled, Description, IsSystem, CreatedAt)
+                        SELECT s.Name, s.Metric, s.Operator, s.Threshold, s.ConsecutiveSamples, s.Severity, NULL, NULL, 1, s.Description, 1, NOW()
+                        FROM (
+                            SELECT 'إشارةٌ ضعيفة' AS Name, 'signal' AS Metric, '<' AS Operator, -75.0 AS Threshold, 3 AS ConsecutiveSamples,
+                                   'warning' AS Severity, 'إشارةٌ تحت خمسٍ وسبعين ديسيبل في ثلاثِ عيناتٍ متتالية: هامشُ الوصلة آكلٌ قبل أن تسقط.' AS Description
+                            UNION ALL SELECT 'ضجيجٌ مرتفع', 'noise', '>', -65.0, 3, 'warning',
+                                   'أرضيةُ ضجيجٍ فوق خمسٍ وستّين تلتهم الهامشَ مهما حسُنت الإشارة — غالبُه جارٌ على نفس القناة.'
+                            UNION ALL SELECT 'نسبةُ إشارةٍ منخفضة', 'snr', '<', 10.0, 3, 'warning',
+                                   'عشرةُ ديسيبل حدُّ التعديلِ الأعلى عملاً: تحتَه تسقطُ الرقاقةُ إلى بطيءٍ أو إلى الصمت.'
+                            UNION ALL SELECT 'معالجٌ مُحمَّل', 'cpu', '>', 85.0, 4, 'info',
+                                   'أربعُ عيناتٍ فوق خمسٍ وثمانين بالمئة: العلبةُ تديرُ ما لا تُطيق، والأرقامُ التي تجيبُ بها متأخرة.'
+                            UNION ALL SELECT 'ذاكرةٌ على وشك النفاد', 'memory', '>', 90.0, 4, 'warning',
+                                   'تسعون بالمئة أربعَ مراتٍ متتالياتٍ تقدمةُ إعادةِ تشغيلٍ لا قراءةٌ ثقيلة.'
+                            UNION ALL SELECT 'انقطاعُ استجابة', 'unreachable', '>', 1.0, 2, 'critical',
+                                   'سؤالانِ متتاليانِ بلا جواب: القناةُ ميّتةٌ أو النفقُ مقطوع، ولا يُنتظرُ ثالثٌ ليُعلنَ ذلك.'
+                            UNION ALL SELECT 'توفّرٌ تحت الحد', 'availability', '<', 95.0, 1, 'warning',
+                                   'نسبةُ التوفّرِ على ثلاثين يوماً تحت خمسٍ وتسعين: رقمُ الأسطولِ الذي يُسألُ عنه قبلَ المنحنى.'
+                        ) AS s
+                        WHERE NOT EXISTS (SELECT 1 FROM RadioAlertRules r WHERE r.Name = s.Name)");
+                }
+
+                if (TableExists("RadioFirmwareCapabilities"))
+                {
+                    if (!IndexExists("RadioFirmwareCapabilities", "UX_RadioFirmwareCapabilities_Profile"))
+                        Exec($"CREATE UNIQUE INDEX `UX_RadioFirmwareCapabilities_Profile` ON RadioFirmwareCapabilities "
+                            + $"({Indexed("RadioFirmwareCapabilities", "Vendor", 64)}, {Indexed("RadioFirmwareCapabilities", "Model", 64)}, "
+                            + $"{Indexed("RadioFirmwareCapabilities", "FirmwareVersion", 64)})");
+                    // لا بذرَ هنا: قدرةٌ لم تُسألْ عنها علبةٌ ولم تُثبِتْها وثيقةٌ تدخلُ الشاشةَ
+                    // مُدَّعِية. الصفوفُ تأتي من المراقبةِ أو من قرارِ المشغّل، والجدولُ الفارغُ
+                    // يعني «لم نثبت شيئاً» وهو الجوابُ الصدوقُ عند الإقلاعِ الأول.
                 }
 
                 // ===== فهارس المسارات المالية =====

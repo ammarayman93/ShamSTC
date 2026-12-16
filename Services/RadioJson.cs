@@ -109,6 +109,24 @@ namespace ISPSystem.Services
             return double.TryParse(clean, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : null;
         }
 
+        /// <summary>
+        /// عدّادٌ يتجاوز مدى Int: بايتاتٌ تراكميةٌ وثوانٍ منذ الإقلاع. الرقمُ الكبير هنا
+        /// هو الغاية لا حادثٌ، فلا يُقلَّم إلى Int فيصبح الطرحُ سالباً. والكسرُ يبقى
+        /// كسراً: «1500000000.5» بايتٌ واحدٌ وخمسة أعشار لا أحد عشر بايت.
+        /// </summary>
+        public static long? Long(JsonElement? el)
+        {
+            if (el == null) return null;
+            if (el.Value.ValueKind == JsonValueKind.Number && el.Value.TryGetInt64(out var whole)) return whole;
+
+            var t = Text(el);
+            if (t == null) return null;
+            var clean = new string(t.Where(c => char.IsDigit(c) || c == '-' || c == '.').ToArray());
+            return double.TryParse(clean, NumberStyles.Float, CultureInfo.InvariantCulture, out var v)
+                ? (long)Math.Round(v)
+                : null;
+        }
+
         public static bool? Flag(JsonElement? el)
         {
             if (el == null) return null;

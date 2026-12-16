@@ -119,6 +119,26 @@ namespace ISPSystem.DTOs
         public long? TrafficOutBytes { get; set; }
         public DateTime? ConfigReadAt { get; set; }
 
+        // ==== حالةُ حلقة المراقبة على البطاقة ====
+
+        public DateTime? TelemetryReadAt { get; set; }
+        public DateTime? FirmwareSeenAt { get; set; }
+        public string FirmwareBaseline { get; set; }
+        public DateTime? FirmwareChangedAt { get; set; }
+        public DateTime? LastUpAt { get; set; }
+        public DateTime? LastDownAt { get; set; }
+        public double? Availability30d { get; set; }
+        public int? Outages30d { get; set; }
+
+        /// <summary>
+        /// القياساتُ أقدَمُ من نافذةٍ تسمح بها البوابة: الشاشة تُشير إليها رماديةً بدل
+        /// أن تبيع «ضجيجٌ -95» بقيةِ شهرٍ على أنها قراءةُ هذه الدقيقة.
+        /// </summary>
+        public bool IsTelemetryStale { get; set; }
+
+        /// <summary>النسخةُ الحاليةُ خارجُ ما قرّره المشغّل أساساً للأسطول — فارغٌ = لا أساس.</summary>
+        public bool FirmwareDrift { get; set; }
+
         /// <summary>الأرقام المعروضة بقايا من قراءةٍ قديمة — الشاشة تُميّز الحيّ عن الميت.</summary>
         public bool IsStale { get; set; }
 
@@ -194,6 +214,18 @@ namespace ISPSystem.DTOs
                 TrafficOutBytes = r.TrafficOutBytes,
                 ConfigReadAt = readAt,
                 IsStale = readAt == null || (now - readAt.Value) > StaleWindow,
+                TelemetryReadAt = r.TelemetryReadAt,
+                FirmwareSeenAt = r.FirmwareSeenAt,
+                FirmwareBaseline = r.FirmwareBaseline,
+                FirmwareChangedAt = r.FirmwareChangedAt,
+                LastUpAt = r.LastUpAt,
+                LastDownAt = r.LastDownAt,
+                Availability30d = r.Availability30d,
+                Outages30d = r.Outages30d,
+                IsTelemetryStale = r.TelemetryReadAt == null || (now - r.TelemetryReadAt.Value) > TelemetryStaleWindow,
+                FirmwareDrift = !string.IsNullOrWhiteSpace(r.FirmwareBaseline)
+                    && !string.IsNullOrWhiteSpace(r.Firmware)
+                    && !string.Equals(r.Firmware.Trim(), r.FirmwareBaseline.Trim(), StringComparison.OrdinalIgnoreCase),
                 IsUnreachableConfig = string.IsNullOrWhiteSpace(r.ManagementIp),
                 Driver = driver,
                 Notes = r.Notes,
@@ -207,6 +239,12 @@ namespace ISPSystem.DTOs
         /// زمنية معلومة، بل من أقصر مدةٍ يجعلها المشغّل بين جولتَي تفقّدٍ يدويتين.
         /// </summary>
         public static readonly TimeSpan StaleWindow = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// نافذةُ القياسِ الحيّ: أوسعُ من نافذةِ الإعداد لأن الجامعَ دوره أطولُ عمداً،
+        /// ولأن علبةً تُجمَع كلُ خمسِ دقائق تسقط من الحيّ بعد جولتَينِ لا بعد دقيقة.
+        /// </summary>
+        public static readonly TimeSpan TelemetryStaleWindow = TimeSpan.FromMinutes(45);
     }
 
     /// <summary>
@@ -437,5 +475,361 @@ namespace ISPSystem.DTOs
         public List<string> Kinds { get; set; } = new();
         public List<string> Roles { get; set; } = new();
         public List<string> Lifecycles { get; set; } = new();
+
+        /// <summary>
+        /// القياساتُ التي تفهمُها قواعدُ الإنذارِ فعلاً: الشاشةُ التي تملأُ قائمةً بنفسِها
+        /// تفتحُ قاعدةً باسمٍ لا يقيسُ شيئاً، فيصمتُ الجرسُ ويظنُّ صاحبُها أنَّ الشبكةَ بخير.
+        /// </summary>
+        public List<string> Metrics { get; set; } = new();
+
+        /// <summary>أعمدةُ مصفوفةِ القدراتِ المعدودة: قدرةٌ خارجَها لا يملأُ أحدٌ عمودَها.</summary>
+        public List<string> Features { get; set; } = new();
+    }
+
+    /// <summary>
+    /// دلوٌ واحدٌ من سلسلةٍ زمنية: قيمةٌ مُجمَّعةٌ عن فترة، أو لا شيء. الفارغُ هنا معناه
+    /// «لم تُقرأ عيّنة» لا «صفر»: خطٌّ يصل رقمَ الأمسِ برقمِ اليومِ يكذبُ على الشاشة.
+    /// </summary>
+    public class RadioSeriesPoint
+    {
+        public DateTime At { get; set; }
+        public int Samples { get; set; }
+
+        /// <summary>حيٌّ في هذه الفترة؟ الباقي فارغاً يعني أن أحداً لم يسأل.</summary>
+        public bool? IsUp { get; set; }
+
+        public double? SignalDbm { get; set; }
+        public double? NoiseDbm { get; set; }
+        public double? SnrDb { get; set; }
+        public double? TxMbps { get; set; }
+        public double? RxMbps { get; set; }
+        public int? ConnectedClients { get; set; }
+        public double? CpuLoadPercent { get; set; }
+        public double? MemoryUsedPercent { get; set; }
+
+        /// <summary>متوسطُ زمنِ الإجابة بالميلي ثانية: البطيءُ يسبقُ الميّتَ دائماً.</summary>
+        public double? LatencyMs { get; set; }
+    }
+
+    /// <summary>سلسلةُ قياسٍ لبطاقةٍ على نافذةٍ مختارة — مادةُ الرسمِ لا تفسيرُه.</summary>
+    public class RadioSeriesResponse
+    {
+        public int DeviceId { get; set; }
+        public string DeviceName { get; set; }
+        public string Window { get; set; }
+        public DateTime From { get; set; }
+        public DateTime To { get; set; }
+        public int StepMinutes { get; set; }
+        public int Samples { get; set; }
+
+        /// <summary>كم دلوٍ بلا عيّنة: الفجوةُ خبرٌ، وإخفاؤُها يجعلُ المنحنى أكملَ مما جرى.</summary>
+        public int EmptyBuckets { get; set; }
+
+        public List<RadioSeriesPoint> Points { get; set; } = new();
+    }
+
+    /// <summary>
+    /// حالةُ الجامع كما يقرأها المشغّل: البوابةُ مفتوحةٌ أم مغلقة، وكم بقيَ من التاريخ.
+    /// الشاشةُ تعرضُ ما هو كائنٌ لا ما يُفترضُ أن يكون، لذلك تُقرأ الأرقامُ من القاعدة.
+    /// </summary>
+    public class RadioTelemetryStatusResponse
+    {
+        public bool Enabled { get; set; }
+        public int IntervalSeconds { get; set; }
+        public int SampleRetentionDays { get; set; }
+        public int ClosedAlertRetentionDays { get; set; }
+        public int DevicesEligible { get; set; }
+        public long StoredSamples { get; set; }
+        public DateTime? OldestSample { get; set; }
+        public DateTime? NewestSample { get; set; }
+        public DateTime? LastCycleAt { get; set; }
+    }
+
+    /// <summary>
+    /// تنبيهٌ كما يُعرَض: الشاهدُ مكتوبٌ لا مُخَمَّن، ومن أطفَأَهُ منسوبٌ إليه، ولماذا سكتَ معروف.
+    /// اسمُ القاعدةِ منسوخٌ من السطرِ ساعةَ الفتحِ فلا يضيعُ المعنى بعدَ حذفِها أو تسميتِها.
+    /// </summary>
+    public class RadioAlertResponse
+    {
+        public long Id { get; set; }
+        public int DeviceId { get; set; }
+        public string DeviceName { get; set; }
+        public int? RuleId { get; set; }
+        public string RuleName { get; set; }
+        public string Kind { get; set; }
+        public string Severity { get; set; }
+        public string Status { get; set; }
+        public string Title { get; set; }
+        public string Details { get; set; }
+        public double? ObservedValue { get; set; }
+        public double? Threshold { get; set; }
+        public int SampleCount { get; set; }
+        public DateTime StartedAt { get; set; }
+        public DateTime LastSeenAt { get; set; }
+        public DateTime? AcknowledgedAt { get; set; }
+        public int? AcknowledgedByUserId { get; set; }
+        public DateTime? ClosedAt { get; set; }
+        public string CloseReason { get; set; }
+    }
+
+    /// <summary>قاعدةُ تنبيهٍ كما يحرّرُها المشغّل: القياسُ والاتجاهُ والحدُّ وعددُ المتتاليات.</summary>
+    public class RadioAlertRuleResponse
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public string Metric { get; set; }
+        public string Operator { get; set; }
+        public double Threshold { get; set; }
+        public int ConsecutiveSamples { get; set; }
+        public string Severity { get; set; }
+        public string VendorScope { get; set; }
+        public string KindScope { get; set; }
+        public bool Enabled { get; set; }
+        public string Description { get; set; }
+        public bool IsSystem { get; set; }
+        public int OpenAlerts { get; set; }
+        public DateTime? LastTriggeredAt { get; set; }
+    }
+
+    /// <summary>
+    /// الطلبُ كما يصل: Enabled قرارُ المشغّلِ لا تفصيلٌ داخليّ، والاسمُ الفارغُ يُرفَضُ قبلَ أن
+    /// يدخلَ قائمةً لا تُقرأ.
+    /// </summary>
+    public class RadioAlertRuleInput
+    {
+        public string Name { get; set; }
+        public string Metric { get; set; }
+        public string Operator { get; set; } = "<";
+        public double Threshold { get; set; }
+        public int ConsecutiveSamples { get; set; } = 3;
+        public string Severity { get; set; } = "warning";
+        public string VendorScope { get; set; }
+        public string KindScope { get; set; }
+        public bool Enabled { get; set; } = true;
+        public string Description { get; set; }
+    }
+
+    /// <summary>
+    /// ما ثبَتَ عن تركيبةٍ بعينِها: قدرةٌ لم تُثبَت تُترَكُ بلا قيمةٍ لا بـ«no»، فالفرقُ بين
+    /// «لم ندرِ» و«ثبتَ العَدَم» هو الجوابُ الذي يبنِيهِ المشغّلُ قراراً.
+    /// </summary>
+    public class RadioCapabilityProfile
+    {
+        public string Vendor { get; set; }
+        public string Model { get; set; }
+        public string Firmware { get; set; }
+        public bool Matched { get; set; }
+
+        /// <summary>firmware / model / vendor / none — أيُّ سطرٍ من المصفوفةِ حَكَم، لا هل حَكَمَ شيءٌ فقط.</summary>
+        public string MatchLevel { get; set; }
+
+        public string Source { get; set; }
+        public string Evidence { get; set; }
+        public bool Recommended { get; set; }
+        public string BaselineVersion { get; set; }
+        public string Reference { get; set; }
+        public Dictionary<string, string> Capabilities { get; set; } = new();
+        public List<string> Unproven { get; set; } = new();
+    }
+
+    /// <summary>سطرُ بطاقةٍ في شاشةِ Firmware: نسختُها، المرجعُ، حالتُها، وكم ثبَتَ عنها.</summary>
+    public class RadioFleetFirmwareRow
+    {
+        public int DeviceId { get; set; }
+        public string Name { get; set; }
+        public string Vendor { get; set; }
+        public string Model { get; set; }
+        public string Tower { get; set; }
+        public string Firmware { get; set; }
+        public DateTime? SeenAt { get; set; }
+        public string Recommended { get; set; }
+        public bool IsRecommendedRow { get; set; }
+
+        /// <summary>Current | Behind | Ahead | Unknown | Unreported — خمسٌ لأن الفارغَ حالةٌ قائمة.</summary>
+        public string State { get; set; }
+
+        public int Proven { get; set; }
+        public int Denied { get; set; }
+        public int Unknown { get; set; }
+        public string Source { get; set; }
+        public bool Matched { get; set; }
+    }
+
+    /// <summary>مجموعُ المجهولِ على قدرِ الطراز: الشاشةُ التي تُخبِرُ بما لم يُعرَف بعد.</summary>
+    public class RadioCapabilityGapResponse
+    {
+        public List<RadioCapabilityGapProfile> Profiles { get; set; } = new();
+        public List<string> Tracked { get; set; } = new();
+    }
+
+    public class RadioCapabilityGapProfile
+    {
+        public string Vendor { get; set; }
+        public string Model { get; set; }
+        public int Devices { get; set; }
+        public int Firmwares { get; set; }
+        public int Unknown { get; set; }
+        public int Denied { get; set; }
+        public int Unreported { get; set; }
+        public int Behind { get; set; }
+    }
+
+    /// <summary>
+    /// سطرُ مصفوفةٍ يكتبُهُ الإنسانُ من وثيقةٍ أو من تجربة: yes/no لا غير، لأن قدرةً ثالثةً
+    /// خارجَ القائمةِ المعروفةِ لا يملأُ أحدٌ عمودَها.
+    /// </summary>
+    public class RadioFirmwareCapabilityInput
+    {
+        public string Vendor { get; set; }
+        public string Model { get; set; }
+        public string FirmwareVersion { get; set; }
+        public Dictionary<string, string> Features { get; set; } = new();
+        public bool Recommended { get; set; }
+        public string BaselineVersion { get; set; }
+        public string Evidence { get; set; }
+    }
+
+    /// <summary>
+    /// عقدةٌ في شجرةِ الأثر: بطاقةٌ ستظلمُ معَ المعطوب، أو بقيت تُغذَّى من طريقٍ آخر.
+    /// لا رقمَ هنا بلا قراءةٍ ولا اسمَ بلا وصلةٍ مسجَّلة: من لم تُقرأ علَبُهُ يُذكَرُ
+    /// بمجهولِه لا بصفرِه، لأنَّ صفرَ الشاشةِ يُقرَأُ «لا أحدَ عنده» فيُغلَقُ ملفٌ حيّ.
+    /// </summary>
+    public class RadioImpactNode
+    {
+        public int DeviceId { get; set; }
+        public string Name { get; set; }
+        public string Role { get; set; }
+        public string Kind { get; set; }
+        public string Lifecycle { get; set; }
+        public string Status { get; set; }
+        public int? TowerSiteId { get; set; }
+        public string Tower { get; set; }
+
+        /// <summary>كم عقدةً بينَهُ وبينَ المعطوب: واحدٌ سقوطٌ مباشر، وما فوقَهُ تسلسل.</summary>
+        public int Depth { get; set; }
+
+        /// <summary>من أين كانت التغذية: أبٌ مسجَّلٌ في البطاقة، أو وصلةٌ موثَّقةُ الاتجاه.</summary>
+        public string Via { get; set; }
+
+        public int? ViaLinkId { get; set; }
+        public string ViaLinkName { get; set; }
+
+        /// <summary>آخرُ قراءةٍ لعددِ العلَب: فارغةٌ تعني أن أحداً لم يقرأ، لا أن أحداً لا يسحب.</summary>
+        public int? ConnectedClients { get; set; }
+        public DateTime? ClientsReadAt { get; set; }
+
+        /// <summary>اسمُ العميلِ المسجَّلِ على هذه البطاقةِ نفسِها — هوائيُّ مشتركٍ واحد.</summary>
+        public string LinkedClientName { get; set; }
+
+        /// <summary>لماذا في هذه السلةِ لا في غيرها: جوابٌ يُقرَأُ على الشاشةِ بلا فتحِ قاعدة.</summary>
+        public string Reason { get; set; }
+    }
+
+    /// <summary>
+    /// جوابُ سؤالٍ واحد: إن سقطت هذه البطاقة، من ينطفئ؟ الأرقامُ هنا حدٌّ أدنى لا توقّع:
+    /// ما لا شاهدَ عليه في السجلِّ لا يُحمَلُ على الشبكةِ تخميناً.
+    /// </summary>
+    public class RadioImpactResponse
+    {
+        /// <summary>device | site | simulate — من أين جاء السؤال، لأن الجوابَ يتّسعُ معه.</summary>
+        public string Scope { get; set; }
+
+        public int? DeviceId { get; set; }
+        public string DeviceName { get; set; }
+        public int? SiteId { get; set; }
+        public string SiteName { get; set; }
+        public DateTime At { get; set; }
+
+        public List<RadioImpactNode> Failed { get; set; } = new();
+
+        /// <summary>ما كان تحتَ المعطوبِ مباشرة: الإجابةُ عن «كم قطاعاً يسقطُ معه».</summary>
+        public List<RadioImpactNode> Direct { get; set; } = new();
+
+        public List<RadioImpactNode> Transitive { get; set; } = new();
+
+        /// <summary>بطاقاتٌ تحتَ المعطوبِ لكنَّ لها طريقَ تغذيةٍ آخرَ حيًّا — الاحتياطي الذي يعمل.</summary>
+        public List<RadioImpactNode> Surviving { get; set; } = new();
+
+        /// <summary>بطاقاتٌ لم تُعتمد بعد: تُعرَضُ منسولةً ولا تُحصَى ضمنَ الساقطين.</summary>
+        public List<RadioImpactNode> NeedsReview { get; set; } = new();
+
+        /// <summary>لا أبَ لها ولا وصلة: لا يقطعُ انقطاعُ هذه الشبكةِ شيئاً ممّا هنا.</summary>
+        public List<RadioImpactNode> Unlinked { get; set; } = new();
+
+        /// <summary>حلقةٌ بلا رأس: لا أصلَ يصلُها، فالقولُ إنها حيّةٌ أو ميّتةٌ كلاهما ادّعاء.</summary>
+        public List<RadioImpactNode> Detached { get; set; } = new();
+
+        /// <summary>سلاسلُ أبوةٍ تعودُ إلى نفسها — خطأُ سجلٍ يجبُ أن يُرى لا أن يُدارى بالتكرار.</summary>
+        public List<string> Loops { get; set; } = new();
+
+        public List<string> Warnings { get; set; } = new();
+
+        /// <summary>البطاقاتُ المنطفئة فعلًا: المعطوبُ وما تحته وما لم يُنقِذْهُ طريقٌ آخر.</summary>
+        public int DevicesDown { get; set; }
+
+        public int PendingReview { get; set; }
+
+        /// <summary>مجموعُ ما قُرِئَ من العلَب على البطاقاتِ المنطفئة.</summary>
+        public int SubscribersFromCards { get; set; }
+
+        /// <summary>عددُ بطاقاتِ المشتركين المفردةِ ذاتِ السجلِّ باسمِ عميل.</summary>
+        public int LinkedClientRecords { get; set; }
+
+        /// <summary>
+        /// حدٌّ أدنى بعددِ المتأثرين: علبةُ القطاعِ تعدُّ من تحتَها، ومن تحتَها قد يكونُ
+        /// مبرجَداً بطاقةً بطاقة، فأخذُ الأكبرِ يمنعُ عدَّ المشتركِ مرتين.
+        /// </summary>
+        public int SubscribersFloor { get; set; }
+
+        /// <summary>بطاقاتٌ منطفئةٌ بلا قراءةِ عددٍ قطّ: المجهولُ مُعلَنٌ لا مُذوَّب.</summary>
+        public int NodesWithoutReading { get; set; }
+
+        /// <summary>قراءاتٌ أقدمُ من يوم: تُحسَبُ لكنها تُوسَمُ بأنها ليست حيّة.</summary>
+        public int StaleReadings { get; set; }
+
+        public int FeedRoots { get; set; }
+
+        /// <summary>وصلاتٌ لا يُعرَفُ أيُّ طرفٍ منها يُغذِّي الآخر: خرجت من الرسمِ لا من السؤال.</summary>
+        public int AmbiguousLinks { get; set; }
+    }
+
+    /// <summary>رأسُ تغذيةٍ وكم بطاقةً حيّةً تحته: الشجرةُ الأضخمُ أوّلُ من يُسأَلُ عن أثرِه.</summary>
+    public class RadioGraphHead
+    {
+        public int DeviceId { get; set; }
+        public string Name { get; set; }
+        public string Tower { get; set; }
+        public int Downstream { get; set; }
+        public int SubscribersFloor { get; set; }
+    }
+
+    /// <summary>
+    /// صحةُ رسمِ التغذيةِ نفسِها: كم علاقةً مسجَّلةٌ تكفي للجواب، وكم واحدةً تنتظرُ صاحبَ الميدان.
+    /// الشاشةُ التي تعرضُ أثرَ العطلِ يجبُ أن تقولَ أولاً إن كان سجلُّها يسمحُ بالجواب.
+    /// </summary>
+    public class RadioGraphHealthResponse
+    {
+        public int Devices { get; set; }
+        public int ParentEdges { get; set; }
+        public int LinkEdges { get; set; }
+        public int FeedRoots { get; set; }
+        public int Alive { get; set; }
+        public int Detached { get; set; }
+        public int NeedsReview { get; set; }
+        public int Unlinked { get; set; }
+        public int AmbiguousLinks { get; set; }
+        public int LinksMissingDevice { get; set; }
+        public List<string> Loops { get; set; } = new();
+        public List<RadioGraphHead> Heads { get; set; } = new();
+        public List<string> Warnings { get; set; } = new();
+    }
+
+    /// <summary>
+    /// سيناريو «ماذا لو»: قائمةُ بطاقاتٍ تُفتَرَضُ ساقطةً معاً. السقودُ مجموعةٌ واحدة لأنَّ
+    /// سؤالَ «هل تنجو هذه» يعتمدُ على الطريقِ كلِّهِ، والطريقُ قد يمرُّ ببطاقةٍ في القائمة.
+    /// </summary>
+    public class RadioImpactSimulateRequest
+    {
+        public List<int> DeviceIds { get; set; } = new();
     }
 }

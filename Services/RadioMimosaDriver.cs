@@ -200,6 +200,14 @@ namespace ISPSystem.Services
                     if (clients != null)
                         s.ConnectedClients = clients.Value.ValueKind == JsonValueKind.Array
                             ? clients.Value.GetArrayLength() : RadioJson.Int(clients);
+
+                    // الضجيجُ والعدّاداتُ في ردٍّ قائمٍ أصلاً، فلا تُطلب وثيقةٌ جديدةٌ
+                    // لأجلها: رحلةٌ إضافيةٌ لكل علبةٍ في كل جولةٍ ثمنٌ يُدفع على الهواء.
+                    s.NoiseDbm = RadioJson.Double(RadioJson.Find(root, "noise", "channelNoise", "noiseFloor"));
+                    s.SnrDb = RadioJson.Double(RadioJson.Find(root, "snr", "signalToNoise"));
+                    s.TrafficInBytes = RadioMetrics.Bytes(RadioJson.Text(RadioJson.Find(root, "rxBytes")));
+                    s.TrafficOutBytes = RadioMetrics.Bytes(RadioJson.Text(RadioJson.Find(root, "txBytes")));
+                    s.DeriveSnr();
                 }
             }
             catch (Exception) { /* كما فوق */ }

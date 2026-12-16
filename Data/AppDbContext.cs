@@ -64,6 +64,10 @@ namespace ISPSystem.Data
         public DbSet<RadioDevice> RadioDevices { get; set; }
         public DbSet<DiscoveryOwnership> DiscoveryOwnerships { get; set; }
         public DbSet<RadioCommandTemplate> RadioCommandTemplates { get; set; }
+        public DbSet<RadioMetricSample> RadioMetricSamples { get; set; }
+        public DbSet<RadioAlertRule> RadioAlertRules { get; set; }
+        public DbSet<RadioAlert> RadioAlerts { get; set; }
+        public DbSet<RadioFirmwareCapability> RadioFirmwareCapabilities { get; set; }
         public DbSet<Reseller> Resellers { get; set; }
         public DbSet<WalletTransaction> WalletTransactions { get; set; }
         public DbSet<IpPool> IpPools { get; set; }
@@ -628,6 +632,53 @@ namespace ISPSystem.Data
                 .HasForeignKey(r => r.TemplateId)
                 .OnDelete(DeleteBehavior.Restrict);
             modelBuilder.Entity<RadioCommandTemplate>().HasIndex(t => t.Name).IsUnique();
+
+            // ===== تاريخُ القياسات والتنبيهات ومصفوفةُ القدرات (المرحلة الثانية) =====
+            // النموذجُ هنا هو مصدرُ الأعمدةِ والأطوالِ: المرقّعُ يضيفُ ما يسقطُ من ترقيعِ
+            // جدولٍ قائم، لا ما يبنيهِ من الصفر. الأسماءُ صريحةٌ لأن الكتلةَ اليدويةَ في
+            // DatabaseUpgrader تسألُ عن الفهرسِ باسمِهِ لا برسمِهِ.
+
+            // العيّنةُ تُحذفُ بحذفِ البطاقة: تاريخُ علبةٍ لا يبقى معلَّقاً برقمٍ لا صاحبَ له.
+            modelBuilder.Entity<RadioMetricSample>()
+                .HasIndex(s => new { s.DeviceId, s.SampledAt })
+                .IsUnique().HasDatabaseName("UX_RadioMetricSamples_Device_SampledAt");
+            // الاحتفاظُ يمسحُ بالأقدمِ لا بكلِّ جدول: بلا هذا الفهرسِ يصبحُ كلُّ حذفٍ مسحاً كاملاً.
+            modelBuilder.Entity<RadioMetricSample>()
+                .HasIndex(s => s.SampledAt).HasDatabaseName("IX_RadioMetricSamples_SampledAt");
+            modelBuilder.Entity<RadioMetricSample>()
+                .HasOne(s => s.Device)
+                .WithMany()
+                .HasForeignKey(s => s.DeviceId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<RadioAlertRule>().HasIndex(r => r.Name).IsUnique();
+            modelBuilder.Entity<RadioAlertRule>()
+                .HasIndex(r => new { r.Enabled, r.Metric }).HasDatabaseName("IX_RadioAlertRules_Enabled_Metric");
+
+            // الفهرسُ الفريدُ على ActiveKey وحده: لا تنبيهَ حيَّانِ لجهازٍ بقاعدةٍ واحدة،
+            // والمغلَقُ يفرغُ مفتاحَهُ فيبقى سطرُه ولا يمنعُ فتحَ آخرَ بعدَ التعافي.
+            modelBuilder.Entity<RadioAlert>().HasIndex(a => a.ActiveKey).IsUnique()
+                .HasDatabaseName("UX_RadioAlerts_ActiveKey");
+            modelBuilder.Entity<RadioAlert>()
+                .HasIndex(a => new { a.DeviceId, a.Status }).HasDatabaseName("IX_RadioAlerts_Device_Status");
+            modelBuilder.Entity<RadioAlert>()
+                .HasIndex(a => new { a.Status, a.StartedAt }).HasDatabaseName("IX_RadioAlerts_Status_StartedAt");
+            modelBuilder.Entity<RadioAlert>().HasIndex(a => a.RuleId);
+            modelBuilder.Entity<RadioAlert>()
+                .HasOne(a => a.Device)
+                .WithMany()
+                .HasForeignKey(a => a.DeviceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            // حذفُ القاعدةِ لا يمحو شاهداً على عطلٍ وقع: يبقى رقمُها معلَّقاً واسمُها منسوخاً في السطر.
+            modelBuilder.Entity<RadioAlert>()
+                .HasOne<RadioAlertRule>()
+                .WithMany()
+                .HasForeignKey(a => a.RuleId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<RadioFirmwareCapability>()
+                .HasIndex(c => new { c.Vendor, c.Model, c.FirmwareVersion })
+                .IsUnique().HasDatabaseName("UX_RadioFirmwareCapabilities_Profile");
 
             modelBuilder.Entity<Reseller>().HasIndex(r => r.UserId).IsUnique();
             modelBuilder.Entity<Reseller>()

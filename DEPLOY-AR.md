@@ -371,6 +371,9 @@ curl -fsS http://127.0.0.1:5000/health
 | `SEED_ALLOW_DEMO_ACCOUNTS` | إنشاء admin/admin123 عند الإقلاع | `false` |
 | `JWT_SESSION_HOURS` | عمر جلسة الموظف | 5 |
 | `RADIO_MAX_PARALLEL_READS` | كم علبةً تُقرأ في الجولة دفعةً واحدة | 6 |
+| `RADIO_TELEMETRY_ENABLED` | جامعُ القياسات التاريخية: حلقةُ القراءةِ في الخلفية وتاريخُ العيّنات | `false` |
+| `RADIO_TELEMETRY_INTERVAL_SECONDS` | ثوانٍ بين دورةٍ والتي تليها (30 ثانيةً حدّاً أدنى) | 300 |
+| `RADIO_TELEMETRY_SAMPLE_RETENTION_DAYS` / `RADIO_TELEMETRY_CLOSED_ALERT_RETENTION_DAYS` | كم يوماً يبقى التاريخ، وكم يوماً يبقى التنبيه بعد إغلاقه | 30 / 90 |
 
 ملاحظتان قبل لمس العمود الأيمن: `RADIUS_HOST` في `appsettings` هو `isp_radius` (حاويةٌ على
 شبكة النشر)، وcompose يضبطه على `host.docker.internal` لأن FreeRADIUS هنا يعمل على شبكة

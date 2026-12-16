@@ -60,6 +60,9 @@ describe('PtpLinks — ربط الوصلات بأجهزة الراديو', () =>
 
         expect(await screen.findByText('مرسِل المزة ← مستقبِل صحنايا')).toBeInTheDocument();
         expect(screen.getByText('يحتاج مراجعة')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'سجل الطرف الأول' })).toHaveAttribute('href', '/radios/history?deviceId=1');
+        expect(screen.getByRole('link', { name: 'تأثير الطرف الثاني' })).toHaveAttribute('href', '/radios/impact?deviceId=2');
+        expect(screen.getByText('الطرف الأول غير مرتبط — لا يُفترض له جهاز')).toBeInTheDocument();
         expect(screen.getAllByText('المزة ← صحنايا').length).toBeGreaterThan(0);
     });
 

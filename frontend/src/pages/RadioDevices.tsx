@@ -831,7 +831,13 @@ export default function RadioDevices() {
             </>
           )}
         </DialogContent>
-        <DialogActions>
+        <DialogActions sx={{ flexWrap: 'wrap' }}>
+          {detail?.device?.id && <>
+            <Button href={`/radios/history?deviceId=${detail.device.id}`}>السجل التاريخي</Button>
+            <Button href={`/radios/impact?deviceId=${detail.device.id}`}>تأثير العطل</Button>
+            <Button href={`/radios/firmware?deviceId=${detail.device.id}`}>النسخة والقدرات</Button>
+            <Button href={`/radios/alerts?deviceId=${detail.device.id}`}>التنبيهات</Button>
+          </>}
           <Button onClick={() => setDetail(null)} color="inherit">إغلاق</Button>
         </DialogActions>
       </Dialog>

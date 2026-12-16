@@ -90,5 +90,17 @@ namespace ISPSystem.Services
             if (host == null) { _states.Clear(); return; }
             _states.TryRemove(Key(host, port ?? 8728), out _);
         }
+
+        /// <summary>
+        /// هل المسارُ مقفلٌ الآن؟ سؤالٌ بلا أثرٍ على الحالة: الجامعُ لا يطرقُ مستثنىً ولا
+        /// يكتبُ في التاريخِ عطباً لم يقع، فالاستثناءُ قرارٌ بالانتظارِ لا دليلُ موت.
+        /// </summary>
+        public bool IsOpen(string host, int port)
+        {
+            if (host == null) return false;
+            if (!_states.TryGetValue(Key(host, port), out var s)) return false;
+            lock (s)
+                return s.OpenedUtc != null && DateTime.UtcNow < s.OpenedUtc.Value.AddSeconds(_breakSeconds);
+        }
     }
 }

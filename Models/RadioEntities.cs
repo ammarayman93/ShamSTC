@@ -127,6 +127,10 @@ namespace ISPSystem.Models
         public double? TxMbps { get; set; }
         public double? RxMbps { get; set; }
         public int? ConnectedClients { get; set; }
+
+        // البقيةُ من حلقة المراقبة: تُقرأ مع القراءةِ الناجحةِ وتُستقرُّ تاريخاً في
+        // RadioMetricSamples، وتبقى هنا كآخرِ صورةٍ فقط — لا كسجلّ.
+
         public double? NoiseDbm { get; set; }
         public double? SnrDb { get; set; }
         public long? UptimeSeconds { get; set; }
@@ -137,6 +141,38 @@ namespace ISPSystem.Models
 
         /// <summary>لحظة القراءة الناجحة: بلا هذا لا تعرف الشاشة إن كانت الأرقام حيّةً أو بقايا.</summary>
         public DateTime? ConfigReadAt { get; set; }
+
+        // ==== أثرُ حلقة المراقبة على البطاقة (يكتبها الجامعُ لا المشغّل) ====
+
+        /// <summary>لحظةُ آخر عيّنةِ قياسٍ ناجحة: الفارغةُ تعني أن البطاقةَ لم تُجْمَع بعد.</summary>
+        public DateTime? TelemetryReadAt { get; set; }
+
+        /// <summary>
+        /// لحظةُ آخر قراءةٍ موثوقةٍ لنسخة البرنامج. تُفصل عن Firmware لأن القيمةَ القديمة
+        /// تبقى في العمود بعد فشل القراءة (لا تُكتب فوقها أصفارٌ ولا فراغات)، فلا تعرف
+        /// الشاشةُ إن كانت النسخةُ حيّةً أو بقايا — وهذا العمودُ هو الجواب.
+        /// </summary>
+        public DateTime? FirmwareSeenAt { get; set; }
+
+        /// <summary>النسخةُ المرجعيةُ التي يُقاس إليها الأسطول: يحدّدها المشغّل لا الجهاز.</summary>
+        [MaxLength(64)]
+        public string FirmwareBaseline { get; set; }
+
+        /// <summary>متى تبدّلت النسخة آخر مرة — سطرٌ في سجل التحوّلات عند كل تغيّر.</summary>
+        public DateTime? FirmwareChangedAt { get; set; }
+
+        /// <summary>
+        /// آخر صعودٍ وآخر هبوطٍ محسوبَينِ من العيّنات: الزوجُ هو ما يجعل «منذ كم» سؤالاً
+        /// له جوابٌ في بطاقةٍ واحدة، بدل أن يُعادَ حسابُه من التاريخ في كل مرة.
+        /// </summary>
+        public DateTime? LastUpAt { get; set; }
+
+        public DateTime? LastDownAt { get; set; }
+
+        /// <summary>نسبة التوفّر على ثلاثين يوماً: رقمٌ واحدٌ يُقرأ قبل المنحنى.</summary>
+        public double? Availability30d { get; set; }
+
+        public int? Outages30d { get; set; }
 
         [MaxLength(300)]
         public string Notes { get; set; }

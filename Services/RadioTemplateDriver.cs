@@ -66,7 +66,7 @@ namespace ISPSystem.Services
             var root = doc.RootElement;
             var map = Map(tpl);
 
-            return new RadioSettings
+            var s = new RadioSettings
             {
                 FrequencyMHz = RadioJson.Int(Get(root, map, "frequency", "channel", "freq")),
                 ChannelWidthMHz = RadioJson.Int(Get(root, map, "width", "bandwidth", "channelWidth")),
@@ -84,7 +84,20 @@ namespace ISPSystem.Services
                 TxRateMbps = RadioJson.Double(Get(root, map, "txRate", "capacityTx")),
                 RxRateMbps = RadioJson.Double(Get(root, map, "rxRate", "capacityRx")),
                 ConnectedClients = ClientCount(Get(root, map, "clients", "connectedClients", "stations")),
+
+                // القياساتُ من خريطةِ القالب نفسها: من ضبطَ مسارَ الضجيج بيده يضبطُ
+                // اسمَهُ أيضاً، فلا حاجةَ إلى مشغّلٍ مكتوبٍ لكل علبةٍ صينية.
+                NoiseDbm = RadioMetrics.Dbm(RadioJson.Text(Get(root, map, "noise", "channelNoise", "noiseFloor"))),
+                SnrDb = RadioMetrics.Dbm(RadioJson.Text(Get(root, map, "snr", "signalToNoise"))),
+                UptimeSeconds = RadioMetrics.UptimeSeconds(RadioJson.Text(Get(root, map, "uptime", "upTime"))),
+                CpuLoadPercent = RadioMetrics.Percent(RadioJson.Text(Get(root, map, "cpu", "cpuLoad"))),
+                MemoryUsedPercent = RadioMetrics.Percent(RadioJson.Text(Get(root, map, "memory", "memUsage", "memoryUsed"))),
+                TrafficInBytes = RadioMetrics.Bytes(RadioJson.Text(Get(root, map, "rxBytes", "trafficIn", "bytesIn"))),
+                TrafficOutBytes = RadioMetrics.Bytes(RadioJson.Text(Get(root, map, "txBytes", "trafficOut", "bytesOut")))
             };
+
+            s.DeriveSnr();
+            return s;
         }
 
         /// <summary>عدّادُ العملاء رقمٌ عند مصنعٍ وقائمةُ محطاتٍ عند آخر — الاثنان عددٌ على الشاشة.</summary>

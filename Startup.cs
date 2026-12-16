@@ -151,6 +151,9 @@ services.AddHostedService<QuotaGuardService>();
 // جمعاتُ الراحةِ الأسبوعية: «حاضر» لكلِّ موظفٍ نشطٍ من تاريخِ تعيينه، يتخطّى
 // كلَّ يومٍ له سجلٌ أو بصمة — فإعادةُ تشغيلِ الحاويةِ لا تُضاعفُ شيئاً.
 services.AddHostedService<HrFridayGrantWorker>();
+            // جامعُ قياساتِ الراديو: مُطفأٌ افتراضياً — كلُّ دورةٍ تسألُ علباً على الهواء،
+            // فقرارُ تشغيلِهِ من البيئةِ لا من ضربةِ نشر.
+            services.AddHostedService<RadioTelemetryWorker>();
 
             // Singleton Services
             services.AddSingleton<JwtService>();
@@ -211,6 +214,7 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.Configure<BillingOptions>(Configuration.GetSection("Billing"));
 services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"));
             services.Configure<AnalyticsOptions>(Configuration.GetSection("Analytics"));
+            services.Configure<RadioTelemetryOptions>(Configuration.GetSection("Radio:Telemetry"));
             // جسرُ خدمة التحليلات المصاحبة (Python): معطّلٌ حتى يقول المشغّلُ غير ذلك،
             // والتوكنُ من البيئة لا من هذا الملف — سرٌّ في git يساوي سرّاً منشوراً.
             services.Configure<AnalyticsServiceOptions>(Configuration.GetSection("Analytics:Service"));
@@ -249,6 +253,15 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                 };
             });
             services.AddScoped<RadioControlService>();
+            // تاريخُ القياساتِ يقرأُ من البطاقةِ نفسها: scopedٌ كالجامعِ صاحبِهِ، لا حالةٌ
+            // مشتركةٌ تعيشُ عمرَ العملية.
+            services.AddScoped<RadioTelemetryService>();
+            // محرّكُ التنبيهاتِ يقرأُ التاريخَ ولا يسألُ العلَبَ شيئاً: scopedٌ كصاحبِهِ،
+            // تُديرُهُ الجولةُ دورياً وتفتحُهُ الشاشةُ عند الطلب.
+            services.AddScoped<RadioAlertService>();
+            services.AddScoped<FirmwareCapabilityService>();
+            // دائرةُ الأثرِ رسمٌ في الذاكرة من سجلِّ الوصلِ وحده: لا كتابةَ فيها ولا أمر.
+            services.AddScoped<RadioBlastRadiusService>();
             services.AddScoped<OpsBoardService>();
             services.AddScoped<TaskBoardService>();
             services.AddScoped<HrService>();

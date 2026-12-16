@@ -38,14 +38,14 @@ namespace ISPSystem.Services
 
         public async Task<RadioSettings> ReadAsync(RadioTarget target, CancellationToken ct)
         {
-            var (client, stream, version) = await OpenAsync(target, ct);
+            var (client, stream, version, resource) = await OpenAsync(target, ct);
             using (client)
             using (stream)
             {
                 var rows = DataRows(await CallAsync(stream, target, ct,
                     "/interface/wireless/print", "=.proplist=.id,name,radio-name,disabled,mac-address," +
                     "band,channel,frequency,channel-frequency,channel-width,tx-power,ssid,mode,polarity," +
-                    "antenna-tx,guard-interval,interface,running"));
+                    "antenna-tx,guard-interval,interface,running,rx-byte,tx-byte,noise-floor"));
 
                 var row = PickRadio(rows, target.RadioName);
                 if (row == null)
@@ -53,6 +53,7 @@ namespace ISPSystem.Services
                         + "أدخل اسم الراديو صحيحاً (wlan1 مثلاً) أو تحقّق أن الرقاقة مدعومة في RouterOS");
 
                 var s = ParseInterface(row, version);
+                FromResource(s, resource);
 
                 // registration-table: ما يراه المرسلُ على الهواء الآن. الرفضُ هنا لا
                 // يُبطل القراءة — قدرةٌ وسرعةٌ تُقرأ من الواجهة وحدها.
@@ -60,7 +61,8 @@ namespace ISPSystem.Services
                 {
                     var regName = RouterOsWire.Value(row, "name", "radio-name", ".id");
                     var reg = DataRows(await CallAsync(stream, target, ct,
-                        "/interface/wireless/registration-table/print", "=.proplist=interface-name,signal-strength,tx-rate,rx-rate"));
+                        "/interface/wireless/registration-table/print",
+                        "=.proplist=interface-name,signal-strength,noise-floor,signal-to-noise,tx-rate,rx-rate"));
 
                     var peers = reg.Where(r =>
                         string.IsNullOrWhiteSpace(regName)
@@ -75,6 +77,17 @@ namespace ISPSystem.Services
                         if (sig.Any()) s.SignalDbm = Math.Round(sig.Average(v => v.Value), 1);
                         s.TxRateMbps = ParseRate(RouterOsWire.Value(peers[0], "tx-rate", "current-tx-rate"));
                         s.RxRateMbps = ParseRate(RouterOsWire.Value(peers[0], "rx-rate", "current-rx-rate"));
+
+                        // الضجيجُ أرضيةُ البرج لا أرضيةُ كل محطة: أدنىُ ما تُبلِغُ به
+                        // المحطاتُ هو ما تراه الرقاقةُ فعلاً، والأعلى كان سيُجمّل الوصلة.
+                        var noise = peers.Select(r => RadioMetrics.Dbm(RouterOsWire.Value(r, "noise-floor")))
+                            .Where(v => v != null).ToList();
+                        if (noise.Any()) s.NoiseDbm = Math.Round(noise.Min(v => v.Value), 1);
+
+                        var snr = peers.Select(r => RadioMetrics.Dbm(RouterOsWire.Value(r, "signal-to-noise")))
+                            .Where(v => v != null).ToList();
+                        if (snr.Any()) s.SnrDb = Math.Round(snr.Average(v => v.Value), 1);
+                        else s.DeriveSnr();
                     }
                 }
                 catch (Exception ex) when (ex is IOException || ex is OperationCanceledException || ex is SocketException)
@@ -94,7 +107,7 @@ namespace ISPSystem.Services
 
         public async Task<RadioSettings> ApplyAsync(RadioTarget target, RadioSettings desired, CancellationToken ct)
         {
-            var (client, stream, version) = await OpenAsync(target, ct);
+            var (client, stream, version, resource) = await OpenAsync(target, ct);
             using (client)
             using (stream)
             {
@@ -114,6 +127,7 @@ namespace ISPSystem.Services
                 var after = ParseInterface(
                     DataRows(await CallAsync(stream, target, ct, "/interface/wireless/print"))
                         .FirstOrDefault(r => RouterOsWire.Value(r, ".id") == id) ?? row, version);
+                FromResource(after, resource);
 
                 var stuck = new List<string>();
                 if (desired.FrequencyMHz != null && after.FrequencyMHz != desired.FrequencyMHz) stuck.Add("التردد");
@@ -133,7 +147,7 @@ namespace ISPSystem.Services
 
         public async Task<RadioSettings> SetRadioEnabledAsync(RadioTarget target, bool enabled, CancellationToken ct)
         {
-            var (client, stream, version) = await OpenAsync(target, ct);
+            var (client, stream, version, resource) = await OpenAsync(target, ct);
             using (client)
             using (stream)
             {
@@ -145,9 +159,11 @@ namespace ISPSystem.Services
                 await CallAsync(stream, target, ct,
                     $"/interface/wireless/{(enabled ? "enable" : "disable")}", $"=.id={id}");
 
-                return ParseInterface(
+                var after = ParseInterface(
                     DataRows(await CallAsync(stream, target, ct, "/interface/wireless/print"))
                         .FirstOrDefault(r => RouterOsWire.Value(r, ".id") == id) ?? row, version);
+                FromResource(after, resource);
+                return after;
             }
         }
 
@@ -232,7 +248,33 @@ namespace ISPSystem.Services
             if (row.TryGetValue("band", out var band) && !string.IsNullOrWhiteSpace(band)) s.Extra["band"] = band;
             if (!string.IsNullOrWhiteSpace(version)) s.Extra["routeros"] = version;
             if (row.TryGetValue("running", out var run)) s.Extra["running"] = run;
+
+            // عدّادا الواجهة تراكميّانِ منذ الإقلاع: الفرقُ بين قراءتين هو الحجمُ لا هذه القيمة
+            s.TrafficInBytes = RadioMetrics.Bytes(RouterOsWire.Value(row, "rx-byte"));
+            s.TrafficOutBytes = RadioMetrics.Bytes(RouterOsWire.Value(row, "tx-byte"));
+            if (s.NoiseDbm == null) s.NoiseDbm = RadioMetrics.Dbm(RouterOsWire.Value(row, "noise-floor"));
+            s.DeriveSnr();
             return s;
+        }
+
+        /// <summary>
+        /// قياساتُ الصندوق من /system/resource: نسخةُ النظام هي ما تراقبه شاشةُ الأسطول،
+        /// والمهلةُ والذاكرةُ هما ما يفرّقان علبةً مثقلةً عن علبةٍ ميتة.
+        /// </summary>
+        private static void FromResource(RadioSettings s, Dictionary<string, string> resource)
+        {
+            if (resource == null || resource.Count == 0) return;
+
+            var version = RouterOsWire.Value(resource, "version");
+            if (!string.IsNullOrWhiteSpace(version)) s.Firmware = version.Trim();
+
+            s.UptimeSeconds = RadioMetrics.UptimeSeconds(RouterOsWire.Value(resource, "uptime"));
+            s.CpuLoadPercent = RadioMetrics.Percent(RouterOsWire.Value(resource, "cpu-load"));
+
+            var free = RadioMetrics.Bytes(RouterOsWire.Value(resource, "free-memory"));
+            var total = RadioMetrics.Bytes(RouterOsWire.Value(resource, "total-memory"));
+            if (free != null && total != null && total > 0 && free <= total)
+                s.MemoryUsedPercent = Math.Round((total.Value - free.Value) * 100.0 / total.Value, 2);
         }
 
         private static string NormalizeMode(string raw)
@@ -305,7 +347,7 @@ namespace ISPSystem.Services
         private static List<Dictionary<string, string>> DataRows(List<List<string>> reply)
             => RouterOsWire.DataRows(reply);
 
-        private async Task<(TcpClient, Stream, string)> OpenAsync(RadioTarget target, CancellationToken ct)
+        private async Task<(TcpClient, Stream, string, Dictionary<string, string>)> OpenAsync(RadioTarget target, CancellationToken ct)
         {
             var client = new TcpClient { ReceiveTimeout = (int)_timeout.TotalMilliseconds, SendTimeout = (int)_timeout.TotalMilliseconds };
             Stream stream = null;
@@ -330,17 +372,18 @@ namespace ISPSystem.Services
                     string.IsNullOrWhiteSpace(target.Username) ? "admin" : target.Username.Trim(),
                     target.Password ?? "", target.Label, ct);
 
-                string version = null;
+                // رحلةٌ واحدةٌ تُرجع الإصدارَ وقياساتِ الجهاز معاً: المهلةُ والذاكرةُ
+                // تُقرأ من المورد نفسه، فلو تُركت لرحلةٍ ثانية لدفعت كلُ جولةٍ ثمنها.
+                Dictionary<string, string> resource = null;
                 try
                 {
-                    version = RouterOsWire.Value(
-                        RouterOsWire.DataRows(await CallAsync(stream, target, ct,
-                            "/system/resource/print", "=.proplist=version,board-name")).FirstOrDefault(),
-                        "version");
+                    resource = DataRows(await CallAsync(stream, target, ct,
+                        "/system/resource/print", "=.proplist=version,board-name,uptime,cpu-load,free-memory,total-memory"))
+                        .FirstOrDefault();
                 }
-                catch { /* الإصدار للملاءمة فقط؛ القراءة تنجح بدونه */ }
+                catch { /* ما يُقرأ للزينة لا يُبطل القراءة */ }
 
-                return (client, stream, version);
+                return (client, stream, RouterOsWire.Value(resource, "version"), resource);
             }
             catch (OperationCanceledException)
             {

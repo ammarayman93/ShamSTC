@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Threading;
@@ -412,15 +413,7 @@ namespace ISPSystem.Services
 
             // القوالبُ تُحمَّل الآن كلها بسؤالٍ واحد: الخيوطُ المتوازية لا تلمس
             // DbContext، فلو تُرك التحميلُ للكاتب لانفجرت الجولةُ في منتصفها.
-            var templateIds = devices.Where(d => d.TemplateId != null).Select(d => d.TemplateId.Value).Distinct().ToList();
-            if (templateIds.Count > 0)
-            {
-                var templates = await _context.RadioCommandTemplates.AsNoTracking()
-                    .Where(t => templateIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id);
-                foreach (var d in devices)
-                    if (d.TemplateId != null && templates.TryGetValue(d.TemplateId.Value, out var tpl))
-                        d.Template = tpl;
-            }
+            await AttachTemplates(devices, ct);
 
             var read = new ConcurrentDictionary<int, RadioSettings>();
             var failed = new ConcurrentDictionary<int, Exception>();
@@ -485,6 +478,109 @@ namespace ISPSystem.Services
                 + (towerId != null ? $" (برج {towerId})" : ""));
 
             return rows;
+        }
+
+        /// <summary>
+        /// نتيجةُ سؤالٍ واحدٍ في دورةِ الجامع: «Read» تحملُ الصورةَ كلَّها، و«Failed» تحملُ
+        /// جنسَ العطلِ وحدَه، و«Skipped» تعني أن البطاقةَ لم تُسأل لأن مسارَها مقفلٌ لحظةَ
+        /// الدورة. الفرقُ بين «لم يُجِب» و«لم تُسأل» هو ما يمنعُ تاريخاً يكذب.
+        /// </summary>
+        public sealed class RadioCycleRead
+        {
+            public int DeviceId { get; set; }
+            public string Outcome { get; set; }
+            public string ErrorKind { get; set; }
+            public int DurationMs { get; set; }
+            public RadioSettings Settings { get; set; }
+        }
+
+        /// <summary>
+        /// حلقةُ قراءةٍ بلا زرّ ولا سجلِّ تدقيق: الجامعُ يسألُ كلَّ بضعِ دقائق، ولو سلكَ
+        /// مسارَ «تحديثٌ شامل» لأملى سجلَّ التدقيقِ حتى يصمتَ كلُّ شيءٍ آخر. البطاقةُ تُحدَّثُ
+        /// كآخرِ صورة، والنتائجُ تُعاد ليُبنى عليها التاريخُ في خدمةِ القياسات.
+        /// </summary>
+        public async Task<List<RadioCycleRead>> ReadCycleAsync(List<RadioDevice> devices, DateTime now,
+            CancellationToken ct)
+        {
+            await AttachTemplates(devices, ct);
+
+            var results = new ConcurrentDictionary<int, RadioCycleRead>();
+            using var gate = new SemaphoreSlim(MaxParallelReads, MaxParallelReads);
+            var budget = Timeout + TimeSpan.FromSeconds(3);
+
+            await Task.WhenAll(devices.Select(async d =>
+            {
+                // المستثنى انتظارٌ لا موت: من طَرقَ باباً مقفلاً كتبَ انقطاعاً لم يقع في الهواء.
+                if (_breaker.IsOpen(d.ManagementIp, d.Port))
+                {
+                    results[d.Id] = new RadioCycleRead { DeviceId = d.Id, Outcome = "Skipped" };
+                    return;
+                }
+
+                await gate.WaitAsync(ct);
+                var sw = Stopwatch.StartNew();
+                try
+                {
+                    using var deviceToken = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    deviceToken.CancelAfter(budget);
+                    try
+                    {
+                        var settings = await WithLinkGuards(d,
+                            x => DriverFor(x).ReadAsync(Target(x), deviceToken.Token), ct);
+                        results[d.Id] = new RadioCycleRead
+                        {
+                            DeviceId = d.Id, Outcome = "Read", Settings = settings,
+                            DurationMs = (int)sw.ElapsedMilliseconds
+                        };
+                    }
+                    catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                    {
+                        throw;
+                    }
+                    catch (OperationCanceledException) when (deviceToken.IsCancellationRequested)
+                    {
+                        // سقفتِ الدورةُ لا العلبةُ سكتت: النصُّ العربيُّ يبقى في البطاقة،
+                        // والتاريخُ يقرأُ الجنسَ مصنّفاً فلا يخلطُ بطيئاً بميّت.
+                        d.Status = "Unreachable";
+                        d.LastError = Cut($"لم يُجِب خلال {(int)budget.TotalSeconds} ثانية", 300);
+                        results[d.Id] = new RadioCycleRead
+                        {
+                            DeviceId = d.Id, Outcome = "Failed", ErrorKind = "Timeout",
+                            DurationMs = (int)sw.ElapsedMilliseconds
+                        };
+                    }
+                    catch (NeedsConfigurationException) when (!ct.IsCancellationRequested)
+                    {
+                        results[d.Id] = new RadioCycleRead
+                        {
+                            DeviceId = d.Id, Outcome = "NeedsConfig", ErrorKind = "NeedsConfig",
+                            DurationMs = (int)sw.ElapsedMilliseconds
+                        };
+                    }
+                    catch (Exception ex) when (!ct.IsCancellationRequested)
+                    {
+                        results[d.Id] = new RadioCycleRead
+                        {
+                            DeviceId = d.Id, Outcome = "Failed", ErrorKind = StatusOf(ex),
+                            DurationMs = (int)sw.ElapsedMilliseconds
+                        };
+                    }
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }));
+
+            foreach (var d in devices)
+                if (results.TryGetValue(d.Id, out var r) && r.Outcome == "Read")
+                    Snapshot(d, r.Settings, now);
+
+            await _context.SaveChangesAsync(ct);
+
+            return devices.Select(d => results.TryGetValue(d.Id, out var r)
+                ? r
+                : new RadioCycleRead { DeviceId = d.Id, Outcome = "Skipped" }).ToList();
         }
 
         // =========================================================
@@ -864,13 +960,33 @@ namespace ISPSystem.Services
                     .Where(d => d.Kind != null && d.Kind != "")
                     .Select(d => d.Kind).Distinct().OrderBy(k => k).ToListAsync(),
                 Roles = new List<string> { "Transmitter", "Receiver", "Unknown" },
-                Lifecycles = Lifecycles.ToList()
+                Lifecycles = Lifecycles.ToList(),
+                // القائمةُ تُقرأُ من المحرّكِ لا من الشاشة: مقياسٌ أو عمودٌ تتخيّلُهُ الشاشةُ
+                // يفتحُ قاعدةً لا تقيسُ شيئاً، أو مصفوفةً بأعمدةَ لا تملأُها علبةٌ قطّ.
+                Metrics = RadioAlertService.KnownMetrics.ToList(),
+                Features = FirmwareCapabilityService.Features.ToList()
             };
         }
 
         // =========================================================
         // داخلي
         // =========================================================
+
+        /// <summary>
+        /// القوالبُ تُحمَّل دفعةً واحدةً بسؤالٍ واحد: الخيوطُ المتوازية لا تلمس DbContext،
+        /// فلو تُرك التحميلُ للكاتب لانفجرت الجولةُ في منتصفها.
+        /// </summary>
+        private async Task AttachTemplates(List<RadioDevice> devices, CancellationToken ct)
+        {
+            var templateIds = devices.Where(d => d.TemplateId != null).Select(d => d.TemplateId.Value).Distinct().ToList();
+            if (templateIds.Count == 0) return;
+
+            var templates = await _context.RadioCommandTemplates.AsNoTracking()
+                .Where(t => templateIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
+            foreach (var d in devices)
+                if (d.TemplateId != null && templates.TryGetValue(d.TemplateId.Value, out var tpl))
+                    d.Template = tpl;
+        }
 
         /// <summary>
         /// قاطعُ الدائرة حول كل وصلة: علبةٌ لا تُجاب تُستثنى لحظةً بدل أن تُطرق أبوابها
@@ -935,7 +1051,13 @@ namespace ISPSystem.Services
             Template = d.Template
         };
 
-        private static void Snapshot(RadioDevice d, RadioSettings s, DateTime now)
+        /// <summary>
+        /// تنسخُ صورةَ الجهاز على البطاقة وتؤرّخها. البطاقةُ «آخرُ ما قُرئ» لا سجلٌّ:
+        /// ما لا يُجاب عنه يُترك فارغاً ليُقرأ جهلاً لا صفر، والتاريخُ هو الفارقُ بين
+        /// رقمٍ حيٍّ ورقمٍ بقيَ من جولةٍ ساقطة. داخليٌّ ليُختبر عقدُ القياس ببطاقةٍ
+        /// مبنيةٍ في الاختبار، لا بعلبةٍ على الهواء.
+        /// </summary>
+        internal static void Snapshot(RadioDevice d, RadioSettings s, DateTime now)
         {
             d.Status = "Online";
             d.LastSeenAt = now;
@@ -950,7 +1072,6 @@ namespace ISPSystem.Services
             d.Mode = s.Mode;
             d.Polarity = s.Polarity;
             d.GuardInterval = s.GuardInterval;
-            d.Firmware = s.Firmware ?? d.Firmware;
             d.Model = string.IsNullOrWhiteSpace(s.Model) ? d.Model : s.Model;
             d.MacAddress = string.IsNullOrWhiteSpace(s.MacAddress) ? d.MacAddress : s.MacAddress;
             d.SerialNumber = string.IsNullOrWhiteSpace(s.SerialNumber) ? d.SerialNumber : s.SerialNumber;
@@ -958,6 +1079,34 @@ namespace ISPSystem.Services
             d.TxMbps = s.TxRateMbps;
             d.RxMbps = s.RxRateMbps;
             d.ConnectedClients = s.ConnectedClients;
+
+            // نسخةُ البرنامج تُؤرَّخُ عند كلِ قراءةٍ تُجيبُ عنها، وتُبقى القيمةُ القديمةُ حين
+            // لا تُجيب: «5.6.4» بقيةٌ من شهرٍ يجب أن تُقرأ بقيةً لا حقيقةً حيّة. والتحوّلُ
+            // يُوسَمُ لحظتَه لأن سجلَّ التحوّلات يحتاج الطرفين، والذاكرةُ لا تحتفظ بهما.
+            if (!string.IsNullOrWhiteSpace(s.Firmware))
+            {
+                var seen = s.Firmware.Trim();
+                if (!string.IsNullOrWhiteSpace(d.Firmware)
+                    && !string.Equals(d.Firmware, seen, StringComparison.Ordinal))
+                    d.FirmwareChangedAt = now;
+                d.Firmware = seen;
+                d.FirmwareSeenAt = now;
+            }
+
+            d.NoiseDbm = s.NoiseDbm;
+            d.SnrDb = s.SnrDb;
+            d.UptimeSeconds = s.UptimeSeconds;
+            d.CpuLoadPercent = s.CpuLoadPercent;
+            d.MemoryUsedPercent = s.MemoryUsedPercent;
+            d.TrafficInBytes = s.TrafficInBytes;
+            d.TrafficOutBytes = s.TrafficOutBytes;
+
+            // وسمُ القياسِ لا وسمُ الإعداد: مشغّلٌ يقرأ بطاقةً من زرّ «قراءة» يستحق أن
+            // يرى أن الضجيجَ والمهلةَ جاءا مع هذه القراءة أم أن الجهازَ لا يجيب عنهما.
+            if (s.NoiseDbm != null || s.SnrDb != null || s.UptimeSeconds != null
+                || s.CpuLoadPercent != null || s.MemoryUsedPercent != null
+                || s.TrafficInBytes != null || s.TrafficOutBytes != null)
+                d.TelemetryReadAt = now;
         }
 
         /// <summary>

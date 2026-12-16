@@ -212,6 +212,10 @@ const menuStructure: MenuEntry[] = [
                 { path: '/ptp-links', label: 'وصلات PTP', icon: <CableIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
                 { path: '/distribution-points', label: 'نقاط التوزيع', icon: <PointIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
                 { path: '/radios', label: 'أجهزة الراديو', icon: <RadioIcon />, permissions: ['radio.view', 'radio.manage'] },
+                { path: '/radios/history', label: 'سجل الراديو', icon: <RadioIcon />, permissions: ['radio.view'] },
+                { path: '/radios/alerts', label: 'تنبيهات الراديو وقواعدها', icon: <RadioIcon />, permissions: ['radio.view'] },
+                { path: '/radios/firmware', label: 'النسخ والقدرات', icon: <RadioIcon />, permissions: ['radio.view'] },
+                { path: '/radios/impact', label: 'محاكي تأثير الأعطال', icon: <HubIcon />, permissions: ['radio.view'] },
                 { path: '/network-traffic', label: 'لوحة المرور والخريطة', icon: <TrafficIcon />, permissions: ['network.monitor'] },
                 // التحليلاتُ قراءةٌ من تلخيصٍ لا من الهواء: لا تفصلُ أحداً ولا تلمسُ راوتراً،
                 // لذلكَ حقُّها واحدٌ ولا تُجمَعُ معَ لوحةِ المرورِ في ورقةٍ واحدةٍ.
