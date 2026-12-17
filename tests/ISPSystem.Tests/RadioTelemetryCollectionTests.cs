@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
 using ISPSystem.Services;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -40,6 +41,12 @@ public sealed class RadioTelemetryCollectionTests
         using var doc = JsonDocument.Parse(File.ReadAllText(RepoFile("appsettings.json")));
         Assert.False(doc.RootElement.GetProperty("Radio").GetProperty("Telemetry")
             .GetProperty("Enabled").GetBoolean());
+        Assert.False(doc.RootElement.GetProperty("Radio").GetProperty("Control")
+            .GetProperty("Enabled").GetBoolean());
+        Assert.Equal(0, doc.RootElement.GetProperty("Radio").GetProperty("Telemetry")
+            .GetProperty("TargetDeviceIds").GetArrayLength());
+        Assert.Equal(0, doc.RootElement.GetProperty("Radio").GetProperty("Telemetry")
+            .GetProperty("TargetTowerIds").GetArrayLength());
 
         Assert.Contains("Radio__Telemetry__Enabled: ${RADIO_TELEMETRY_ENABLED:-false}",
             File.ReadAllText(RepoFile("docker-compose.yml")));
@@ -146,6 +153,173 @@ public sealed class RadioTelemetryCollectionTests
         Assert.True(RadioTelemetryService.IsEligible(pending, new RadioTelemetryOptions { IncludePending = true }));
         Assert.True(RadioTelemetryService.IsEligible(
             new RadioDevice { ManagementIp = "10.5.4.61", Lifecycle = "approved" }, new RadioTelemetryOptions()));
+    }
+
+    [Fact]
+    public void ADeviceAllowlistExcludesEveryOtherCard()
+    {
+        var options = new RadioTelemetryOptions { TargetDeviceIds = new[] { 8 } };
+        var devices = new[]
+        {
+            new RadioDevice { Id = 8, ManagementIp = "10.5.4.61", Lifecycle = "Approved" },
+            new RadioDevice { Id = 9, ManagementIp = "10.5.4.62", Lifecycle = "Approved" }
+        };
+
+        Assert.Equal(new[] { 8 }, devices.Where(d => RadioTelemetryService.IsEligible(d, options))
+            .Select(d => d.Id));
+    }
+
+    [Fact]
+    public void ATowerAllowlistExcludesOtherTowersAndUnassignedCards()
+    {
+        var options = new RadioTelemetryOptions { TargetTowerIds = new[] { 3 } };
+        var devices = new[]
+        {
+            new RadioDevice { Id = 8, TowerSiteId = 3, ManagementIp = "10.5.4.61", Lifecycle = "Approved" },
+            new RadioDevice { Id = 9, TowerSiteId = 4, ManagementIp = "10.5.4.62", Lifecycle = "Approved" },
+            new RadioDevice { Id = 10, ManagementIp = "10.5.4.63", Lifecycle = "Approved" }
+        };
+
+        Assert.Equal(new[] { 8 }, devices.Where(d => RadioTelemetryService.IsEligible(d, options))
+            .Select(d => d.Id));
+    }
+
+    [Fact]
+    public void DeviceAndTowerAllowlistsFormAUnionNotAnIntersection()
+    {
+        var options = new RadioTelemetryOptions { TargetDeviceIds = new[] { 8 }, TargetTowerIds = new[] { 3 } };
+        var devices = new[]
+        {
+            new RadioDevice { Id = 8, TowerSiteId = 4, ManagementIp = "10.5.4.61", Lifecycle = "Approved" },
+            new RadioDevice { Id = 9, TowerSiteId = 3, ManagementIp = "10.5.4.62", Lifecycle = "Approved" },
+            new RadioDevice { Id = 10, TowerSiteId = 4, ManagementIp = "10.5.4.63", Lifecycle = "Approved" }
+        };
+
+        Assert.Equal(new[] { 8, 9 }, devices.Where(d => RadioTelemetryService.IsEligible(d, options))
+            .Select(d => d.Id));
+    }
+
+    [Fact]
+    public void EmptyAllowlistsPreserveTheExistingInventoryRules()
+    {
+        var options = new RadioTelemetryOptions();
+        var devices = new[]
+        {
+            new RadioDevice { Id = 8, TowerSiteId = 3, ManagementIp = "10.5.4.61", Lifecycle = "Approved" },
+            new RadioDevice { Id = 9, ManagementIp = "10.5.4.62", Lifecycle = "Approved" },
+            new RadioDevice { Id = 10, ManagementIp = "10.5.4.63", Lifecycle = "Pending" }
+        };
+
+        Assert.Empty(options.TargetDeviceIds);
+        Assert.Empty(options.TargetTowerIds);
+        Assert.Equal(new[] { 8, 9 }, devices.Where(d => RadioTelemetryService.IsEligible(d, options))
+            .Select(d => d.Id));
+    }
+
+    [Theory]
+    [InlineData("Rejected", "10.5.4.61")]
+    [InlineData("Pending", "10.5.4.61")]
+    [InlineData("Approved", "")]
+    public void AnAllowlistedCardStillNeedsToBeEligible(string lifecycle, string address)
+    {
+        var options = new RadioTelemetryOptions { TargetDeviceIds = new[] { 8 }, TargetTowerIds = new[] { 3 } };
+        Assert.False(RadioTelemetryService.IsEligible(new RadioDevice
+        {
+            Id = 8, TowerSiteId = 3, ManagementIp = address, Lifecycle = lifecycle
+        }, options));
+    }
+
+    [Fact]
+    public void IncludingPendingCardsDoesNotExpandAnExplicitAllowlist()
+    {
+        var options = new RadioTelemetryOptions { TargetDeviceIds = new[] { 8 }, IncludePending = true };
+        Assert.True(RadioTelemetryService.IsEligible(new RadioDevice
+        {
+            Id = 8, ManagementIp = "10.5.4.61", Lifecycle = "Pending"
+        }, options));
+        Assert.False(RadioTelemetryService.IsEligible(new RadioDevice
+        {
+            Id = 9, ManagementIp = "10.5.4.62", Lifecycle = "Pending"
+        }, options));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TargetListsBindFromCommaSeparatedValuesOrArrays(bool arrays)
+    {
+        var values = arrays
+            ? new Dictionary<string, string?>
+            {
+                ["Radio:Telemetry:TargetDeviceIds:0"] = "8",
+                ["Radio:Telemetry:TargetDeviceIds:1"] = "9",
+                ["Radio:Telemetry:TargetDeviceIds:2"] = "8",
+                ["Radio:Telemetry:TargetTowerIds:0"] = "3",
+                ["Radio:Telemetry:TargetTowerIds:1"] = "4"
+            }
+            : new Dictionary<string, string?>
+            {
+                ["Radio:Telemetry:TargetDeviceIds"] = " 8, 9,8 ",
+                ["Radio:Telemetry:TargetTowerIds"] = "3,4"
+            };
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        var services = new ServiceCollection();
+        services.Configure<RadioTelemetryOptions>(configuration.GetSection("Radio:Telemetry"));
+        services.PostConfigure<RadioTelemetryOptions>(options =>
+            options.BindTargets(configuration.GetSection("Radio:Telemetry")));
+        using var provider = services.BuildServiceProvider();
+
+        var options = provider.GetRequiredService<IOptions<RadioTelemetryOptions>>().Value;
+
+        Assert.Equal(new[] { 8, 9 }, options.TargetDeviceIds);
+        Assert.Equal(new[] { 3, 4 }, options.TargetTowerIds);
+        Assert.False(options.Enabled);
+    }
+
+    [Fact]
+    public void AScalarOverrideDoesNotKeepArrayTargetsFromAnotherConfigurationSource()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["TargetDeviceIds:0"] = "9" })
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["TargetDeviceIds"] = "8" })
+            .Build();
+        var options = new RadioTelemetryOptions();
+
+        options.BindTargets(configuration);
+
+        Assert.Equal(new[] { 8 }, options.TargetDeviceIds);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" , ")]
+    public void EmptyTargetValuesLeaveBothAllowlistsEmpty(string value)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TargetDeviceIds"] = value, ["TargetTowerIds"] = value
+        }).Build();
+        var options = new RadioTelemetryOptions();
+
+        options.BindTargets(configuration);
+
+        Assert.Empty(options.TargetDeviceIds);
+        Assert.Empty(options.TargetTowerIds);
+    }
+
+    [Theory]
+    [InlineData("TargetDeviceIds", "8,غير صالح")]
+    [InlineData("TargetDeviceIds", "8,0")]
+    [InlineData("TargetTowerIds", "-1")]
+    [InlineData("TargetTowerIds", "2147483648")]
+    public void InvalidTargetValuesAreRejectedInsteadOfOpeningCollectionToEveryCard(string key, string value)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            [key] = value
+        }).Build();
+
+        Assert.Throws<InvalidOperationException>(() => new RadioTelemetryOptions().BindTargets(configuration));
     }
 
     [Theory]
@@ -371,6 +545,49 @@ public sealed class RadioTelemetryCollectionTests
     // =========================================================
     // على قاعدةٍ رميٍّ: الحفظُ والحذفُ والتلخيصُ
     // =========================================================
+
+    [MySqlFact]
+    public async Task AnAllowlistIsAppliedBeforeTheDriverCanReadAnyCard()
+    {
+        await using var db = await RadioTestDb.CreateAsync();
+        using var ctx = db.CreateContext();
+        var selected = await AddDeviceAsync(ctx, "داخلُ النطاق", "10.5.4.61");
+        var outside = await AddDeviceAsync(ctx, "خارجُ النطاق", "10.5.4.62");
+        foreach (var device in new[] { selected, outside })
+        {
+            device.Username = "اختبار";
+            device.Password = "اختبار";
+        }
+        await ctx.SaveChangesAsync();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Radio:MaxParallelReads"] = "1"
+        }).Build();
+        var driver = new RecordingDriver();
+        var radio = new RadioControlService(ctx, null!, configuration,
+            new RouterCircuitBreaker(configuration, NullLogger<RouterCircuitBreaker>.Instance),
+            NullLogger<RadioControlService>.Instance, new IRadioDriver[] { driver });
+        var options = new RadioTelemetryOptions { TargetDeviceIds = new[] { selected.Id } };
+        var service = new RadioTelemetryService(ctx, radio, Options.Create(options),
+            NullLogger<RadioTelemetryService>.Instance);
+
+        var summary = await service.CollectOnceAsync(1, CancellationToken.None);
+
+        Assert.Equal(new[] { selected.Id }, driver.ReadIds);
+        Assert.Equal(1, summary.Asked);
+        Assert.Equal(1, summary.Stored);
+        Assert.Null(outside.ConfigReadAt);
+        Assert.Null(outside.TelemetryReadAt);
+        Assert.Equal(selected.Id, Assert.Single(ctx.RadioMetricSamples).DeviceId);
+
+        driver.ReadIds.Clear();
+        options.TargetDeviceIds = new[] { int.MaxValue };
+        summary = await service.CollectOnceAsync(2, CancellationToken.None);
+
+        Assert.Empty(driver.ReadIds);
+        Assert.Equal(0, summary.Asked);
+        Assert.Equal(0, summary.Stored);
+    }
 
     [MySqlFact]
     public async Task RepeatingOneCycleAtOneInstantWritesTheHistoryOnce()
@@ -622,6 +839,25 @@ public sealed class RadioTelemetryCollectionTests
         while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Program.cs")))
             directory = directory.Parent;
         return directory?.FullName ?? throw new FileNotFoundException("Program.cs");
+    }
+
+    private sealed class RecordingDriver : IRadioDriver
+    {
+        public string Name => "اختبار";
+        public List<int> ReadIds { get; } = new();
+        public bool Handles(string vendor) => true;
+
+        public Task<RadioSettings> ReadAsync(RadioTarget target, CancellationToken ct)
+        {
+            ReadIds.Add(target.Id);
+            return Task.FromResult(new RadioSettings { SignalDbm = -60 });
+        }
+
+        public Task<RadioSettings> ApplyAsync(RadioTarget target, RadioSettings desired, CancellationToken ct)
+            => throw new InvalidOperationException("لا كتابة في اختبار الجمع.");
+
+        public Task<RadioSettings> SetRadioEnabledAsync(RadioTarget target, bool enabled, CancellationToken ct)
+            => throw new InvalidOperationException("لا كتابة في اختبار الجمع.");
     }
 
     private sealed class ProbeWorker : RadioTelemetryWorker

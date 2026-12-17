@@ -1,6 +1,7 @@
 #nullable disable
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -8,6 +9,7 @@ using ISPSystem.Data;
 using ISPSystem.DTOs;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -22,6 +24,10 @@ namespace ISPSystem.Services
     public class RadioTelemetryOptions
     {
         public bool Enabled { get; set; }
+
+        public int[] TargetDeviceIds { get; set; } = Array.Empty<int>();
+
+        public int[] TargetTowerIds { get; set; } = Array.Empty<int>();
 
         public int IntervalSeconds { get; set; } = 300;
 
@@ -48,6 +54,25 @@ namespace ISPSystem.Services
 
         /// <summary>بطاقاتُ الاكتشافِ المنتظرةُ مراجعةً لا تُسألُ إلا حين يُصرَّح.</summary>
         public bool IncludePending { get; set; }
+
+        internal void BindTargets(IConfiguration configuration)
+        {
+            TargetDeviceIds = ReadTargetIds(configuration.GetSection(nameof(TargetDeviceIds)));
+            TargetTowerIds = ReadTargetIds(configuration.GetSection(nameof(TargetTowerIds)));
+        }
+
+        private static int[] ReadTargetIds(IConfigurationSection section)
+        {
+            var values = section.Value != null
+                ? section.Value.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                : section.GetChildren().Select(child => child.Value);
+            return values.Select(value =>
+            {
+                if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var id) || id <= 0)
+                    throw new InvalidOperationException($"يجب أن يحتوي {section.Path} على معرّفات صحيحة موجبة فقط.");
+                return id;
+            }).Distinct().ToArray();
+        }
     }
 
     /// <summary>
@@ -133,7 +158,9 @@ namespace ISPSystem.Services
             if (string.Equals(device.Lifecycle, "Rejected", StringComparison.OrdinalIgnoreCase)) return false;
             if (!options.IncludePending
                 && !string.Equals(device.Lifecycle, "Approved", StringComparison.OrdinalIgnoreCase)) return false;
-            return true;
+            return (options.TargetDeviceIds.Length == 0 && options.TargetTowerIds.Length == 0)
+                || options.TargetDeviceIds.Contains(device.Id)
+                || (device.TowerSiteId.HasValue && options.TargetTowerIds.Contains(device.TowerSiteId.Value));
         }
 
         /// <summary>الدورةُ الأولى تسألُ كلَّ شيء، ثم تُبطَأُ أجهزةُ المشتركين وحدَها.</summary>

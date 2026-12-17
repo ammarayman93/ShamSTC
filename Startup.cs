@@ -215,6 +215,8 @@ services.AddHostedService<HrFridayGrantWorker>();
 services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"));
             services.Configure<AnalyticsOptions>(Configuration.GetSection("Analytics"));
             services.Configure<RadioTelemetryOptions>(Configuration.GetSection("Radio:Telemetry"));
+            services.PostConfigure<RadioTelemetryOptions>(options =>
+                options.BindTargets(Configuration.GetSection("Radio:Telemetry")));
             // جسرُ خدمة التحليلات المصاحبة (Python): معطّلٌ حتى يقول المشغّلُ غير ذلك،
             // والتوكنُ من البيئة لا من هذا الملف — سرٌّ في git يساوي سرّاً منشوراً.
             services.Configure<AnalyticsServiceOptions>(Configuration.GetSection("Analytics:Service"));
