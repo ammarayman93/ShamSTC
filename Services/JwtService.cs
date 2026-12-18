@@ -1,6 +1,7 @@
 ﻿using System;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.Extensions.Configuration;
@@ -48,6 +49,77 @@ namespace ISPSystem.Services
         // و ClockSkew مضبوط على صفر، فالخطأ يُطبَّق كما هو.
         private DateTime ExpiresAt => DateTime.UtcNow.AddHours(SessionHours);
 
+        // ختمُ الجلسة: التوقيعُ يُثبتُ أنَّ الورقةَ صدرتْ من هذا النظام، ولا يقولُ كلمةً
+        // واحدةً عن صاحبِها — فمن خرجَ من جدولِ الموظفينَ أو نُزِعَ دورُهُ يبقى توكنُهُ
+        // موقّعاً صحيحاً حتى آخرِ دقيقةٍ من عُمرِه. الختمُ بصمةٌ على صفِّ الموظفِ الحيِّ،
+        // يقرؤُها الحارسُ في كلِّ طلبٍ ويقارنُها، فتنقضيَ الجلسةُ عندَ أوَّلِ تغييرٍ في
+        // بطاقةِ صاحبِها على أيِّ نسخةٍ من التطبيقٍ، لأنَّ الجدولَ واحدٌ مهما تعدَّدَتِ النسخ.
+        public const string SessionStampClaim = "SessionStamp";
+
+        /// <summary>
+        /// البصمةُ تُحسَبُ من أعمدةِ بطاقةِ الوصولِ فقط: الاسمُ والدورُ والحالةُ والمركزُ
+        /// ونطاقُه. «آخرُ دخولٍ» خارجُها عمداً: لو دخلَ الموظفُ من جوالِهِ أثناءَ عملِهِ
+        /// على حاسوبِهِ لطردَهُ الثاني من نفسِهِ في كلِّ مرة.
+        /// </summary>
+        public static string SessionStamp(string username, string role, string status,
+            int? branchId, string branchScope)
+        {
+            var card = string.Join('\n',
+                Bare(username),
+                Bare(role).Length == 0 ? "Employee" : Bare(role),
+                Bare(status),
+                branchId?.ToString() ?? "-",
+                Bare(branchScope));
+            return Convert.ToHexString(
+                    SHA256.HashData(Encoding.UTF8.GetBytes(card)))
+                [..12];
+        }
+
+        public static string SessionStamp(User user) => user == null
+            ? ""
+            : SessionStamp(user.Username, user.Role, user.Status, user.BranchId, user.BranchScope);
+
+        private static string Bare(string value) => (value ?? "").Trim();
+
+        /// <summary>
+        /// المفتاحُ يُطلَبُ عندَ الإقلاعِ لا عندَ أوَّلِ طلب: بناؤهُ داخلَ إعدادِ القناةِ
+        /// يتأخّرُ إلى لحظةِ التحقّق، فيقلعُ النظامُ راضياً عن نفسِهِ ثم يردُّ كلَّ دخولٍ
+        /// بخطأٍ لا يشرحُهُ أحدٌ لمشغّلِه.
+        /// </summary>
+        public static void RequireSigningKey(string signingKey)
+        {
+            if (string.IsNullOrEmpty(signingKey))
+            {
+                throw new InvalidOperationException(
+                    "Jwt:Key غير معرّف. ضع JWT_KEY في ملف .env (قيمة عشوائية 32+ حرفاً) — لا يوجد مفتاح افتراضي مضمّن.");
+            }
+            if (signingKey.Length < 32)
+                throw new InvalidOperationException("Jwt:Key يجب أن يكون 32 حرفاً على الأقل.");
+        }
+
+        /// <summary>
+        /// قانونُ التحقّقِ الواحد: من نسخَ المعاييرَ إلى مكانٍ ثانٍ اختلفَ أحدهما بصمتٍ،
+        /// فتُصدِرُ المنصّةُ توكناتٍ لا تقبلُها شاشاتُها. حارسُ الجلساتِ يُركَّبُ عليها
+        /// في الموضعينِ معاً: في الإقلاعِ وفي الاختبار.
+        /// </summary>
+        public static TokenValidationParameters ValidationParameters(string signingKey,
+            string issuer, string audience)
+        {
+            RequireSigningKey(signingKey);
+
+            return new TokenValidationParameters
+            {
+                ValidateIssuer = true,
+                ValidateAudience = true,
+                ValidateLifetime = true,
+                ValidateIssuerSigningKey = true,
+                ValidIssuer = ResolveIssuer(issuer),
+                ValidAudience = ResolveAudience(audience),
+                IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(signingKey)),
+                ClockSkew = TimeSpan.Zero
+            };
+        }
+
         // للموظفين (User)
         public string GenerateToken(User user)
         {
@@ -63,7 +135,8 @@ namespace ISPSystem.Services
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
                 new Claim(ClaimTypes.Role, user.Role ?? "Employee"),
                 new Claim("FullName", user.FullName ?? ""),
-                new Claim("Type", "employee")
+                new Claim("Type", "employee"),
+                new Claim(SessionStampClaim, SessionStamp(user))
             };
 
             var token = new JwtSecurityToken(

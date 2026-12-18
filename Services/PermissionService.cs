@@ -57,13 +57,24 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<HashSet<string>> GetEffectivePermissionsAsync(int userId)
         {
-            var cacheKey = $"perm:user:{userId}";
-            if (_cache.TryGetValue(cacheKey, out HashSet<string> cached))
-                return cached;
-
             var user = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
             if (user == null)
                 return new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            return await EffectiveAsync(user);
+        }
+
+        /// <summary>
+        /// ما يجعلُ المخزّنَ صالحاً للاستعمالِ هو الدورُ الذي حُسِبَ عليهِ لا معرّفُ صاحبِه:
+        /// ذاكرةُ كلِّ نسخةٍ من التطبيقِ محلّية، فلا تبلغُها رسالةُ الإبطالِ من جارتِها.
+        /// من خُفِّضَتْ صلاحياتُهُ على نسخةٍ ووصلَ طلبُهُ إلى أخرى كان يقرأُ قائمةً حُسِبَتْ
+        /// لهُ مديراً، فتُمنَحُ صلاحيةٌ نزعَها المديرُ قبلَ ثوانٍ.
+        /// </summary>
+        private async Task<HashSet<string>> EffectiveAsync(User user)
+        {
+            var cacheKey = $"perm:user:{user.Id}";
+            if (_cache.TryGetValue(cacheKey, out Snapshot stale) && SameRole(stale.Role, user.Role))
+                return stale.Codes;
 
             HashSet<string> result;
 
@@ -82,7 +93,7 @@ namespace ISPSystem.Services
                 result = new HashSet<string>(roleCodes, StringComparer.OrdinalIgnoreCase);
 
                 var overrides = await _context.UserPermissions
-                    .Where(up => up.UserId == userId)
+                    .Where(up => up.UserId == user.Id)
                     .Select(up => new { up.IsGranted, Code = up.Permission.Code })
                     .ToListAsync();
 
@@ -95,8 +106,18 @@ namespace ISPSystem.Services
                 }
             }
 
-            _cache.Set(cacheKey, result, CacheDuration);
+            _cache.Set(cacheKey, new Snapshot { Role = user.Role, Codes = result }, CacheDuration);
             return result;
+        }
+
+        private static bool SameRole(string stored, string live) =>
+            string.Equals((stored ?? "").Trim(), (live ?? "").Trim(), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>قائمةُ صلاحياتٍ محسوبةٌ على دورٍ بعينِهِ، فلا تُقرَأُ لدورٍ غيرِه.</summary>
+        private sealed class Snapshot
+        {
+            public string Role { get; init; }
+            public HashSet<string> Codes { get; init; }
         }
 
         public async Task<bool> HasAsync(int userId, string permissionCode)
@@ -108,7 +129,7 @@ namespace ISPSystem.Services
             if (user == null) return false;
             if (IsAdminRole(user.Role)) return true;
 
-            var set = await GetEffectivePermissionsAsync(userId);
+            var set = await EffectiveAsync(user);
             return set.Contains(permissionCode);
         }
 
@@ -119,7 +140,7 @@ namespace ISPSystem.Services
             if (user == null) return false;
             if (IsAdminRole(user.Role)) return true;
 
-            var set = await GetEffectivePermissionsAsync(userId);
+            var set = await EffectiveAsync(user);
             return codes.Any(c => set.Contains(c));
         }
 

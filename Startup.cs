@@ -196,6 +196,9 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.AddScoped<SettlementService>();
             services.AddScoped<StockService>();
             services.AddScoped<PermissionService>();
+            // حارسُ الجلسةِ يُطلَبُ داخلَ قناةِ التحقّقِ منَ التوكن، فحياتُهُ حياةُ الطلبِ
+            // لأنّهُ يسألُ قاعدةَ بياناتِ هذا الطلبِ عن بطاقةِ الموظفِ الحيّة.
+            services.AddScoped<StaffSessionAuthority>();
             services.AddScoped<MaterialService>();
             services.AddScoped<PosImportService>();
             services.AddScoped<ExpenseService>();
@@ -365,18 +368,13 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             });
 
             // JWT Authentication
+            // المفتاحُ يُقرأُ هنا ويُبنى التحقّقُ من قانونٍ واحدٍ في JwtService: من فحصَ
+            // في مكانٍ وبنى المعاييرَ في آخرَ اختلفا عندَ أوَّلِ إعادةِ كتابة.
             var jwtKey = Configuration["Jwt:Key"];
-            if (string.IsNullOrEmpty(jwtKey))
-            {
-                throw new InvalidOperationException(
-                    "Jwt:Key غير معرّف. ضع JWT_KEY في ملف .env (قيمة عشوائية 32+ حرفاً) — لا يوجد مفتاح افتراضي مضمّن.");
-            }
-            if (jwtKey.Length < 32)
-            {
-                throw new InvalidOperationException("Jwt:Key يجب أن يكون 32 حرفاً على الأقل.");
-            }
-
-            var key = Encoding.UTF8.GetBytes(jwtKey);
+            // الفحصُ هنا لا داخلَ إعدادِ القناةِ وحدَه: إعدادُ خياراتِ التحقّقِ يُستدعى
+            // متأخّراً عندَ أوَّلِ طلب، ومن يقلعُ بمفتاحٍ ناقصٍ يقلعُ ليُغلقَ الأبوابَ في
+            // وجهِ كلِّ موظفٍ بلا سببٍ مسموع.
+            JwtService.RequireSigningKey(jwtKey);
             services.AddAuthentication(options =>
             {
                 options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -384,17 +382,8 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             })
             .AddJwtBearer(options =>
             {
-                options.TokenValidationParameters = new TokenValidationParameters
-                {
-                    ValidateIssuer = true,
-                    ValidateAudience = true,
-                    ValidateLifetime = true,
-                    ValidateIssuerSigningKey = true,
-                    ValidIssuer = JwtService.ResolveIssuer(Configuration["Jwt:Issuer"]),
-                    ValidAudience = JwtService.ResolveAudience(Configuration["Jwt:Audience"]),
-                    IssuerSigningKey = new SymmetricSecurityKey(key),
-                    ClockSkew = TimeSpan.Zero
-                };
+                options.TokenValidationParameters = JwtService.ValidationParameters(
+                    jwtKey, Configuration["Jwt:Issuer"], Configuration["Jwt:Audience"]);
 
                 options.Events = new JwtBearerEvents
                 {
@@ -407,7 +396,11 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                             context.Token = accessToken;
                         }
                         return Task.CompletedTask;
-                    }
+                    },
+                    // التوقيعُ وحدَهُ يقولُ «هذهِ ورقةُ النظامِ»، ولا يقولُ إنَّ صاحبَها ما
+                    // زالَ موظفاً ولا إنَّ دورَهُ ما زالَ هو: الحارسُ يسألُ الجدولَ في كلِّ
+                    // طلبٍ، فمن حُذفَ أو خُفِّضَتْ صلاحياتُهُ سقطتْ ورقتُهُ على أيِّ نسخة.
+                    OnTokenValidated = StaffSessionAuthority.GuardTokenValidatedAsync
                 };
             });
 
