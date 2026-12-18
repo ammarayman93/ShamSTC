@@ -1,0 +1,2 @@
+Services/RadioRouterOsDriver.cs:301: [('→', '0x2192')] :: /// <summary>«20/40MHz-ce» أو «5500/40MHz» → 40</summary>
+Services/RadioControlService.cs:328: [('→', '0x2192')] :: $"{device.Name} → {device.ManagementIp}:{device.Port}، "

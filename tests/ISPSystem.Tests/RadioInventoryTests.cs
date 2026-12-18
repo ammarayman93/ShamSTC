@@ -73,7 +73,7 @@ public sealed class RadioInventoryTests
         Assert.Null(orphan.ParentDeviceId);
         var detailOrphan = await svc.GetDetail(orphan.Id);
         Assert.Null(detailOrphan.Parent);
-        Assert.Contains(detailOrphan.ReviewNotes, n => n.Contains("مستقبِل بلا مرسِل"));
+        Assert.Contains(detailOrphan.ReviewNotes, n => OrdinalText.In("مستقبِل بلا مرسِل", n));
 
         // المرسِل لا يحمل أباً ولو أُرسل له: العلاقة للمستقبلات وحدها.
         var tx2 = await svc.Create(new RadioDevice
@@ -89,7 +89,7 @@ public sealed class RadioInventoryTests
             Name = "مستقبِل بلا مرسِل", Vendor = "MikroTik", Role = "Receiver", Kind = "Dish",
             ManagementIp = "10.5.4.10", Port = 443, UseTls = true, ParentDeviceId = rx.Id
         }));
-        Assert.Contains("يجب أن يكون مرسِلاً", wrongParent.Message);
+        OrdinalText.Has("يجب أن يكون مرسِلاً", wrongParent.Message);
 
         // لا يرتبط الجهاز بنفسه.
         var selfParent = await Assert.ThrowsAsync<Exception>(() => svc.Update(rx.Id, new RadioDevice
@@ -97,11 +97,11 @@ public sealed class RadioInventoryTests
             Name = "مستقبِل صحنايا", Vendor = "Ubiquiti", Role = "Receiver", Kind = "Dish",
             ManagementIp = "10.5.4.9", Port = 443, UseTls = true, ParentDeviceId = rx.Id
         }));
-        Assert.Contains("لا يرتبط الجهاز بنفسه", selfParent.Message);
+        OrdinalText.Has("لا يرتبط الجهاز بنفسه", selfParent.Message);
 
         // لا يُحذف مرسِلٌ تحته مستقبلات مرتبطة.
         var blocked = await Assert.ThrowsAsync<Exception>(() => svc.Delete(tx.Id));
-        Assert.Contains("مستقبلات مرتبطة", blocked.Message);
+        OrdinalText.Has("مستقبلات مرتبطة", blocked.Message);
 
         Assert.True(await svc.Delete(orphan.Id));
         Assert.True(await svc.Delete(rx.Id));
@@ -211,13 +211,13 @@ public sealed class RadioInventoryTests
         Assert.Empty(detailTx.ReviewNotes);
 
         var detailRx2 = await svc.GetDetail(rx2.Id);
-        Assert.Contains(detailRx2.ReviewNotes, n => n.Contains("مستقبِل بلا مرسِل"));
+        Assert.Contains(detailRx2.ReviewNotes, n => OrdinalText.In("مستقبِل بلا مرسِل", n));
 
         // حذف المرسِل الذي تحته مستقبلات ممنوع، وحذف المستقبِل المرتبط بوصلة PTP ممنوع.
         var blockedByChildren = await Assert.ThrowsAsync<Exception>(() => svc.Delete(tx.Id));
-        Assert.Contains("مستقبلات مرتبطة", blockedByChildren.Message);
+        OrdinalText.Has("مستقبلات مرتبطة", blockedByChildren.Message);
         var blockedByLink = await Assert.ThrowsAsync<Exception>(() => svc.Delete(rx.Id));
-        Assert.Contains("مرتبط بوصلة PTP", blockedByLink.Message);
+        OrdinalText.Has("مرتبط بوصلة PTP", blockedByLink.Message);
     }
 
     [MySqlFact]
@@ -304,8 +304,8 @@ public sealed class RadioInventoryTests
 
         var rotated = await db.ScalarAsync("SELECT Password FROM RadioDevices WHERE Name = 'قديم'");
         Assert.StartsWith(SecretProtector.Prefix, rotated);
-        Assert.DoesNotContain("rotated-secret-666", rotated);
-        Assert.DoesNotContain("legacy-plain-555", rotated);
+        OrdinalText.Lacks("rotated-secret-666", rotated);
+        OrdinalText.Lacks("legacy-plain-555", rotated);
 
         using (var ctx3 = db.CreateContext())
         {
@@ -332,19 +332,19 @@ public sealed class RadioInventoryTests
         {
             Name = "وصلة لنفسها", FromDeviceId = a.Id, ToDeviceId = a.Id, LinkRole = "Backbone"
         }));
-        Assert.Contains("لا يكونان الجهاز نفسه", same.Message);
+        OrdinalText.Has("لا يكونان الجهاز نفسه", same.Message);
 
         var missing = await Assert.ThrowsAsync<Exception>(() => links.CreateLink(new PtpLinkInput
         {
             Name = "وصلة لجهاز وهمي", FromDeviceId = a.Id, ToDeviceId = 99999, LinkRole = "Backbone"
         }));
-        Assert.Contains("جهاز الطرف الثاني غير موجود", missing.Message);
+        OrdinalText.Has("جهاز الطرف الثاني غير موجود", missing.Message);
 
         var missingSide = await Assert.ThrowsAsync<Exception>(() => links.CreateLink(new PtpLinkInput
         {
             Name = "وصلة بلا طرف", FromDeviceId = a.Id, LinkRole = "Backbone"
         }));
-        Assert.Contains("الطرف الثاني", missingSide.Message);
+        OrdinalText.Has("الطرف الثاني", missingSide.Message);
 
         // وصلة قديمة بطرفٍ اسمي حر تبقى مقبولة.
         var legacy = await links.CreateLink(new PtpLinkInput

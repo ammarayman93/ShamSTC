@@ -50,7 +50,7 @@ public sealed class PermissionContractTests
         // مقصورةٌ بالإدارةِ تصيرُ مقصورةً بلا أحدٍ. يُقرَأُ النصُّ لا السلوكُ لأنَّ
         // الاختبارَ لايملكُ مستخدماً ولا توكنًا.
         var attribute = File.ReadAllText(RepoFile("Helpers", "HasPermissionAttribute.cs"));
-        Assert.Contains("IsAdminRole", attribute);
+        OrdinalText.Has("IsAdminRole", attribute);
 
         var context = File.ReadAllText(RepoFile("frontend", "src", "context", "AuthContext.tsx"));
         Assert.Matches(@"if\s*\(isAdmin\)\s*return\s+true", context);

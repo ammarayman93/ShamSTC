@@ -76,13 +76,13 @@ public sealed class TowerAdoptionTests
             TowerIsNew = true,
             ReadFailure = "الراوتر لا يستجيب على 10.200.0.9"
         };
-        Assert.Contains("لم تُقرَأْ تجهيزاتُهُ", unread.Sentence);
-        Assert.Contains("الراوتر لا يستجيب", unread.Sentence);
+        OrdinalText.Has("لم تُقرَأْ تجهيزاتُهُ", unread.Sentence);
+        OrdinalText.Has("الراوتر لا يستجيب", unread.Sentence);
         Assert.False(unread.EquipmentRead);
 
         var read = new TowerAdoptionReport { TowerName = "برج المزة", TowerIsNew = true, EquipmentSeen = 4, EquipmentAdded = 4 };
-        Assert.Contains("4 تجهيزاً", read.Sentence);
-        Assert.DoesNotContain("لم تُقرَأْ", read.Sentence);
+        OrdinalText.Has("4 تجهيزاً", read.Sentence);
+        OrdinalText.Lacks("لم تُقرَأْ", read.Sentence);
 
         // برجٌ قائمٌ من قبلُ: الجملةُ لا توهمُ المشغّلَ أنَّهُ بناهُ الآن.
         Assert.Contains("قائمٌ من قبلُ",
@@ -211,7 +211,7 @@ public sealed class TowerAdoptionTests
 
         Assert.Equal(0, report.EquipmentAdded);
         Assert.Empty(await context.AccessPoints.Where(a => a.TowerSiteId == tower.Id).ToListAsync());
-        Assert.Contains(report.Notes, n => n.Contains("برجٍ آخر"));
+        Assert.Contains(report.Notes, n => OrdinalText.In("برجٍ آخر", n));
     }
 
     [MySqlFact]
@@ -233,7 +233,7 @@ public sealed class TowerAdoptionTests
 
         // النواةُ ليست علبةً على هذا البرجِ بل سيرفرٌ في صفحتِهِ — أمّا القطاعُ فيُعرَّف.
         Assert.Equal(1, report.EquipmentAdded);
-        Assert.Contains(report.Notes, n => n.Contains("سيرفر"));
+        Assert.Contains(report.Notes, n => OrdinalText.In("سيرفر", n));
         var card = Assert.Single(await context.AccessPoints.Where(a => a.TowerSiteId == tower.Id).ToListAsync());
         Assert.Equal("sector-2", card.Name);
     }
@@ -343,8 +343,8 @@ public sealed class TowerAdoptionTests
         Assert.Null(link.FromUnlockKey);
         Assert.Null(link.ToPassword);
         Assert.Equal("Unknown", link.LinkRole);
-        Assert.Contains("غير متحقق", link.Name);
-        Assert.Contains("غير مكتملة", link.Notes);
+        OrdinalText.Has("غير متحقق", link.Name);
+        OrdinalText.Has("غير مكتملة", link.Notes);
         var again = await Service(context).MergeSightingsAsync(device, sightings);
         Assert.Equal(0, again.RadiosAdded + again.PtpDraftsAdded + again.EquipmentAdded);
         Assert.Equal(2, await context.RadioDevices.CountAsync());
@@ -404,8 +404,8 @@ public sealed class TowerAdoptionTests
         var link = await context.PtpLinks.AsNoTracking().SingleAsync();
         Assert.Equal(n.Interface[..40], link.FromPort);
         Assert.Equal(600, link.Notes.Length);
-        Assert.Contains("غير مكتملة", link.Notes);
-        Assert.Contains(n.Version[..100], link.Notes);
+        OrdinalText.Has("غير مكتملة", link.Notes);
+        OrdinalText.Has(n.Version[..100], link.Notes);
     }
 
     [MySqlFact]
@@ -731,7 +731,7 @@ public sealed class TowerAdoptionTests
         var service = RadioService(context);
         var read = await service.Read(radio.Id, CancellationToken.None);
         Assert.Equal("NeedsConfig", read.Status);
-        Assert.Contains("يلزم إعداد", read.LastError);
+        OrdinalText.Has("يلزم إعداد", read.LastError);
         Assert.Null(read.ConfigReadAt);
         // الشاشةُ تسألُ القراءةَ وحدَها: خدماتُ التاريخِ والتنبيهاتِ لا تُلمَسُ في هذا المسار.
         var response = await new ISPSystem.Controllers.RadiosController(service, null!, null!, null!, null!)
@@ -740,7 +740,7 @@ public sealed class TowerAdoptionTests
         var result = Assert.Single(await service.Refresh(null, null!, CancellationToken.None));
         Assert.False(result.Ok);
         Assert.Equal("NeedsConfig", result.Status);
-        Assert.Contains("يلزم إعداد", result.Message);
+        OrdinalText.Has("يلزم إعداد", result.Message);
         Assert.Null(result.ConfigReadAt);
     }
 

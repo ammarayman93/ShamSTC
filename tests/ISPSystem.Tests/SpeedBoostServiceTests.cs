@@ -46,7 +46,7 @@ public class SpeedBoostServiceTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CreateAsync(client.Id, "20M", 7, 0, null, null, "test"));
 
-        Assert.Contains("قراءة التحقق", exception.Message);
+        OrdinalText.Has("قراءة التحقق", exception.Message);
         Assert.Equal(0, await context.SpeedBoosts.CountAsync());
         Assert.Equal("5M/5M", await database.ReadRateAsync("rollback-user"));
     }
@@ -177,7 +177,7 @@ public class SpeedBoostServiceTests
         var exception = await Assert.ThrowsAsync<SpeedBoostRejectionException>(() =>
             service.CreateAsync(client.Id, "30M", 7, 100m, null, null, "test"));
 
-        Assert.Contains("حان وقت رجوعه", exception.Message);
+        OrdinalText.Has("حان وقت رجوعه", exception.Message);
         Assert.Equal(1, await context.SpeedBoosts.CountAsync());
         Assert.Equal(0, await context.Invoices.CountAsync());
         Assert.Equal(0, await context.Payments.CountAsync());
@@ -225,7 +225,7 @@ public class SpeedBoostServiceTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CancelAsync(boost.Id, "test"));
 
-        Assert.Contains("قراءة التحقق", exception.Message);
+        OrdinalText.Has("قراءة التحقق", exception.Message);
         Assert.Equal("20M/20M", await database.ReadRateAsync(client.Username));
 
         await using var verification = database.CreateContext();
@@ -268,7 +268,7 @@ public class SpeedBoostServiceTests
         var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             service.CancelAsync(boost.Id, "test"));
 
-        Assert.Contains("يختلف عن حدّ الرفع", exception.Message);
+        OrdinalText.Has("يختلف عن حدّ الرفع", exception.Message);
         Assert.Equal("30M/30M", await database.ReadRateAsync(client.Username));
 
         await using var verification = database.CreateContext();

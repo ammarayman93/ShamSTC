@@ -25,8 +25,11 @@ PrivateKey = {{SERVER_PRIVATE_KEY}}
 # السماح بالتوجيه بين النفق وبقية الشبكات (حاويات Docker، الخدمات المحلية)
 # الماسكاريد ضروري: الخلفية تصدر من 172.18.0.0/16، والراوتر لا يعرف طريقاً لها
 # إلا النفق، فرزّها بلا ترجمة مصدر تُفقد الردود على الإنترنت العام.
-PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o wg0 ! -s 10.200.0.0/24 -j MASQUERADE
-PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o wg0 ! -s 10.200.0.0/24 -j MASQUERADE
+# تضييقُ مقاسِ الحزمةِ عندَ الخروجِ إلى النفقِ: حاويةُ الخلفيةِ تعلنُ ١٤٦٠ وواجهةُ
+# النفقِ ١٤٢٠، فتسقطُ الأجزاءُ الكبيرةُ من ردودِ airOS ٨ (١٠٨ ك.ب) وتنتهي القراءةُ
+# بمهلةٍ. القاعدةُ تُصحِّحُ الإعلانَ عندَ مرورِ حزمةِ البدءِ (قياسٌ 2026-12-14).
+PostUp = iptables -A FORWARD -i wg0 -j ACCEPT; iptables -A FORWARD -o wg0 -j ACCEPT; iptables -t nat -A POSTROUTING -o wg0 ! -s 10.200.0.0/24 -j MASQUERADE; iptables -t mangle -A FORWARD -o wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+PostDown = iptables -D FORWARD -i wg0 -j ACCEPT; iptables -D FORWARD -o wg0 -j ACCEPT; iptables -t nat -D POSTROUTING -o wg0 ! -s 10.200.0.0/24 -j MASQUERADE; iptables -t mangle -D FORWARD -o wg0 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu || true
 
 # ---------------------------------------------------------------------------
 # الـ peers تُضاف تلقائياً في نهاية هذا الملف بواسطة add-peer.sh بالشكل:

@@ -119,9 +119,11 @@ namespace ISPSystem.Services
                     throw new Exception("mysql client غير موجود داخل الحاوية. ثبّت default-mysql-client في Dockerfile.");
 
                 var sqlPath = IsGzip(backupFilePath) ? GzipToTempSql(backupFilePath, out unpacked) : backupFilePath;
-                var dumpDatabase = DumpTargetDatabase(sqlPath);
-                if (dumpDatabase != null && !string.Equals(dumpDatabase, database, StringComparison.OrdinalIgnoreCase))
-                    throw new Exception($"هذه النسخة كُتبت لقاعدةٍ اسمها \"{dumpDatabase}\" وهي غير القاعدة الحالية \"{database}\": استعادتها ستكتب في قاعدةٍ أخرى وتترك هذه فارغة. راجع DB_NAME في .env أو استعدَّ بالأمر اليدويّ في §9.1 من DEPLOY-AR.md.");
+                var foreign = DumpTargetDatabases(sqlPath)
+                    .Where(d => !string.Equals(d, database, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                if (foreign.Count > 0)
+                    throw new Exception($"هذه النسخة كُتبت لقاعدةٍ اسمها \"{string.Join("، ", foreign)}\" وهي غير القاعدة الحالية \"{database}\": استعادتها ستكتب في قاعدةٍ أخرى وتترك هذه فارغة. راجع DB_NAME في .env أو استعدَّ بالأمر اليدويّ في §9.1 من DEPLOY-AR.md.");
 
                 var psi = new ProcessStartInfo
                 {
@@ -190,32 +192,40 @@ namespace ISPSystem.Services
             return tempPath;
         }
 
-        /// <summary>اسم القاعدة الذي يشير إليه الـ dump نفسه (USE أو CREATE DATABASE)، أو null إن تركها للمتصل.</summary>
-        private static string DumpTargetDatabase(string sqlPath)
+        /// <summary>
+        /// كلُّ القواعدِ التي يشير إليها الـ dump نفسُهُ (USE أو CREATE DATABASE/SCHEMA) بأيِّ
+        /// والوقوفُ عند أولِ جدولٍ كان ثغرةً: ملفٌ يكتبُ USE في وسطِهِ ينتقلُ إلى
+        /// قاعدةٍ أخرى بعدَ أن اجتازَ الفحصَ، والفحصُ يُفترضُ أن يسألَ كلَّ الملفِ لا رأسَهُ.
+        /// نسخةُ المنتجِ لا تحملُ USE أصلاً (mysqldump بغيرِ --databases)، فلا يُكلَّفُ شيءٌ هنا.
+        /// </summary>
+        private static List<string> DumpTargetDatabases(string sqlPath)
         {
+            var found = new List<string>();
             try
             {
                 using var reader = new StreamReader(sqlPath, Encoding.UTF8);
                 string line;
-                int guard = 0;
-                while ((line = reader.ReadLine()) != null && guard++ < 200000)
+                long guard = 0;
+                while ((line = reader.ReadLine()) != null && guard++ < 4_000_000)
                 {
-                    if (line.StartsWith("/*") || line.StartsWith("--") || line.StartsWith("/*!")) continue;
-                    // mysqldump --databases يكتبُ إمّا  USE `db`  أو
-                    // CREATE DATABASE /*!32312 IF NOT EXISTS*/ `db`: التعليقُ الداخليُّ
-                    // جزءٌ من السطرِ لا حاجزٌ عنهُ، فالكلمةُ المفتاحيةُ وحدُها لا تكفي.
+                    var head = line.TrimStart();
+                    // سطرٌ لا يبدأُ بـ USE أو CREATE لا يُقرأُ له نمطٌ: أسطرُ INSERT في
+                    // نصِّ mysqldump تجعلُ النمطَ على كلِّ سطرٍ كلفةً بلا فائدة، وقد تحملُ
+                    // الكلمةَ داخلَ نصٍّ مقصوصٍ فيُخترعُ منها قاعدةٌ وهمية.
+                    if (!head.StartsWith("USE", StringComparison.OrdinalIgnoreCase) &&
+                        !head.StartsWith("CREATE", StringComparison.OrdinalIgnoreCase)) continue;
+                    // الفاصلةُ بعدَ USE شرطٌ صريحٌ: بغيرِها كان النمطُ يطلبُ المعرّفَ ملاصقاً
+                    // للكلمةِ فلا تُطابَقُ صورةٌ منها قط، ويَمُرُّ «USE other_db» ملغياً حاجزَ
+                    // الاستعادةِ كلّه. و«USED BY» لا تمرُّ لأنَّ المعرّفَ لا يبدأُ بمسافة.
                     var m = System.Text.RegularExpressions.Regex.Match(line,
-                        @"^\s*(?:USE|CREATE\s+(?:DATABASE|SCHEMA)\s*(?:/\*[^*]*\*/\s*)?)(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_$]+)`?",
+                        @"^\s*(?:USE\s+|CREATE\s+(?:DATABASE|SCHEMA)\s*(?:/\*[^*]*\*/\s*)?)(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_$]+)`?",
                         System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                    if (m.Success) return m.Groups[1].Value;
-                    // الجداولُ بدأتَ: لا USE بعدَ الآن، والفحصُ انتهى.
-                    if (line.StartsWith("CREATE TABLE", StringComparison.OrdinalIgnoreCase) ||
-                        line.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase))
-                        break;
+                    if (m.Success && !found.Any(f => string.Equals(f, m.Groups[1].Value, StringComparison.OrdinalIgnoreCase)))
+                        found.Add(m.Groups[1].Value);
                 }
             }
-            catch { /* الفحصُ احتياطٌ لا حكم: لا يمنع استعادةً سليمة */ }
-            return null;
+            catch { /* الفحصُ احتياطٌ لا حكم: لا يمنعُ استعادةً سليمة */ }
+            return found;
         }
 
         /// <summary>

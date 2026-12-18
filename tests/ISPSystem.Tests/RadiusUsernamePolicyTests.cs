@@ -179,7 +179,7 @@ public class RadiusUsernamePolicyTests
             var before = File.ReadAllBytes(path);
             var result = RunHelper(path);
             Assert.NotEqual(0, result.ExitCode);
-            Assert.Contains("لم يُعدّل الأصل", result.Error);
+            OrdinalText.Has("لم يُعدّل الأصل", result.Error);
             Assert.Equal(before, File.ReadAllBytes(path));
             Assert.Single(Directory.GetFiles(Path.GetDirectoryName(path)!));
         });
@@ -192,8 +192,8 @@ public class RadiusUsernamePolicyTests
         var dockerfile = File.ReadAllText(RepoPath("radius", "Dockerfile")).ReplaceLineEndings("\n");
         const string copy = "COPY patch-username-policy.sh /usr/local/bin/shamstc-patch-username-policy.sh";
         const string run = "RUN sh /usr/local/bin/shamstc-patch-username-policy.sh /etc/freeradius/policy.d/filter\n";
-        Assert.Contains(copy, dockerfile);
-        Assert.Contains(run, dockerfile);
+        OrdinalText.Has(copy, dockerfile);
+        OrdinalText.Has(run, dockerfile);
         var sql = dockerfile.LastIndexOf("SQL-Removed", StringComparison.Ordinal);
         var copyIndex = dockerfile.IndexOf(copy, StringComparison.Ordinal);
         var runIndex = dockerfile.IndexOf(run, StringComparison.Ordinal);
@@ -206,14 +206,14 @@ public class RadiusUsernamePolicyTests
     {
         // العقدُ أن يبقى نصُّ الأصلِ الذي تبحثُ فيهِ السياسةُ هو ما في الحزمةِ.
         var helper = File.ReadAllText(RepoPath("radius", "patch-username-policy.sh")).ReplaceLineEndings("\n");
-        Assert.Contains(RealmOldCondition.Replace("\\", "\\\\"), helper);
-        Assert.Contains(RealmOldBody, helper);
-        Assert.Contains(SpaceOldCondition, helper);
-        Assert.Contains(SpaceOldBody, helper);
-        Assert.Contains(RealmNewCondition, helper);
-        Assert.Contains(RealmNewBody, helper);
-        Assert.Contains(SpaceNewCondition, helper);
-        Assert.Contains(SpaceNewBody, helper);
+        OrdinalText.Has(RealmOldCondition.Replace("\\", "\\\\"), helper);
+        OrdinalText.Has(RealmOldBody, helper);
+        OrdinalText.Has(SpaceOldCondition, helper);
+        OrdinalText.Has(SpaceOldBody, helper);
+        OrdinalText.Has(RealmNewCondition, helper);
+        OrdinalText.Has(RealmNewBody, helper);
+        OrdinalText.Has(SpaceNewCondition, helper);
+        OrdinalText.Has(SpaceNewBody, helper);
     }
 
     private static void WithFixture(string contents, Action<string> assertion)

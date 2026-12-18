@@ -70,7 +70,10 @@ namespace ISPSystem.backend.Controllers
         }
 
         // 🆔 عرض بيانات موظف محدد بواسطة المعرف الخاص به
+        // حارسُ الكتالوجِ هو عينُ حارسِ القائمةِ: من لا يرى قائمةَ الموظفين لا يقرأُ
+        // بطاقةَ واحدٍ منهم بالمعرّف، وحصرُ المركزِ وحدهُ لا يغني عنها.
         [HttpGet("{id}")]
+        [HasPermission("users.view", "users.manage")]
         public async Task<IActionResult> GetById(int id)
         {
             var user = await _service.GetById(id);

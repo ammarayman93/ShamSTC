@@ -30,8 +30,8 @@ public class RouterConfigurationTests
             Assert.EndsWith("/print", call[0]);
             Assert.StartsWith("=.proplist=", call[1]);
             Assert.Equal(2, call.Length);
-            Assert.DoesNotContain("secret", call[1]);
-            Assert.DoesNotContain("password", call[1]);
+            OrdinalText.Lacks("secret", call[1]);
+            OrdinalText.Lacks("password", call[1]);
         });
         Assert.All(result.Sections.SelectMany(s => s.Rows), row =>
         {

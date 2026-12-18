@@ -434,7 +434,7 @@ public sealed class RadioImpactTests
 
         var tooMany = await Assert.ThrowsAsync<ArgumentException>(() =>
             svc.SimulateAsync(Enumerable.Range(1, RadioBlastRadiusService.MaxSimulatedDevices + 1).ToList(), CancellationToken.None));
-        Assert.Contains(RadioBlastRadiusService.MaxSimulatedDevices.ToString(), tooMany.Message);
+        OrdinalText.Has(RadioBlastRadiusService.MaxSimulatedDevices.ToString(), tooMany.Message);
 
         var nulls = await Assert.ThrowsAsync<ArgumentException>(() => svc.SimulateAsync(null, CancellationToken.None));
         Says("بطاقةً واحدةً على الأقلِّ", nulls.Message);

@@ -103,7 +103,7 @@ public sealed class SecretRevealTests : IAsyncLifetime
         Assert.False(res.Ok);
         Assert.False(res.Unreadable);
         Assert.Null(res.Secret);
-        Assert.Contains("لا سطر", res.Error);
+        OrdinalText.Has("لا سطر", res.Error);
     }
 
     [Fact]
@@ -121,10 +121,10 @@ public sealed class SecretRevealTests : IAsyncLifetime
     {
         var source = Source("Controllers", "SecretsController.cs");
 
-        Assert.Contains("[Authorize(Roles = \"Admin\")]", source);
-        Assert.DoesNotContain("AllowAnonymous", source);
+        OrdinalText.Has("[Authorize(Roles = \"Admin\")]", source);
+        OrdinalText.Lacks("AllowAnonymous", source);
         // لا سياسةُ موظفينَ تتسرّبُ فوقَ الأدمن: البطاقةُ التي يقرأُها موظفٌ سرٌّ لكلِّ مكتب.
-        Assert.DoesNotContain("Policy = \"Staff\"", source);
+        OrdinalText.Lacks("Policy = \"Staff\"", source);
 
         // كلُّ مسارٍ يُخرجُ قيمةً يمرُّ بالبابِ قبلَ القراءةِ — لا واحدٌ نسيَ السطر،
         // وكلُّ نداءٍ يسمّي كيانَه لأنَّ سطرَ الرفضِ لا معنىَ لهُ بلا اسمِ ما طُلبَ.
@@ -144,13 +144,13 @@ public sealed class SecretRevealTests : IAsyncLifetime
         var body = gate.Value;
 
         // بابٌ مُطفأٌ لا يتركُ أثراً يجعلُ «لم يطلبْ أحدٌ» و«طلبَ أدمنٌ ورُفضَ» سيّانِ.
-        Assert.Contains(@"_audit.Log(AuditAction, entity, id,", body);
-        Assert.Contains("\"Failure\"", body);
+        OrdinalText.Has(@"_audit.Log(AuditAction, entity, id,", body);
+        OrdinalText.Has("\"Failure\"", body);
         Assert.DoesNotMatch(@"res\.Secret\b|device\.Password\b|RadiusServer:Secret", body);
 
         // والرفضُ لا يدّعي أنَّ كلَّ الأسرارِ أُغلقت: كلمةُ مرورِ المشتركِ لها مسارٌ
         // آخرُ لم يكنْ تحتَ هذا البابِ يوماً، ومن يظنُّهُ مغلقاً يطمئنُّ بغيرِ سببٍ.
-        Assert.Contains("لا يحكمُ ذلكَ المسارَ", body);
+        OrdinalText.Has("لا يحكمُ ذلكَ المسارَ", body);
 
         // لا جوابَ في هذا البابِ يُخبَّأُ في المتصفحِ، ومسارُ المشتركِ القديمُ مثلُها.
         Assert.Equal(4, Count(source, "NoStore\\(\\);"));
@@ -168,7 +168,7 @@ public sealed class SecretRevealTests : IAsyncLifetime
         // الرقمُ خلفَ كلمةِ «Password:» يقعُ تحتَ صاحي السجلِّ فيُمحى، ويبقى السطرُ يعدَّ
         // بلا عددٍ: شاهدٌ لا يُقرأُ أسوأُ من لا شاهدٍ، لأنَّهُ يوحي بأنَّ أحداً عدَّ.
         var sample = Regex.Replace(line.Groups["fmt"].Value, @"\{[^}]+\}", "8");
-        Assert.Contains("8 محرفاً", AuditService.Redact(sample));
+        OrdinalText.Has("8 محرفاً", AuditService.Redact(sample));
     }
 
     [Fact]
@@ -177,9 +177,9 @@ public sealed class SecretRevealTests : IAsyncLifetime
         var source = Source("Controllers", "SecretsController.cs");
 
         // «ممنوع» بلا اسمِ البابِ يتركُ الأدمنَ يفتّشُ في الصلاحياتِ بينما القرارُ في البيئة.
-        Assert.Contains("SECRETS_REVEAL_ENABLED", source);
-        Assert.Contains("Secrets:RevealEnabled", source);
-        Assert.Contains("StatusCode(403", source);
+        OrdinalText.Has("SECRETS_REVEAL_ENABLED", source);
+        OrdinalText.Has("Secrets:RevealEnabled", source);
+        OrdinalText.Has("StatusCode(403", source);
     }
 
     [Fact]

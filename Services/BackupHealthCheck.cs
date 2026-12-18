@@ -25,6 +25,26 @@ namespace ISPSystem.Services
             _configuration = configuration;
         }
 
+        /// <summary>
+        /// عمرُ النسخةِ يُقرأُ من ساعتينٍ لا من واحدة: وقتُ كتابةِ القرصِ يُخدَعُ بنسخِ ملفٍ
+        /// قديمٍ إلى المجلدِ — استعادةٌ يدويّةٌ أو نقلٌ بالناسخِ — فيَتجدّدُ ختمُ القرصِ ويخضرُ
+        /// الفحصُ فوقَ نسخةٍ عمرُها أسبوع. ختمُ الاسمِ يُفهمُ بالتوقيتِ المحليِّ للكاتِبِ، وهو
+        /// توقيتُ هذه الحاويةِ عندَ القراءةِ، فلا يُدخلُ انحرافُ المنطقةِ بينَ الساعتين.
+        /// ملفٌ أُعيدتْ تسميتُهُ فلا ختمَ في اسمِهِ يبقى على وقتِ القرصِ وحدَه.
+        /// </summary>
+        private static TimeSpan AgeOfNewestCopy(string path)
+        {
+            var fromDisk = DateTime.UtcNow - File.GetLastWriteTimeUtc(path);
+            var stamped = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(path), @"\d{8}_\d{6}");
+            if (!stamped.Success || !DateTime.TryParseExact(stamped.Value, "yyyyMMdd_HHmmss",
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.None, out var writtenAt))
+                return fromDisk;
+
+            var fromName = DateTime.UtcNow - writtenAt.ToUniversalTime();
+            return fromName > fromDisk ? fromName : fromDisk;
+        }
+
         public async Task<HealthCheckResult> CheckHealthAsync(
             HealthCheckContext context, CancellationToken cancellationToken = default)
         {
@@ -34,24 +54,67 @@ namespace ISPSystem.Services
                 return HealthCheckResult.Healthy(
                     "النسخ المجدول مطفي (Backup:CreateDaily=false) — لا يُتوقّع ملفات جديدة.");
 
-            var newest = !Directory.Exists(_backups.BackupDirectory)
-                ? null
-                : Directory.GetFiles(_backups.BackupDirectory)
-                    .Where(f => Path.GetFileName(f).StartsWith("backup_", StringComparison.OrdinalIgnoreCase)
-                                || Path.GetFileName(f).StartsWith("keyring_", StringComparison.OrdinalIgnoreCase))
-                    .OrderByDescending(File.GetLastWriteTimeUtc)
-                    .FirstOrDefault();
+            var files = !Directory.Exists(_backups.BackupDirectory)
+                ? Array.Empty<string>()
+                : Directory.GetFiles(_backups.BackupDirectory);
 
-            if (newest == null)
-                return HealthCheckResult.Unhealthy("لا توجد أي نسخة احتياطية في مجلد النسخ.");
+            // الصحةُ تسألُ عن نسخةِ قاعدةٍ لا عن أيِّ ملفٍ في المجلد: ملفُ حلقةِ المفاتيحِ
+            // — وحتى الفارغُ منهُ — كان يُقرّ «Healthy» بينما قاعدةُ اليومِ لم تُنسخْ قط.
+            static bool IsDatabaseCopy(string name) =>
+                name.StartsWith("backup_", StringComparison.OrdinalIgnoreCase) &&
+                (name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase) ||
+                 name.EndsWith(".sql.gz", StringComparison.OrdinalIgnoreCase) ||
+                 name.EndsWith(".sql.gz.enc", StringComparison.OrdinalIgnoreCase));
 
-            var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(newest);
+            var copies = files.Select(Path.GetFileName)
+                .Where(IsDatabaseCopy)
+                .ToList();
+
+            if (copies.Count == 0)
+            {
+                var shadow = files.FirstOrDefault(f =>
+                    Path.GetFileName(f).StartsWith("keyring_", StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileName(f).StartsWith("config_", StringComparison.OrdinalIgnoreCase));
+                return shadow != null
+                    ? HealthCheckResult.Unhealthy(
+                        $"لا نسخةَ قاعدةٍ في المجلدِ — الموجودُ ملفاتُ مفاتيحَ وإعدادٍ فقط (أحدثُها {Path.GetFileName(shadow)}).")
+                    : HealthCheckResult.Unhealthy("لا توجد أي نسخة احتياطية في مجلد النسخ.");
+            }
+
+            var newest = files
+                .Where(f => IsDatabaseCopy(Path.GetFileName(f)))
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .First();
+
+            if (new FileInfo(newest).Length == 0)
+            {
+                // صفرُ بايتٍ لا يُستعادُ منه شيء، والوجهةُ تُقرأُ هنا أيضاً: مشغّلٌ يرى
+                // نسخةً صفريةً بلا ذكرٍ للدفعِ الخارجي يفتّشُ عن السبب في مكانٍ خطأ.
+                var empty = await _pipeline.GetOffsiteStateAsync();
+                return HealthCheckResult.Unhealthy(
+                    $"أحدثُ نسخةِ قاعدةٍ ({Path.GetFileName(newest)}) بحجمِ صفر: الكاتِبُ تعطلَ قبلَ أن يكتبَ، ولا شيءَ يُستعادُ هنا.",
+                    data: new System.Collections.Generic.Dictionary<string, object>
+                    {
+                        ["file"] = Path.GetFileName(newest),
+                        ["sizeMb"] = 0d,
+                        ["offsite"] = empty,
+                    });
+            }
+
+            var age = AgeOfNewestCopy(newest);
             var data = new System.Collections.Generic.Dictionary<string, object>
             {
                 ["file"] = Path.GetFileName(newest),
                 ["ageHours"] = Math.Round(age.TotalHours, 1),
                 ["sizeMb"] = Math.Round(new FileInfo(newest).Length / 1024d / 1024d, 1),
             };
+
+            // الحالةُ تُقرأُ من الدالةِ لا من خاصيةٍ: وجهةُ تبويبِ النسخِ تُخزَّنُ في القاعدةِ
+            // بعدَ الإقلاعِ، وخاصيةٌ لا تنتظرُها تقولُ «مطفأٌ» عن رفعٍ مضبوطٌ أمامَ المديرِ.
+            // وتُقرأُ قبلَ أيِّ فرعٍ لأنَّ كلَّ رسالةٍ يجبُ أن تحملَها: الشاشةُ تعرضُ offsite
+            // في الحالاتِ كلِّها، ففرعٌ يُجريها بعدَ الفروعِ يحرمُ المشغّلَ من السببِ.
+            var offsite = await _pipeline.GetOffsiteStateAsync();
+            data["offsite"] = offsite;
 
             var last = _pipeline.LastRun;
             if (last != null)
@@ -62,16 +125,19 @@ namespace ISPSystem.Services
                 if (last.Error != null) data["error"] = last.Error;
             }
 
+            // التشفيرُ مُشعَلٌ والأحدثُ نصٌّ صريحٌ: خطُّ التشفيرِ لم يُنتجْ ملفاً، فالذي في
+            // المجلدِ dumpٌ يُقرأُ بمحررٍ — وإعلانُ الصحةِ فوقَهُ يطمئنُ المشغّلَ إلى غيرِ ما هو.
+            if (_pipeline.EncryptionEnabled && !newest.EndsWith(".enc", StringComparison.OrdinalIgnoreCase))
+                return HealthCheckResult.Degraded(
+                    $"التشفيرُ مُشعَلٌ وأحدثُ نسخةِ قاعدةٍ ({Path.GetFileName(newest)}) غيرُ مشفّرةٍ: لم يُنتج خطُّ التشفيرِ ملفاً في المجلد.",
+                    data: data);
+
             if (age > TimeSpan.FromHours(maxAgeHours))
                 return HealthCheckResult.Unhealthy(
                     $"أحدث نسخة عمرها {Math.Round(age.TotalHours, 1)} ساعة (السقف {maxAgeHours}).", data: data);
 
             // النسخُ المحليُّ ضمن العمرِ والوجهةُ الخارجيةَ صمّاء: السقفُ الزمنيُّ لا يسأل
-            // هل خرجتْ نسخةٌ فعلاً، ف بلا هذه القراءة يبدو Healthy لمن لا يجد شيئاً في Drive.
-            // الحالةُ تُقرأُ من الدالةِ لا من خاصيةٍ: وجهةُ تبويبِ النسخِ تُخزَّنُ في القاعدةِ
-            // بعدَ الإقلاعِ، وخاصيةٌ لا تنتظرُها تقولُ «مطفأٌ» عن رفعٍ مضبوطٌ أمامَ المديرِ.
-            var offsite = await _pipeline.GetOffsiteStateAsync();
-            data["offsite"] = offsite;
+            // هل خرجتْ نسخةٌ فعلاً، فبلا هذه القراءة يبدو Healthy لمن لا يجد شيئاً في Drive.
             if (offsite == "blocked-no-encryption")
                 return HealthCheckResult.Degraded(
                     "طُلب الرفعُ الخارجيُّ (من اللوحةِ أو Backup:Offsite:Enabled) لكن التشفيرَ مطفأ — لا يُرفع شيءٌ إلى الوجهة إطلاقاً.", data: data);

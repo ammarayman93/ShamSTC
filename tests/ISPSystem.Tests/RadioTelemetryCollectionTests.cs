@@ -48,9 +48,9 @@ public sealed class RadioTelemetryCollectionTests
         Assert.Equal(0, doc.RootElement.GetProperty("Radio").GetProperty("Telemetry")
             .GetProperty("TargetTowerIds").GetArrayLength());
 
-        Assert.Contains("Radio__Telemetry__Enabled: ${RADIO_TELEMETRY_ENABLED:-false}",
+        OrdinalText.Has("Radio__Telemetry__Enabled: ${RADIO_TELEMETRY_ENABLED:-false}",
             File.ReadAllText(RepoFile("docker-compose.yml")));
-        Assert.Contains("RADIO_TELEMETRY_ENABLED=false", File.ReadAllText(RepoFile(".env.example")));
+        OrdinalText.Has("RADIO_TELEMETRY_ENABLED=false", File.ReadAllText(RepoFile(".env.example")));
     }
 
     [Fact]
@@ -86,9 +86,9 @@ public sealed class RadioTelemetryCollectionTests
     {
         var body = StripCommentLines(File.ReadAllText(RepoFile("Services", "RadioTelemetryWorker.cs")));
 
-        Assert.Contains("await RunCycleAsync(stoppingToken);", body);
-        Assert.DoesNotContain("Task.WhenAll", body);
-        Assert.DoesNotContain("Task.Run(", body);
+        OrdinalText.Has("await RunCycleAsync(stoppingToken);", body);
+        OrdinalText.Lacks("Task.WhenAll", body);
+        OrdinalText.Lacks("Task.Run(", body);
 
         var gate = body.IndexOf("if (!_options.Enabled)", StringComparison.Ordinal);
         var scope = body.IndexOf("_scopeFactory.CreateScope()", StringComparison.Ordinal);

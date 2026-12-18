@@ -257,7 +257,7 @@ public sealed class RouterRadiusReadinessTests
             Assert.Empty(probe.RadiusWarnings);
             // قراءةٌ خالصة: لا يجوزُ أن يتحوّلَ الفحصُ إلى ضبطٍ للراوترِ بيدِ من يضغطُ «فحص» فقط.
             Assert.DoesNotContain(router.Commands, c =>
-                c.Contains("set") || c.Contains("add") || c.Contains("remove") || c.Contains("enable") || c.Contains("disable"));
+                OrdinalText.In("set", c) || OrdinalText.In("add", c) || OrdinalText.In("remove", c) || OrdinalText.In("enable", c) || OrdinalText.In("disable", c));
         }
     }
 
@@ -269,7 +269,7 @@ public sealed class RouterRadiusReadinessTests
         {
             var probe = await Probe(service, router);
 
-            Assert.Contains(probe.RadiusWarnings, w => w.Contains("use-radius=yes"));
+            Assert.Contains(probe.RadiusWarnings, w => OrdinalText.In("use-radius=yes", w));
         }
     }
 
@@ -281,7 +281,7 @@ public sealed class RouterRadiusReadinessTests
         {
             var probe = await Probe(service, router);
 
-            Assert.Contains(probe.RadiusWarnings, w => w.Contains("accounting=yes"));
+            Assert.Contains(probe.RadiusWarnings, w => OrdinalText.In("accounting=yes", w));
         }
     }
 
@@ -294,7 +294,7 @@ public sealed class RouterRadiusReadinessTests
         {
             var probe = await Probe(service, router);
 
-            Assert.Contains(probe.RadiusWarnings, w => w.Contains("service=ppp"));
+            Assert.Contains(probe.RadiusWarnings, w => OrdinalText.In("service=ppp", w));
         }
     }
 
@@ -307,7 +307,7 @@ public sealed class RouterRadiusReadinessTests
             var probe = await Probe(service, router);
 
             // لا رقمَ مسمَّرٌ في الرسالةِ: الراوترُ لا يسمعُ على 3799 ما لم تكنِ المنصَّةُ ترسلُ إليهِ.
-            Assert.Contains(probe.RadiusWarnings, w => w.Contains("accept=yes") && w.Contains("18123"));
+            Assert.Contains(probe.RadiusWarnings, w => OrdinalText.In("accept=yes", w) && OrdinalText.In("18123", w));
         }
     }
 
@@ -339,8 +339,8 @@ public sealed class RouterRadiusReadinessTests
             Assert.Empty(probe.RadiusWarnings);
             Assert.DoesNotContain(router.Commands, c => c.StartsWith("/ppp/aaa", StringComparison.Ordinal));
             Assert.DoesNotContain(router.Commands, c =>
-                c.Contains("set") || c.Contains("add") || c.Contains("remove") ||
-                c.Contains("enable") || c.Contains("disable"));
+                OrdinalText.In("set", c) || OrdinalText.In("add", c) || OrdinalText.In("remove", c) ||
+                OrdinalText.In("enable", c) || OrdinalText.In("disable", c));
         }
     }
 

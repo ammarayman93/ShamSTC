@@ -86,6 +86,10 @@ namespace ISPSystem.Services
             var iterations = (int)Math.Clamp(BitConverter.ToUInt32(header, Magic.Length + 2),
                 MinIterations, MaxIterations);
             var flags = header[Magic.Length + 1];
+            // لا علمَ مدعومَ غيرَ gzip: علمٌ مجهولٌ يعني أنَّ كاتِبَ الملفِ يفهمُ صيغةً
+            // لا نعرفُها، وقراءتُهُ كأنَّها معروفةٌ تُخرجُ بياناتٍ خطأً بلا كلمةِ خطأٍ واحدة.
+            if ((flags & ~FlagGzip) != 0)
+                throw new InvalidDataException($"أعلامُ النسخة المشفّرة غيرُ مدعومة: {flags}.");
             var isGzip = (flags & FlagGzip) != 0;
 
             var plainTarget = isGzip
@@ -146,6 +150,14 @@ namespace ISPSystem.Services
                 var len = BitConverter.ToUInt32(lenBytes, 0);
                 if (len == 0)
                 {
+                    // إطارُ النهايةِ غيرُ موثَّقٍ (لا nonce ولا tag)، فوجودُهُ وحدهُ
+                    // لا يثبتُ شيئاً: ملفٌ برأسٍ صحيحٍ ونهايةٍ صفريةٍ كان يُفتحُ بجوابٍ
+                    // ناجحٍ وملفٍّ فارغٍ حتى بكلمةِ مرورٍ خاطئة — لأنَّ أياً من الإطاراتِ
+                    // لم يُتحققَ منه. نسخةٌ حقيقيةٌ فيها إطارٌ واحدٌ على الأقلِّ (ضغطُ
+                    // ملفٍّ فارغٍ ينتجُ رأسَ gzip، لا صفرَ بايتٍ)، فالبلاهُ دليلُ تلفٍ.
+                    if (frame == 0)
+                        throw new InvalidDataException(
+                            "النسخة المشفّرة لا تحمل إطاراً موثَّقاً واحداً: ملفٌ فارغٌ أو مُجهَّزٌ لا يُقبل.");
                     // إطار النهاية: لا يجوز أن يليه أي بايت
                     var extra = new byte[1];
                     if (await ReadExactAsync(src, extra, ct) != null)

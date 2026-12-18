@@ -60,15 +60,15 @@ public sealed class PlanQuotaGuardTests
     public void CutSentenceNamesTheQuotaAndWhatHappenedToTheSession()
     {
         var survived = QuotaGuardService.ExhaustedSentence("ahmad", 31 * GB, 30 * GB, PppSessionState.Survived);
-        Assert.Contains("انتهت حصةُ ahmad", survived);
-        Assert.Contains("31 GB", survived);
-        Assert.Contains("30 GB", survived);
+        OrdinalText.Has("انتهت حصةُ ahmad", survived);
+        OrdinalText.Has("31 GB", survived);
+        OrdinalText.Has("30 GB", survived);
         // الجلسةُ الباقيةُ تُذكَرُ هنا لا في سجلٍّ لا يفتحُهُ أحدٌ وقتَ التجربةِ.
-        Assert.Contains("بقِيَتِ الجلسةُ", survived);
+        OrdinalText.Has("بقِيَتِ الجلسةُ", survived);
 
-        Assert.Contains("ولا جلسةَ",
+        OrdinalText.Has("ولا جلسةَ",
             QuotaGuardService.ExhaustedSentence("ahmad", 31 * GB, 30 * GB, PppSessionState.None));
-        Assert.Contains("فُصِلَتِ الجلسةُ",
+        OrdinalText.Has("فُصِلَتِ الجلسةُ",
             QuotaGuardService.ExhaustedSentence("ahmad", 31 * GB, 30 * GB, PppSessionState.Dropped));
     }
 
@@ -76,8 +76,8 @@ public sealed class PlanQuotaGuardTests
     public void RestoredSaysTheNumberThatOpenedTheDoor()
     {
         var s = QuotaGuardService.RestoredSentence("ahmad", 5 * GB, 30 * GB);
-        Assert.Contains("رجَعَتِ الحصةُ لـahmad", s);
-        Assert.Contains("5 GB", s);
+        OrdinalText.Has("رجَعَتِ الحصةُ لـahmad", s);
+        OrdinalText.Has("5 GB", s);
     }
 
     [Fact]

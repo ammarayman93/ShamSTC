@@ -412,6 +412,10 @@ namespace ISPSystem.Controllers
                 var rule = await _alerts.SaveRuleAsync(id, input, ct);
                 return Ok(ApiResponse<object>.Ok(new { rule.Id }, "حُدّثت القاعدة"));
             }
+            catch (RadioAlertService.RadioAlertRuleMissingException ex)
+            {
+                return NotFound(ApiResponse<string>.Fail(ex.Message));
+            }
             catch (Exception ex)
             {
                 return Fail(ex);

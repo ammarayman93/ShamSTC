@@ -70,8 +70,8 @@ public class TowerRadioReportTests
         Assert.Equal(1, report.Summary.RadiosOnline);
 
         Assert.Contains(report.Health.Issues,
-            i => i.Severity == "warning" && i.Message.Contains("سطح أحمد — Rocket"));
-        Assert.Contains(report.Health.Issues, i => i.Message.Contains("بلا قراءة حيّة"));
+            i => i.Severity == "warning" && OrdinalText.In("سطح أحمد — Rocket", i.Message));
+        Assert.Contains(report.Health.Issues, i => OrdinalText.In("بلا قراءة حيّة", i.Message));
     }
 
     [MySqlFact]
@@ -87,9 +87,9 @@ public class TowerRadioReportTests
         // الرفضُ ليس عطلَ جهازٍ بل بياناتِ دخولٍ بليت؛ الرسالةُ تقول ذلك باسم البطاقة
         // وعنوانها، وإلا دار الفني بين الراوتر والبرج وهو يبحث عن مستخدمٍ وكلمة مرور.
         var issue = Assert.Single(report.Health.Issues,
-            i => i.Severity == "error" && i.Message.Contains("رُفض الدخول إليها"));
-        Assert.Contains("برج صحنايا — Backhaul", issue.Message);
-        Assert.Contains("172.16.20.9", issue.Message);
+            i => i.Severity == "error" && OrdinalText.In("رُفض الدخول إليها", i.Message));
+        OrdinalText.Has("برج صحنايا — Backhaul", issue.Message);
+        OrdinalText.Has("172.16.20.9", issue.Message);
         Assert.True(report.Health.Errors >= 1);
     }
 
@@ -106,7 +106,7 @@ public class TowerRadioReportTests
 
         Assert.Empty(report.Radios);
         Assert.Equal(0, report.Summary.RadioCount);
-        Assert.Contains(report.Health.Issues, i => i.Message.Contains("لا بطاقة وصول (راديو) مسجّلة"));
+        Assert.Contains(report.Health.Issues, i => OrdinalText.In("لا بطاقة وصول (راديو) مسجّلة", i.Message));
     }
 
     [MySqlFact]
@@ -238,9 +238,9 @@ public class TowerRadioReportTests
         Assert.Equal(96d, router.CpuLoadPercent);
         Assert.Equal(92d, router.MemoryUsedPercent);
         Assert.Equal(12, router.ActiveSessions);
-        Assert.Contains(report.Health.Issues, i => i.Message.Contains("مقاييس SNMP"));
+        Assert.Contains(report.Health.Issues, i => OrdinalText.In("مقاييس SNMP", i.Message));
         Assert.DoesNotContain(report.Health.Issues, i => i.Severity == "error"
-            || i.Message.Contains("قرب التشبّع") || i.Message.Contains("ذاكرة"));
+            || OrdinalText.In("قرب التشبّع", i.Message) || OrdinalText.In("ذاكرة", i.Message));
     }
 
     [MySqlFact]
@@ -268,7 +268,7 @@ public class TowerRadioReportTests
             Assert.Null(router.DeviceOnline);
             Assert.Equal(96d, router.CpuLoadPercent);
             Assert.DoesNotContain(report.Health.Issues, i => i.Severity == "error"
-                || i.Message.Contains("قرب التشبّع"));
+                || OrdinalText.In("قرب التشبّع", i.Message));
         }
     }
 
@@ -329,7 +329,7 @@ public class TowerRadioReportTests
         var raw = await db.ReadRawPasswordAsync(radio.Id);
         Assert.NotNull(raw);
         Assert.StartsWith(SecretProtector.Prefix, raw!);
-        Assert.DoesNotContain("لا-يخرج-من-هنا", raw!);
+        OrdinalText.Lacks("لا-يخرج-من-هنا", raw!);
 
         var leaky = typeof(TowerRadioDto).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.Name.Contains("Password", StringComparison.OrdinalIgnoreCase)
@@ -341,7 +341,7 @@ public class TowerRadioReportTests
 
         // لا قيمةَ نصّيّةٍ في البطاقة المقروءة تحمل السرّ، ولو تحت اسمٍ آخر.
         foreach (var value in StringsOf(radio))
-            Assert.DoesNotContain("لا-يخرج-من-هنا", value);
+            OrdinalText.Lacks("لا-يخرج-من-هنا", value);
     }
 
     private static IEnumerable<string> StringsOf(TowerRadioDto radio) =>

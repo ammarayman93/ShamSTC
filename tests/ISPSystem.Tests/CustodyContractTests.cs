@@ -149,6 +149,222 @@ public sealed class CustodyContractTests
     }
 
     /// <summary>المصدرُ بلا أسطرِ الشرح، كي لا يُشهَدَ على العقدِ بكلامٍ عنهُ لا بكود.</summary>
+    [Fact]
+    public void TwoStageHandover_IsSupervisorApprovedAndKeepsRequestsQuiet()
+    {
+        var service = Code("Services", "SettlementService.cs");
+
+        Assert.Contains("public async Task<SettlementDto> RequestHandoverAsync(HandoverRequestDto dto, int? userId, bool actorIsSupervisor = false)",
+            service, StringComparison.Ordinal);
+        Assert.Contains("public async Task<SettlementDto> ApproveHandoverAsync(int id, ApproveHandoverDto dto, int? userId, bool actorIsSupervisor)",
+            service, StringComparison.Ordinal);
+        Assert.Contains("public async Task<SettlementDto> RejectHandoverAsync(int id, string reason, int? userId, string username, bool actorIsSupervisor = false)",
+            service, StringComparison.Ordinal);
+        Assert.Contains("public async Task<CustodyAdvanceResultDto> RecordCustodyAdvanceAsync(CustodyAdvanceDto dto, int? userId, bool actorIsSupervisor)",
+            service, StringComparison.Ordinal);
+
+        // الاعتمادُ والرفضُ والسلفةُ لا تُقبل إلا بعلم المشرف الصريح.
+        Assert.Contains("if (!actorIsSupervisor)", service, StringComparison.Ordinal);
+        Assert.Contains("اعتماد استلام العهدة قرار المحاسب أو الإدارة", service, StringComparison.Ordinal);
+        Assert.Contains("رفض طلب تفريغ العهدة قرار المحاسب أو الإدارة", service, StringComparison.Ordinal);
+        Assert.Contains("تسجيل السلفة/العهدة الإضافية قرار المحاسب أو الإدارة", service, StringComparison.Ordinal);
+
+        // السندُ يولد معلّقاً بلا حركة، والاعتمادُ يختم المعدودَ والفرقَ ومَن اعتمد.
+        Assert.Contains("Status = \"Pending\"", service, StringComparison.Ordinal);
+        Assert.Contains("s.CountedAmount = counted;", service, StringComparison.Ordinal);
+        Assert.Contains("s.ShortageAmount = shortage;", service, StringComparison.Ordinal);
+        Assert.Contains("s.SurplusAmount = surplus;", service, StringComparison.Ordinal);
+        Assert.Contains("s.ApprovedByUserId = userId;", service, StringComparison.Ordinal);
+        Assert.Contains("_cash.HandoverPairAsync(from.Id, to.Id, counted, s.Id,", service, StringComparison.Ordinal);
+
+        // عهدةُ الموظف لا تُفرَّغ بتصفيةٍ مباشرةٍ تتجاوز المرحلتين.
+        Assert.Contains("تفريغ عهدة الموظف يمرّ بسندٍ من مرحلتين", service, StringComparison.Ordinal);
+
+        // السلفةُ حركةٌ واردةٌ إلى العهدة مقابل حساب ذمم الموظفين.
+        Assert.Contains("\"CustodyAdvance\"", service, StringComparison.Ordinal);
+        Assert.Contains("a.Code == \"1402\"", service, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HandoverPair_WritesTheLedgerEntryInsideTheSameAtomicPair()
+    {
+        var cash = Code("Services", "CashBoxService.cs");
+
+        Assert.Contains("public async Task<(CashBox From, CashBox To, decimal BookAmount, CashBoxTransaction OutTrx, CashBoxTransaction InTrx)> HandoverPairAsync(",
+            cash, StringComparison.Ordinal);
+        Assert.Contains("var reference = $\"AUTO-STL-{referenceId}\";", cash, StringComparison.Ordinal);
+        Assert.Contains("debits[\"1402\"] = Math.Round(bookBase - countedBase, 2);", cash, StringComparison.Ordinal);
+        Assert.Contains("credits[\"4202\"] = Math.Round(countedBase - bookBase, 2);", cash, StringComparison.Ordinal);
+
+        var handoverAt = cash.IndexOf("public async Task<(CashBox From, CashBox To, decimal BookAmount", StringComparison.Ordinal);
+        Assert.True(handoverAt > 0);
+        var reverseAt = cash.IndexOf("public async Task ReverseHandoverAsync(", StringComparison.Ordinal);
+        Assert.True(reverseAt > handoverAt, "تراجعُ التفريغ يجب أن يلي مسارَ التفريغ في الخدمة.");
+        var handover = cash[handoverAt..reverseAt];
+        Assert.Contains("PostJournalEntryAsync(", handover, StringComparison.Ordinal);
+        Assert.Contains("AddTransactionInternal(from, \"Out\", bookAmount", handover, StringComparison.Ordinal);
+        Assert.Contains("AddTransactionInternal(to, \"In\", countedAmount", handover, StringComparison.Ordinal);
+
+        Assert.Contains("var reference = $\"AUTO-STL-REV-{referenceId}\";", cash, StringComparison.Ordinal);
+        var undoAt = cash.IndexOf("var reference = $\"AUTO-STL-REV-{referenceId}\";", StringComparison.Ordinal);
+        var reverse = cash[undoAt..(undoAt + 4500)];
+        Assert.Contains("PostJournalEntryAsync(", reverse, StringComparison.Ordinal);
+        Assert.Contains("credits[\"1402\"] = Math.Round(bookBase - countedBase, 2);", reverse, StringComparison.Ordinal);
+        Assert.Contains("debits[\"4202\"] = Math.Round(countedBase - bookBase, 2);", reverse, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void HandoverEndpoints_KeepApprovalRejectionAndAdvanceForAdminAndAccountant()
+    {
+        var controller = Code("Controllers", "SettlementsController.cs");
+
+        var requestAt = controller.IndexOf("[HttpPost(\"request\")]", StringComparison.Ordinal);
+        Assert.True(requestAt > 0, "لم يُعثر على منفذ طلب التفريغ.");
+        var request = controller[requestAt..(requestAt + 600)];
+        Assert.Contains("[HasPermission(\"cashboxes.settle\", \"cashboxes.manage\")]", request, StringComparison.Ordinal);
+        Assert.Contains("RequestHandoverAsync(dto, CurrentUserId, IsSupervisor)", request, StringComparison.Ordinal);
+
+        foreach (var route in new[] { "\"{id}/approve\"", "\"{id}/reject\"", "\"advance\"" })
+        {
+            var at = controller.IndexOf($"[HttpPost({route})]", StringComparison.Ordinal);
+            Assert.True(at > 0, $"لم يُعثر على منفذ {route}.");
+            var slice = controller[at..(at + 220)];
+            Assert.Contains("[Authorize(Roles = \"Admin,Accountant\")]", slice, StringComparison.Ordinal);
+            Assert.DoesNotContain("HasPermission", slice, StringComparison.Ordinal);
+        }
+
+        Assert.Contains("ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
+        Assert.Contains("RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName, IsSupervisor)", controller, StringComparison.Ordinal);
+        Assert.Contains("RecordCustodyAdvanceAsync(dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Upgrader_AddsHandoverColumnsAdditively()
+    {
+        var upgrader = Code("Data", "DatabaseUpgrader.cs");
+
+        Assert.Contains("if (TableExists(\"BranchSettlements\"))", upgrader, StringComparison.Ordinal);
+        Assert.Contains("if (!ColumnExists(\"BranchSettlements\", \"CountedAmount\"))", upgrader, StringComparison.Ordinal);
+        Assert.Contains("ADD COLUMN CountedAmount DECIMAL(18,2) NULL", upgrader, StringComparison.Ordinal);
+        Assert.Contains("if (!ColumnExists(\"BranchSettlements\", \"ShortageAmount\"))", upgrader, StringComparison.Ordinal);
+        Assert.Contains("ADD COLUMN ShortageAmount DECIMAL(18,2) NOT NULL DEFAULT 0", upgrader, StringComparison.Ordinal);
+        Assert.Contains("if (!ColumnExists(\"BranchSettlements\", \"SurplusAmount\"))", upgrader, StringComparison.Ordinal);
+        Assert.Contains("ADD COLUMN SurplusAmount DECIMAL(18,2) NOT NULL DEFAULT 0", upgrader, StringComparison.Ordinal);
+        Assert.Contains("if (!ColumnExists(\"BranchSettlements\", \"ApprovedByUserId\"))", upgrader, StringComparison.Ordinal);
+        Assert.Contains("ADD COLUMN ApprovedByUserId INT NULL", upgrader, StringComparison.Ordinal);
+        Assert.Contains("if (!ColumnExists(\"BranchSettlements\", \"ApprovedAt\"))", upgrader, StringComparison.Ordinal);
+        Assert.Contains("ADD COLUMN ApprovedAt datetime(6) NULL", upgrader, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Frontend_ExposesHandoverRequestApprovalRejectionAndAdvance()
+    {
+        var page = Code("frontend", "src", "pages", "Settlements.tsx");
+
+        Assert.Contains("api.post('/settlements/request'", page, StringComparison.Ordinal);
+        Assert.Contains("api.post(`/settlements/${approveRow.id}/approve`", page, StringComparison.Ordinal);
+        Assert.Contains("api.post(`/settlements/${rejectRow.id}/reject`", page, StringComparison.Ordinal);
+        Assert.Contains("api.post('/settlements/advance'", page, StringComparison.Ordinal);
+        Assert.Contains("const canApprove = isAdmin || hasPermission('cashboxes.manage');", page, StringComparison.Ordinal);
+        Assert.Contains("سلفة/عهدة إضافية", page, StringComparison.Ordinal);
+        Assert.Contains("المبلغ المعدود فعلياً", page, StringComparison.Ordinal);
+        Assert.Contains("عجزٌ في العهدة", page, StringComparison.Ordinal);
+        Assert.Contains("زيادةٌ في العهدة", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void CustodyVisibility_IsBoundToHolderAndSupervisorsInTheServer()
+    {
+        var scope = Code("Services", "BranchScopeService.cs");
+
+        Assert.Contains("public static bool IsSupervisorRole(string role) =>", scope, StringComparison.Ordinal);
+        Assert.Contains("if (scope.UserId == null) return true;", scope, StringComparison.Ordinal);
+        Assert.Contains("if (scope.Unrestricted && IsSupervisorRole(scope.Role)) return null;", scope,
+            StringComparison.Ordinal);
+        Assert.Contains("return rows.Where(b => SeesAsset(scope, b.BranchId, b.CustodianUserId)).Select(b => b.Id).ToList();",
+            scope, StringComparison.Ordinal);
+
+        var cash = Code("Services", "CashBoxService.cs");
+        var ensureAt = cash.IndexOf("private async Task EnsureBoxVisibleAsync(int cashBoxId)", StringComparison.Ordinal);
+        Assert.True(ensureAt > 0, "لم يُعثر على حارسِ رؤيةِ الصندوق.");
+        var ensure = cash[ensureAt..(ensureAt + 620)];
+        Assert.Contains("if (scope == null) return;", ensure, StringComparison.Ordinal);
+        Assert.DoesNotContain("scope.Unrestricted", ensure, StringComparison.Ordinal);
+        Assert.Contains("c.IsActive && c.Currency == cur && c.CustodianUserId == null", cash,
+            StringComparison.Ordinal);
+        Assert.Contains("c.Code == fallbackCode && c.IsActive && c.CustodianUserId == null", cash,
+            StringComparison.Ordinal);
+
+        var settlement = Code("Services", "SettlementService.cs");
+        Assert.Contains("private static bool IsSupervisorScope(BranchScope scope) =>", settlement,
+            StringComparison.Ordinal);
+        Assert.Contains("عهدةُ هذا الموظّف خارج نطاقك — يرى الموظف صندوقه وحده", settlement,
+            StringComparison.Ordinal);
+        Assert.Contains("BranchScopeService.SeesAsset(scope, b.BranchId, b.CustodianUserId)", settlement,
+            StringComparison.Ordinal);
+
+        var payroll = Code("Controllers", "HrPayrollController.cs");
+        Assert.Contains("var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());",
+            payroll, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void DefaultCustody_IsWiredInExpenseAndPurchaseAndShowsTheExecutor()
+    {
+        var expense = Code("Services", "ExpenseService.cs");
+        Assert.Contains("public async Task<Expense> Create(CreateExpenseDto dto, int? userId, bool actorIsSupervisor = false)",
+            expense, StringComparison.Ordinal);
+        Assert.Contains(".Where(c => c.IsActive && c.CustodianUserId == userId.Value)", expense,
+            StringComparison.Ordinal);
+        Assert.Contains(".OrderByDescending(c => c.Currency == \"SYP\")", expense, StringComparison.Ordinal);
+        Assert.Contains("c.Code == DefaultCashBoxCode && c.IsActive && c.CustodianUserId == null", expense,
+            StringComparison.Ordinal);
+        Assert.Contains("CreatedBy = userId,", expense, StringComparison.Ordinal);
+
+        var purchase = Code("Services", "PurchaseInvoiceService.cs");
+        Assert.Contains("preferCustody: true)", purchase, StringComparison.Ordinal);
+        Assert.Contains("CreatedBy = userId,", purchase, StringComparison.Ordinal);
+        Assert.Contains("row.CreatedByName = names.GetValueOrDefault(row.CreatedBy.Value);", purchase,
+            StringComparison.Ordinal);
+        Assert.Contains("detail.CreatedByName = await _context.Users.AsNoTracking()", purchase,
+            StringComparison.Ordinal);
+
+        var expensesController = Code("Controllers", "ExpensesController.cs");
+        Assert.Contains("CreatedByName = e.CreatedBy != null ? creators.GetValueOrDefault(e.CreatedBy.Value) : null,",
+            expensesController, StringComparison.Ordinal);
+        Assert.Contains("User.IsInRole(\"Admin\") || User.IsInRole(\"Accountant\")", expensesController,
+            StringComparison.Ordinal);
+        Assert.Contains("User.IsInRole(\"Admin\") || User.IsInRole(\"Accountant\")",
+            Code("Controllers", "PurchaseInvoicesController.cs"), StringComparison.Ordinal);
+        Assert.Contains("User.IsInRole(\"Admin\") || User.IsInRole(\"Accountant\")",
+            Code("Controllers", "FinancialController.cs"), StringComparison.Ordinal);
+
+        var purchaseDtos = Code("DTOs", "PurchaseInvoiceDtos.cs");
+        Assert.Contains("public int? CreatedBy { get; set; }", purchaseDtos, StringComparison.Ordinal);
+        Assert.Contains("public string CreatedByName { get; set; }", purchaseDtos, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Frontend_DefaultsExpensesAndPurchasesToTheActorsCustodyAndNamesTheExecutor()
+    {
+        var money = Code("frontend", "src", "services", "money.ts");
+        Assert.Contains("custodianUserId?: number | null;", money, StringComparison.Ordinal);
+
+        var financial = Code("frontend", "src", "pages", "Financial.tsx");
+        Assert.Contains("const { user } = useAuth();", financial, StringComparison.Ordinal);
+        Assert.Contains("b.custodianUserId === user.id", financial, StringComparison.Ordinal);
+        Assert.Contains("يُخصم من عهدتك الافتراضية ويُسجَّل المنفّذ على السند", financial,
+            StringComparison.Ordinal);
+
+        var purchases = Code("frontend", "src", "pages", "PurchaseInvoices.tsx");
+        Assert.Contains("const { user } = useAuth();", purchases, StringComparison.Ordinal);
+        Assert.Contains("x.custodianUserId === user.id", purchases, StringComparison.Ordinal);
+        Assert.Contains("<TableCell>المنفّذ</TableCell>", purchases, StringComparison.Ordinal);
+        Assert.Contains("{r.createdByName || '—'}", purchases, StringComparison.Ordinal);
+        Assert.Contains("<Typography>المنفّذ: {detail.createdByName || '—'}</Typography>", purchases,
+            StringComparison.Ordinal);
+    }
+
     private static string Code(params string[] parts)
     {
         var text = File.ReadAllText(Path.Combine(new[] { RepositoryRoot() }.Concat(parts).ToArray()));

@@ -325,14 +325,35 @@ public sealed class FrontendOriginContractTests
         return found;
     }
 
+    /// <summary>
+    /// مسارُ الحزمةِ يُقرَأُ حرفيّاً أو من مصدرِهِ الواحدِ: الخريطةُ تمرّرُ اليومَ
+    /// «NotificationHub.HubPath»، وماسحٌ لا يحلُّ الثابتَ يفقدُ البوابةَ التي يحرُسُها في
+    /// اللحظةِ التي يصيرُ فيها الكودُ صحيحاً — فيُظنُّ أنَّ التحويلَ حُذفَ ولم يُوحَّدْ.
+    /// </summary>
     private static List<string> HubPaths(string startup)
     {
         var found = new List<string>();
         foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(
-            File.ReadAllText(startup), @"MapHub\s*<[^>]+>\s*\(\s*""(?<p>[^""]+)"""))
-            if (!found.Contains(m.Groups["p"].Value, StringComparer.Ordinal))
-                found.Add(m.Groups["p"].Value);
+            File.ReadAllText(startup),
+            @"MapHub\s*<[^>]+>\s*\(\s*(?:""(?<p>[^""]+)""|(?<sym>[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*))\s*\)"))
+        {
+            var path = m.Groups["p"].Success ? m.Groups["p"].Value : ResolveHubConstant(m.Groups["sym"].Value);
+            if (path != null && !found.Contains(path, StringComparer.Ordinal))
+                found.Add(path);
+        }
         return found;
+    }
+
+    /// <summary>قيمةُ ثابتٍ بصيغةِ «الصنف.الاسم» من ملفِّ صنفِ الحزمةِ تحتِ مجلدِ Hubs.</summary>
+    private static string? ResolveHubConstant(string symbol)
+    {
+        var parts = symbol.Split('.');
+        var file = Path.Combine(RepositoryRoot(), "Hubs", parts[0] + ".cs");
+        if (!File.Exists(file)) return null;
+
+        var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(file),
+            @"const\s+string\s+" + System.Text.RegularExpressions.Regex.Escape(parts[1]) + @"\s*=\s*""(?<v>[^""]+)""");
+        return m.Success ? m.Groups["v"].Value : null;
     }
 
     private static List<string> ComposeContainerNames(string file)

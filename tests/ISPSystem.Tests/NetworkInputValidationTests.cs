@@ -274,8 +274,8 @@ public class NetworkInputValidationTests
         var safe = MikroTikDeviceService.SafeLastError(internalError, false);
 
         Assert.NotNull(safe);
-        Assert.DoesNotContain("192.0.2.10", safe);
-        Assert.DoesNotContain("credential", safe);
+        OrdinalText.Lacks("192.0.2.10", safe);
+        OrdinalText.Lacks("credential", safe);
         Assert.Null(MikroTikDeviceService.SafeLastError(internalError, true));
         Assert.Null(MikroTikDeviceService.SafeLastError(" ", false));
     }

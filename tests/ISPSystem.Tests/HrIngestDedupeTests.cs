@@ -187,7 +187,7 @@ public sealed class HrIngestDedupeTests : IAsyncLifetime
         var device = await after.FingerprintDevices.AsNoTracking().SingleAsync(d => d.Id == deviceId);
         Assert.False(device.IsOnline);
         Assert.Equal(seenBefore, device.LastSeenAt);
-        Assert.Contains("10.0.0.201:4370", device.LastError);
+        OrdinalText.Has("10.0.0.201:4370", device.LastError);
     }
 
     [MySqlFact]

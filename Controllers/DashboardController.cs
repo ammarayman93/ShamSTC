@@ -39,6 +39,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet]
+        [HasPermission("dashboard.view")]
         public async Task<IActionResult> GetDashboard()
         {
             try
@@ -226,7 +227,11 @@ namespace ISPSystem.Controllers
         }
 
         // 📈 الحصول على الإحصائيات العامة والنسب المئوية للتحويل المالي
+        // إجمالياتُ العمرِ كلِّهِ — إيرادٌ ومصروفٌ وربحٌ — أرقامُ تقريرٍ ماليٍّ لا
+        // مؤشِّرُ يومٍ في لوحةٍ: حارسُ الكتالوجِ هنا هو reports.financial، وإلّا قرأَ
+        // كلُّ موظفٍ مركزُه في اللوحةِ ما لا يقرؤُهُ في صفحةِ التقارير.
         [HttpGet("stats")]
+        [HasPermission("reports.financial")]
         public async Task<IActionResult> GetStats()
         {
             var scope = await _branches.CurrentAsync();

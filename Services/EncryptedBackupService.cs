@@ -54,8 +54,13 @@ namespace ISPSystem.Services
     /// </summary>
     public class EncryptedBackupService
     {
+        // النمطُ يجب أن يطابقَ الاسمَ الذي يكتبهُ المنتجُ فعليّاً: نسخةُ القاعدةِ
+        // «backup_<yyyyMMdd>_<HHmmss>_<8hex>.sql.gz.enc» — اللاحقةُ العشوائيةُ مانعةُ
+        // التضاربِ في الثانيةِ الواحدة. النمطُ السابقُ كان يطلبُ نقطةً بعدَ الثواني
+        // مباشرةً، فلم تكن matches أيُّ نسخةِ قاعدةٍ حقيقية، وبقيَ العدُّ يرى صفراً
+        // ولا يحذفُ شيئاً إلى ما لا نهاية.
         private static readonly Regex BackupName =
-            new Regex(@"^(backup|keyring|config)_\d{8}_\d{6}\.[A-Za-z0-9._-]+\.enc$", RegexOptions.Compiled);
+            new Regex(@"^(backup|keyring|config)_\d{8}_\d{6}(_[0-9A-Za-z]+)?\.[A-Za-z0-9._-]+\.enc$", RegexOptions.Compiled);
 
         // مفاتيحُ الكتالوجِ التي تكتبُها اللوحةُ في القاعدة: فارغةً يعني «لا رأيَ للوحةِ،
         // فمتغيّراتُ البيئة تحكم» — وهو ما يبقي سيرفرًا هيّأ الدفعَ من ملفِ البيئة يعملُ
@@ -579,27 +584,69 @@ namespace ISPSystem.Services
                     return new BackupFileResult(name, new FileInfo(localPath).Length, false,
                         $"rclone copyto فشل ({copy.ExitCode}): {Clean(copy.Stderr)}");
 
-                var ls = await RunToolAsync(tool, ct, "lsjson", "--files-only", target);
+                var ls = await RunToolAsync(tool, ct, "lsjson", "--files-only", "--md5", target);
                 if (ls.ExitCode != 0)
-                    return new BackupFileResult(name, new FileInfo(localPath).Length, false,
-                        $"rclone lsjson فشل ({ls.ExitCode}): {Clean(ls.Stderr)}");
+                {
+                    // أٌقدمُ من --md5؟ يُعادُ السؤالُ بلا الرايةِ، فإنْ رُئيَ الملفُ بلا بصمةٍ
+                    // فالحكمُ «غيرُ موثَّقٍ» لا «ناجحٌ»: الحجمُ وحدهُ يقولُ إنَّ هنا ملفاً
+                    // بطولٍ ما، لا أنَّ فيهِ نسختَك.
+                    ls = await RunToolAsync(tool, ct, "lsjson", "--files-only", target);
+                    if (ls.ExitCode != 0)
+                        return new BackupFileResult(name, new FileInfo(localPath).Length, false,
+                            $"rclone lsjson فشل ({ls.ExitCode}): {Clean(ls.Stderr)}");
+                }
 
-                using var doc = JsonDocument.Parse(ls.Stdout);
-                var root = doc.RootElement;
-                if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
-                    return new BackupFileResult(name, new FileInfo(localPath).Length, false, "الوجهة لا تعرض الملف بعد الرفع.");
-
-                var remoteSize = root[0].TryGetProperty("Size", out var s) ? s.GetInt64() : -1;
                 var localSize = new FileInfo(localPath).Length;
-                if (remoteSize != localSize)
-                    return new BackupFileResult(name, localSize, false,
-                        $"حجم الوجهة {remoteSize} لا يساوي الحجم المحلي {localSize}.");
-
-                return new BackupFileResult(name, localSize, true, null);
+                var localMd5 = await Md5FileAsync(localPath, ct);
+                var verdict = OffsiteVerdict(ls.Stdout, localSize, localMd5);
+                return new BackupFileResult(name, localSize, verdict.Ok, verdict.Error);
             }
             catch (Exception ex)
             {
                 return new BackupFileResult(name, 0, false, ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// الحكمُ على ما رأتْهُ الوجهةُ بعدَ الرفع: لا يكفي أن يُعرَضَ اسمٌ، فملفٌ بطولٍ
+        /// ما ليس نسختَك. البصمةُ تُقارنُ هنا لا هناك، لأنَّ «رُفعَتْ ولم تُقرأْ» هي
+        /// الكذبةُ التي تجعلُ المشغّلَ ينامُ ونسخةُ Drive مبتورةٌ في الحضيض.
+        /// الدالةُ صافيةٌ لأنَّ الإثباتَ بلا rclone لا يكونُ إلا على مخرَجِهِ حرفيّاً.
+        /// </summary>
+        internal static (bool Ok, string? Error) OffsiteVerdict(string lsjsonStdout, long localSize, string localMd5)
+        {
+            JsonDocument doc;
+            try
+            {
+                doc = JsonDocument.Parse(lsjsonStdout);
+            }
+            catch (JsonException)
+            {
+                return (false, "مخرَجُ الوجهةِ ليس JSON مقروءاً: لا يُثبتُ الرفعَ شيءٌ هنا.");
+            }
+
+            using (doc)
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Array || root.GetArrayLength() == 0)
+                    return (false, "الوجهة لا تعرض الملف بعد الرفع.");
+
+                var first = root[0];
+                var remoteSize = first.TryGetProperty("Size", out var s) ? s.GetInt64() : -1;
+                if (remoteSize != localSize)
+                    return (false, $"حجم الوجهة {remoteSize} لا يساوي الحجم المحلي {localSize}.");
+
+                if (!first.TryGetProperty("Md5", out var md5El) ||
+                    md5El.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(md5El.GetString()))
+                    return (false,
+                        "الملفُ في الوجهةِ بلا بصمةٍ تُقرأ، فالحجمُ وحدَهُ لا يُثبتُ المحتوى: لا تُعلَّم النسخةُ مرفوعةً موثَّقة.");
+
+                var remoteMd5 = md5El.GetString()!;
+                if (!string.Equals(localMd5, remoteMd5, StringComparison.OrdinalIgnoreCase))
+                    return (false,
+                        $"بصمةُ الوجهة {remoteMd5} لا تطابقُ البصمةَ المحلية {localMd5}: الرفعُ ناقصٌ أو مُعدَّل.");
+
+                return (true, null);
             }
         }
 
@@ -640,6 +687,18 @@ namespace ISPSystem.Services
                 }
             }
             return kept;
+        }
+
+        /// <summary>
+        /// بصمةُ MD5 للملفِ المحليِّ كما تُعطيها Drive: القراءةُ تياراً لا مرّةً واحدة،
+        /// فنسخةُ قاعدةٍ بحدودِ الغيغابايت لا تُحمَلُ في الذاكرةِ لتُقاس.
+        /// </summary>
+        private static async Task<string> Md5FileAsync(string path, CancellationToken ct)
+        {
+            using var md5 = System.Security.Cryptography.MD5.Create();
+            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var hash = await md5.ComputeHashAsync(fs, ct);
+            return Convert.ToHexString(hash).ToLowerInvariant();
         }
 
         /// <summary>

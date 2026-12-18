@@ -159,7 +159,7 @@ public sealed class ClientFilterTruthTests : IAsyncLifetime
 
         var denial = Assert.IsType<BadRequestObjectResult>(result);
         var body = Assert.IsType<ApiResponse<string>>(denial.Value);
-        Assert.Contains("غير موجودة في الدفتر", body.Message);
+        OrdinalText.Has("غير موجودة في الدفتر", body.Message);
     }
 
     [MySqlFact]

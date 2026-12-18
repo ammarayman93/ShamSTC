@@ -18,6 +18,9 @@ namespace ISPSystem.backend.Controllers
     [ApiController]
     [Route("api/financial")]
     [Authorize(Policy = "Staff")]
+    // بوابةٌ واحدةٌ للصنفِ كلِّهِ هي بوابةُ الصفحةِ في القائمةِ: من لا يفتحُ «المالية»
+    // لا يقرأُ ملخّصَها ولا تقريرَها ولا إحصاءَ مصروفاتِها بالمعرّفِ المباشر.
+    [HasPermission("reports.view", "reports.financial")]
     public class FinancialController : ControllerBase
     {
         private readonly AppDbContext _context;

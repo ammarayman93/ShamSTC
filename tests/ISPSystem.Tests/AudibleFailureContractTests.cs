@@ -41,7 +41,7 @@ public sealed class AudibleFailureContractTests
         var bad = Assert.IsType<BadRequestObjectResult>(result);
         var body = Assert.IsType<ApiResponse<string>>(bad.Value);
         Assert.False(body.Success);
-        Assert.Contains("المسموح", body.Message);
+        OrdinalText.Has("المسموح", body.Message);
     }
 
     [Fact]
@@ -56,8 +56,8 @@ public sealed class AudibleFailureContractTests
         var status = Assert.IsType<ObjectResult>(result);
         Assert.Equal(500, status.StatusCode);
         var body = Assert.IsType<ApiResponse<string>>(status.Value);
-        Assert.Contains("سجلِّ النظامِ", body.Message);
-        Assert.DoesNotContain("Unknown column", body.Message);
+        OrdinalText.Has("سجلِّ النظامِ", body.Message);
+        OrdinalText.Lacks("Unknown column", body.Message);
     }
 
     [Fact]
@@ -90,9 +90,9 @@ public sealed class AudibleFailureContractTests
 
         var message = PaymentsController.ReceiptMessage(receipt);
 
-        Assert.Contains("صندوقُ المبيعاتِ", message);
-        Assert.Contains("المالُ قُبِضَ", message);
-        Assert.Contains("Auth-Type Reject", message);
+        OrdinalText.Has("صندوقُ المبيعاتِ", message);
+        OrdinalText.Has("المالُ قُبِضَ", message);
+        OrdinalText.Has("Auth-Type Reject", message);
     }
 
     [Fact]
@@ -106,7 +106,7 @@ public sealed class AudibleFailureContractTests
 
         // لا تحذيرَ بلا سببٍ: جملةُ النقصِ تُقرأُ حينَ وقعَ نقصٌ فقط، وإلا صارتِ الشاشةُ
         // تُخيفُ المشغِّلَ من قبضٍ سليمٍ وتُبطِلُ حاجزَ الرسالةِ نفسِهِ.
-        Assert.DoesNotContain("لم تكتمل", message);
+        OrdinalText.Lacks("لم تكتمل", message);
     }
 
     // ===== الحذفُ النهائيُّ: أيُّ نصفٍ رجعَ وأيُّهُما ذهبَ =====
@@ -117,7 +117,7 @@ public sealed class AudibleFailureContractTests
         var code = CodeOnly(Source("Controllers", "ClientsController.cs"));
         var method = Slice(code, "public async Task<IActionResult> DeletePermanent", "PppSessionState> KickClientSession");
 
-        Assert.Contains("radiusGone", method);
+        OrdinalText.Has("radiusGone", method);
         Assert.True(method.Contains("if (radiusGone)", StringComparison.Ordinal),
             "الرايةُ تُحسَبُ ولا تُقرَأُ: رسالةُ التراجعِ تحكمُ بـ«أُلغيَ كلُّهُ» وبطاقةُ RADIUSَ مُمحوَةٌ على اتصالٍ لا يلغى.");
         Assert.True(method.Contains("عيّنْ كلمةَ مرورِهِ", StringComparison.Ordinal),
@@ -192,15 +192,15 @@ public sealed class AudibleFailureContractTests
         var restore = Source("Scripts", "restore-dump.sh");
         // ختمُ mysqldump هو الدليلُ لا حجمُ الملفِ: نسخةٌ مقطوعةٌ تفتحُ بابَ الاستيرادِ
         // فوقَ قاعدةٍ حيَّةٍ بلا شيءٍ ترجعُ إليهِ.
-        Assert.Contains("Dump completed", restore);
-        Assert.Contains("exit 1", restore);
+        OrdinalText.Has("Dump completed", restore);
+        OrdinalText.Has("exit 1", restore);
 
         var check = Source("Scripts", "dump-check.sh");
-        Assert.Contains("mysql|sys|information_schema|performance_schema", check);
+        OrdinalText.Has("mysql|sys|information_schema|performance_schema", check);
 
         var clean = Source("Scripts", "clean_frontend.sh");
-        Assert.Contains("set -euo pipefail", clean);
-        Assert.Contains("frontend", clean);
+        OrdinalText.Has("set -euo pipefail", clean);
+        OrdinalText.Has("frontend", clean);
     }
 
     [Fact]
@@ -209,8 +209,8 @@ public sealed class AudibleFailureContractTests
         var addPeer = Source("infra", "wireguard", "add-peer.sh");
         // ملفاتُ peers/ خارجَ git، فالاعتمادُ عليها وحدَها كانَ يقولُ «لا راوتراتٍ» ويمرُّ
         // إلى توليدِ مفتاحٍ جديدٍ يتركُ كلَّ راوترٍ حيٍّ بمفتاحٍ لا يعرفُهُ السيرفرُ.
-        Assert.Contains("wg show", addPeer);
-        Assert.Contains("LIVE_PEERS", addPeer);
+        OrdinalText.Has("wg show", addPeer);
+        OrdinalText.Has("LIVE_PEERS", addPeer);
     }
 
     // ===== الحدُّ الزائدُ: جملةٌ عربيةٌ تدخلُ الغلافَ =====
@@ -219,10 +219,10 @@ public sealed class AudibleFailureContractTests
     public void RateLimitedRequests_AreExplainedInTheEnvelope()
     {
         var api = Source("frontend", "src", "services", "api.ts");
-        Assert.Contains("status === 429", api);
+        OrdinalText.Has("status === 429", api);
         // حدّاسُ الحِملِ يردُّ جسمَهُ الخاصَّ بلا success/message، فبلا ترجمةٍ تبقى
         // كلُّ شاشةٍ صامتةً أو ترمي نصَّ axios الإنجليزيَّ للموظفِ.
-        Assert.Contains("كثّرتَ الطلبات", api);
+        OrdinalText.Has("كثّرتَ الطلبات", api);
     }
 
     [Fact]
@@ -231,8 +231,8 @@ public sealed class AudibleFailureContractTests
         // 429 ليس انتهاءَ جلسةٍ: من طُردَ مرّتينِ لأنَّهُ ضغطَ الدخولَ سريعاً لا يملكُ
         // أن يفقدَ توكنَهُ وكتابتَهُ معاً وهوَ لم يخطئْ في كلمةِ السرِّ.
         var api = Source("frontend", "src", "services", "api.ts");
-        Assert.Contains("status === 401", api);
-        Assert.Contains("isAuthAttempt", api);
+        OrdinalText.Has("status === 401", api);
+        OrdinalText.Has("isAuthAttempt", api);
     }
 
     private static TicketsController Tickets(ITicketService service)

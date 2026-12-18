@@ -55,7 +55,7 @@ public class RadiusClientServiceTests
                 await server.SendAsync(responseBytes, responseBytes.Length, received.RemoteEndPoint);
             }));
 
-        Assert.Contains("identifier", exception.Message);
+        OrdinalText.Has("identifier", exception.Message);
     }
 
     [Fact]
@@ -74,7 +74,7 @@ public class RadiusClientServiceTests
                 await server.SendAsync(responseBytes, responseBytes.Length, received.RemoteEndPoint);
             }));
 
-        Assert.Contains("authenticator", exception.Message);
+        OrdinalText.Has("authenticator", exception.Message);
     }
 
     [Theory]
@@ -94,7 +94,7 @@ public class RadiusClientServiceTests
                 await server.SendAsync(responseBytes, responseBytes.Length, received.RemoteEndPoint);
             }));
 
-        Assert.Contains("code", exception.Message);
+        OrdinalText.Has("code", exception.Message);
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public class RadiusClientServiceTests
         Assert.Empty(response.Attributes);
         var loggedException = Assert.Single(logger.Exceptions);
         Assert.IsType<ArgumentException>(loggedException);
-        Assert.Contains("PAP password", loggedException.Message);
+        OrdinalText.Has("PAP password", loggedException.Message);
         Assert.DoesNotContain(loggedException.Message, response.Message);
     }
 

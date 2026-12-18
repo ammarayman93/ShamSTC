@@ -29,6 +29,19 @@ namespace ISPSystem.Services
         private readonly ILogger<RadioAlertService> _logger;
 
         /// <summary>
+        /// تعديلٌ على معرّفٍ لا صفَّ له: الحالةُ «غيرُ موجود» لا «طلبٌ سيّئ» ولا إنشاءٌ
+        /// جديدٌ برسالةِ نجاحٍ، لأنَّ الشاشةَ التي أُرسلَت لها تُغلقُ النافذةَ وتُحدِّثُ
+        /// القائمةَ بدلَ أن تكتشفَ قاعدةً لم تطلبْها.
+        /// </summary>
+        public sealed class RadioAlertRuleMissingException : InvalidOperationException
+        {
+            public int RequestedId { get; }
+
+            public RadioAlertRuleMissingException(int requestedId) : base(
+                "لا قاعدةَ تنبيهٍ بالمعرّفِ " + requestedId) => RequestedId = requestedId;
+        }
+
+        /// <summary>
         /// نافذةُ القراءةِ بالساعات: تتّسعُ لمئتينِ وأربعٍ وعشرينَ دورةً بفاصلِ خمسِ دقائقَ ولا
         /// تُحمّلُ المحرّكَ شهراً من الأسطرِ لسؤالٍ عن الآن. قاعدةٌ تطلبُ عيّناتٍ أكثرَ مما في
         /// النافذةِ لا تُطلَق: الرقمُ المفقودُ جهلٌ، والجهلُ لا يقرعُ جرساً.
@@ -541,13 +554,21 @@ namespace ISPSystem.Services
             var error = ValidateRule(input);
             if (error != null) throw new ArgumentException(error);
 
+            // معرّفٌ غائبٌ ليس طلبَ إنشاءٍ: الشاشةُ التي تعدّلُ قاعدةً حُذفت أو لم توجد
+            // كانت تكتبُ صفاً جديداً برقمٍ لا يعرفُهُ صاحبُ الطلبِ وتُبلغُ «حُدّثت».
+            // الوجودُ يُقرأُ قبلَ فحصِ الاسمِ لأنَّ رسالةَ «غيرُ موجودة» أصدقُ للمشغّلِ
+            // من رسالةِ تضاربِ اسمٍ على تعديلٍ لم يكن له محلٌّ أصلاً.
+            RadioAlertRule rule = null;
+            if (id.HasValue)
+            {
+                rule = await _context.RadioAlertRules.FirstOrDefaultAsync(r => r.Id == id.Value, ct);
+                if (rule == null) throw new RadioAlertRuleMissingException(id.Value);
+            }
+
             var name = input.Name.Trim();
             var clash = await _context.RadioAlertRules.AnyAsync(r => r.Name == name && r.Id != (id ?? 0), ct);
             if (clash) throw new ArgumentException("قاعدةٌ بهذا الاسمِ موجودةٌ بالفعل");
 
-            var rule = id.HasValue
-                ? await _context.RadioAlertRules.FirstOrDefaultAsync(r => r.Id == id.Value, ct)
-                : null;
             var isNew = rule == null;
             if (isNew) rule = new RadioAlertRule { CreatedAt = DateTime.Now };
 

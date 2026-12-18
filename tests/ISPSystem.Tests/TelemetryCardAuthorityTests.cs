@@ -143,12 +143,12 @@ public sealed class TelemetryCardAuthorityTests : IAsyncLifetime
         // الحارسُ بلا ضلعٍ ثانٍ: إن صَمتَ الفحصُ عن كتابةِ الحالةِ فالحارسُ الأولُ صارَ وهمّاً
         // والبطاقةُ لا تتحرّكُ أبداً. هذا السطرُ يمنعُ «إصلاحاً» يكتفي بنزعِ يدِ العاملِ.
         var probe = Source("Services", "MikroTikDeviceService.cs");
-        Assert.Contains("_mikroTik.TestConnectionAsync(device)", probe);
-        Assert.Contains("device.IsOnline = true;", probe);
-        Assert.Contains("device.IsOnline = false;", probe);
+        OrdinalText.Has("_mikroTik.TestConnectionAsync(device)", probe);
+        OrdinalText.Has("device.IsOnline = true;", probe);
+        OrdinalText.Has("device.IsOnline = false;", probe);
 
         // والمُولَّدُ حديثاً «Unknown» لا «Offline»: لم يُسألْ بعدُ، فلا يُعرضُ ساقطاً.
-        Assert.Contains("device.Status = \"Unknown\";", probe);
+        OrdinalText.Has("device.Status = \"Unknown\";", probe);
     }
 
     [Fact]
@@ -156,11 +156,11 @@ public sealed class TelemetryCardAuthorityTests : IAsyncLifetime
     {
         // الحكم على NAS يبقى مستقلاً، ولا تتحول مهلة SNMP إلى دليل انقطاع خدمة.
         var code = StripCommentLines(Source("Services", "TowerTelemetryWorker.cs"));
-        Assert.DoesNotContain("router.Status = \"Offline\";", code);
-        Assert.Contains("probe.Asked ? \"Unreachable\" : \"Unknown\"", code);
-        Assert.Contains("router.LastSeenAt = DateTime.Now;", code);
-        Assert.Contains("router.Status = TowerRouterStatus.ApiOnline;", code);
-        Assert.DoesNotContain("DeviceType = \"NasRouter\"", code);
+        OrdinalText.Lacks("router.Status = \"Offline\";", code);
+        OrdinalText.Has("probe.Asked ? \"Unreachable\" : \"Unknown\"", code);
+        OrdinalText.Has("router.LastSeenAt = DateTime.Now;", code);
+        OrdinalText.Has("router.Status = TowerRouterStatus.ApiOnline;", code);
+        OrdinalText.Lacks("DeviceType = \"NasRouter\"", code);
     }
 
     [Fact]

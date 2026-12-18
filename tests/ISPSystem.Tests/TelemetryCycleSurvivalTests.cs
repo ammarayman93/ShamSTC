@@ -116,7 +116,7 @@ public sealed class TelemetryCycleSurvivalTests : IAsyncLifetime
     {
         // سؤال NAS غير الموجّه لا يمنع سؤال API المستقل.
         var body = StripCommentLines(Source("Services", "TowerTelemetryWorker.cs"));
-        Assert.Contains("router.Status = probe.Asked ? \"Unreachable\" : \"Unknown\";", body);
+        OrdinalText.Has("router.Status = probe.Asked ? \"Unreachable\" : \"Unknown\";", body);
         foreach (var name in new[] { "apProbe", "cpeProbe" })
         {
             var at = body.IndexOf($"if (!{name}.Asked)", StringComparison.Ordinal);
@@ -125,7 +125,7 @@ public sealed class TelemetryCycleSurvivalTests : IAsyncLifetime
             Assert.True(until > at, $"فرعُ {name} لا يُكملُ الدورةَ");
             var branch = body[at..until];
             Assert.Contains("\"Unknown\"", branch, StringComparison.Ordinal);
-            Assert.DoesNotContain("transitions.Add", branch);
+            OrdinalText.Lacks("transitions.Add", branch);
         }
     }
 

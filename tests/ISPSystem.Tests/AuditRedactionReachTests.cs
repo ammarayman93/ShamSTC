@@ -61,7 +61,7 @@ public static class AuditRedactionReachTests
         // لانقلبتْ قراءةُ التدقيقِ «مَن فعَلَ ماذا على أيِّ جهازٍ؟» إلى سطرٍ من نقاطٍ.
         var redacted = AuditService.Redact($"{{\"password\":\"{Va}\",\"username\":\"ammar\"}}");
         Assert.DoesNotContain(Va, redacted);
-        Assert.Contains("ammar", redacted);
+        OrdinalText.Has("ammar", redacted);
     }
 
     [Fact]
@@ -71,8 +71,8 @@ public static class AuditRedactionReachTests
         // مفاتيحُ كثيرةٌ بعدَ السرِّ؛ فالحاجةُ حدٌّ للقيمةِ لا حذفُ بقيةِ السطرِ.
         var redacted = AuditService.Redact($"/ppp secret add name=u1 password={Va} service=pppoe");
         Assert.DoesNotContain(Va, redacted);
-        Assert.Contains("service=pppoe", redacted);
-        Assert.Contains("name=u1", redacted);
+        OrdinalText.Has("service=pppoe", redacted);
+        OrdinalText.Has("name=u1", redacted);
     }
 
     [Fact]
@@ -81,8 +81,8 @@ public static class AuditRedactionReachTests
         // «LogChanges» يفصلُ الحقولَ بشريطٍ عموديٍّ: السرُّ حقلٌ، وما بعدَهُ حقولٌ لا تراه.
         var redacted = AuditService.Redact($"nasname: router1 | secret: {Va} | type: ak");
         Assert.DoesNotContain(Va, redacted);
-        Assert.Contains("router1", redacted);
-        Assert.Contains("type: ak", redacted);
+        OrdinalText.Has("router1", redacted);
+        OrdinalText.Has("type: ak", redacted);
     }
 
     [Fact]
@@ -130,7 +130,7 @@ public static class AuditRedactionReachTests
         // «Password:» يقعُ تحتَ الصاحيِ فيصيرُ الطولُ نقاطاً — وهو درسُ #277.
         var source = Source("Services", "UserService.cs");
         var body = MethodBody(source, "public async Task<User> Update");
-        Assert.Contains("user.Password = _password.Hash(dto.Password)", body);
+        OrdinalText.Has("user.Password = _password.Hash(dto.Password)", body);
 
         var line = Regex.Match(body,
             "_audit\\.Log\\(\"Update\",\\s*\"User\"[\\s\\S]{0,400}?\\$\"(?<fmt>[^\"]*)\"");
@@ -138,7 +138,7 @@ public static class AuditRedactionReachTests
             "تحديثُ الموظفِ يكتبُ كلمةَ المرورِ ثمَّ يسجِّلُ بلا تفاصيلَ: لا شاهدَ على تبديلِ السرِّ.");
 
         var sample = Regex.Replace(line.Groups["fmt"].Value, @"\{[^}]+\}", "8");
-        Assert.Contains("8", AuditService.Redact(sample));
+        OrdinalText.Has("8", AuditService.Redact(sample));
     }
 
     private static bool IsBareCredentialLabel(string key)

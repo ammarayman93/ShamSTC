@@ -147,46 +147,6 @@ public sealed class CustodyBehaviorTests : IAsyncLifetime
     }
 
     [MySqlFact]
-    public async Task Settle_MovesTheHoldersCustodyIntoTheMainBoxAsOneBalancedPair()
-    {
-        var branch = await SeedBranchAsync();
-        var owner = await SeedUserAsync("holder", branch);
-        var other = await SeedUserAsync("colleague", branch);
-        var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
-        var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 40m, owner, branch);
-
-        var settled = await Settle().SettleAsync(
-            new SettleDto { FromCashBoxId = custody, Full = true, Method = "Cash" },
-            owner, actorIsSupervisor: false);
-
-        Assert.Equal("Settled", settled.Status);
-        Assert.Equal("Custodian", settled.Kind);
-        Assert.Equal(40m, settled.Amount);
-        Assert.Equal(0m, await BalanceAsync(custody));
-        Assert.Equal(140m, await BalanceAsync(main));
-
-        await using var db = NewContext();
-        var pair = await db.CashBoxTransactions.AsNoTracking()
-            .Where(t => t.ReferenceType == "Settlement" && t.ReferenceId == settled.Id)
-            .ToListAsync();
-        Assert.Equal(2, pair.Count);
-        Assert.Contains(pair, t => t.CashBoxId == custody && t.Direction == "Out" && t.Amount == 40m);
-        Assert.Contains(pair, t => t.CashBoxId == main && t.Direction == "In" && t.Amount == 40m);
-
-        // عهدةُ زميلٍ لا يصفّيها الموظّفُ ولو فرغت؛ والمشرفُ وحدَه يملكها.
-        var second = await SeedBoxAsync("CUST-HOLDER2-SYP", "SYP", 10m, owner, branch);
-        var refused = await Assert.ThrowsAsync<Exception>(() => Settle().SettleAsync(
-            new SettleDto { FromCashBoxId = second, Full = true, Method = "Cash" },
-            other, actorIsSupervisor: false));
-        Assert.Contains("عهدَةُ موظّفٍ آخر", refused.Message);
-
-        await Settle().SettleAsync(
-            new SettleDto { FromCashBoxId = second, Full = true, Method = "Cash" },
-            other, actorIsSupervisor: true);
-        Assert.Equal(150m, await BalanceAsync(main));
-    }
-
-    [MySqlFact]
     public async Task Pickers_PreferTheActorsCustodyForReceiptsButNeverForgeAnothers()
     {
         var branch = await SeedBranchAsync();

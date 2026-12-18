@@ -196,24 +196,24 @@ public sealed class SilentFailureProofTests
         var backend = File.ReadAllText(RepoFile("Controllers", "ClientsController.cs"));
         var frontend = File.ReadAllText(RepoFile("frontend", "src", "services", "liveState.ts"));
 
-        Assert.Contains("onlineUnknown =", backend);
-        Assert.Contains("onlineNote =", backend);
-        Assert.Contains("onlineUnknown", frontend);
-        Assert.Contains("onlineNote", frontend);
+        OrdinalText.Has("onlineUnknown =", backend);
+        OrdinalText.Has("onlineNote =", backend);
+        OrdinalText.Has("onlineUnknown", frontend);
+        OrdinalText.Has("onlineNote", frontend);
 
         // النغمةُ الثالثةُ تسري على قياسِ الرابطِ وعدِّ الأجهزةِ كما سرتْ على حالةِ
         // الاتصالِ: صفرٌ من راوترٍ صامتٍ كانَ يظهرُ «رابطًا ساكنًا» فيُخطِّطُ زيارةً
         // لتصليحِ ما لا عطلَ فيهِ، فلا يُقبَلُ حقلٌ من غيرِ شاهدِهِ في الطرفين.
-        Assert.Contains("trafficRead,", backend);
-        Assert.Contains("devicesEstimateRead =", backend);
+        OrdinalText.Has("trafficRead,", backend);
+        OrdinalText.Has("devicesEstimateRead =", backend);
         var subscriber = File.ReadAllText(RepoFile("frontend", "src", "pages", "Subscriber360.tsx"));
-        Assert.Contains("trafficRead", subscriber);
-        Assert.Contains("devicesEstimateRead", subscriber);
+        OrdinalText.Has("trafficRead", subscriber);
+        OrdinalText.Has("devicesEstimateRead", subscriber);
 
         var authBackend = File.ReadAllText(RepoFile("Controllers", "AuthController.cs"));
         var authContext = File.ReadAllText(RepoFile("frontend", "src", "context", "AuthContext.tsx"));
-        Assert.Contains("permissionsRead = permissionsRead", authBackend);
-        Assert.Contains("permissionsRead", authContext);
+        OrdinalText.Has("permissionsRead = permissionsRead", authBackend);
+        OrdinalText.Has("permissionsRead", authContext);
     }
 
     private static IEnumerable<string> SourcesIn(params string[] directories)
@@ -308,17 +308,19 @@ public sealed class SilentFailureProofTests
     }
 
     /// <summary>
-    /// مقارنةٌ بلا حركاتٍ: الجملةُ منسوبةٌ إلى الذاكرةِ العربيةِ لا إلى تشكيلِها،
-    /// فإعادةُ تشكيلِ كلمةٍ في الشرحِ لا تُسقطُ الدليلَ ولا تُمرِّرُ كذباً.
+    /// مقارنةٌ بلا حركاتٍ وبلغةِ القرصِ: الجملةُ منسوبةٌ إلى الذاكرةِ العربيةِ لا إلى
+    /// تشكيلِها، فإعادةُ تشكيلِ كلمةٍ في الشرحِ لا تُسقطُ الدليلَ ولا تُمرِّرُ كذباً.
+    /// وإزالتُها التشكيلَ لا تكفي وحدها: «Assert.Contains» يقارنُ بثقافةِ الخيطِ، وقد
+    /// تُجيبُ المقارنةُ الثقافيةُ بغيرِ ما يقولُهُ القرصُ، فالمطلوبُ وجهانِ معاً.
     /// </summary>
     private static string Bare(string text) =>
         new(text.Where(ch => ch < '\u064B' || ch > '\u0652').ToArray());
 
     private static void Has(string needle, string actual) =>
-        Assert.Contains(Bare(needle), Bare(actual));
+        OrdinalText.Has(Bare(needle), Bare(actual));
 
     private static void Hasnt(string needle, string actual) =>
-        Assert.DoesNotContain(Bare(needle), Bare(actual));
+        OrdinalText.Lacks(Bare(needle), Bare(actual));
 
     private static string RepoFile(params string[] parts)
     {

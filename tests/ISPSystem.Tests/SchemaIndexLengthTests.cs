@@ -333,8 +333,10 @@ public sealed class SchemaIndexLengthTests : IAsyncLifetime
     private static AppDbContext ModelOnlyContext()
     {
         var server = Environment.GetEnvironmentVariable("SHAMSTC_TEST_MYSQL");
+        // منفذٌ لا يسمعُ عليهِ أحدٌ قصداً: النموذجُ يُبنى بلا اتصالٍ، فإنْ لمسَ هذا
+        // السياقَ رابطٌ لاحقاً سقطَ بصوتٍ عالٍ بدلَ أن يكتبَ في قاعدةٍ حيّةٍ على ٣٣٠٦.
         var connectionString = string.IsNullOrWhiteSpace(server)
-            ? "Server=127.0.0.1;Port=3306;Database=shamstc_model_probe;Uid=root;Pwd="
+            ? "Server=127.0.0.1;Port=1;Database=shamstc_model_probe;Uid=root;Pwd="
             : new MySqlConnectionStringBuilder(server) { Database = "shamstc_model_probe" }.ToString();
 
         // لا اتصالَ هنا: السؤالُ عن أنواعِ الأعمدةِ قرارُ النموذجِ، والنموذجُ يُبنى من

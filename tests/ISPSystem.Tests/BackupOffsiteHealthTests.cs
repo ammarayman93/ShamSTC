@@ -85,11 +85,16 @@ public class BackupOffsiteHealthTests : IDisposable
         var result = await health.CheckHealthAsync(new HealthCheckContext());
 
         Assert.Equal(HealthStatus.Unhealthy, result.Status);
-        Assert.Contains("لا توجد أي نسخة احتياطية", result.Description);
+        OrdinalText.Has("لا توجد أي نسخة احتياطية", result.Description);
         Assert.Equal("waiting", await pipeline.GetOffsiteStateAsync());
     }
 
-    /// <summary>يبني خطَّ نسخٍ على مجلدٍ رمزيٍّ — ونسخةٌ عمرها دقيقةٌ كي لا يقرّبَها عمرُها.</summary>
+    /// <summary>
+    /// يبني خطَّ نسخٍ على مجلدٍ رمزيٍّ — ونسخةٌ عمرها دقيقةٌ كي لا يقرّبَها عمرُها.
+    /// الأسماءُ هنا كنمطِ المنتجِ حرفيّاً (لاحقةٌ عشوائيةٌ تمنعُ التضاربَ في الثانيةِ
+    /// الواحدة، وامتداد .enc عند إشعالِ التشفير): كان المجلدُ يملأُ بنسخةٍ بلا لاحقةٍ ولا تشفير،
+    /// وهو عينُ العمى الذي جعلَ عدَّ الاحتفاظِ لا يرى نسخةً قط.
+    /// </summary>
     private EncryptedBackupService Arrange(string leaf, bool encryption, bool offsite, out BackupHealthCheck health)
     {
         var dir = Path.Combine(_root, leaf);
@@ -101,7 +106,14 @@ public class BackupOffsiteHealthTests : IDisposable
 
         var backups = new BackupService("Server=localhost;Database=absent;Uid=root;", dir);
         if (leaf != "case-no-files")
-            File.WriteAllText(Path.Combine(dir, $"backup_{DateTime.Now:yyyyMMdd_HHmmss}.sql"), "-- test");
+        {
+            var stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
+            var suffix = Guid.NewGuid().ToString("N").Substring(0, 8);
+            var name = encryption
+                ? $"backup_{stamp}_{suffix}.sql.gz.enc"
+                : $"backup_{stamp}_{suffix}.sql";
+            File.WriteAllText(Path.Combine(dir, name), encryption ? "encrypted-bytes" : "-- test");
+        }
 
         var pipeline = new EncryptedBackupService(
             backups, configuration, NullLogger<EncryptedBackupService>.Instance);

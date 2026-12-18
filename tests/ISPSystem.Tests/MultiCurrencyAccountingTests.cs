@@ -174,7 +174,7 @@ public class MultiCurrencyAccountingTests
                 }
             }, userId: null));
 
-        Assert.Contains("التسوية مطلوبة", exception.Message);
+        OrdinalText.Has("التسوية مطلوبة", exception.Message);
 
         await using var verify = db.CreateContext();
         Assert.Equal(0, await verify.SalesInvoices.CountAsync());
@@ -202,7 +202,7 @@ public class MultiCurrencyAccountingTests
                 }
             }, userId: null));
 
-        Assert.Contains("لا سعر", exception.Message);
+        OrdinalText.Has("لا سعر", exception.Message);
 
         await using var verify = db.CreateContext();
         Assert.Equal(0, await verify.SalesInvoices.CountAsync());
@@ -294,7 +294,7 @@ public class MultiCurrencyAccountingTests
 
             var exception = await Assert.ThrowsAnyAsync<Exception>(() =>
                 hr.PayRunAsync(runId, new PayPayrollDto { CashBoxId = cashBox }, userId: 1));
-            Assert.Contains("لا سعر", exception.Message);
+            OrdinalText.Has("لا سعر", exception.Message);
         }
 
         await using (var verify = db.CreateContext())
@@ -388,7 +388,7 @@ public class MultiCurrencyAccountingTests
                 db.CreateCashBoxes(verify).PostLiraReceiptAsync(
                     usdBox, 1_000_000m, null, "Renewal", 12, "تجديدٌ أقدمُ من السجل",
                     userId: null, date: DateTime.Today.AddDays(-400)));
-            Assert.Contains("لا سعر", exception.Message);
+            OrdinalText.Has("لا سعر", exception.Message);
         }
 
         await using (var untouched = db.CreateContext())
@@ -474,7 +474,7 @@ public class MultiCurrencyAccountingTests
 
         var exception = await Assert.ThrowsAnyAsync<Exception>(() => materials.Update(router,
             new UpdateMaterialDto { Name = "راوتر ليري", PriceCurrency = "USD" }));
-        Assert.Contains("أسعار البطاقة", exception.Message);
+        OrdinalText.Has("أسعار البطاقة", exception.Message);
 
         await using (var untouched = db.CreateContext())
         {
@@ -522,7 +522,7 @@ public class MultiCurrencyAccountingTests
 
         var rateless = await Assert.ThrowsAnyAsync<Exception>(() =>
             hr.ResolveSalaryAsync(employee, "USD", null, salariesRewritten: false, 53.33m));
-        Assert.Contains("راتب", rateless.Message);
+        OrdinalText.Has("راتب", rateless.Message);
 
         var (currency, salary) = await hr.ResolveSalaryAsync(employee, "USD", UsdToLira,
             salariesRewritten: false, 800_000m);
@@ -535,7 +535,7 @@ public class MultiCurrencyAccountingTests
 
         var openRun = await Assert.ThrowsAnyAsync<Exception>(() =>
             hr.ResolveSalaryAsync(employee, "USD", UsdToLira, salariesRewritten: true, 53.33m));
-        Assert.Contains("مسير", openRun.Message);
+        OrdinalText.Has("مسير", openRun.Message);
     }
 
     [MySqlFact]

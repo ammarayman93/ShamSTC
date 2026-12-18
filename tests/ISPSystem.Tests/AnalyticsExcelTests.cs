@@ -168,7 +168,7 @@ public class AnalyticsExcelTests
         Assert.Equal(0.71d, Cell(scores, "احتمالُ الانقطاعِ", 2));
         Assert.Contains("أيامٌ منذُ آخرِ نشاطٍ", Headers(scores)); // السمةُ عمودٌ لأنَّ النموذجَ أعلنَها
         Assert.Equal(21d, Cell(scores, "أيامٌ منذُ آخرِ نشاطٍ", 2));
-        Assert.Contains("نشاطٌ هابطٌ", (string)Cell(scores, "أسبابُ الدرجةِ", 2)!);
+        OrdinalText.Has("نشاطٌ هابطٌ", (string)Cell(scores, "أسبابُ الدرجةِ", 2)!);
     }
 
     [Fact]
@@ -190,7 +190,7 @@ public class AnalyticsExcelTests
         Assert.Equal(0.83d, Cell(metrics, "منطقةُ ROC", 2));     // سطرُ التدريبِ
         Assert.Equal(0.79d, Cell(metrics, "منطقةُ ROC", 3));     // سطرُ القياسِ
         Assert.Equal("10/8/12/270", Cell(metrics, "الخلطيةُ tp/fp/fn/tn", 2));
-        Assert.Contains("0.1 ← 0.12", (string)Cell(metrics, "معايرةُ الأرباعِ (متنبَّأٌ ← واقعٌ)", 2)!);
+        OrdinalText.Has("0.1 ← 0.12", (string)Cell(metrics, "معايرةُ الأرباعِ (متنبَّأٌ ← واقعٌ)", 2)!);
     }
 
     [Fact]

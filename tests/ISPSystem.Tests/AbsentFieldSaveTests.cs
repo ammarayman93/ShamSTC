@@ -252,7 +252,7 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
 
         var body = Payload(await Plans().Move(head, "up"));
         Assert.False(body.GetProperty("moved").GetBoolean());
-        Assert.Contains("رأسِ القائمةِ", body.GetProperty("message").GetString());
+        OrdinalText.Has("رأسِ القائمةِ", body.GetProperty("message").GetString());
 
         var rows = await SeatsAsync();
         Assert.Equal(new[] { head, next }, rows.Select(r => r.Id).ToArray());
@@ -284,7 +284,7 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
 
         var body = Payload(await Plans().SetActive(id, value: true));
         Assert.False(body.GetProperty("changed").GetBoolean());
-        Assert.Contains("كانت نشطةً", body.GetProperty("message").GetString());
+        OrdinalText.Has("كانت نشطةً", body.GetProperty("message").GetString());
     }
 
     // 🧊 بطاقةٌ قديمةٌ لا تنكسُ قراراً: السعرُ والاسمُ لبطاقةِ التعديلِ، أمّا المقعدُ

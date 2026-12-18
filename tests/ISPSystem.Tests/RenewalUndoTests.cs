@@ -203,7 +203,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         Assert.Equal("Undone", snapshot.Status);
         Assert.NotNull(snapshot.UndoneAt);
         Assert.Equal("مراجعٌ", snapshot.UndoneBy);
-        Assert.Contains("خطأُ نقرٍ على الزرِّ", snapshot.UndoNotes);
+        OrdinalText.Has("خطأُ نقرٍ على الزرِّ", snapshot.UndoNotes);
 
         // المالُ رجعَ مرّةً واحدةً: سندٌ معكوسٌ واحدٌ ورصيدٌ كما كانَ قبلَ القبضِ.
         var box = await proof.CashBoxes.AsNoTracking().SingleAsync(b => b.Id == world.BoxId);
@@ -279,7 +279,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         {
             var refused = await Assert.ThrowsAsync<RenewalUndoException>(
                 () => UndoService(live).UndoAsync(olderId, null, "موظفٌ"));
-            Assert.Contains("ارجعِ الأحدثَ أولاً", refused.Message);
+            OrdinalText.Has("ارجعِ الأحدثَ أولاً", refused.Message);
         }
 
         await using (var live = Context())
@@ -357,8 +357,8 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         {
             var refused = await Assert.ThrowsAsync<RenewalUndoException>(
                 () => UndoService(again).UndoAsync(renewalId, null, "نازلٌ", "نفسُ السببِ"));
-            Assert.Contains("تراجِعَ هذا التجديدُ سابقاً", refused.Message);
-            Assert.Contains("سالمٌ", refused.Message);
+            OrdinalText.Has("تراجِعَ هذا التجديدُ سابقاً", refused.Message);
+            OrdinalText.Has("سالمٌ", refused.Message);
         }
 
         await using var proof = Context();
@@ -398,11 +398,11 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         {
             var preview = await UndoService(live).PreviewAsync(renewalId);
             Assert.False(preview.CanUndo);
-            Assert.Contains(preview.Blockers, b => b.Contains("تحرّكَ تاريخُ البطاقةِ"));
+            Assert.Contains(preview.Blockers, b => OrdinalText.In("تحرّكَ تاريخُ البطاقةِ", b));
 
             var refused = await Assert.ThrowsAsync<RenewalUndoException>(
                 () => UndoService(live).UndoAsync(renewalId, null, "موظفٌ", "لن يمرَّ"));
-            Assert.Contains("تحرّكَ تاريخُ البطاقةِ", refused.Message);
+            OrdinalText.Has("تحرّكَ تاريخُ البطاقةِ", refused.Message);
         }
 
         await using var proof = Context();
@@ -436,8 +436,8 @@ public sealed class RenewalUndoTests : IAsyncLifetime
             var preview = await UndoService(live).PreviewAsync(renewalId);
             Assert.True(preview.CanUndo, string.Join("؛ ", preview.Blockers));
             Assert.False(preview.Applied);
-            Assert.Contains(preview.Notes, n => n.Contains("تُمحى فاتورةُ"));
-            Assert.Contains(preview.Notes, n => n.Contains("يُردُّ"));
+            Assert.Contains(preview.Notes, n => OrdinalText.In("تُمحى فاتورةُ", n));
+            Assert.Contains(preview.Notes, n => OrdinalText.In("يُردُّ", n));
         }
 
         await using var proof = Context();
@@ -489,7 +489,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         {
             var refused = await Assert.ThrowsAsync<RenewalUndoException>(
                 () => UndoService(live).UndoAsync(crowdedId, null, "موظفٌ", "لن يمرَّ"));
-            Assert.Contains("دفعاتٌ غيرُ دفعَتِهِ", refused.Message);
+            OrdinalText.Has("دفعاتٌ غيرُ دفعَتِهِ", refused.Message);
         }
 
         await using (var crowdedProof = Context())
@@ -523,7 +523,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         {
             var refused = await Assert.ThrowsAsync<RenewalUndoException>(
                 () => UndoService(live).UndoAsync(linedId, null, "موظفٌ", "لن يمرَّ"));
-            Assert.Contains("فيها بنودٌ", refused.Message);
+            OrdinalText.Has("فيها بنودٌ", refused.Message);
         }
 
         await using var linedProof = Context();
@@ -590,7 +590,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
             .Where(m => m.SubscriptionId == subscriptionId && m.Kind == MessagingService.KindActivation)
             .OrderBy(m => m.CreatedAt).ToListAsync();
         Assert.Equal(MessagingService.StatusSkipped, activationNow[^1].Status);
-        Assert.Contains("تراجِعَ التجديدُ", activationNow[^1].Error);
+        OrdinalText.Has("تراجِعَ التجديدُ", activationNow[^1].Error);
         Assert.Equal("Pending", activationNow[0].Status);
 
         var expiryNow = await proof.OutboxMessages.AsNoTracking()

@@ -131,9 +131,9 @@ public sealed class ClientPasswordSyncTests : IAsyncLifetime
             ? source.IndexOf("\n        [Http", start + 10, StringComparison.Ordinal) - start
             : Math.Min(3000, source.Length - start));
 
-        Assert.Contains("[Authorize(Roles = \"Admin\")]", action);
-        Assert.DoesNotContain("password = dto.Password", action);
-        Assert.DoesNotContain("password = set.NewPassword", action);
+        OrdinalText.Has("[Authorize(Roles = \"Admin\")]", action);
+        OrdinalText.Lacks("password = dto.Password", action);
+        OrdinalText.Lacks("password = set.NewPassword", action);
         Assert.Contains("radiusUpdated = set.RadiusSynced", action,
             StringComparison.Ordinal);
     }

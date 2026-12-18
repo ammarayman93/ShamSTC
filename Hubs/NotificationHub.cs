@@ -15,6 +15,14 @@ namespace ISPSystem.Hubs
     [Authorize(Roles = "Admin,Accountant,Support,Employee,Technician,SalesPerson")]
     public class NotificationHub : Hub
     {
+        /// <summary>
+        /// المسارُ الوحيدُ للجرسِ: منه يستخرجُ JwtBearer توكنَ الاستعلامِ وبه تُخريطةُ
+        /// MapHub. كانَ المصدرانِ نصَّينِ مختلفينِ — «/notificationHub» للحارسِ و
+        /// «/hubs/notifications» للخريطةِ — فكلُّ مفاوضةٍ بتوكنٍ في الاستعلامِ على المسارِ
+        /// الذي يسمعُهُ العملاءُ تُردُّ 401، ولا يبلغُ أحدٌ الجرسَ الفوريَّ أصلاً.
+        /// </summary>
+        public const string HubPath = "/hubs/notifications";
+
         public override async Task OnConnectedAsync()
         {
             var userId = Context.UserIdentifier;

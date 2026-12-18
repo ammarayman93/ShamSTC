@@ -38,7 +38,10 @@ namespace ISPSystem.Controllers
             }
         }
 
+        // قائمةُ المصروفاتِ قراءةٌ ماليةٌ لا شاشةُ خدمةٍ: كودُ الكتالوجِ expenses.view هو
+        // ما يمنحُها، ومن لا يملكُها لا يعدُّ الأسطرَ بالمعرّفِ بعدَ أن منعَتهُ القائمةُ.
         [HttpGet]
+        [HasPermission("expenses.view")]
         public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20,
             [FromQuery] int? branchId = null)
         {

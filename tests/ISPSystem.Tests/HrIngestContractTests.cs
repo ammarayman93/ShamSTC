@@ -34,13 +34,13 @@ public sealed class HrIngestContractTests
     {
         var source = File.ReadAllText(RepoFile("Controllers", "HrIngestController.cs"));
 
-        Assert.Contains("[AllowAnonymous]", source);
-        Assert.Contains("[Route(\"api/hr/ingest\")]", source);
-        Assert.Contains("HrIngestAuth.IsConfigured", source);
-        Assert.Contains("HrIngestAuth.Matches", source);
-        Assert.Contains("503", source);
-        Assert.DoesNotContain("ApiPassword", source);
-        Assert.DoesNotContain("ApiUsername", source);
+        OrdinalText.Has("[AllowAnonymous]", source);
+        OrdinalText.Has("[Route(\"api/hr/ingest\")]", source);
+        OrdinalText.Has("HrIngestAuth.IsConfigured", source);
+        OrdinalText.Has("HrIngestAuth.Matches", source);
+        OrdinalText.Has("503", source);
+        OrdinalText.Lacks("ApiPassword", source);
+        OrdinalText.Lacks("ApiUsername", source);
     }
 
     [Fact]
@@ -48,11 +48,11 @@ public sealed class HrIngestContractTests
     {
         var source = File.ReadAllText(RepoFile("Controllers", "HrIngestController.cs"));
 
-        Assert.Contains("SavePunchesAsync", source);
-        Assert.Contains("ExternalId", source);
-        Assert.Contains("device.IsOnline = true", source);
-        Assert.Contains("device.LastSeenAt = DateTime.Now", source);
-        Assert.Contains("device.LastError", source);
+        OrdinalText.Has("SavePunchesAsync", source);
+        OrdinalText.Has("ExternalId", source);
+        OrdinalText.Has("device.IsOnline = true", source);
+        OrdinalText.Has("device.LastSeenAt = DateTime.Now", source);
+        OrdinalText.Has("device.LastError", source);
     }
 
     [Fact]
@@ -63,7 +63,7 @@ public sealed class HrIngestContractTests
         devicesBlock = devicesBlock.Substring(0, devicesBlock.IndexOf("ReportStatus", StringComparison.Ordinal));
 
         Assert.DoesNotContain("Password", devicesBlock, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("pullable", devicesBlock);
+        OrdinalText.Has("pullable", devicesBlock);
     }
 
     [Fact]
@@ -71,12 +71,12 @@ public sealed class HrIngestContractTests
     {
         var source = File.ReadAllText(RepoFile("hr-zk-puller", "puller.py"));
 
-        Assert.Contains("X-Hr-Ingest-Key", source);
-        Assert.Contains("\"externalId\"", source);
-        Assert.Contains("zk:", source);
-        Assert.Contains("api/hr/ingest/punches", source);
-        Assert.Contains("api/hr/ingest/status", source);
-        Assert.Contains("api/hr/ingest/devices", source);
+        OrdinalText.Has("X-Hr-Ingest-Key", source);
+        OrdinalText.Has("\"externalId\"", source);
+        OrdinalText.Has("zk:", source);
+        OrdinalText.Has("api/hr/ingest/punches", source);
+        OrdinalText.Has("api/hr/ingest/status", source);
+        OrdinalText.Has("api/hr/ingest/devices", source);
 
         // المفتاحُ لا يُطبعُ ولا يُسجَّل: من يقرأُ السجلَّ لا يقرأُ الباب.
         // اسمُ المتغيّرِ في رسالةِ خطأٍ مسموحٌ — بعثُ قيمتِه في f-stringٍ أو دمجُها ليس كذلك.
@@ -90,22 +90,22 @@ public sealed class HrIngestContractTests
         var source = File.ReadAllText(RepoFile("docker-compose.yml"));
         var block = source.Substring(source.IndexOf("zk-puller:", StringComparison.Ordinal));
 
-        Assert.Contains("profiles: [\"hr-pull\"]", block);
-        Assert.Contains("network_mode: host", block);
-        Assert.Contains("HrIngest__Key: ${HR_INGEST_KEY:-}", source);
-        Assert.Contains("CURSOR_FILE: /data/cursor.json", block);
-        Assert.Contains("zk_puller_state", source);
+        OrdinalText.Has("profiles: [\"hr-pull\"]", block);
+        OrdinalText.Has("network_mode: host", block);
+        OrdinalText.Has("HrIngest__Key: ${HR_INGEST_KEY:-}", source);
+        OrdinalText.Has("CURSOR_FILE: /data/cursor.json", block);
+        OrdinalText.Has("zk_puller_state", source);
     }
 
     [Fact]
     public void ImagePinsTheLibraryVersionAndEnvExampleShipsNoSecret()
     {
         var dockerfile = File.ReadAllText(RepoFile("hr-zk-puller", "Dockerfile"));
-        Assert.Contains("pyzk==0.9", dockerfile);
+        OrdinalText.Has("pyzk==0.9", dockerfile);
 
         var env = File.ReadAllText(RepoFile(".env.example"));
-        Assert.Contains("\nHR_INGEST_KEY=\n", "\n" + env);
-        Assert.Contains("ZK_COMM_KEY=", env);
-        Assert.Contains("--profile hr-pull", env);
+        OrdinalText.Has("\nHR_INGEST_KEY=\n", "\n" + env);
+        OrdinalText.Has("ZK_COMM_KEY=", env);
+        OrdinalText.Has("--profile hr-pull", env);
     }
 }

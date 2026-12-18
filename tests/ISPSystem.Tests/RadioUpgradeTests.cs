@@ -151,7 +151,7 @@ public sealed class RadioUpgradeTests
 
         var failures = DatabaseUpgrader.Failures;
         Assert.True(failures.Count == 1, $"المتوقع إخفاقُ عبارةٍ واحدةٍ فقط، وقع {failures.Count}");
-        Assert.Contains("FK_RadioDevices_ParentDevice", failures[0]);
+        OrdinalText.Has("FK_RadioDevices_ParentDevice", failures[0]);
 
         // العبارات اللاحقة أكملت: أعمدةُ المرحلة وفهارسُها ومفتاحا PTP أُنشئت.
         Assert.Equal("varchar(16)|NO|Approved", await ColumnMetaAsync(db, "RadioDevices", "Lifecycle"));

@@ -28,8 +28,8 @@ public sealed class LanRadiusOverrideTests
 
         // بلا هذا الشرطِ صارَ التجاوزُ زينةً: `!reset null` فوقَ سطرٍ غيرِ موجودٍ
         // يُهدأُ، والمنافذُ المنشورةُ تُتجاهَلُ معَ شبكةِ المضيفِ بلا شكوى.
-        Assert.Contains("network_mode: host", radius);
-        Assert.DoesNotContain("networks:", radius);
+        OrdinalText.Has("network_mode: host", radius);
+        OrdinalText.Lacks("networks:", radius);
     }
 
     [Fact]
@@ -39,15 +39,15 @@ public sealed class LanRadiusOverrideTests
         var radius = ServiceSlice(text, "radius");
 
         Assert.Matches(@"network_mode:\s*!reset\s+null", radius);
-        Assert.Contains("isp_network", radius);
+        OrdinalText.Has("isp_network", radius);
 
         // 127.0.0.1 هنا يعني راوتراً على شبكةٍ أخرى يقرعُ باباً مغلقاً.
-        Assert.Contains("0.0.0.0:1812:1812/udp", radius);
-        Assert.Contains("0.0.0.0:1813:1813/udp", radius);
-        Assert.DoesNotContain("- \"127.0.0.1:1812", radius);
+        OrdinalText.Has("0.0.0.0:1812:1812/udp", radius);
+        OrdinalText.Has("0.0.0.0:1813:1813/udp", radius);
+        OrdinalText.Lacks("- \"127.0.0.1:1812", radius);
 
         // الشريحةُ لا تحملُ شبكةَ المضيفِ تحتَ أيِّ اسمٍ آخرَ.
-        Assert.DoesNotContain("network_mode: host", radius);
+        OrdinalText.Lacks("network_mode: host", radius);
     }
 
     [Fact]
@@ -58,16 +58,16 @@ public sealed class LanRadiusOverrideTests
         // الضلعُ الأوّلُ: الراديوسُ إلى القاعدةِ. في الأصليِّ `127.0.0.1` (منفذٌ
         // مطبوعٌ على المضيفِ)، وداخلَ الجسرِ ذلكَ العنوانُ حلقةُ الحاويةِ الفارغةِ.
         var radius = ServiceSlice(text, "radius");
-        Assert.Contains("RADIUS_SQL_HOST: mysql", radius);
-        Assert.Contains("RADIUS_SQL_PORT: \"3306\"", radius);
+        OrdinalText.Has("RADIUS_SQL_HOST: mysql", radius);
+        OrdinalText.Has("RADIUS_SQL_PORT: \"3306\"", radius);
         var baseRadius = ServiceSlice(RepoText("docker-compose.yml"), "radius");
-        Assert.Contains("RADIUS_SQL_HOST: 127.0.0.1", baseRadius);
+        OrdinalText.Has("RADIUS_SQL_HOST: 127.0.0.1", baseRadius);
 
         // الضلعُ الثاني: الخلفيَّةُ إلى الراديوسِ. أصليُّها `host.docker.internal`
         // عبرَ `${RADIUS_HOST:-...}`، فلو تُرِكَ لنادتِ الحاويةُ عنواناً لا يسمَعُ.
         var backend = ServiceSlice(text, "backend");
-        Assert.Contains("RadiusServer__Host: isp_radius", backend);
-        Assert.Contains("host.docker.internal", RepoText("docker-compose.yml"));
+        OrdinalText.Has("RadiusServer__Host: isp_radius", backend);
+        OrdinalText.Has("host.docker.internal", RepoText("docker-compose.yml"));
     }
 
     [Fact]
@@ -77,7 +77,7 @@ public sealed class LanRadiusOverrideTests
 
         // ملفٌ لا يُطلَقُ وحدَهُ: بلا الأصليِّ لا صورةَ ولا حجمَ ولا شبكةَ، فيردُّ
         // Docker خطأً غريباً بدلَ أن يقولَ «استخدم -f مرتينِ».
-        Assert.Contains("-f docker-compose.yml -f " + OverrideFile, text);
+        OrdinalText.Has("-f docker-compose.yml -f " + OverrideFile, text);
 
         var offenders = new List<string>();
         foreach (var script in Directory

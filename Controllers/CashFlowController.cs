@@ -16,6 +16,9 @@ namespace ISPSystem.Controllers
     [ApiController]
     [Route("api/cash-flow")]
     [Authorize(Policy = "Staff")]
+    // حركةُ الصناديقِ هي دفترُ النقدةِ نفسُه: قائمةُ الواجهةِ مشروطةٌ بـ cashboxes.view،
+    // فالبوابةُ هنا هي ذاتُها لا إخفاءُ زرٍّ فوقَ مسارٍ مفتوحٍ يقرأُهُ من لا يراه.
+    [HasPermission("cashboxes.view")]
     public class CashFlowController : ControllerBase
     {
         private readonly AppDbContext _context;

@@ -20,7 +20,7 @@ namespace ISPSystem.DTOs
 
         public decimal Amount { get; set; }
 
-        /// <summary>assertion اختيارية: Center | Custodian — تُطابَق مع الصندوق.</summary>
+        /// <summary>assertion اختيارية: Branch | Custodian — تُطابَق مع الصندوق (صندوقُ المركزِ بلا حاملٍ هو Branch).</summary>
         [StringLength(16)]
         public string Kind { get; set; }
 

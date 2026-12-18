@@ -150,7 +150,7 @@ public sealed class ClientUsernameRenameTests : IAsyncLifetime
         await transaction.RollbackAsync();
 
         Assert.False(rename.Renamed);
-        Assert.Contains("محجوز", rename.Error);
+        OrdinalText.Has("محجوز", rename.Error, "الرفضُ يسمّي الاسمَ محجوزاً");
         Assert.True(await CountRowsAsync("radcheck", oldUser) >= 2);
         Assert.Equal("11111", await SingleAsync("radcheck", "value", oldUser, "attribute", "Cleartext-Password"));
         Assert.Equal("99999", await SingleAsync("radcheck", "value", newUser, "attribute", "Cleartext-Password"));
@@ -197,7 +197,7 @@ public sealed class ClientUsernameRenameTests : IAsyncLifetime
         await transaction.RollbackAsync();
 
         Assert.False(rename.Renamed);
-        Assert.Contains("سجل", rename.Error);
+        OrdinalText.Has("سجل", rename.Error, "الرفضُ يسمّي السجلَّ القديمَ سبباً");
         Assert.True(await CountRowsAsync("radcheck", oldUser) >= 2);
     }
 
@@ -210,10 +210,10 @@ public sealed class ClientUsernameRenameTests : IAsyncLifetime
         var end = source.IndexOf("\n        [Http", start + 10, StringComparison.Ordinal);
         var action = source.Substring(start, end > start ? end - start : Math.Min(9000, source.Length - start));
 
-        Assert.Contains("RenameIdentityInTransactionAsync", action);
-        Assert.Contains("BeginTransactionAsync", action);
-        Assert.Contains("KickClientSession(client, oldUsername)", action);
-        Assert.Contains("SharesDatabase", action);
+        OrdinalText.Has("RenameIdentityInTransactionAsync", action);
+        OrdinalText.Has("BeginTransactionAsync", action);
+        OrdinalText.Has("KickClientSession(client, oldUsername)", action);
+        OrdinalText.Has("SharesDatabase", action);
     }
 
     private RadiusService Service()

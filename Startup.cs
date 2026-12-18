@@ -391,7 +391,7 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                     {
                         var accessToken = context.Request.Query["access_token"];
                         var path = context.HttpContext.Request.Path;
-                        if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments("/notificationHub"))
+                        if (!string.IsNullOrEmpty(accessToken) && path.StartsWithSegments(NotificationHub.HubPath))
                         {
                             context.Token = accessToken;
                         }
@@ -618,9 +618,10 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                     Predicate = r => r.Tags?.Contains("backup") == true
                 }).AllowAnonymous();
                 endpoints.MapControllers();
-                // كان المسار "/notificationHub" بينما خدمة SignalR في الواجهة تتصل بـ
-                // "/hubs/notifications": لو وُصّلت الجرس اليوم فكل اتصال يرفضه السيرفر 404.
-                endpoints.MapHub<NotificationHub>("/hubs/notifications");
+                // المسارُ من المصدرِ الواحدِ NotificationHub.HubPath: قرأَ الحارسُ مساراً حرفيّاً
+                // قديماً وسمعتِ الخريطةُ اسمَ الحزمةِ الصحيحةِ، فكانَ كلُّ توكنٍ في الاستعلامِ على
+                // المسارِ الصحيحِ غيرَ مقروءٍ — 401 لمن يحملُ ورقةً سليمةً.
+                endpoints.MapHub<NotificationHub>(NotificationHub.HubPath);
             });
         }
     }

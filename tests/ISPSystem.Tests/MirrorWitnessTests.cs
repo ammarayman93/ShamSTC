@@ -135,7 +135,7 @@ public sealed class MirrorWitnessTests : IAsyncLifetime
 
         // السببُ داخلَ السطرِ لا في سجلَّ الخادمِ وحدَهُ: شاشةُ التدقيقِ تُفتحُ للناظرِ بعدَ
         // أسبوع، وسجلُّ الحاويةِ تدورُ عليهِ الريحُ.
-        Assert.Contains("ex.Message", witness.Groups["call"].Value);
+        OrdinalText.Has("ex.Message", witness.Groups["call"].Value);
 
         // والحالةُ صراحةً «Failed»: فالمتغيّرُ الافتراضيُّ «Success» ولو تُرِكَ لكانَ
         // «فشلٌ» أخضرَ في عدّادِ الفشلِ، وهوَ بالضبطِ ما أبقَى هذهِ الفجوةَ ثلاثَ جولاتٍ.
@@ -144,8 +144,8 @@ public sealed class MirrorWitnessTests : IAsyncLifetime
         // والأثرُ الكاملُ يبقى في السجلِّ: البابُ يلتقطُ الرسالةَ، والمتتبّعُ يلتقطُ
         // المكدّسَ — لا واحدٌ بدلَ الآخرِ.
         var before = code[..witness.Index];
-        Assert.Contains("catch", before);
-        Assert.Contains("_logger.LogError(ex,", before);
+        OrdinalText.Has("catch", before);
+        OrdinalText.Has("_logger.LogError(ex,", before);
     }
 
     [Fact]
@@ -154,11 +154,11 @@ public sealed class MirrorWitnessTests : IAsyncLifetime
         // عدّادُ الشاشةِ لا يعدُّ السطورَ بل الحالاتِ: «Failed» و«Denied»، فسطرٌ بلا
         // حالةٍ لا تَرَهُ الشاشةُ ولو كانَ نصّهُ «فشلَ الترحيلُ» صريحاً.
         var reader = Source("Controllers", "AuditController.cs");
-        Assert.Contains("a.Outcome == \"Failed\"", reader);
+        OrdinalText.Has("a.Outcome == \"Failed\"", reader);
 
         // والبابُ لا يفتَرِضُ الفشلَ لأحدٍ: افتراضُهُ نجاحٌ، فمن لا يسمّي ينجو صامتاً.
         var door = Source("Services", "AuditService.cs");
-        Assert.Contains("string outcome = \"Success\"", door);
+        OrdinalText.Has("string outcome = \"Success\"", door);
     }
 
     [MySqlFact]
@@ -201,8 +201,8 @@ public sealed class MirrorWitnessTests : IAsyncLifetime
             Assert.Equal("SalesInvoiceCOGS", row.Entity);
             Assert.Equal("Failed", row.Outcome);
             Assert.NotNull(row.Details);
-            Assert.Contains("لم تُرحَّلْ", row.Details);
-            Assert.Contains(causeText, row.Details);
+            OrdinalText.Has("لم تُرحَّلْ", row.Details);
+            OrdinalText.Has(causeText, row.Details);
         }
     }
 

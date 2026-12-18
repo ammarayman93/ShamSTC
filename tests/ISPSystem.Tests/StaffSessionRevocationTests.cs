@@ -336,12 +336,12 @@ public sealed class StaffSessionRevocationTests : IAsyncLifetime
         // قراءةُ النصِ كما يفعلُ PermissionContractTests، لأنَّ بناءَ التطبيقِ كاملًا
         // في هذا الاختبارِ يعني عمّالاً يستطلعُونَ أجهزةً حقيقية.
         var startup = File.ReadAllText(RepoFile("Startup.cs"));
-        Assert.Contains("OnTokenValidated = StaffSessionAuthority.GuardTokenValidatedAsync", startup);
-        Assert.Contains("services.AddScoped<StaffSessionAuthority>();", startup);
-        Assert.Contains("JwtService.ValidationParameters(", startup);
+        OrdinalText.Has("OnTokenValidated = StaffSessionAuthority.GuardTokenValidatedAsync", startup);
+        OrdinalText.Has("services.AddScoped<StaffSessionAuthority>();", startup);
+        OrdinalText.Has("JwtService.ValidationParameters(", startup);
 
         var jwt = File.ReadAllText(RepoFile("Services", "JwtService.cs"));
-        Assert.Contains("new Claim(SessionStampClaim, SessionStamp(user))", jwt);
+        OrdinalText.Has("new Claim(SessionStampClaim, SessionStamp(user))", jwt);
     }
 
     [Fact]
