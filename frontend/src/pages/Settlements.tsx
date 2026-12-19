@@ -27,6 +27,7 @@ interface BoxRow {
   kind: 'Custodian' | 'Branch';
   settled?: number | null;
   settlable: boolean;
+  settlableReason?: string | null;
   hasPending?: boolean;
 }
 
@@ -402,11 +403,16 @@ export default function Settlements() {
           {(options.pendingCount ?? 0) > 0 && (
             <Chip color="warning" variant="outlined" label={`بانتظار الاعتماد: ${options.pendingCount}`} />
           )}
-          {(options.boxes ?? []).filter((b) => !b.settlable && Number(b.balance) > 0).length > 0 && (
+          {(options.boxes ?? []).filter((b) => !b.settlable).length > 0 && (
             <Chip color="error" variant="outlined"
-              label={`محتجَب بعملةٍ أو برصيد: ${(options.boxes ?? []).filter((b) => !b.settlable && Number(b.balance) > 0).length}`} />
+              label={`غير قابلٍ للتصفية الآن: ${(options.boxes ?? []).filter((b) => !b.settlable).length}`} />
           )}
         </Box>
+      )}
+      {/* السببُ من الخادمِ لا من تخمينِ الشاشةِ: زرٌّ يُعطَّلُ بلا جملةٍ يترك الموظفَ
+          يظنُّ أنَّ نظامَهُ معطوبٌ وهوَ في الحقيقةِ ينتظرُ سلفةً أو عدَّ محاسبٍ. */}
+      {options?.mainBox && options.reason && (
+        <Alert severity="warning" sx={{ mb: 2 }}>{options.reason}</Alert>
       )}
       {!canSettle && !canUndo && (
         <Alert severity="info" sx={{ mb: 2 }}>
@@ -654,7 +660,8 @@ export default function Settlements() {
                       ? `لا تُصفّى عملةٌ في صندوقٍ بعملةٍ غيرها: هذا ${currencyLabel(boxCurrency(selectedBox))} والوجهةُ ${currencyLabel(mainCurrency || 'SYP')} — اجعلها حركةَ صرفٍ مستقلة من شاشة الصناديق.`
                       : selectedBox.settlable
                         ? `الرصيدُ الحالي ${priced(selectedBox.balance, selectedBox.currency)} — يُصفّى إلى ${options.mainBox?.name || 'الصندوق الرئيسي'} بـ${currencyLabel(mainCurrency || 'SYP')}.`
-                        : 'رصيدُ هذا الصندوق صفر: التصفيةُ الجزئية تُرفض، والتصفيةُ الكاملة لا تُنشئ سنداً فارغاً.'}
+                        : selectedBox.settlableReason
+                          || 'رصيدُ هذا الصندوق صفر: التصفيةُ الجزئية تُرفض، والتصفيةُ الكاملة لا تُنشئ سنداً فارغاً.'}
                   </Alert>
                 </Grid>
               )}
@@ -710,10 +717,9 @@ export default function Settlements() {
               <TextField fullWidth select size="small" label="صندوق العهدة" value={requestForm.cashBoxId}
                 onChange={(e) => setRequestForm({ ...requestForm, cashBoxId: e.target.value })}>
                 {custodyBoxes.map((b) => (
-                  <MenuItem key={b.id} value={b.id}
-                    disabled={b.hasPending || Number(b.balance) <= 0 || (!!mainCurrency && boxCurrency(b) !== mainCurrency)}>
+                  <MenuItem key={b.id} value={b.id} disabled={!b.settlable}>
                     {`${b.name}${b.custodianName ? ` (${b.custodianName})` : ''} · ${currencyLabel(boxCurrency(b))} · ${priced(b.balance, b.currency)}`}
-                    {b.hasPending ? ' — طلب معلّق' : Number(b.balance) <= 0 ? ' — فارغ' : ''}
+                    {!b.settlable ? ` — ${b.settlableReason || 'غير قابلٍ للتصفية'}` : ''}
                   </MenuItem>
                 ))}
               </TextField>
@@ -725,12 +731,12 @@ export default function Settlements() {
             )}
             {requestBox && (
               <Grid item xs={12}>
-                <Alert severity={requestCurrencyClash ? 'error' : requestBox.hasPending ? 'warning' : 'info'}>
+                <Alert severity={requestCurrencyClash ? 'error' : requestBox.settlable ? 'info' : 'warning'}>
                   {requestCurrencyClash
                     ? `لا تُصفّى عملةٌ في صندوقٍ بعملةٍ غيرها: هذا ${currencyLabel(boxCurrency(requestBox))} والوجهةُ ${currencyLabel(mainCurrency || 'SYP')}.`
-                    : requestBox.hasPending
-                      ? 'لهذا الصندوق طلبُ تفريغٍ معلّق بانتظار المحاسب.'
-                      : `الرصيدُ الدفتري الآن ${priced(requestBox.balance, requestBox.currency)}؛ يُعتمد المبلغُ المعدودُ فعلياً عند الاستلام، والفارقُ يُسجَّل عجزاً على الموظف أو زيادةً مسجَّلة.`}
+                    : requestBox.settlable
+                      ? `الرصيدُ الدفتري الآن ${priced(requestBox.balance, requestBox.currency)}؛ يُعتمد المبلغُ المعدودُ فعلياً عند الاستلام، والفارقُ يُسجَّل عجزاً على الموظف أو زيادةً مسجَّلة.`
+                      : requestBox.settlableReason || 'لا يمكن تفريغُ هذا الصندوق الآن.'}
                 </Alert>
               </Grid>
             )}
@@ -744,7 +750,7 @@ export default function Settlements() {
         <DialogActions>
           <Button onClick={() => setRequestOpen(false)}>إلغاء</Button>
           <Button variant="contained" startIcon={<RequestIcon />} onClick={submitRequest}
-            disabled={!requestBox || requestBox.hasPending || Number(requestBox.balance) <= 0 || requestCurrencyClash}>
+            disabled={!requestBox || !requestBox.settlable || requestCurrencyClash}>
             إرسال الطلب
           </Button>
         </DialogActions>

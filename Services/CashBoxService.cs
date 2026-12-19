@@ -54,7 +54,7 @@ namespace ISPSystem.Services
             if (custodianUserId == null) return;
             if (actorIsSupervisor) return;
             if (actorUserId.HasValue && actorUserId.Value == custodianUserId.Value) return;
-            throw new Exception(
+            throw Rejection.Forbidden(
                 $"«{boxName}» عهدَةُ موظّفٍ آخر — لا يُقيَّد فيها أو منها إلا حاملُ العهدة، " +
                 "أو مشرفٌ بتصفيةٍ مسجّلة");
         }
@@ -350,14 +350,14 @@ namespace ISPSystem.Services
             bool actorIsSupervisor = false)
         {
             if (fromId == toId)
-                throw new Exception("لا يمكن التحويل لنفس الصندوق");
+                throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
             if (amount <= 0)
-                throw new Exception("المبلغ يجب أن يكون أكبر من صفر");
+                throw Rejection.BadRequest("المبلغ يجب أن يكون أكبر من صفر");
 
             var from = await _context.CashBoxes.FindAsync(fromId);
             var to = await _context.CashBoxes.FindAsync(toId);
             if (from == null || to == null)
-                throw new Exception("أحد الصندوقين غير موجود");
+                throw Rejection.BadRequest("أحد الصندوقين غير موجود");
             // التحويل ينقل نقداً بين طرفين: أحدهما خارج مراكزه فالتحويل تسريبٌ لا
             // تسوية، ويُرفَض قبل أن تُفتح المعاملة.
             // وجهةُ المال هنا: صندوقُ عهدةٍ لا يُفرَّغ ولا يُملأ بيدٍ غير حاملها.
@@ -367,13 +367,13 @@ namespace ISPSystem.Services
             _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
             _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
             if (!from.IsActive || !to.IsActive)
-                throw new Exception("أحد الصندوقين غير نشط");
+                throw Rejection.Conflict("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
-                throw new Exception("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
+                throw Rejection.Conflict("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
             // الحاجرُ اختياري لأن التراجع عن تصفية يجب أن يمرّ ولو كان الصندوق
             // المستلِم قد فرّغ بعدها، وإلا بقي الانحراف في الدفتر دائماً.
             if (requireFunds && from.Balance < amount)
-                throw new Exception("رصيد صندوق المصدر غير كافٍ");
+                throw Rejection.Conflict("رصيد صندوق المصدر غير كافٍ");
 
             var note = (notes ?? "").Trim();
             var outTrx = await AddTransactionInternal(from, "Out", amount, null, referenceType,
@@ -420,32 +420,32 @@ namespace ISPSystem.Services
             string notes, int? userId, bool actorIsSupervisor = true)
         {
             if (fromId == toId)
-                throw new Exception("لا يمكن التحويل لنفس الصندوق");
+                throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
             countedAmount = Math.Round(countedAmount, 2);
             if (countedAmount < 0m)
-                throw new Exception("المبلغ المعدود لا يكون سالباً");
+                throw Rejection.BadRequest("المبلغ المعدود لا يكون سالباً");
 
             var from = await LockBoxAsync(fromId);
             var to = await LockBoxAsync(toId);
             if (from == null || to == null)
-                throw new Exception("أحد الصندوقين غير موجود");
+                throw Rejection.BadRequest("أحد الصندوقين غير موجود");
             EnsureCustodyAllowed(from, userId, actorIsSupervisor);
             EnsureCustodyAllowed(to, userId, actorIsSupervisor);
             var scope = await _branches.CurrentAsync();
             _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
             _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
             if (!from.IsActive || !to.IsActive)
-                throw new Exception("أحد الصندوقين غير نشط");
+                throw Rejection.Conflict("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
-                throw new Exception("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
+                throw Rejection.Conflict("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
 
             var bookAmount = Math.Round(from.Balance, 2);
             if (bookAmount <= 0m)
-                throw new Exception($"لا رصيد في «{from.Name}» لتفريغه");
+                throw Rejection.Conflict($"لا رصيد في «{from.Name}» لتفريغه");
 
             var reference = $"AUTO-STL-{referenceId}";
             if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference))
-                throw new Exception($"قيد السند «{reference}» مرحَّل من قبل — السند لا يُعتمد مرتين");
+                throw Rejection.Conflict($"قيد السند «{reference}» مرحَّل من قبل — السند لا يُعتمد مرتين");
 
             var note = (notes ?? "").Trim();
             var outTrx = await AddTransactionInternal(from, "Out", bookAmount, null, "Settlement",
@@ -506,29 +506,29 @@ namespace ISPSystem.Services
             string notes, int? userId, bool actorIsSupervisor = true)
         {
             if (fromId == toId)
-                throw new Exception("لا يمكن التحويل لنفس الصندوق");
+                throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
             bookAmount = Math.Round(bookAmount, 2);
             countedAmount = Math.Round(countedAmount, 2);
             if (bookAmount <= 0m)
-                throw new Exception("مبلغ التراجع يجب أن يكون أكبر من صفر");
+                throw Rejection.BadRequest("مبلغ التراجع يجب أن يكون أكبر من صفر");
 
             var from = await LockBoxAsync(fromId);
             var to = await LockBoxAsync(toId);
             if (from == null || to == null)
-                throw new Exception("أحد الصندوقين غير موجود");
+                throw Rejection.BadRequest("أحد الصندوقين غير موجود");
             EnsureCustodyAllowed(from, userId, actorIsSupervisor);
             EnsureCustodyAllowed(to, userId, actorIsSupervisor);
             var scope = await _branches.CurrentAsync();
             _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
             _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
             if (!from.IsActive || !to.IsActive)
-                throw new Exception("أحد الصندوقين غير نشط");
+                throw Rejection.Conflict("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
-                throw new Exception("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
+                throw Rejection.Conflict("لا يُحوَّل المال بين صندوقين بعملتين مختلفتين — استخدم حركة صرف مستقلة");
 
             var reference = $"AUTO-STL-REV-{referenceId}";
             if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference))
-                throw new Exception($"قيد تراجع السند «{reference}» مرحَّل من قبل");
+                throw Rejection.Conflict($"قيد تراجع السند «{reference}» مرحَّل من قبل");
 
             var note = (notes ?? "").Trim();
             var fromInTrx = await AddTransactionInternal(from, "In", bookAmount, null, "Settlement",
@@ -809,9 +809,9 @@ namespace ISPSystem.Services
             bool actorIsSupervisor = false)
         {
             if (amount <= 0m)
-                throw new Exception("مبلغ التسوية يجب أن يكون أكبر من صفر");
+                throw Rejection.BadRequest("مبلغ التسوية يجب أن يكون أكبر من صفر");
             if (direction != "In" && direction != "Out")
-                throw new Exception("الاتجاه يجب أن يكون In أو Out");
+                throw Rejection.BadRequest("الاتجاه يجب أن يكون In أو Out");
 
             var sourceCurrency = InvoiceCurrency.Normalize(documentCurrency);
             var boxCurrency = InvoiceCurrency.Normalize(settlementCurrency);
@@ -832,12 +832,12 @@ namespace ISPSystem.Services
             {
                 var box = await LockBoxAsync(cashBoxId);
                 if (box == null || !box.IsActive)
-                    throw new Exception("الصندوق غير موجود أو غير نشط");
+                    throw Rejection.Conflict("الصندوق غير موجود أو غير نشط");
                 EnsureCustodyAllowed(box, userId, actorIsSupervisor);
                 _branches.EnsureAssetVisible(await _branches.CurrentAsync(),
                     box.BranchId, "الصندوق", box.CustodianUserId);
                 if (direction == "Out" && box.Balance < boxAmount)
-                    throw new Exception($"رصيد {box.Name} غير كافٍ");
+                    throw Rejection.Conflict($"رصيد {box.Name} غير كافٍ");
 
                 box.Balance = Math.Round(box.Balance + (direction == "In" ? boxAmount : -boxAmount), 2);
                 var trx = new CashBoxTransaction

@@ -6,6 +6,7 @@ using ISPSystem.Helpers;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace ISPSystem.Controllers
 {
@@ -22,11 +23,14 @@ namespace ISPSystem.Controllers
     {
         private readonly SettlementService _service;
         private readonly AuditService _audit;
+        private readonly ILogger<SettlementsController> _logger;
 
-        public SettlementsController(SettlementService service, AuditService audit)
+        public SettlementsController(SettlementService service, AuditService audit,
+            ILogger<SettlementsController> logger)
         {
             _service = service;
             _audit = audit;
+            _logger = logger;
         }
 
         private int? CurrentUserId
@@ -45,6 +49,36 @@ namespace ISPSystem.Controllers
         /// أما حاملُ العهدة فيمرّ من بوّابة الصلاحية لا من هنا.
         /// </summary>
         private bool IsSupervisor => User.IsInRole("Admin") || User.IsInRole("Accountant");
+
+        /// <summary>
+        /// رفضُ محاولةٍ برمزِه وأثرِهِ في السجلِّ.
+        ///
+        /// الرمزُ لا يُختَرعُ هنا: خدمةُ العهدةِ ترفعه معَ جملتِها، فـ«ليسَ مركزَك» 403
+        /// و«السندُ معتمدٌ أصلاً» 409 و«المبلغُ لا يطابقُ العدَّ» 400 — والموظفُ الذي
+        /// يسمعُ 400 لكلِّها يظنُّ أنَّهُ أخطأَ في الكتابةِ فيعيدُ المحاولةَ ألفاً.
+        /// الاستثناءُ غيرُ الموسومِ والغيرُ مكتوبٍ بيدِ الخدمةِ عطلٌ لا قرارٌ: لا يُرمى
+        /// نصُّ القاعدةِ أمامَهُ، ويُبلَّغُ بمكانِهِ من السجلِّ.
+        /// </summary>
+        private async Task<IActionResult> RefusedAsync(string attempt, string entity, int entityId, Exception ex)
+        {
+            var status = Rejection.StatusOf(ex);
+            if (status == null && ex.GetType() != typeof(Exception))
+            {
+                _logger.LogError(ex, "عطلٌ في {Attempt} على {Entity}#{EntityId}", attempt, entity, entityId);
+                await _audit.LogRejection($"{attempt}/Faulted", entity, entityId, ex.Message, "Failed");
+                return StatusCode(500, ApiResponse<string>.Fail(
+                    $"تعذّرَ {attempt} — السببُ في سجلِّ النظامِ، فلا تُعِدِ المحاولةَ قبلَ مراجعتِهِ."));
+            }
+
+            var code = status ?? 400;
+            await _audit.LogRejection($"{attempt}/Refused", entity, entityId, ex.Message,
+                code == 403 ? "Denied" : "Failed");
+            return StatusCode(code, ApiResponse<string>.Fail(ex.Message));
+        }
+
+        /// <summary>النطاقُ رفضٌ صلاحيٌّ لا عطلٌ: يُترَكُ للموسِطةِ رمزُ 403، ويُشہَدُ عليهِ هنا.</summary>
+        private Task ScopeDeniedAsync(string attempt, Exception ex) =>
+            _audit.LogRejection($"{attempt}/Refused", "BranchScope", 0, ex.Message, "Denied");
 
         [HttpGet]
         public async Task<IActionResult> GetAll([FromQuery] int? branchId, [FromQuery] int? custodianUserId,
@@ -82,10 +116,14 @@ namespace ISPSystem.Controllers
                     (string.IsNullOrWhiteSpace(s.Notes) ? "" : $" — {s.Notes}"));
                 return Ok(ApiResponse<SettlementDto>.Ok(s, "تمت التصفية"));
             }
-            catch (BranchScopeException) { throw; }
+            catch (BranchScopeException ex)
+            {
+                await ScopeDeniedAsync("SettleCustody", ex);
+                throw;
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return await RefusedAsync("SettleCustody", "CashBox", dto?.FromCashBoxId ?? 0, ex);
             }
         }
 
@@ -101,10 +139,14 @@ namespace ISPSystem.Controllers
                 return Ok(ApiResponse<SettlementDto>.Ok(s,
                     "تم إرسال طلب تفريغ العهدة — بانتظار مراجعة المحاسب وعدّه واعتماده"));
             }
-            catch (BranchScopeException) { throw; }
+            catch (BranchScopeException ex)
+            {
+                await ScopeDeniedAsync("RequestHandover", ex);
+                throw;
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return await RefusedAsync("RequestHandover", "CashBox", dto?.CashBoxId ?? 0, ex);
             }
         }
 
@@ -122,10 +164,14 @@ namespace ISPSystem.Controllers
                     (s.SurplusAmount > 0 ? $" — زيادة {s.SurplusAmount:N2}" : ""));
                 return Ok(ApiResponse<SettlementDto>.Ok(s, "تم اعتماد استلام العهدة وتفريغ الصندوق"));
             }
-            catch (BranchScopeException) { throw; }
+            catch (BranchScopeException ex)
+            {
+                await ScopeDeniedAsync("ApproveHandover", ex);
+                throw;
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return await RefusedAsync("ApproveHandover", "BranchSettlement", id, ex);
             }
         }
 
@@ -141,10 +187,14 @@ namespace ISPSystem.Controllers
                     $"رفض طلب تفريغ عهدة {s.Number} — {dto?.Reason}");
                 return Ok(ApiResponse<SettlementDto>.Ok(s, "تم رفض طلب تفريغ العهدة"));
             }
-            catch (BranchScopeException) { throw; }
+            catch (BranchScopeException ex)
+            {
+                await ScopeDeniedAsync("RejectHandover", ex);
+                throw;
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return await RefusedAsync("RejectHandover", "BranchSettlement", id, ex);
             }
         }
 
@@ -159,10 +209,14 @@ namespace ISPSystem.Controllers
                     $"سلفة/عهدة إضافية {r.Amount:N2} {r.Currency} — الرصيد بعدها {r.BalanceAfter:N2} — {dto?.Notes}");
                 return Ok(ApiResponse<CustodyAdvanceResultDto>.Ok(r, "سُجّلت السلفة/العهدة الإضافية حركةً واردةً مقابل ذمة الموظف"));
             }
-            catch (BranchScopeException) { throw; }
+            catch (BranchScopeException ex)
+            {
+                await ScopeDeniedAsync("CustodyAdvance", ex);
+                throw;
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return await RefusedAsync("CustodyAdvance", "CashBox", dto?.CashBoxId ?? 0, ex);
             }
         }
 
@@ -178,10 +232,14 @@ namespace ISPSystem.Controllers
                     $"تراجع عن {s.Number} ({s.Amount:N2}) — {dto?.Reason}");
                 return Ok(ApiResponse<SettlementDto>.Ok(s, "تم التراجع عن التصفية"));
             }
-            catch (BranchScopeException) { throw; }
+            catch (BranchScopeException ex)
+            {
+                await ScopeDeniedAsync("UndoSettlement", ex);
+                throw;
+            }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return await RefusedAsync("UndoSettlement", "BranchSettlement", id, ex);
             }
         }
     }
