@@ -26,6 +26,22 @@
 #     (حجمُ النسخِ على السيرفرِ وقواعدُ البياناتِ لا يمسُّها أحدٌ من هنا).
 #   - لا ولمسةَ على خدمتِك المحليّةِ إطلاقاً: الأمرُ كلُّه ssh جهةَ السيرفر.
 # ============================================================================
+# بديلٌ أخفُّ عندَما يكونُ commit مدفوعاً ولا عملَ غيرَ مدفوع:
+#
+#   git archive --format=tar.gz <commit> > /tmp/deploy.tar.gz
+#   scp /tmp/deploy.tar.gz root@IP:/tmp/
+#   ssh root@IP 'cd /root/ShamSTC && tar xzf /tmp/deploy.tar.gz'
+#
+# تحذير: أعضاءُ git archive في هذا المستودعِ بلا بادئةٍ (Controllers/X.cs لا
+# ShamSTC/Controllers/X.cs)، فيُستخرجونَ بـ tar xzf بلا --strip-components.
+# استعمالُ --strip-components=1 يقطعُ أولَ جزءٍ من كلِّ مسارٍ فيُفسدُ الشجرة:
+#   • tests/ISPSystem.Tests/X.cs → ISPSystem.Tests/X.cs في الجذر
+#     (يتداخلُ مع ISPSystem.csproj فيفشلُ dotnet publish)
+#   • Dockerfile → يُمحى (يتحوّلُ البناءُ إلى جسرِ واتساب)
+#   • Services/X.cs → X.cs في الجذر (أنواعٌ مكررة)
+# إن حصلَ هذا: استخراجٌ إلى مجلدٍ نظيفٍ بلا --strip-components ثم تبديلُ
+# /root/ShamSTC بالكامل مع حفظِ .env و infra/wireguard/config/.
+# ============================================================================
 set -u
 TARGET="${1:-}"
 # --help قبلَ أيِّ شيءٍ: وإلا صارَ نصَّ الـ TARGET وفشلَ بفحصِ الصيغة

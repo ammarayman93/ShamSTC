@@ -210,6 +210,25 @@ docker compose logs --tail=80 backend
 curl -fsS http://127.0.0.1:5000/health
 ```
 
+### 4.1) النشر عبر `git archive` (عندما لا توجد `.git` على السيرفر)
+
+السيرفر لا يحوي `.git` — الشجرةُ تصلُ أرشيفاً لا `git pull`. الأمرُ الذي يعمل:
+
+```bash
+# من جهازِك (الذي فيه المستودع):
+git archive --format=tar.gz <commit> > /tmp/deploy.tar.gz
+scp /tmp/deploy.tar.gz root@IP:/tmp/
+# على السيرفر:
+cd /root/ShamSTC && tar xzf /tmp/deploy.tar.gz   # بلا --strip-components
+docker compose build backend frontend
+docker compose -f docker-compose.yml -f infra/rclone/docker-compose.offsite.yml up -d backend frontend
+```
+
+**`--strip-components=1` يُفسدُ الشجرة.** أعضاءُ الأرشيفِ بلا بادئة (`Controllers/X.cs` لا `ShamSTC/Controllers/X.cs`)، فالعلامةُ تقطعُ أولَ جزءٍ من كلِّ مسار: `tests/ISPSystem.Tests/X.cs` يصيرُ `ISPSystem.Tests/X.cs` في الجذر (يتداخلُ مع مشروع `.csproj` الرئيسي فيفشلُ `dotnet publish`)، و`Dockerfile` يُمحى تماماً (فيتحوّلُ البناءُ إلى جسرِ واتساب)، و`Services/X.cs` يصيرُ `X.cs` في الجذر (أنواعٌ مكررة). إن حصلَ هذا فعلاجُهُ استخراجٌ إلى مجلدٍ نظيفٍ بلا `--strip-components` ثم تبديلُ `/root/ShamSTC` بالكامل مع حفظِ `.env` و`infra/wireguard/config/`.
+
+**`up -d` بلا ملفِ rclone يُسقِطُ النسخَ الخارجي.** `docker compose up -d backend` وحدهُ يُعيدُ إنشاءَ الحاويةِ بلا تركيبَي `rclone` فيفشلُ `/health/backup` بعدَ ساعات. الأمرُ الصحيحُ دائماً:
+`docker compose -f docker-compose.yml -f infra/rclone/docker-compose.offsite.yml up -d backend`.
+
 الرجوع للخلف: أوقف الباكند، ثم `POST /api/backup/restore` بملف النسخة، أو
 `docker compose down` بدون `-v` (المجلّدات `mysql_data` و`dataprotection_keys` و`backend_backups`
 منفصلة عن الصورة؛ `-v` يحذفها عمداً فيمحو البيانات وحلقة المفاتيح).
