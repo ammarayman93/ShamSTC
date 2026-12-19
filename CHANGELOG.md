@@ -58,6 +58,31 @@
     التسليمِ بانتظارِ قرارِ المالكِ لترتيبِ الأولوياتِ، لأنَّ التغطيةَ الكاملةَ في جولةٍ واحدةٍ
     تُخاطِرُ بكسرِ سيرِ عملٍ قائمٍ إذا لم تكنْ منحُ الأدوارِ مطابقةً للواقعِ.
 
+- **الموجةُ الثانيةُ من صلاحياتِ `[HasPermission]` — 23 نقطةً في 4 وحداتِ تحكم**:
+    أكوادٌ جديدةٌ في `PermissionSeed`: `subscriptions.view`/`create`/`edit`، `settlements.view`/`manage`،
+    `quotations.view`/`manage`، `ptp.view`/`manage`، `branches.view`/`manage`. والموجةُ غطّت:
+    `SubscriptionsController` (5 نقاط: `Create`/`NormalizeExpiryTime`/`GetAll`/`GetById`/`Update`)،
+    `SettlementsController` (7 نقاط: `GetAll`/`Options`/`Statement`/`ApproveHandover`/`RejectHandover`/
+    `CustodyAdvance`/`Undo`)، `QuotationsController` (6 نقاط: `GetAll`/`GetById`/`Create`/`SetStatus`/
+    `Convert`/`Delete`)، `PtpLinksController` (5 نقاط: `GetLinks`/`GetLink`/`CreateLink`/`UpdateLink`/
+    `DeleteLink`). واختبارا `CustodyContractTests` المُحدّثانِ (`SettlementEndpoints` و`HandoverEndpoints`)
+    يتوقعانِ الآن `settlements.manage` على نقاطِ الاعتمادِ والرفضِ والتراجعِ والسلفة. والمنحُ في
+    `DesiredRoleGrants`: `subscriptions.view`/`create` للموظفِ والدعم، `subscriptions.view` للمحاسب،
+    `settlements.view`/`quotations.view`/`manage` للمحاسب، `ptp.view`/`manage` للفني.
+
+- **وسمُ مسارِ الدفعِ بـ `Rejection.*` — 9 نقاطٍ في `CashBoxService`**:
+    `PickSettlementBoxAsync` (نقطتان: صندوقٌ غيرُ موجود، وتضاربُ عملة)، `PickActiveBoxAsync`
+    (3 نقاط: صندوقٌ غيرُ نشط، ولا صندوقَ قبضٍ، وصندوقُ التفعيلاتِ مفقود)، `ManualMovement`
+    (3 نقاط: صندوقٌ غيرُ نشط، واتجاهٌ خاطئ، ورصيدٌ غيرُ كافٍ)، و`EnsureAccountCurrencyAsync`
+    (3 نقاط: حسابٌ مفقود، وتضاربُ عملةِ الحساب). كلها `Rejection.BadRequest` إلا رصيدٍ غيرِ كافٍ
+    فهو `Rejection.Conflict`.
+
+- **إثباتُ عزلِ الإيراداتِ في لوحةِ التحكمِ**:
+    قراءةُ `DashboardController` تُثبتُ أنَّ كلَّ رقمٍ ماليٍّ يمرُّ بـ `_branches.FilterByClient` أو
+    `_branches.Filter`: الإيراداتُ (سطر 118-126)، المصروفاتُ (128-132)، الفواتيرُ (135-143)،
+    `/stats` (241-252)، والمتصلون (77-86) يُحصِرُ الأسماءَ بعملاءِ النطاق. الاستثناءُ الوحيدُ
+    `lowStockProducts` (304) — المخزونُ شركةٌ لا فرعٌ (مُعلَّلٌ بالتعليق).
+
 - **توثيقُ `SecretProtector` و`RadiusDbContext` (الخطوةُ 5)**:
     `SecretProtector` يُستخدَم في ثلاثةِ مواضعَ: `AppDbContext` (حقنٌ في الباني)، و`AppDbContextFactory`
     (إنشاءٌ مباشرٌ للأدواتِ)، و`EncryptedSecretConverter` (حقنٌ لتشفيرِ الحقولِ). أيُّ تغييرٍ في

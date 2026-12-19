@@ -267,17 +267,17 @@ namespace ISPSystem.Services
         {
             var box = await _context.CashBoxes.FindAsync(dto.CashBoxId);
             if (box == null || !box.IsActive)
-                throw new Exception("الصندوق غير موجود أو غير نشط");
+                throw Rejection.BadRequest("الصندوق غير موجود أو غير نشط");
             // الحركة يدٌ تدخل الصندوق: لا تُقرأ دفاترُ الجار فحسب، لا تُكتب أيضاً.
             EnsureCustodyAllowed(box, userId, actorIsSupervisor);
             _branches.EnsureAssetVisible(await _branches.CurrentAsync(), box.BranchId, "الصندوق", box.CustodianUserId);
 
             var dir = dto.Direction?.Trim();
             if (dir != "In" && dir != "Out")
-                throw new Exception("الاتجاه يجب أن يكون In أو Out");
+                throw Rejection.BadRequest("الاتجاه يجب أن يكون In أو Out");
 
             if (dir == "Out" && box.Balance < dto.Amount)
-                throw new Exception("رصيد الصندوق غير كافٍ");
+                throw Rejection.Conflict("رصيد الصندوق غير كافٍ");
 
             return await SettleReferenceAsync(
                 box.Id, dir, dto.Amount, box.Currency, box.Currency,
@@ -292,15 +292,15 @@ namespace ISPSystem.Services
                 .Where(a => a.Id == accountId.Value)
                 .Select(a => a.Code)
                 .FirstOrDefaultAsync();
-            if (code == null) throw new Exception("حساب الصندوق غير موجود");
+            if (code == null) throw Rejection.BadRequest("حساب الصندوق غير موجود");
 
             var cur = InvoiceCurrency.Normalize(currency);
             var foreignAccount = code is "1103" or "1105";
             var baseAccount = code is "1101" or "1102" or "1104";
             if (foreignAccount && cur == InvoiceCurrency.Base)
-                throw new Exception("حساب صندوق العملات لا يمكن ربطه بصندوق ليرة");
+                throw Rejection.BadRequest("حساب صندوق العملات لا يمكن ربطه بصندوق ليرة");
             if (baseAccount && cur != InvoiceCurrency.Base)
-                throw new Exception("حساب النقدية أو البنك لا يمكن ربطه بصندوق عملة أجنبية");
+                throw Rejection.BadRequest("حساب النقدية أو البنك لا يمكن ربطه بصندوق عملة أجنبية");
         }
 
         /// <summary>
@@ -657,10 +657,10 @@ namespace ISPSystem.Services
                 var chosen = await _context.CashBoxes
                     .FirstOrDefaultAsync(c => c.Id == cashBoxId.Value && c.IsActive);
                 if (chosen == null)
-                    throw new Exception("الصندوق غير موجود أو غير نشط");
+                    throw Rejection.BadRequest("الصندوق غير موجود أو غير نشط");
                 var chosenCurrency = InvoiceCurrency.Normalize(chosen.Currency);
                 if (cur != null && cur != chosenCurrency)
-                    throw new Exception(
+                    throw Rejection.BadRequest(
                         $"الصندوق المُختار بـ{InvoiceCurrency.Label(chosenCurrency)} والدفعُ مطلوبٌ بـ{InvoiceCurrency.Label(cur)} — " +
                         "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
                 InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
@@ -690,7 +690,7 @@ namespace ISPSystem.Services
                     actorUserId: actorUserId, actorIsSupervisor: actorIsSupervisor,
                     preferCustody: true);
                 if (picked == null)
-                    throw new Exception(
+                    throw Rejection.BadRequest(
                         $"لا صندوقُ قبضٍ نشطٌ بـ{InvoiceCurrency.Label(cur)} في متناولك — " +
                         "أنشئ صندوقاً بتلك العملة أو اختر صندوقاً بعينِه");
                 return await _context.CashBoxes.FirstAsync(c => c.Id == picked.Id);
@@ -699,7 +699,7 @@ namespace ISPSystem.Services
             var box = await _context.CashBoxes
                 .FirstOrDefaultAsync(c => c.Code == fallbackCode && c.IsActive && c.CustodianUserId == null);
             if (box == null)
-                throw new Exception($"صندوق التفعيلات ({fallbackCode}) غير موجود — أعد تهيئة المحاسبة");
+                throw Rejection.BadRequest($"صندوق التفعيلات ({fallbackCode}) غير موجود — أعد تهيئة المحاسبة");
             return box;
         }
 
@@ -745,10 +745,10 @@ namespace ISPSystem.Services
                     .Where(c => c.Id == cashBoxId.Value)
                     .Select(c => new { c.Id, c.Code, c.Currency, c.BranchId, c.CustodianUserId })
                     .FirstOrDefaultAsync();
-                if (chosen == null) throw new Exception("الصندوق غير موجود");
+                if (chosen == null) throw Rejection.BadRequest("الصندوق غير موجود");
                 var chosenCurrency = InvoiceCurrency.Normalize(chosen.Currency);
                 if (cur != null && cur != chosenCurrency)
-                    throw new Exception(
+                    throw Rejection.BadRequest(
                         $"الصندوق المُختار بـ{InvoiceCurrency.Label(chosenCurrency)} والتسوية مطلوبة بـ{InvoiceCurrency.Label(cur)} — " +
                         "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
                 InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);

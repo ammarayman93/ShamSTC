@@ -33,6 +33,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet]
+        [HasPermission("quotations.view")]
         public async Task<IActionResult> GetAll(
             [FromQuery] string status = null,
             [FromQuery] string search = null,
@@ -45,6 +46,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet("{id}")]
+        [HasPermission("quotations.view")]
         public async Task<IActionResult> GetById(int id)
         {
             var item = await _service.Get(id);
@@ -55,6 +57,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant,Employee")]
+        [HasPermission("quotations.manage")]
         public async Task<IActionResult> Create([FromBody] CreateQuotationDto dto)
         {
             try
@@ -71,6 +74,7 @@ namespace ISPSystem.Controllers
 
         [HttpPut("{id}/status")]
         [Authorize(Roles = "Admin,Accountant,Employee")]
+        [HasPermission("quotations.manage")]
         public async Task<IActionResult> SetStatus(int id, [FromBody] UpdateQuotationStatusDto dto)
         {
             try
@@ -89,6 +93,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost("{id}/convert")]
         [Authorize(Roles = "Admin,Accountant,Employee")]
+        [HasPermission("quotations.manage")]
         public async Task<IActionResult> Convert(int id, [FromBody] ConvertQuotationDto dto)
         {
             try
@@ -108,6 +113,7 @@ namespace ISPSystem.Controllers
 
         [HttpDelete("{id}")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("quotations.manage")]
         public async Task<IActionResult> Delete(int id)
         {
             try

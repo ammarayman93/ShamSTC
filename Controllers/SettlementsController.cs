@@ -81,6 +81,7 @@ namespace ISPSystem.Controllers
             _audit.LogRejection($"{attempt}/Refused", "BranchScope", 0, ex.Message, "Denied");
 
         [HttpGet]
+        [HasPermission("settlements.view")]
         public async Task<IActionResult> GetAll([FromQuery] int? branchId, [FromQuery] int? custodianUserId,
             [FromQuery] string status, [FromQuery] DateTime? from, [FromQuery] DateTime? to,
             [FromQuery] int page = 1, [FromQuery] int pageSize = 25)
@@ -91,6 +92,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>ما الذي يُصفّى وإلى أين — يقرأ الصندوقَ لا الطلب.</summary>
         [HttpGet("options")]
+        [HasPermission("settlements.view")]
         public async Task<IActionResult> Options()
         {
             var data = await _service.OptionsAsync();
@@ -98,6 +100,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet("statement/{branchId}")]
+        [HasPermission("settlements.view")]
         public async Task<IActionResult> Statement(int branchId, [FromQuery] DateTime? from, [FromQuery] DateTime? to)
         {
             var data = await _service.StatementAsync(branchId, from, to);
@@ -152,6 +155,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost("{id}/approve")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("settlements.manage")]
         public async Task<IActionResult> ApproveHandover(int id, [FromBody] ApproveHandoverDto dto)
         {
             try
@@ -177,6 +181,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost("{id}/reject")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("settlements.manage")]
         public async Task<IActionResult> RejectHandover(int id, [FromBody] RejectHandoverDto dto)
         {
             try
@@ -200,6 +205,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost("advance")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("settlements.manage")]
         public async Task<IActionResult> CustodyAdvance([FromBody] CustodyAdvanceDto dto)
         {
             try
@@ -222,6 +228,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost("{id}/undo")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("settlements.manage")]
         public async Task<IActionResult> Undo(int id, [FromBody] UndoSettlementDto dto)
         {
             try

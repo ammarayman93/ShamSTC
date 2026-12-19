@@ -26,6 +26,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet]
+        [HasPermission("ptp.view")]
         public async Task<IActionResult> GetLinks([FromQuery] int? towerId,
             [FromQuery] string status, [FromQuery] string search)
         {
@@ -34,6 +35,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet("{id}")]
+        [HasPermission("ptp.view")]
         public async Task<IActionResult> GetLink(int id)
         {
             var link = await _service.GetLink(id);
@@ -42,6 +44,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
+        [HasPermission("ptp.manage")]
         public async Task<IActionResult> CreateLink([FromBody] PtpLinkRequest req)
         {
             try
@@ -56,6 +59,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
+        [HasPermission("ptp.manage")]
         public async Task<IActionResult> UpdateLink(int id, [FromBody] PtpLinkRequest req)
         {
             try
@@ -71,6 +75,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
+        [HasPermission("ptp.manage")]
         public async Task<IActionResult> DeleteLink(int id)
         {
             var ok = await _service.DeleteLink(id);

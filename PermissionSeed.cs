@@ -150,6 +150,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // هذهِ القائمةِ، فيبقى بيدِ Admin وحدهِ حتى يُسنَدَ صراحةً من شاشةِ الصلاحياتِ.
                 P("clients.renew.undo", "تراجع عن تجديد اشتراك", "clients"),
 
+                P("subscriptions.view", "عرض الاشتراكات", "subscriptions"),
+                P("subscriptions.create", "تفعيل اشتراك جديد", "subscriptions"),
+                P("subscriptions.edit", "تعديل الاشتراك", "subscriptions"),
+
                 P("plans.view", "عرض الباقات", "plans"),
                 P("plans.manage", "إدارة الباقات", "plans"),
                 P("mikrotik.view", "عرض أجهزة MikroTik", "mikrotik"),
@@ -176,6 +180,16 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // لوحة المرور والخريطة قراءةٌ صرفة: لا تفصل أحداً ولا تكتب في RADIUS،
                 // فهي حقٌّ واحد لا ثلاث، ومن يراها لا يديرها.
                 P("network.monitor", "لوحة المرور وخريطة الشبكة", "network"),
+
+                // الوصلاتُ النقطية: من يرى الشبكة يرى الوصلات، ومن يغيّرُها
+                // يلمسُ فيزياءَ الهوائيات — حقّان لا واحد.
+                P("ptp.view", "عرض الوصلات النقطية", "network"),
+                P("ptp.manage", "إنشاء وتعديل الوصلات النقطية", "network"),
+
+                // الفروعُ والوكلاء: من يرى الفروعَ لا يُنشِئُ فرعاً جديداً،
+                // ومن يُنشِئُ فرعاً يملكُ بياناتِ الوكلاءِ أيضاً.
+                P("branches.view", "عرض الفروع", "system"),
+                P("branches.manage", "إدارة الفروع والوكلاء", "system"),
 
                 // التحليل قراءةٌ من تلخيصٍ لا من الشبكة: لا يفصل أحداً ولا يلمس راوتراً.
                 // إعادةُ البناء نفسها مقفولةٌ بدور Admin في الكنترولر لا بصلاحية، لأن
@@ -207,6 +221,16 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("accounts.manage", "إدارة الحسابات", "accounting"),
                 P("reports.view", "عرض التقارير", "accounting"),
                 P("reports.financial", "التقارير المالية", "accounting"),
+
+                // التسويةُ والعهدة: من يرى السجلّ لا يوافق على يدٍ فوقَه،
+                // ومن يُصفّي عهدةً لا يوافقُ على تسويةِ غيرِه.
+                P("settlements.view", "عرض سجل التسويات", "accounting"),
+                P("settlements.manage", "اعتماد التسويات والتراجع عنها", "accounting"),
+
+                // عروضُ الأسعارِ مالٌ قبل أن يكونَ عقدًا: من يُنشِئُها ويُلغيها
+                // لا بد أن يرى ما وراءَها.
+                P("quotations.view", "عرض عروض الأسعار", "accounting"),
+                P("quotations.manage", "إنشاء عروض الأسعار وتعديلها", "accounting"),
 
                 // المستودعات تُفتح من المحاسبة لا من الشبكة: الرقم المطلوب هنا رصيدٌ
                 // يُباع، لا عنوانُ IP.
@@ -266,6 +290,7 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // من يُدخل العقد يوثّق هويته؛ الدمج قرار إدارة لا موظف نافذة
                 "clients.verify", "clients.duplicates",
                 "plans.view",
+                "subscriptions.view", "subscriptions.create",
                 "tickets.view", "tickets.manage",
                 "requests.view", "requests.manage",
                 // النافذةُ هي التي ترحّب بالمشترك الجديد وتقرّر أنه أُرسلت له رسالة الانتهاء.
@@ -287,6 +312,7 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "clients.password.view", "clients.password.reset",
                 "clients.verify", "clients.duplicates",
                 "plans.view", "mikrotik.view",
+                "subscriptions.view",
                 "tickets.view", "tickets.manage",
                 "requests.view", "requests.manage",
                 // النافذةُ هي التي ترحّب بالمشترك الجديد وتقرّر أنه أُرسلت له رسالة الانتهاء.
@@ -308,6 +334,8 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "invoices.view", "invoices.create", "invoices.pay",
                 "payments.view", "payments.create",
                 "cashboxes.view", "cashboxes.manage", "cashboxes.settle",
+                "settlements.view",
+                "quotations.view", "quotations.manage",
                 "expenses.view", "expenses.create",
                 "sales.view", "sales.manage",
                 "purchases.view", "purchases.manage",
@@ -323,6 +351,7 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // يضيفُ رؤيةً لأحدٍ لم يرَ، بل يُخرجُ ما يراهُ أصلًا من النظامِ إلى يده.
                 "analytics.export",
                 "plans.view",
+                "subscriptions.view",
                 // التحويل فاتورةً يمسّ المخزون والصندوق، وصلاحيات المبيعات موجودة أصلاً هنا
                 "requests.view", "requests.manage",
                 // الرواتب محصورة بالإدارة والمحاسب؛ أجهزة البصمة (بيانات دخولها) للأدمن فقط
@@ -340,7 +369,7 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             // الفنيُّ يملك الهواء: يغيّر التردد ويفصل القطاع ويوصله في الميدان.
             // والتنبيهاتُ إليه لا إلى المدير: هو من يرى الجرسَ ثم يرفعُ يدَهُ عنهُ باسمِه،
             // ومن يطفِئُ جرساً بلا اسمٍ يُنسَبُ إليهِ يُبقِي العطلَ حيّاً في الظلام.
-            ["Technician"] = new[] { "network.monitor", "radio.view", "radio.manage", "radio.alerts" },
+            ["Technician"] = new[] { "network.monitor", "radio.view", "radio.manage", "radio.alerts", "ptp.view", "ptp.manage" },
         };
 
         /// <summary>

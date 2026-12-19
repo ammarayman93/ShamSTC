@@ -59,6 +59,7 @@ namespace ISPSystem.backend.Controllers
         /// </summary>
         [HttpPost]
         [Authorize(Roles = "Admin,Support,SalesPerson,Employee")]
+        [HasPermission("subscriptions.create")]
         public async Task<IActionResult> Create([FromBody] CreateSubscriptionDto dto)
         {
             if (dto == null)
@@ -238,6 +239,7 @@ namespace ISPSystem.backend.Controllers
         /// </summary>
         [HttpPost("normalize-expiry-time")]
         [Authorize(Roles = "Admin")]
+        [HasPermission("subscriptions.edit")]
         public async Task<IActionResult> NormalizeExpiryTime([FromQuery] bool apply = false, [FromQuery] int take = 2000)
         {
             if (take < 1 || take > 5000) take = 2000;
@@ -320,6 +322,7 @@ namespace ISPSystem.backend.Controllers
 
         [HttpGet]
         [Authorize(Roles = "Admin,Support,Accountant")]
+        [HasPermission("subscriptions.view")]
         public async Task<IActionResult> GetAll()
         {
             var scope = await _branches.CurrentAsync();
@@ -328,6 +331,7 @@ namespace ISPSystem.backend.Controllers
         }
 
         [HttpGet("{id}")]
+        [HasPermission("subscriptions.view")]
         public async Task<IActionResult> GetById(int id)
         {
             var sub = await _service.GetById(id);
@@ -342,6 +346,7 @@ namespace ISPSystem.backend.Controllers
 
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin,Support")]
+        [HasPermission("subscriptions.edit")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateSubscriptionDto dto)
         {
             if (dto == null)

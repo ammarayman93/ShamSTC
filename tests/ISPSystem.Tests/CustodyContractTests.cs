@@ -82,9 +82,9 @@ public sealed class CustodyContractTests
 
         var undoAt = controller.IndexOf("[HttpPost(\"{id}/undo\")]", StringComparison.Ordinal);
         Assert.True(undoAt > 0, "لم يُعثر على منفذِ التراجع.");
-        var undo = controller[undoAt..(undoAt + 240)];
+        var undo = controller[undoAt..(undoAt + 280)];
         Assert.Contains("[Authorize(Roles = \"Admin,Accountant\")]", undo, StringComparison.Ordinal);
-        Assert.DoesNotContain("HasPermission", undo, StringComparison.Ordinal);
+        Assert.Contains("[HasPermission(\"settlements.manage\")]", undo, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -228,9 +228,9 @@ public sealed class CustodyContractTests
         {
             var at = controller.IndexOf($"[HttpPost({route})]", StringComparison.Ordinal);
             Assert.True(at > 0, $"لم يُعثر على منفذ {route}.");
-            var slice = controller[at..(at + 220)];
+            var slice = controller[at..(at + 260)];
             Assert.Contains("[Authorize(Roles = \"Admin,Accountant\")]", slice, StringComparison.Ordinal);
-            Assert.DoesNotContain("HasPermission", slice, StringComparison.Ordinal);
+            Assert.Contains("[HasPermission(\"settlements.manage\")]", slice, StringComparison.Ordinal);
         }
 
         Assert.Contains("ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
