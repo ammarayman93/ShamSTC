@@ -40,6 +40,7 @@ import {
   Refresh as RefreshIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
@@ -80,6 +81,10 @@ interface Invoice {
 
 export default function Invoices() {
   const ask = useConfirm();
+  // عرضٌ لا قرارٌ: الحصرُ بيدِ الخادمِ في InvoiceService، والشاشةُ تشرحُ سببَ السطورِ
+  // الناقصةِ فقط — ومن لا يعرفُ صلاحياتِهِ بعدُ لا يُعلَنُ لهُ شيء.
+  const { isAdmin, hasPermission, permissionsUnknown } = useAuth();
+  const seesAllInvoices = isAdmin || hasPermission('invoices.view.all');
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
   const [total, setTotal] = useState(0);
@@ -392,6 +397,14 @@ export default function Invoices() {
       {branchFilter !== '' && !seeAllBranches && (
         <Alert severity="info" sx={{ mb: 2 }}>
           هذه فواتيرُ مراكزك أنت — لا خيارَ «بلا مركز» عندك، لأن فواتيرَ من لا مركزَ له خارج نطاقك.
+        </Alert>
+      )}
+
+      {!seesAllInvoices && !permissionsUnknown && (
+        <Alert severity="info" sx={{ mb: 2 }}>
+          القائمةُ ما صدرَ عن يدِكَ في مراكزِكَ، إضافةً إلى ما لا صاحبَ له من السطورِ القديمةِ
+          أو ما أصدرَهُ المؤقّتُ. فواتيرُ زملائِكَ في المركزِ نفسِهِ لا تظهرُ هنا — ولها صلاحيةٌ
+          مستقلةٌ باسمِ «عرض كل الفواتير» يمنحُها المديرُ من شاشةِ الموظفين.
         </Alert>
       )}
 

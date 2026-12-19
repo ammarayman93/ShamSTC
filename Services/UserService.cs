@@ -563,7 +563,8 @@ namespace ISPSystem.Services{
                     DueDate = DateTime.Now.AddDays(7),
                     IsPaid = true,
                     PaidAt = DateTime.Now,
-                    Status = "Paid"
+                    Status = "Paid",
+                    CreatedByUserId = _branches.CurrentUserId()
                 };
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();

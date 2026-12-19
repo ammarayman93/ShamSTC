@@ -76,6 +76,7 @@ public sealed class MoneyAccessGuardTests
         var cashFlow = File.ReadAllText(Path.Combine(root, "Controllers", "CashFlowController.cs"));
         var financial = File.ReadAllText(Path.Combine(root, "Controllers", "FinancialController.cs"));
         var expenses = File.ReadAllText(Path.Combine(root, "Controllers", "ExpensesController.cs"));
+        var invoices = File.ReadAllText(Path.Combine(root, "Controllers", "InvoicesController.cs"));
         var nav = File.ReadAllText(Path.Combine(root, "frontend", "src", "components", "Layout.tsx"));
 
         // إجمالياتُ العمرِ تقريرٌ ماليٌّ لا مؤشّرُ يومٍ، واللوحةُ تراها النافذةُ والدعمُ.
@@ -89,6 +90,12 @@ public sealed class MoneyAccessGuardTests
 
         Assert.True(GuardCodes(expenses, "[HttpGet]", out var expense));
         OrdinalText.Has("expenses.view", expense, "قائمةُ المصروفاتِ قراءةٌ محسوبةٌ");
+
+        // قائمةُ الفواتيرِ كانت أدواراً لا صلاحيةً: من مُنحَ «فواتير الاشتراك» فرديّاً
+        // رأى القائمةَ في الواجهةِ ثم طُرِدَ برقمٍ أحمرَ أولَ ضغطةٍ.
+        Assert.True(GuardCodes(invoices, "[HttpGet]", out var invoiceList));
+        OrdinalText.Has("invoices.view", invoiceList, "بوابةُ قائمةِ الفواتيرِ هي كودُ قائمتِها");
+        OrdinalText.Has("'invoices.view'", nav, "شرطُ قائمةِ فواتيرِ الاشتراكِ في الواجهةِ");
 
         // صنفٌ كلُّهُ بحارسٍ واحدٍ: كلُّ ما يُضافُ إلى الماليةِ أو الصناديقِ يولَدُ محروساً.
         OrdinalText.Has("[HasPermission(\"reports.view\", \"reports.financial\")]",

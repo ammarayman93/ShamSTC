@@ -201,6 +201,13 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("analytics.export", "تصدير التحليلات إلى Excel", "analytics"),
 
                 P("invoices.view", "عرض الفواتير", "accounting"),
+                // العرضُ الأوسعُ عقدٌ مستقلٌّ لا تَتمّةٌ لعرضِ المركز: الموظفُ المقيّدُ
+                // يرى في «فواتير الاشتراك» ما صدرَ عن يدِهِ، والمديرُ والمحاسبُ يريانِ
+                // الدفترَ كلَّهُ — المديرُ بتجاوزِ الإدارةِ في PermissionService، والمحاسبُ
+                // بدورِهِ المشرفِ في IsSupervisorRole. تُمنَحُ لمحصّلٍ أو لمديرِ فرعٍ بلا
+                // أن يُرفَعَ إلى دورِ المحاسبِ كلِّهِ، فمنحُ
+                // «invoices.view» وحدَهُ يبقى معناه «ما فعّلْتَهُ أنتَ».
+                P("invoices.view.all", "عرض كل الفواتير لا فواتير تفعيله فقط", "accounting"),
                 P("invoices.create", "إنشاء فاتورة", "accounting"),
                 P("invoices.pay", "سداد فاتورة", "accounting"),
                 P("payments.view", "عرض الدفعات", "accounting"),
@@ -331,7 +338,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             {
                 "dashboard.view",
                 "clients.view",
-                "invoices.view", "invoices.create", "invoices.pay",
+                // الدورُ مشرفٌ في BranchScopeService فيكفيهِ ذلك عملياً، والمنحُ مكتوبٌ
+                // هنا لأن الشاشةَ تُسمّي العقدَ: من يرى دفترَ المحاسبةِ كلَّهُ لا يُحجَبُ
+                // عنهُ سطرٌ لأنَّهُ لم يفعّلْهُ.
+                "invoices.view", "invoices.view.all", "invoices.create", "invoices.pay",
                 "payments.view", "payments.create",
                 "cashboxes.view", "cashboxes.manage", "cashboxes.settle",
                 "settlements.view",

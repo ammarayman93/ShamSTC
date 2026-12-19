@@ -147,6 +147,9 @@ namespace ISPSystem.Services
                     DueDate = sub.EndDate,
                     IsPaid = false,
                     Status = "Pending",
+                    // CreatedByUserId تُترَكُ NULL عمداً: لا إصبعَ إنسانٍ خلفَ هذا السطرِ،
+                    // ونسبتُهُ إلى المديرِ أو إلى صاحبِ المركزِ كذبٌ في السجلِّ المالي.
+                    // الفاتورةُ بلا صاحبٍ تُعرَضُ لكلِّ مَن في مركزِها، فهي مستحقّةٌ عليه.
                     Notes = $"فاتورة تجديد آلية — خطة {sub.Plan.Name}، تنتهي {sub.EndDate:yyyy-MM-dd}"
                 };
 

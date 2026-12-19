@@ -229,7 +229,9 @@ namespace ISPSystem.Services
                 DueDate = DateTime.Now,
                 IsPaid = true,
                 PaidAt = DateTime.Now,
-                Status = "Paid"
+                Status = "Paid",
+                // الفاتورةُ تابعةٌ لسطرِ الرفعِ فكاتبُهُ كاتبُها — لا من فتحَ الصفحة.
+                CreatedByUserId = boost.CreatedBy
             };
             _db.Invoices.Add(invoice);
             await _db.SaveChangesAsync();

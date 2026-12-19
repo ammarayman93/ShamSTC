@@ -125,7 +125,10 @@ namespace ISPSystem.backend.Controllers
                         DueDate = DateTime.Now,
                         IsPaid = true,
                         PaidAt = DateTime.Now,
-                        Status = "Paid"
+                        Status = "Paid",
+                        // التفعيلُ من هذه الشاشةِ بيدِ الموظفِ الذي ظهرَ اسمُهُ في سطرِ
+                        // التجديدِ، فالوسمُ هنا يسمّي الرجلَ نفسه لا الدورَ ولا المركزَ.
+                        CreatedByUserId = ActorId
                     };
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();

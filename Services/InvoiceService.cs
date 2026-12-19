@@ -15,12 +15,69 @@ namespace ISPSystem.Services
         private readonly AppDbContext _context;
         private readonly CashBoxService _cashBoxes;
         private readonly BranchScopeService _branches;
+        private readonly PermissionService _permissions;
 
-        public InvoiceService(AppDbContext context, CashBoxService cashBoxes, BranchScopeService branches)
+        public InvoiceService(AppDbContext context, CashBoxService cashBoxes, BranchScopeService branches,
+            PermissionService permissions)
         {
             _context = context;
             _cashBoxes = cashBoxes;
             _branches = branches;
+            _permissions = permissions;
+        }
+
+        /// <summary>
+        /// هل يرى الطالبُ دفترَ الفواتيرِ كلَّهُ أم فواتيرَ يدِهِ فقط؟
+        ///
+        /// ثلاثُ حالاتٍ تُفتحُ للدفترِ كلِّه: المشرفُ (المديرُ والمحاسبُ — هما مَن يُسألُ
+        /// عن مالِ الشركةِ لا عن صفقةٍ واحدة)، وصاحبُ الصلاحيةِ المخوَّلةِ «invoices.view.all»
+        /// لمَن وسّعَ المالكُ نظرَهُ، وسياقٌ بلا هويّةِ موظفٍ (المؤقّتُ، خدمةٌ خلفيةٌ،
+        /// توكنُ عميلٍ لا يُقرأُ هنا) كعادةِ SeesAsset: المهامُ الخلفيةُ يجبُ أن ترى كلَّ
+        /// المراكز. الباقيُّ — الموظفُ العاديُّ والمقيّدُ — يقرَأُ ما فعّلَهُ هو.
+        /// </summary>
+        private async Task<bool> SeesAllInvoicesAsync(BranchScope scope)
+        {
+            if (scope == null) return true;
+            if (BranchScopeService.IsSupervisorRole(scope.Role)) return true;
+            if (scope.UserId == null) return true;
+            return await _permissions.HasAsync(scope.UserId.Value, "invoices.view.all");
+        }
+
+        /// <summary>
+        /// شرطُ الفاعلِ على استعلامِ الفواتيرِ — يُطبَّقُ مرّةً واحدةً فيقرأُ القائمةَ
+        /// والخلاصةَ معاً، فلا تقولُ «إجماليُّ المدفوعِ» مالاً لا ترى صفّاً منهُ.
+        /// ما بلا صاحبٍ (NULL) يبقى ظاهراً: سطرٌ سبقَ الوسمَ أو فاتورةُ مؤقّتٍ، فحجبُهُ
+        /// يتركُ قائمةَ الموظفِ خاليةً من تاريخِ مركزِهِ كلِّهِ فيظنُّ أنَّ السجلاتٍ مُسِحَت.
+        /// </summary>
+        private async Task<IQueryable<Invoice>> NarrowByActorAsync(IQueryable<Invoice> query, BranchScope scope)
+        {
+            if (await SeesAllInvoicesAsync(scope)) return query;
+            var me = scope.UserId.Value;
+            return query.Where(i => i.CreatedByUserId == null || i.CreatedByUserId == me);
+        }
+
+        /// <summary>
+        /// الحارسُ على السطرِ الواحدِ كما على القائمةِ: منفذٌ بمعرّفٍ مباشر لا يفتحُ ما
+        /// حجبتهُ القائمةُ، وإلا صارَ رقمُ الفاتورةِ في شريطِ العنوانِ تذكرةَ مرورٍ لكلِّ
+        /// فواتيرِ الشركة. رفضٌ (٤٠٣) لا فارغٌ: «لا وجودَ» و«لا إذنَ» جوابان مختلفان.
+        /// </summary>
+        private async Task EnsureActorVisible(BranchScope scope, Invoice invoice)
+        {
+            if (invoice == null) return;
+            if (await SeesAllInvoicesAsync(scope)) return;
+            if (invoice.CreatedByUserId == null || invoice.CreatedByUserId == scope.UserId) return;
+            throw new BranchScopeException("هذه الفاتورة فعّلها موظف آخر وهي خارج ما صدر عنك");
+        }
+
+        /// <summary>
+        /// للمساراتِ التي تقرأُ الفاتورةَ بلا المرورِ بـGetById (تصديرُ pdf مثلاً):
+        /// شرطٌ واحدٌ للحارسين، فلا تُحجَبُ صفٌّ في القائمةِ ويُستخرَجُ ورقاً من عنوانٍ
+        /// مباشرٍ يحملُ اسمَ العميلِ وهاتفَه وعنوانَه ومبلغَه.
+        /// </summary>
+        public async Task EnsureVisibleAsync(Invoice invoice)
+        {
+            if (invoice == null) return;
+            await EnsureActorVisible(await _branches.CurrentAsync(), invoice);
         }
 
         /// <summary>
@@ -82,7 +139,10 @@ namespace ISPSystem.Services
                 Date = DateTime.Now,
                 DueDate = dto.DueDate,
                 IsPaid = false,
-                Status = "Pending"
+                Status = "Pending",
+                // الوسمُ هنا لا في الكنترولر: كلُّ من يصدرُ فاتورةً يدوياً يمرُّ بهذه
+                // البوابة، فلا تُترَكُ صفٌّ بلا فاعلٍ لأن استُدعِيَ من مسارٍ آخر.
+                CreatedByUserId = _branches.CurrentUserId()
             };
 
             _context.Invoices.Add(invoice);
@@ -117,6 +177,9 @@ namespace ISPSystem.Services
             // مركز الفاتورة = مركز عميلها (لا فرع في جدول الفواتير).
             var query = _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope,
                 i => i.ClientId, branchId);
+            // المركزُ وحدهُ لا يكفي: في المركزِ الواحدِ مَن فعّلَ ومَن لم يفعّل. الشرطُ
+            // على نفسِ الاستعلامِ يبقي الخلاصةَ العدديةَ على ما يراهُ صاحبُ الشاشة.
+            query = await NarrowByActorAsync(query, scope);
 
             var byPaid = await query
                 .GroupBy(i => i.IsPaid)
@@ -246,10 +309,15 @@ namespace ISPSystem.Services
                     .ThenInclude(s => s.Plan)
                 .FirstOrDefaultAsync(i => i.Id == id);
 
+            var scope = await _branches.CurrentAsync();
+
             // الحارس هنا لا في الكنترولر: القائمة المرشَّحة تمنح نظرةً، والمنفذ
             // بمعرّفٍ مباشر كان يمنح تعديلاً وسداداً — وحارسٌ واحد يسدّ الاثنين.
             if (invoice != null)
-                await _branches.EnsureClientVisible(await _branches.CurrentAsync(), invoice.ClientId, "الفاتورة");
+            {
+                await _branches.EnsureClientVisible(scope, invoice.ClientId, "الفاتورة");
+                await EnsureActorVisible(scope, invoice);
+            }
 
             return invoice;
         }
@@ -277,6 +345,9 @@ namespace ISPSystem.Services
             // السداد مالٌ داخل صندوق: الفاتورة خارج مراكز الموظّف تُرفض قبل أن يهتزّ
             // أي رصيد، لا تُقْبَض ثم تُخفى عن قائمته فتبدو الدفعُ كأنها لم تسجَل.
             await _branches.EnsureClientVisible(scope, invoice.ClientId, "الفاتورة");
+            // والفاعلُ كالمركز: ما لا يظهرُ في قائمتِهِ لا يُسدَّدُ بمعرّفٍ يعرفُهُ غيرُه،
+            // وإلا كان السدادُ نافذةً تقرأُ ما حجبتَهُ القائمةُ وتُثبِتُ مالاً عليهِ.
+            await EnsureActorVisible(scope, invoice);
 
             if (invoice.IsPaid)
                 throw new Exception("الفاتورة مدفوعة مسبقاً");

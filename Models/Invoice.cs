@@ -20,6 +20,13 @@ namespace ISPSystem.Models
 		public string Status { get; set; } = "Pending";
 		public string Notes { get; set; }
 
+		/// <summary>
+		/// يدُ الموظّفِ الذي أصدرَ الفاتورةَ (تفعيلٌ أو تجديدٌ أو رسمٌ يدويٌّ). NULL
+		/// معناها «لا صاحبَ لها»: سطرٌ قديمٌ سبقَ الوسمَ، أو فاتورةٌ ولّدَها المؤقّتُ
+		/// بلا إصبعِ إنسانٍ — ولا تُنسَبُ تخميناً لأحد.
+		/// </summary>
+		public int? CreatedByUserId { get; set; }
+
 		public int? ResellerId { get; set; }  // موزع البيع (اختياري)
 		public Reseller Reseller { get; set; }
 		// Navigation properties

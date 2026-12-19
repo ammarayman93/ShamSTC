@@ -299,9 +299,16 @@ namespace ISPSystem.Controllers
                     .CountAsync(i => !i.IsPaid && i.DueDate < now)
                 : 0;
 
-            // المخزون رقمُ الشركة لا المركز: بطاقةُ المادة واحدة ورفوفُها لم تُقسَّم بعد
-            // (#117)، فحصرُ العدّاد برفوف النطاق يُنذر بانتهاءٍ لا وجود له.
-            var lowStockProducts = showLowStock
+            // المخزون رقمُ الشركة لا المركز: بطاقةُ المادة واحدةٌ ورفوفُها لم تُقسَّم بعد
+            // (#117) — قياساً: رفٌّ واحدٌ في القاعدةِ بلا مركزٍ وعليهِ كلُّ الأرصدةِ،
+            // فعدٌّ على رفوفِ النطاقِ يُنذِرُ بانتهاءٍ لا وجودَ لهُ. والمالكُ نفى عن
+            // صفحةِ الموظفِ المقيَّدِ أيَّ تجميعٍ عامٍّ على مستوى النظامِ كلِّهِ، فلا
+            // يُعرَضُ لهُ رقمٌ ليس رقمَ مركزِه ولا يُختَرَعُ لهُ رقمٌ آخر: البندُ يخرجُ
+            // من جرسِ المُقيَّدِ غيرِ المشرفِ حتى تُقسَّم الرفوفُ، ويبقى كما هو للمحاسبِ
+            // والمديرِ لأنَّ العهدةَ عليهما.
+            var stockBellForMe = showLowStock
+                && (scope.Unrestricted || BranchScopeService.IsSupervisorRole(scope.Role));
+            var lowStockProducts = stockBellForMe
                 ? await _context.Products.CountAsync(p => p.Quantity <= lowStockAt)
                 : 0;
 

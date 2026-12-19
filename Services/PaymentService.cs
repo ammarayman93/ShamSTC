@@ -246,7 +246,8 @@ namespace ISPSystem.Services
                     IsPaid = true,
                     PaidAt = DateTime.Now,
                     Status = "Paid",
-                    Notes = notes ?? "تحصيل اشتراك"
+                    Notes = notes ?? "تحصيل اشتراك",
+                    CreatedByUserId = userId
                 };
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();

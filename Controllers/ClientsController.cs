@@ -1203,7 +1203,10 @@ namespace ISPSystem.Controllers
                         DueDate = DateTime.Now,
                         IsPaid = true,
                         PaidAt = DateTime.Now,
-                        Status = "Paid"
+                        Status = "Paid",
+                        // التجديدُ قرارُ موظفٍ لا قرارُ المؤقّت: يدهُ هي المسمّى، فتُعرَفُ
+                        // فاتورتُهُ في «فواتير الاشتراك» من بين فواتيرِ مركزِه.
+                        CreatedByUserId = ActorId
                     };
                     _context.Invoices.Add(invoice);
                     await _context.SaveChangesAsync();

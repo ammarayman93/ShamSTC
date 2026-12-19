@@ -64,8 +64,9 @@ public class BranchIsolationTests
             Assert.Single(subs);
 
             // صفحةُ الفواتيرِ محروسةٌ من نفسِ النطاق، لا من فلترٍ ترسلُهُ الواجهة.
+            // اثنانِ لا ثلاثة: فاتورةُ الزميلِ في المركزِ نفسِهِ خارجُ يدِهِ (عقدُ الفاعلِ).
             var page = await db.CreateInvoices(context).GetPagedDetailed(1, 50);
-            Assert.Equal(1, page.Total);
+            Assert.Equal(2, page.Total);
         }
 
         await using (var context = db.CreateContext())
@@ -84,7 +85,8 @@ public class BranchIsolationTests
             Assert.Contains(db.HomelessClientId, allClients);
 
             Assert.Equal(3, (await db.CreateSubscriptions(context).GetAll(scope)).Count);
-            Assert.Equal(2, (await db.CreateInvoices(context).GetPagedDetailed(1, 50)).Total);
+            // أربعٌ كلُّ الدفترِ: المالكُ لا يُحجَبُ عنهُ سطرٌ لأنَّهُ لم يفعّلْهُ.
+            Assert.Equal(4, (await db.CreateInvoices(context).GetPagedDetailed(1, 50)).Total);
         }
     }
 
@@ -371,6 +373,254 @@ public class BranchIsolationTests
             () => branches.StampAsync(scope, db.TartusBranchId));
     }
 
+    // ==================== عقدُ الفاعلِ في «فواتيرِ الاشتراكِ» ====================
+
+    /// <summary>
+    /// في المركزِ الواحدِ مَن فعّلَ ومَن لم يفعّل، والحصرُ المطلوبُ بيدِ المُفعِّلِ لا
+    /// بمركزِهِ وحدَهُ؛ والحقلُ الذي يحملُ تلكَ اليدَ هو Invoice.CreatedByUserId.
+    /// السطورُ الثلاثةُ في حمصَ جميعاً لنفسِ العميل: لو كانَ المركزُ هو الشرطَ لبدَت
+    /// ثلاثتُها، وهي لهُ اثنتانِ — فاتورةُ يدِهِ وسطرٌ لا صاحبَ لهُ.
+    /// </summary>
+    [MySqlFact]
+    public async Task InvoiceRegister_ShowsHisOwnActivationsAndUnownedRows_NotAColleagues()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        // السطرُ المحجوبٌ كائنٌ في القاعدةِ لا مفقودٌ: الحجبُ قرارٌ، ومن أينَ جاءَ القرارُ
+        // يُعرَفُ بمَن كتبَ الحقلَ لا بغيابِ الصفِّ.
+        await using (var probe = db.CreateContext())
+        {
+            var mate = await probe.Invoices.AsNoTracking().SingleAsync(i => i.Id == db.HomsMateInvoiceId);
+            Assert.Equal(db.HomsMateId, mate.CreatedByUserId);
+            var unowned = await probe.Invoices.AsNoTracking().SingleAsync(i => i.Id == db.HomsUnownedInvoiceId);
+            Assert.Null(unowned.CreatedByUserId);
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsStaffId, "Employee");
+            var page = await db.CreateInvoices(context).GetPagedDetailed(1, 50);
+
+            Assert.Equal(new[] { db.HomsInvoiceId, db.HomsUnownedInvoiceId }, Ids(page));
+            // الخلاصةُ العدديةُ على ما يُعرَضُ لا على الجدولِ: ترويسةٌ تجمعُ مالَ سطرٍ
+            // لا تراهُ العينُ خطأٌ في المالِ قبلَ أن تكونَ تسرّباً.
+            Assert.Equal(2, page.Total);
+            Assert.Equal(500_000m, page.UnpaidAmount);
+            Assert.Equal(0m, page.PaidAmount);
+            Assert.Equal(0, page.OverdueCount);
+        }
+
+        // والزميلُ في المركزِ نفسِهِ يرى عكسَها: الشرطُ واحدٌ للطرفينِ لا محاباةَ فيه.
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsMateId, "Employee");
+            Assert.Equal(new[] { db.HomsMateInvoiceId, db.HomsUnownedInvoiceId },
+                Ids(await db.CreateInvoices(context).GetPagedDetailed(1, 50)));
+        }
+
+        // وموظفُ المركزِ الآخرِ لا يزدادُ سطراً واحداً: الحصرُ بالفاعلِ داخلَ النطاقِ لا بدلَ منه.
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.TartusStaffId, "Employee");
+            Assert.Equal(new[] { db.TartusInvoiceId },
+                Ids(await db.CreateInvoices(context).GetPagedDetailed(1, 50)));
+        }
+    }
+
+    /// <summary>
+    /// البابُ الأوسعُ لا يُفتَحُ إلا بمصدرينِ مكتوبينِ في النظامِ لا بترتيبِ الشاشةِ:
+    /// دورُ الإشرافِ (المديرُ والمحاسبُ — مَن يُسألُ عن مالِ الشركةِ كلِّهِ) وقدحٌ صريحٌ
+    /// من الكتالوجِ «invoices.view.all» لمن وسّعَ المالكُ نظرَهُ بلا رفعٍ إلى دورٍ كامل.
+    /// الاتساعُ في اليدِ لا يمدُّ النطاقَ: المحاسبُ المُسنَدُ لحمصَ لا يرى فواتيرَ طرطوس.
+    /// </summary>
+    [MySqlFact]
+    public async Task WiderView_ComesFromSupervisorRoleOrCatalogPermission_NotFromTheBranch()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.AccountantId, "Accountant");
+            var books = await db.CreateInvoices(context).GetPagedDetailed(1, 50);
+            Assert.Equal(new[] { db.HomsInvoiceId, db.HomsMateInvoiceId, db.HomsUnownedInvoiceId }, Ids(books));
+            Assert.DoesNotContain(db.TartusInvoiceId, Ids(books));
+            Assert.Equal(750_000m, books.UnpaidAmount);
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.OwnerId, "Admin");
+            Assert.Equal(4, (await db.CreateInvoices(context).GetPagedDetailed(1, 50)).Total);
+        }
+
+        // الكتالوجُ المزروعُ في القاعدةِ يعرفُ القدحَ الجديدَ — لا في النصِّ وحدَهُ.
+        await using (var context = db.CreateContext())
+        {
+            Assert.Contains("invoices.view.all", await context.Permissions.Select(p => p.Code).ToListAsync());
+            await db.CreatePermissions(context).SetUserPermissionsAsync(db.HomsLeadId,
+                new[] { new UserPermissionItem { Code = "invoices.view.all", IsGranted = true } });
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsLeadId, "Employee");
+            var granted = await db.CreateInvoices(context).GetPagedDetailed(1, 50);
+            Assert.Equal(new[] { db.HomsInvoiceId, db.HomsMateInvoiceId, db.HomsUnownedInvoiceId }, Ids(granted));
+            // والبابُ بمعرّفٍ مباشرٍ يفتحُ على ما فتحتَهُ القائمةُ لا أكثرَ ولا أقلَّ.
+            Assert.NotNull(await db.CreateInvoices(context).GetById(db.HomsMateInvoiceId));
+        }
+
+        // والنزعُ من الشاشةِ نفسِها يعيدُ الحصرَ من فوره: لا ظلَّ لمنحٍ سحَبَهُ مَن منَحَهُ.
+        await using (var context = db.CreateContext())
+        {
+            await db.CreatePermissions(context).SetUserPermissionsAsync(db.HomsLeadId,
+                new[] { new UserPermissionItem { Code = "invoices.view.all", IsGranted = false } });
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsLeadId, "Employee");
+            // ولم يكن لهُ تفعيلٌ في هذا الدفترِ أصلاً، فلمّا رُفِعَ المنحُ لم يبقَ لهُ إلا
+            // سطرٌ لا صاحبَ لهُ: الاتساعُ كان منحةً لا ملكاً، والعقدُ بيدِ المُفعِّلِ وحدها.
+            Assert.Equal(new[] { db.HomsUnownedInvoiceId },
+                Ids(await db.CreateInvoices(context).GetPagedDetailed(1, 50)));
+            await Assert.ThrowsAsync<BranchScopeException>(() =>
+                db.CreateInvoices(context).GetById(db.HomsMateInvoiceId));
+        }
+    }
+
+    /// <summary>
+    /// أثرُ الكاشِ مقيسٌ لا موعودٌ: ذاكرةُ الصلاحياتِ محلّيةٌ بخمسِ دقائقَ («perm:user:{id}»)،
+    /// فالكتابةُ في الجدولِ مباشرةً — لا من شاشةِ الموظفينِ التي تُبطِلُ سطرَ صاحبِها —
+    /// تتركُ الشاشةَ على الجوابِ القديمِ حتى تنقضيَ المدّةُ أو يُبطَلَ المخزَّنُ صراحةً.
+    /// ذاكرةُ النطاقِ («branch:user:{id}») لا تتغيّرُ هنا: المنحُ يُوسّعُ اليدَ لا المركزَ.
+    /// </summary>
+    [MySqlFact]
+    public async Task RawGrantInTable_StaysInvisibleUntilTheCacheDies_TheServicePathInvalidatesIt()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        // القراءةُ الأولى تُثبِتُ الجوابَ في الذاكرةِ، وهي التي تُبطِئُ كلَّ يدٍ تكتبُ بعدها:
+        // بلا منحٍ لا يرى هذا الموظفُ إلا سطراً لا صاحبَ لهُ.
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsLeadId, "Employee");
+            Assert.Equal(1, (await db.CreateInvoices(context).GetPagedDetailed(1, 50)).Total);
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            var permissionId = await context.Permissions
+                .Where(p => p.Code == "invoices.view.all").Select(p => p.Id).SingleAsync();
+            context.UserPermissions.Add(new UserPermission
+            {
+                UserId = db.HomsLeadId,
+                PermissionId = permissionId,
+                IsGranted = true
+            });
+            await context.SaveChangesAsync();
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsLeadId, "Employee");
+            // المنحُ في القاعدةِ حاضرٌ، والشاشةُ على جوابِ ما قبلَهُ: خمسُ دقائقَ لا أكثر.
+            Assert.Equal(1, await context.UserPermissions.CountAsync(u => u.UserId == db.HomsLeadId));
+            Assert.Equal(1, (await db.CreateInvoices(context).GetPagedDetailed(1, 50)).Total);
+        }
+
+        // والإبطالُ الصريحُ — وهو ما تفعلُهُ خدمةُ منحِ الصلاحياتِ — ينقلُ الأثرَ فوراً.
+        await using (var context = db.CreateContext())
+        {
+            db.CreatePermissions(context).InvalidateUser(db.HomsLeadId);
+            db.ActAs(db.HomsLeadId, "Employee");
+            Assert.Equal(3, (await db.CreateInvoices(context).GetPagedDetailed(1, 50)).Total);
+        }
+    }
+
+    /// <summary>
+    /// القائمةُ المحجوبةُ والسطرُ الوحيدُ عقدٌ واحدٌ: لو بقِيَ منفذُ المعرّفِ المباشرِ
+    /// مفتوحاً لصارَ رقمُ الفاتورةِ في شريطِ العنوانِ تذكرةَ مرورٍ للدفترِ كلِّهِ، ولو بقِيَ
+    /// السدادُ مفتوحاً لأدخلَ موظّفٌ مالاً في صندوقِهِ على سطرٍ لا يراهُ في قائمتِه.
+    /// </summary>
+    [MySqlFact]
+    public async Task HiddenInvoice_IsUnreachableById_AndUnpayable_EvenInsideHisOwnBranch()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsStaffId, "Employee");
+            var invoices = db.CreateInvoices(context);
+
+            // العميلُ في نطاقِهِ والمركزُ مركزُهُ: الرافضُ هنا عقدُ الفاعلِ وحدَهُ.
+            var byId = await Assert.ThrowsAsync<BranchScopeException>(() => invoices.GetById(db.HomsMateInvoiceId));
+            OrdinalText.Has("موظف آخر", byId.Message);
+
+            // والمستخرَجُ الورقيُّ يحملُ الاسمَ والهاتفَ والمبلغَ في صفحةٍ واحدة، فبابُهُ محروسٌ.
+            var foreign = await context.Invoices.AsNoTracking().SingleAsync(i => i.Id == db.HomsMateInvoiceId);
+            var door = await Assert.ThrowsAsync<BranchScopeException>(() => invoices.EnsureVisibleAsync(foreign));
+            OrdinalText.Has("موظف آخر", door.Message);
+
+            await Assert.ThrowsAsync<BranchScopeException>(() =>
+                invoices.MarkAsPaid(db.HomsMateInvoiceId, db.HomsStaffId, db.HomsBoxId));
+
+            // وسطرُ يدِهِ وسطرٌ لا صاحبَ لهُ يمرّانِ من الأبوابِ نفسِها بلا استثناء.
+            Assert.NotNull(await invoices.GetById(db.HomsInvoiceId));
+            Assert.NotNull(await invoices.GetById(db.HomsUnownedInvoiceId));
+        }
+
+        await using (var after = db.CreateContext())
+        {
+            Assert.False((await after.Invoices.SingleAsync(i => i.Id == db.HomsMateInvoiceId)).IsPaid);
+            Assert.Equal(0, await after.Payments.CountAsync(p => p.InvoiceId == db.HomsMateInvoiceId));
+            Assert.Equal(1_000_000m, (await after.CashBoxes.SingleAsync(b => b.Id == db.HomsBoxId)).Balance);
+        }
+    }
+
+    /// <summary>
+    /// الحقلُ لا يُملأُ بما ترسلُهُ الواجهةُ عن مستخدمِها بل بهويّةِ الجلسةِ في الباكندِ:
+    /// مَن يصدرُ فاتورةً يوسَمُ سطرُهُ في لحظةِ إصدارِها، فيراهُ في قائمتِهِ ويختفي عن
+    /// قائمَةِ زميلِهِ في المركزِ نفسِه — وهذا هوَ الإثباتُ أنَّ الحقلَ هو «مَن فعّلَ».
+    /// </summary>
+    [MySqlFact]
+    public async Task InvoiceCreatedByService_IsStampedFromTheSession_NotFromWebInput()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        int createdId;
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsStaffId, "Employee");
+            var created = await db.CreateInvoices(context).Create(new CreateInvoiceDto
+            {
+                ClientId = db.HomsClientId,
+                Total = 60_000m,
+                DueDate = DateTime.Now.AddDays(3)
+            });
+            createdId = created.Id;
+            Assert.Equal(db.HomsStaffId, created.CreatedByUserId);
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsStaffId, "Employee");
+            Assert.Contains(createdId, Ids(await db.CreateInvoices(context).GetPagedDetailed(1, 50)));
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsMateId, "Employee");
+            Assert.DoesNotContain(createdId, Ids(await db.CreateInvoices(context).GetPagedDetailed(1, 50)));
+            await Assert.ThrowsAsync<BranchScopeException>(() =>
+                db.CreateInvoices(context).GetById(createdId));
+        }
+    }
+
+    /// <summary>معرفاتُ صفوفِ الصفحةِ لا عددُها: عددٌ مطابقٌ قد يخفي سطراً مكانَهُ سطرٌ.</summary>
+    private static int[] Ids(InvoicePage page) =>
+        page.Rows.Select(r => (int)r.GetType().GetProperty("Id").GetValue(r)).OrderBy(id => id).ToArray();
+
     // ==================== ما هو موجودٌ فعلاً في المخطط ====================
 
     [MySqlFact]
@@ -411,6 +661,8 @@ public class BranchIsolationTests
         public int TartusBranchId { get; private set; }
         public int OwnerId { get; private set; }
         public int HomsStaffId { get; private set; }
+        public int HomsMateId { get; private set; }
+        public int HomsLeadId { get; private set; }
         public int TartusStaffId { get; private set; }
         public int AccountantId { get; private set; }
         public int UnassignedStaffId { get; private set; }
@@ -425,6 +677,8 @@ public class BranchIsolationTests
         public int SharedShelfId { get; private set; }
         public int HomsInvoiceId { get; private set; }
         public int TartusInvoiceId { get; private set; }
+        public int HomsMateInvoiceId { get; private set; }
+        public int HomsUnownedInvoiceId { get; private set; }
 
         private ScopePlate(string adminConnectionString, string databaseName,
             DbContextOptions<AppDbContext> options, SecretProtector secrets)
@@ -460,6 +714,10 @@ public class BranchIsolationTests
             {
                 await using var context = plate.CreateContext();
                 await context.Database.EnsureCreatedAsync();
+                // الكتالوجُ الحقيقيُّ بأدوارِهِ، لا قائمةٌ يكتبُها الاختبارُ: المنحُ المُثبَتُ
+                // هنا هو المنحُ الذي يُقرأُ عندِ الإقلاع، فأكوادُ الصلاحياتِ الجديدةُ
+                // تُختبَرُ وهي تُزرَعُ لا وهي مُفترضة.
+                PermissionSeed.Seed(context);
                 await new AccountingService(context).InitializeDefaultChartOfAccountsAsync();
                 await plate.SeedAsync(context);
                 return plate;
@@ -498,8 +756,10 @@ public class BranchIsolationTests
             new(context, CreateAccounting(context), CreateBranches(context),
                 NullLogger<CashBoxService>.Instance, CreateAudit(context));
 
+        public PermissionService CreatePermissions(AppDbContext context) => new(context, _cache);
+
         public InvoiceService CreateInvoices(AppDbContext context) =>
-            new(context, CreateCashBoxes(context), CreateBranches(context));
+            new(context, CreateCashBoxes(context), CreateBranches(context), CreatePermissions(context));
 
         public ExpenseService CreateExpenses(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateAudit(context), CreateBranches(context));
@@ -531,6 +791,10 @@ public class BranchIsolationTests
 
             OwnerId = (await AddUserAsync(context, "owner@test", "Admin", "All", null)).Id;
             HomsStaffId = (await AddUserAsync(context, "homs@test", "Employee", "Assigned", HomsBranchId)).Id;
+            // زميلانِ في المركزِ نفسِه: عقدُ الفاعلِ لا محورُ المركزِ هو الذي يفصلُ بينهما،
+            // فبلا هذينِ السطرينِ يظلُّ «ما فعّلَهُ غيري» فرضيةً لا مقيساً.
+            HomsMateId = (await AddUserAsync(context, "homs-mate@test", "Employee", "Assigned", HomsBranchId)).Id;
+            HomsLeadId = (await AddUserAsync(context, "homs-lead@test", "Employee", "Assigned", HomsBranchId)).Id;
             TartusStaffId = (await AddUserAsync(context, "tartus@test", "Employee", "Assigned", TartusBranchId)).Id;
             AccountantId = (await AddUserAsync(context, "acc@test", "Accountant", "Assigned", HomsBranchId)).Id;
             UnassignedStaffId = (await AddUserAsync(context, "orphan@test", "Employee", "Assigned", null)).Id;
@@ -574,8 +838,13 @@ public class BranchIsolationTests
             TartusShelfId = (await AddWarehouseAsync(context, "WH-TRS", "رفُّ طرطوس", TartusBranchId)).Id;
             SharedShelfId = (await AddWarehouseAsync(context, "WH-GEN", "الرفُّ المشترك", null)).Id;
 
-            HomsInvoiceId = (await AddInvoiceAsync(context, HomsClientId, plan)).Id;
-            TartusInvoiceId = (await AddInvoiceAsync(context, TartusClientId, plan)).Id;
+            // كلُّ فاتورةٍ بيدِ مَن أصدرَها، سوى واحدةٍ بلا صاحبٍ: سطراً قديماً أو سطرَ
+            // مؤقّتٍ — وشرطُ القراءةِ يُبقي «بلا صاحبٍ» ظاهرةً وإلا خلت قائمةُ الموظفِ
+            // من تاريخِ مركزِهِ كلِّهِ.
+            HomsInvoiceId = (await AddInvoiceAsync(context, HomsClientId, plan, HomsStaffId)).Id;
+            HomsMateInvoiceId = (await AddInvoiceAsync(context, HomsClientId, plan, HomsMateId)).Id;
+            HomsUnownedInvoiceId = (await AddInvoiceAsync(context, HomsClientId, plan)).Id;
+            TartusInvoiceId = (await AddInvoiceAsync(context, TartusClientId, plan, TartusStaffId)).Id;
 
             await context.SaveChangesAsync();
         }
@@ -661,7 +930,8 @@ public class BranchIsolationTests
             return warehouse;
         }
 
-        private static async Task<Invoice> AddInvoiceAsync(AppDbContext context, int clientId, Plan plan)
+        private static async Task<Invoice> AddInvoiceAsync(AppDbContext context, int clientId, Plan plan,
+            int? actorId = null)
         {
             var invoice = new Invoice
             {
@@ -672,7 +942,8 @@ public class BranchIsolationTests
                 Date = DateTime.Now,
                 DueDate = DateTime.Now.AddDays(7),
                 IsPaid = false,
-                Status = "Pending"
+                Status = "Pending",
+                CreatedByUserId = actorId
             };
             context.Invoices.Add(invoice);
             await context.SaveChangesAsync();

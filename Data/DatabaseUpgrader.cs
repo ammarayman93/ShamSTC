@@ -2753,6 +2753,36 @@ namespace ISPSystem.Data
                 if (TableExists("SubscriptionRenewals") && !ColumnExists("SubscriptionRenewals", "OldTempDaysGranted"))
                     Exec("ALTER TABLE SubscriptionRenewals ADD COLUMN OldTempDaysGranted INT NOT NULL DEFAULT 0");
 
+                // ===== يدُ الموظّفِ على الفاتورةِ =====
+                // «فواتيرُ الاشتراك» كانت دفترَ المركزِ كلّه، فيرى الموظّفُ فواتيرَ لم
+                // يفعّلْها. الحصرُ بفاعلٍ لا بمركزٍ فقط: فاتورةٌ في مركزِهِ صنعَتْها يدُ
+                // زميلِه. لا مفتاحَ أجنبيَّ على Users كسابقِهِ في SpeedBoosts — الموظفُ
+                // قد يُحذفُ والسجلُّ الماليُّ يبقى. العمودُ إضافيٌّ فقط، فالقاعدةُ القائمةُ
+                // لا تُبنى من جديد، والصفوفُ القديمةُ تبقى بلا صاحبٍ حتى يثبتَ الدليلُ.
+                if (TableExists("Invoices") && !ColumnExists("Invoices", "CreatedByUserId"))
+                    Exec("ALTER TABLE Invoices ADD COLUMN CreatedByUserId INT NULL");
+
+                if (ColumnExists("Invoices", "CreatedByUserId"))
+                {
+                    CreateIndex("Invoices", "IX_Invoices_CreatedByUserId", "(CreatedByUserId)");
+
+                    // الترحيلُ بالدليلِ لا بالتخمين: دفترُ التجديدِ هو السطرُ الوحيدُ الذي
+                    // كان يحملُ اسمَ المنفّذِ (PerformedBy)، فالفاتورةُ المرتبطةُ به تُنسَبُ
+                    // إلى صاحبِ ذلك الاسمِ بحرفيّتِهِ — اسمُ الموظفِ فريدٌ في الجدولِ،
+                    // والمقارنةُ حسّاسةٌ للكبيرِ والصغيرِ كي لا يخلطَ «ammar» «Ammar».
+                    // ما لا دليلَ عليهِ يبقى NULL: إخفاؤهُ عن الموظّفِ يتركُ قائمتَهُ
+                    // فارغةً من تاريخِ مركزِهِ، فـ«لا صاحبَ لها» تُعرَضُ ولا تُحجَب.
+                    if (TableExists("SubscriptionRenewals") && TableExists("Users"))
+                        Exec(@"UPDATE Invoices i
+                            JOIN SubscriptionRenewals r ON r.InvoiceId = i.Id
+                            JOIN Users u ON CAST(u.Username AS BINARY) = CAST(r.PerformedBy AS BINARY)
+                            SET i.CreatedByUserId = u.Id
+                            WHERE i.CreatedByUserId IS NULL
+                              AND r.InvoiceId IS NOT NULL
+                              AND r.PerformedBy IS NOT NULL
+                              AND r.PerformedBy <> ''");
+                }
+
                 // ===== جداولُ النموذجِ التي لا توجدُ في القاعدةِ =====
                 // EnsureCreated لا يبني شيئاً فوقَ قاعدةٍ فيها جدولٌ واحدٌ، فاستعادةُ نسخةٍ
                 // من كودٍ أقدمَ تتركُ الشاشةَ تنكسرُ عند أولِ نداءٍ بلا سببٍ مكتوب. الفحصُ

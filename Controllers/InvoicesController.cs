@@ -118,6 +118,9 @@ namespace ISPSystem.backend.Controllers
             // وموظّف المركز لا يُصدّر pdf جاره: الحارس على القراءة وحدها كان يترك
             // المستخرج الورقي بكل بياناته خارج النطاق.
             await _branches.EnsureClientVisible(await _branches.CurrentAsync(), invoice.ClientId, "الفاتورة");
+            // والفاعلُ كالمركزِ في المستخرجِ الورقي: اسمُ العميلِ وهاتفُه ومبلغُه في
+            // صفحةٍ واحدةٍ، فمَن لا يراهُ في قائمتِهِ لا يُطلَعُ عليهُ من شريطِ العنوان.
+            await _invoiceService.EnsureVisibleAsync(invoice);
 
             // الاشتراكُ اختياريٌّ في الفاتورة لا في العميل: رسومُ تركيبٍ أو بندٌ يدويٌّ مستندٌ
             // رسميٌّ كاملٌ بنفسه، فكان شرطُ الباقةِ يرمي 400 في وجهِ الموظفِ على ثلثِ الفواتير.
@@ -135,8 +138,10 @@ namespace ISPSystem.backend.Controllers
         /// الشكل كبقية القوائم المرقّمة في النظام: {total, page, pageSize, summary, data}
         /// الخلاصة على ما يراه الطالب لا على الدفتر كلّه: موظّف المركز يرى مالَ مركزه.
         /// </summary>
+        // قائمةُ أدوارٍ هنا تُبطِلُ منحَ «فواتير الاشتراك» من شاشةِ الموظفين: المنحُ
+        // الفرديُّ لا يغيّرُ الدور، فصاحبُها يُطرَدُ من قائمةٍ تُعرَضُ لهُ.
         [HttpGet]
-        [Authorize(Roles = "Admin,Accountant,Support")]
+        [HasPermission("invoices.view")]
         public async Task<IActionResult> GetAll([FromQuery] int page = 1,
             [FromQuery] int pageSize = InvoiceService.DefaultPageSize,
             [FromQuery] int? branchId = null)
