@@ -33,6 +33,7 @@ namespace ISPSystem.backend.Controllers
         /// <summary>تسجيل دفعة / تحصيل اشتراك → الصندوق المختار (+ فاتورة مرتبطة)</summary>
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant,Employee,Support")]
+        [HasPermission("payments.create")]
         public async Task<IActionResult> Pay([FromBody] CreatePaymentDto dto)
         {
             if (dto == null)

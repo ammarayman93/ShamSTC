@@ -160,6 +160,7 @@ namespace ISPSystem.backend.Controllers
 
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("invoices.create")]
         public async Task<IActionResult> Create([FromBody] CreateInvoiceDto dto)
         {
             if (dto == null)
@@ -179,6 +180,7 @@ namespace ISPSystem.backend.Controllers
         /// </summary>
         [HttpPut("{id}/pay")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("invoices.pay")]
         public async Task<IActionResult> MarkAsPaid(int id, [FromBody] MarkInvoicePaidDto dto = null)
         {
             try

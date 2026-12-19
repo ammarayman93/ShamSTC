@@ -696,6 +696,7 @@ namespace ISPSystem.Controllers
         // ➕ إضافة عميل جديد
         [HttpPost]
         [Authorize(Roles = "Admin,Employee")]
+        [HasPermission("clients.create")]
         public async Task<IActionResult> Create([FromBody] CreateClientDto dto)
         {
             if (dto == null)
@@ -777,6 +778,7 @@ namespace ISPSystem.Controllers
         // 🔄 تحديث بيانات العميل
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin,Employee")]
+        [HasPermission("clients.edit")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateClientDto dto)
         {
             if (dto == null)
@@ -2165,6 +2167,7 @@ namespace ISPSystem.Controllers
         // ❌ حذف بسيط (من قاعدة البيانات فقط)
         [HttpDelete("{id}")]
         [Authorize(Roles = "Admin")]
+        [HasPermission("clients.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
