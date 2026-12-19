@@ -65,6 +65,7 @@ namespace ISPSystem.Controllers
         /// </summary>
         [HttpPost("reconcile-ledger")]
         [Authorize(Roles = "Admin")]
+        [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> ReconcileLedger([FromQuery] bool apply = false, [FromQuery] int take = 2000)
         {
             try
@@ -85,6 +86,7 @@ namespace ISPSystem.Controllers
         /// </summary>
         [HttpPost("audit-balances")]
         [Authorize(Roles = "Admin")]
+        [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> AuditBalances([FromQuery] bool apply = false)
         {
             try
@@ -101,6 +103,7 @@ namespace ISPSystem.Controllers
 
         [HttpPost]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> Create([FromBody] CreateCashBoxDto dto)
         {
             if (dto.IsMain && !User.IsInRole("Admin"))
@@ -135,6 +138,7 @@ namespace ISPSystem.Controllers
 
         [HttpPut("{id}")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateCashBoxDto dto)
         {
             if (dto.IsMain && !User.IsInRole("Admin"))
@@ -182,6 +186,7 @@ namespace ISPSystem.Controllers
         /// <summary>حركة يدوية وارد/صادر</summary>
         [HttpPost("movement")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> ManualMovement([FromBody] ManualCashMovementDto dto)
         {
             try
@@ -220,6 +225,7 @@ namespace ISPSystem.Controllers
         /// <summary>تحويل بين صندوقين</summary>
         [HttpPost("transfer")]
         [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> Transfer([FromBody] CashBoxTransferDto dto)
         {
             try

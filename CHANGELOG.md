@@ -47,15 +47,16 @@
     البنيةُ التحتيةُ للصلاحياتِ كانتْ موجودةً ومُختَبَرةً (82 رمزاً في `PermissionSeed`،
     `HasPermissionAttribute` بتمريرِ المديرِ، ومزامنةُ الواجهةِ عبرَ `AuthContext`)، لكنَّ
     ~60 نقطةَ كتابةٍ على مواردَ حسّاسةٍ كانتْ تعتمدُ على `[Authorize(Roles = "...")]` وحدَهُ
-    بلا `[HasPermission]`. أُضيفَتِ الصلاحيةُ التفصيليةُ إلى ستِّ نقاطٍ حرجةٍ: إنشاءُ العميلِ
-    (`clients.create`)، وتحديثُهُ (`clients.edit`)، وحذفُهُ (`clients.delete`)، وإنشاءُ
-    الفاتورةِ (`invoices.create`)، ووسمُها مدفوعةً (`invoices.pay`)، وتسجيلُ دفعةٍ
-    (`payments.create`). والباقي (~54 نقطةً في `CashBoxesController` و`PlansController`
-    و`SubscriptionsController` و`StockController` و`WarehousesController` و`ExpensesController`
-    و`MikroTikController` و`BranchesController` و`SystemSettingsController` و`BackupController`
-    وغيرها) مُوثَّقٌ في تقريرِ التسليمِ بانتظارِ قرارِ المالكِ لترتيبِ الأولوياتِ، لأنَّ
-    التغطيةَ الكاملةَ في جولةٍ واحدةٍ تُخاطِرُ بكسرِ سيرِ عملٍ قائمٍ إذا لم تكنْ منحُ الأدوارِ
-    مطابقةً للواقعِ.
+    بلا `[HasPermission]`. أُضيفَتِ الصلاحيةُ التفصيليةُ إلى اثنتَي عشرةَ نقطةً حرجةً:
+    إنشاءُ العميلِ (`clients.create`)، وتحديثُهُ (`clients.edit`)، وحذفُهُ (`clients.delete`)،
+    وإنشاءُ الفاتورةِ (`invoices.create`)، ووسمُها مدفوعةً (`invoices.pay`)، وتسجيلُ دفعةٍ
+    (`payments.create`)، وإنشاءُ صندوقٍ (`cashboxes.manage`)، وتحديثُهُ، وحركتُهُ، وتحويلُهُ،
+    ومراجعتُهُ، وتدقيقُ أرصدتِهِ. والباقي (~48 نقطةً في `SubscriptionsController` و`PlansController`
+    و`StockController` و`WarehousesController` و`ExpensesController` و`TicketsController`
+    و`MikroTikController` و`MikroTikDevicesController` و`MikroTikDiscoveryController`
+    و`BranchesController` و`SystemSettingsController` و`BackupController`) مُوثَّقٌ في تقريرِ
+    التسليمِ بانتظارِ قرارِ المالكِ لترتيبِ الأولوياتِ، لأنَّ التغطيةَ الكاملةَ في جولةٍ واحدةٍ
+    تُخاطِرُ بكسرِ سيرِ عملٍ قائمٍ إذا لم تكنْ منحُ الأدوارِ مطابقةً للواقعِ.
 
 - **توثيقُ `SecretProtector` و`RadiusDbContext` (الخطوةُ 5)**:
     `SecretProtector` يُستخدَم في ثلاثةِ مواضعَ: `AppDbContext` (حقنٌ في الباني)، و`AppDbContextFactory`
