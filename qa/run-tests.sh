@@ -50,7 +50,16 @@ prepare_legacy_copy() {
 }
 
 tier_filter() {
-  if [ ! -f "$QA/tiers.json" ]; then python "$QA/tier_census.py" >/dev/null; fi
+  # الجردُ مشتقٌّ لا موصولٌ باليدِ: tiers.json متجاهَلٌ في git، فمن كُتِبَ بعدَهُ صنفُ
+  # اختبارٍ وجرى السلّمُ بلا إعادةِ تسويةٍ، استُبعِدَ الصنفُ من الفلترِ ولا فشلَ يصرخُ.
+  # العبرةُ بأحدثِ ملفِ اختبارٍ لا بوجودِ الملفِ: غائبٌ أو قديمٌ حدَّهُ يعيدُ التوليدَ.
+  if [ ! -f "$QA/tiers.json" ] || [ -n "$(find "$ROOT/tests/ISPSystem.Tests" -name '*.cs' \
+      -not -path '*/bin/*' -not -path '*/obj/*' -newer "$QA/tiers.json" -print -quit 2>/dev/null)" ]; then
+    # كلُّ الكلامِ إلى stderr: الدالةُ تُستدعى داخلَ "$( )"، فما يُطبعُ في stdout
+    # يدخلُ نصَّ الفلترِ نفسِهِ ويُفسِدُهُ.
+    echo "tiers.json stale or absent -> regenerating census" >&2
+    python "$QA/tier_census.py" >&2 2>&1
+  fi
   python "$QA/tier_query.py" "$1"
 }
 

@@ -7,7 +7,7 @@ import os
 import re
 import sys
 
-REPO = r"C:\Users\almed\source\repos\ammarayman93\ShamSTC"
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEST_DIR = os.path.join(REPO, "tests", "ISPSystem.Tests")
 OUT = os.path.join(REPO, "qa", "tiers.json")
 
@@ -18,14 +18,24 @@ mysql_attr_re = re.compile(r"\bMySqlFact\b|\bMySqlTheory\b|SHAMSTC_TEST_MYSQL")
 http_re = re.compile(r"\bWebApplicationFactory\b|IClassFixture|IClassCollection")
 
 rows = []
-for name in sorted(os.listdir(TEST_DIR)):
-    if not name.endswith(".cs"):
-        continue
-    path = os.path.join(TEST_DIR, name)
+unclassified = []
+SKIP_DIRS = {"bin", "obj", "TestResults"}
+found = []
+for dirpath, dirnames, filenames in os.walk(TEST_DIR):
+    dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+    for fn in filenames:
+        if fn.endswith(".cs"):
+            found.append(os.path.join(dirpath, fn))
+for path in sorted(found):
+    name = os.path.basename(path)
     text = open(path, encoding="utf-8-sig", errors="replace").read()
     ns = ns_re.search(text)
     classes = class_re.findall(text)
     if not classes:
+        if fact_re.search(text) or mysql_attr_re.search(text):
+            # ملفٌّ فيه مطالباتُ اختبارٍ بلا صنفٍ مألوفٍ: الصمتُ هنا يعني أصنافاً لا يجري
+            # أحدٌ عليها، فلا بدَّ أن تُطبعَ لا أن تُتجاهَلَ.
+            unclassified.append(name)
         continue
     nspace = ns.group(1) if ns else "ISPSystem.Tests"
     facts = len(fact_re.findall(text))
@@ -61,3 +71,5 @@ sys.stdout.write("FILES=%d db_files=%d unit_files=%d db_classes=%d unit_classes=
 ))
 sys.stdout.write("UNIT_TIER_FILES=%s\n" % ",".join(r["file"] for r in unit_files))
 sys.stdout.write("PROTECTED_DB=%s\n" % ",".join(r["file"] for r in db_files if r["protected"]))
+if unclassified:
+    sys.stdout.write("UNCLASSIFIED_TEST_FILES=%s\n" % ",".join(unclassified))
