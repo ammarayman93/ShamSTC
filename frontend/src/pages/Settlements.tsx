@@ -221,7 +221,7 @@ export default function Settlements() {
     })();
   }, [tab, stmtBranch]);
 
-  const selectedBox = options?.boxes.find((b) => String(b.id) === settleForm.fromCashBoxId);
+  const selectedBox = options?.boxes.find((b) => String(b.id) === String(settleForm.fromCashBoxId));
   const mainCurrency = options?.mainBox ? boxCurrency(options.mainBox) : null;
   // التصفيةُ تحويلٌ نقديٌّ بين الصندوقين، والعملتان لا تلتقيان: الشاشةُ تُعلن الرفض
   // قبل الإرسال بدل أن تترك المحاسبَ يضغط «تصفية» على صندوقٍ دولارٍ في جيبٍ ليرِيّ.
@@ -231,9 +231,9 @@ export default function Settlements() {
     : Number(settleForm.amount || 0);
   const branchBoxes = (options?.boxes ?? []).filter((b) => b.kind === 'Branch');
   const custodyBoxes = (options?.boxes ?? []).filter((b) => b.kind === 'Custodian');
-  const requestBox = options?.boxes.find((b) => String(b.id) === requestForm.cashBoxId);
+  const requestBox = options?.boxes.find((b) => String(b.id) === String(requestForm.cashBoxId));
   const requestCurrencyClash = !!requestBox && !!mainCurrency && boxCurrency(requestBox) !== mainCurrency;
-  const advanceBox = options?.boxes.find((b) => String(b.id) === advanceForm.cashBoxId);
+  const advanceBox = options?.boxes.find((b) => String(b.id) === String(advanceForm.cashBoxId));
   const approveBook = Number(approveRow?.balanceBefore ?? 0);
   const approveCounted = Number(approveForm.countedAmount || 0);
   const approveShortage = approveBook > approveCounted ? approveBook - approveCounted : 0;
