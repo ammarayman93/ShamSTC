@@ -2586,29 +2586,41 @@ namespace ISPSystem.Data
                     if (!IndexExists("RadioAlertRules", "IX_RadioAlertRules_Name"))
                         Exec($"CREATE UNIQUE INDEX `IX_RadioAlertRules_Name` ON RadioAlertRules ({Indexed("RadioAlertRules", "Name")})");
 
-                    // سبعُ قواعدَ جاهزةٍ ببذرٍ لمرةٍ واحدة: الحارسُ اسمُ القاعدةِ لا عدُّ الصفوف،
-                    // فإضافةُ المشغّلِ قاعدةً ثامنةً يجبُ ألّا تُسكِتَ البذرَ بعدَ إقلاعٍ ثانٍ.
-                    // العتباتُ من شبكةٍ تعمل لا من كتاب: إشارةٌ تحت الخامسةِ والسبعين تُنهي
+                    // ثلاثَ عشرةَ قاعدةً جاهزةً ببذرٍ لمرةٍ واحدة: الحارسُ اسمُ القاعدةِ لا عدُّ
+                    // الصفوف، فإضافةُ المشغّلِ قاعدةً بعدَها يجبُ ألّا تُسكِتَ البذرَ بعدَ إقلاعٍ
+                    // ثانٍ. العتباتُ من شبكةٍ تعمل لا من كتاب: إشارةٌ تحت الخامسةِ والسبعين تُنهي
                     // وصلةً، وضجيجٌ فوق الخامسةِ والستّين يأكُلُ الهامش، والفرقُ بين الجرسِ
                     // والصراخِ هو عددُ العيناتِ المتتالية.
                     Exec(@"INSERT INTO RadioAlertRules
                         (Name, Metric, Operator, Threshold, ConsecutiveSamples, Severity, VendorScope, KindScope, Enabled, Description, IsSystem, CreatedAt)
-                        SELECT s.Name, s.Metric, s.Operator, s.Threshold, s.ConsecutiveSamples, s.Severity, NULL, NULL, 1, s.Description, 1, NOW()
+                        SELECT s.Name, s.Metric, s.Operator, s.Threshold, s.ConsecutiveSamples, s.Severity, NULL, s.KindScope, 1, s.Description, 1, NOW()
                         FROM (
                             SELECT 'إشارةٌ ضعيفة' AS Name, 'signal' AS Metric, '<' AS Operator, -75.0 AS Threshold, 3 AS ConsecutiveSamples,
-                                   'warning' AS Severity, 'إشارةٌ تحت خمسٍ وسبعين ديسيبل في ثلاثِ عيناتٍ متتالية: هامشُ الوصلة آكلٌ قبل أن تسقط.' AS Description
-                            UNION ALL SELECT 'ضجيجٌ مرتفع', 'noise', '>', -65.0, 3, 'warning',
+                                   'warning' AS Severity, CAST(NULL AS CHAR(32)) AS KindScope, 'إشارةٌ تحت خمسٍ وسبعين ديسيبل في ثلاثِ عيناتٍ متتالية: هامشُ الوصلة آكلٌ قبل أن تسقط.' AS Description
+                            UNION ALL SELECT 'ضجيجٌ مرتفع', 'noise', '>', -65.0, 3, 'warning', NULL,
                                    'أرضيةُ ضجيجٍ فوق خمسٍ وستّين تلتهم الهامشَ مهما حسُنت الإشارة — غالبُه جارٌ على نفس القناة.'
-                            UNION ALL SELECT 'نسبةُ إشارةٍ منخفضة', 'snr', '<', 10.0, 3, 'warning',
+                            UNION ALL SELECT 'نسبةُ إشارةٍ منخفضة', 'snr', '<', 10.0, 3, 'warning', NULL,
                                    'عشرةُ ديسيبل حدُّ التعديلِ الأعلى عملاً: تحتَه تسقطُ الرقاقةُ إلى بطيءٍ أو إلى الصمت.'
-                            UNION ALL SELECT 'معالجٌ مُحمَّل', 'cpu', '>', 85.0, 4, 'info',
+                            UNION ALL SELECT 'معالجٌ مُحمَّل', 'cpu', '>', 85.0, 4, 'info', NULL,
                                    'أربعُ عيناتٍ فوق خمسٍ وثمانين بالمئة: العلبةُ تديرُ ما لا تُطيق، والأرقامُ التي تجيبُ بها متأخرة.'
-                            UNION ALL SELECT 'ذاكرةٌ على وشك النفاد', 'memory', '>', 90.0, 4, 'warning',
+                            UNION ALL SELECT 'ذاكرةٌ على وشك النفاد', 'memory', '>', 90.0, 4, 'warning', NULL,
                                    'تسعون بالمئة أربعَ مراتٍ متتالياتٍ تقدمةُ إعادةِ تشغيلٍ لا قراءةٌ ثقيلة.'
-                            UNION ALL SELECT 'انقطاعُ استجابة', 'unreachable', '>', 1.0, 2, 'critical',
+                            UNION ALL SELECT 'انقطاعُ استجابة', 'unreachable', '>', 1.0, 2, 'critical', NULL,
                                    'سؤالانِ متتاليانِ بلا جواب: القناةُ ميّتةٌ أو النفقُ مقطوع، ولا يُنتظرُ ثالثٌ ليُعلنَ ذلك.'
-                            UNION ALL SELECT 'توفّرٌ تحت الحد', 'availability', '<', 95.0, 1, 'warning',
+                            UNION ALL SELECT 'توفّرٌ تحت الحد', 'availability', '<', 95.0, 1, 'warning', NULL,
                                    'نسبةُ التوفّرِ على ثلاثين يوماً تحت خمسٍ وتسعين: رقمُ الأسطولِ الذي يُسألُ عنه قبلَ المنحنى.'
+                            UNION ALL SELECT 'صمتٌ على الوصلة', 'tx', '<', 0.5, 6, 'info', NULL,
+                                   'ستُّ عيناتٍ تحت نصفِ ميغابتٍ في الاتجاهِ الصاعدِ والعلبةُ تُجيب: الوصلةُ قائمةٌ لا تحملُ حملاً — قناةٌ أُغلقت أو مسارٌ تحوّل.'
+                            UNION ALL SELECT 'انخفاضُ الاستقبال', 'rx', '<', 0.5, 6, 'info', NULL,
+                                   'الصاعدُ يعمل والهابطُ صامتٌ ستَّ مرات: طرفٌ واحدٌ يُرسِل، وغالبُه قدرةُ إرسالِ الطرفِ الآخر لا الكابل.'
+                            UNION ALL SELECT 'لا مشتركين على نقطةِ وصول', 'clients', '<', 1.0, 6, 'info', 'AP',
+                                   'ستُّ عيناتٍ بلا جهازٍ موصولٍ ونقطةُ الوصولِ تُجيب: اسمُ الشبكةِ مغلقٌ أو القدرةُ لم تُقرأ — لا يعني ذلك أنَّ البرجَ فارغ.'
+                            UNION ALL SELECT 'إقلاعٌ حديثٌ للعلبة', 'uptime', '<', 900.0, 1, 'warning', NULL,
+                                   'عمرُ التشغيلِ تحت خمسَ عشرةَ دقيقةً عندَ قراءةٍ ناجحة: العلبةُ أعادت تشغيلَها للتوّ — انقطاعٌ قصيرٌ يُحسبُ على الوصلة لا على الإشارة.'
+                            UNION ALL SELECT 'استجابةٌ بطيئةٌ للقراءة', 'latency', '>', 1500.0, 4, 'info', NULL,
+                                   'أربعُ قراءاتٍ تجاوزت الثانيةَ والنصف: العلبةُ تجيبُ متأخرةً، وهو أولُ دليلٍ على معالجٍ مشغولٍ أو مسارٍ مزدحم.'
+                            UNION ALL SELECT 'نسخةٌ خارجَ المرجع', 'firmware', '>', 0.0, 1, 'warning', NULL,
+                                   'ما تجيبُ به العلبةُ لا يطابقُ المرجعَ الموصوفَ لها: انحرافٌ في الأسطولِ يُرى قبلَ أن يُرى على المنحنى.'
                         ) AS s
                         WHERE NOT EXISTS (SELECT 1 FROM RadioAlertRules r WHERE r.Name = s.Name)");
                 }

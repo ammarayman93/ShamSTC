@@ -265,8 +265,11 @@ public sealed class RadioAlertTests
             { Name = "أ", Metric = "فلاشة" }));
         foreach (var metric in RadioAlertService.KnownMetrics)
             Assert.Null(RadioAlertService.ValidateRule(new RadioAlertRuleInput { Name = "أ", Metric = metric }));
-        Says("مقياسٌ غيرُ معروف", RadioAlertService.ValidateRule(new RadioAlertRuleInput
-            { Name = "أ", Metric = "firmware" }));
+        // «firmware» كانَ مقياساً لا يقيهُ أحدٌ فتُرفضُ القاعدةُ به؛ اليومَ النسخةُ خارجَ
+        // مرجعِ الأسطولِ قرارٌ يُقرأُ من بطاقتين، فبقيَ رفضُها هو الخطأَ في العقد.
+        Assert.Null(RadioAlertService.ValidateRule(new RadioAlertRuleInput { Name = "أ", Metric = "firmware" }));
+        Says("firmware", RadioAlertService.ValidateRule(new RadioAlertRuleInput
+            { Name = "أ", Metric = "فلاشة" }));
         Assert.Equal("الاتجاهُ إمّا «<» أو «>»", RadioAlertService.ValidateRule(new RadioAlertRuleInput
             { Name = "أ", Metric = "cpu", Operator = "=>" }));
         Assert.Equal("عددُ العيناتِ المتتاليةِ بين واحدةٍ وأربعٍ وعشرين", RadioAlertService.ValidateRule(

@@ -148,6 +148,21 @@ namespace ISPSystem.DTOs
         /// <summary>أي مشغّلٍ سيكلّمه — «قالب أوامر» تعني أن المسارات من القالب لا من الكود.</summary>
         public string Driver { get; set; }
 
+        /// <summary>
+        /// النطاقُ باسمِه المعروف («5 GHz» لا 5745): يُفضَّلُ جوابُ العلبةِ نفسها،
+        /// وإلا يُستنتَجُ من الترددِ المحفوظ. خارجَ الحدودِ المعروفةٍ فارغٌ لا اسمٌ مخمَّن.
+        /// </summary>
+        public string Band { get; set; }
+
+        /// <summary>بلدُ التنظيمِ كما قرأَهُ المشغّلُ من الجهاز — قراءةٌ حيّةٌ فقط، فلا عمودَ له.</summary>
+        public string Country { get; set; }
+
+        /// <summary>لهجةُ المشغّلِ التي نجحت في هذه القراءة (api8/rpc/cgi-ap/cgi-sta) — حيّةٌ فقط.</summary>
+        public string Dialect { get; set; }
+
+        /// <summary>هل حُملت هذه البطاقةُ بجوابٍ خامٍ لا عمودَ له؟ الشاشةُ تُميِّزُ الحيَّ بها.</summary>
+        public bool HasObservedExtras { get; set; }
+
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? UpdatedAt { get; set; }
@@ -228,6 +243,10 @@ namespace ISPSystem.DTOs
                     && !string.Equals(r.Firmware.Trim(), r.FirmwareBaseline.Trim(), StringComparison.OrdinalIgnoreCase),
                 IsUnreachableConfig = string.IsNullOrWhiteSpace(r.ManagementIp),
                 Driver = driver,
+                Band = BandOf(r.FrequencyMHz, Seen(r, "band")),
+                Country = Seen(r, "country"),
+                Dialect = Seen(r, "dialect"),
+                HasObservedExtras = r.Observed != null && r.Observed.Count > 0,
                 Notes = r.Notes,
                 CreatedAt = r.CreatedAt,
                 UpdatedAt = r.UpdatedAt
@@ -245,6 +264,61 @@ namespace ISPSystem.DTOs
         /// ولأن علبةً تُجمَع كلُ خمسِ دقائق تسقط من الحيّ بعد جولتَينِ لا بعد دقيقة.
         /// </summary>
         public static readonly TimeSpan TelemetryStaleWindow = TimeSpan.FromMinutes(45);
+
+        /// <summary>جوابٌ خامٌ حُمِل مع القراءةِ الحيّة، أو لا شيء إن كانت البطاقةُ باردة.</summary>
+        private static string Seen(RadioDevice r, string key)
+        {
+            if (r?.Observed == null) return null;
+            return r.Observed.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
+                ? value.Trim()
+                : null;
+        }
+
+        /// <summary>
+        /// اسمُ النطاقِ كما يُنطَقُ في الميدان. جوابُ العلبةِ أوَّلٌ إن أعطَتهُ — هو أصدقُ من
+        /// حسابِنا لأنَّ بعضَ العلَبِ تُسمِّي «5 GHz-L». بلاهِ يُستنتَجُ من التردد: الحدودُ
+        /// مخصّصاتُ الاتحادِ الدوليّ للاتصالاتِ للروابطِ الثابتة، فالترددُ
+        /// خارجَها يُترَكُ بلا اسم: نطاقٌ مخمّنٌ قرارُ ترخيصٍ لا زينةُ شاشة.
+        /// </summary>
+        internal static string BandOf(int? frequencyMHz, string reported)
+        {
+            if (!string.IsNullOrWhiteSpace(reported)) return reported.Trim();
+            if (frequencyMHz == null || frequencyMHz.Value <= 0) return null;
+
+            var m = frequencyMHz.Value;
+            return m switch
+            {
+                < 1000 => "Sub-1 GHz",
+                >= 2300 and < 2400 => "2.3 GHz",
+                >= 2400 and <= 2483 => "2.4 GHz",
+                >= 2484 and <= 2690 => "2.6 GHz",
+                >= 3300 and <= 3800 => "3.5 GHz",
+                >= 4400 and <= 4990 => "4.9 GHz",
+                >= 5000 and <= 5149 => "5 GHz (U-NII-1)",
+                >= 5150 and <= 5895 => "5 GHz",
+                > 5895 and <= 7125 => "6 GHz",
+                > 7125 and <= 8400 => "7/8 GHz",
+                > 8400 and <= 10500 => "9/10 GHz",
+                > 10500 and <= 11700 => "11 GHz",
+                > 11700 and <= 12700 => "12 GHz",
+                > 12700 and <= 13250 => "13 GHz",
+                > 13250 and <= 14500 => "14 GHz",
+                > 14500 and <= 15350 => "15 GHz",
+                > 15350 and <= 17300 => "17 GHz",
+                > 17300 and <= 18300 => "18 GHz",
+                > 18300 and <= 19700 => "19 GHz",
+                > 19700 and <= 20900 => "20 GHz",
+                > 20900 and <= 23150 => "23 GHz",
+                > 23150 and <= 26000 => "25/26 GHz",
+                > 26000 and <= 31000 => "28/31 GHz",
+                > 31000 and <= 38000 => "38 GHz",
+                > 38000 and <= 57000 => "42/50 GHz",
+                > 57000 and <= 71000 => "60 GHz",
+                > 71000 and <= 86000 => "70/80 GHz (E-band)",
+                > 86000 and <= 98000 => "90 GHz (W-band)",
+                _ => null
+            };
+        }
     }
 
     /// <summary>
@@ -442,6 +516,10 @@ namespace ISPSystem.DTOs
         public string TowerSiteName { get; set; }
     }
 
+    /// <summary>
+    /// الوصلةُ كما تراها بطاقةُ الجهاز: طرفاها وأرقامُ مراقبتِها. الأرقامُ من كاتبِ الوصلةِ
+    /// لا من العلبةِ الثالثة — الفارغُ يعني أنَّ أحداً لم يسألْ بعد، لا أنَّ الوصلةَ صامتة.
+    /// </summary>
     public class RadioPtpRelation
     {
         public int LinkId { get; set; }
@@ -456,6 +534,84 @@ namespace ISPSystem.DTOs
         public string ToTowerName { get; set; }
         public bool FromLinked { get; set; }
         public bool ToLinked { get; set; }
+
+        // ==== خصائص التشغيل المقيسة ====
+
+        public string Band { get; set; }
+        public string Frequency { get; set; }
+        public string ChannelWidth { get; set; }
+        public string Modulation { get; set; }
+        public double? DistanceKm { get; set; }
+        public int? CapacityMbps { get; set; }
+        public double? TxMbps { get; set; }
+        public double? RxMbps { get; set; }
+        public double? UtilizationPercent { get; set; }
+        public double? SignalDbm { get; set; }
+        public long? ErrorSeconds { get; set; }
+
+        /// <summary>وصلةٌ احتياطية: سقوطُها لا يُنذِرُ وحدهُ ما دامَ لها ظهرٌ يعمل.</summary>
+        public bool IsBackup { get; set; }
+
+        /// <summary>برجُ الطرفِ الآخر ملكُ الغير: العطلُ خارجَ السيطرة، وحساسيته أعلى.</summary>
+        public bool IsExternal { get; set; }
+
+        public DateTime? LastSeenAt { get; set; }
+        public DateTime? LastUpAt { get; set; }
+        public DateTime? LastDownAt { get; set; }
+
+        /// <summary>الحالةُ بقايا من جولةٍ ساقطة: الشاشةُ تُشيرُ إليها رماديةً ولا تبيعُها حيّة.</summary>
+        public bool IsStale { get; set; }
+
+        /// <summary>هل للوصلةِ طرفٌ واحدٌ على الأقلُ مقيس؟ لا بطاقات: لا أرقام، لا ادّعاء.</summary>
+        public bool HasTelemetry { get; set; }
+
+        public static RadioPtpRelation Of(PtpLink l, bool isFrom, RadioDevice peer,
+            Func<int?, string> towerName, DateTime now)
+        {
+            var from = l.FromDevice;
+            var to = l.ToDevice;
+            // الوصلةُ أبردُ طرفَيها: حيٌّ مع ميّتٍ ليس وصلةً حيّة.
+            var seen = new[] { from?.LastSeenAt, to?.LastSeenAt }.Where(v => v != null).Select(v => v.Value).ToList();
+            var lastSeen = seen.Count > 0 ? seen.Min() : (DateTime?)l.LastSeenAt;
+            var linked = from != null || to != null;
+
+            return new RadioPtpRelation
+            {
+                LinkId = l.Id,
+                Name = l.Name,
+                LinkRole = l.LinkRole,
+                Status = l.Status,
+                Side = isFrom ? "From" : "To",
+                PeerDeviceId = peer?.Id,
+                PeerDeviceName = peer?.Name,
+                PeerTowerName = peer != null ? TowerOf(peer, towerName) ?? peer.TowerSite?.Name : null,
+                FromTowerName = (from != null ? TowerOf(from, towerName) : null) ?? l.FromTowerSite?.Name ?? l.FromEndpoint,
+                ToTowerName = (to != null ? TowerOf(to, towerName) : null) ?? l.ToTowerSite?.Name ?? l.ToEndpoint,
+                FromLinked = l.FromDeviceId != null,
+                ToLinked = l.ToDeviceId != null,
+                Band = l.Band,
+                Frequency = l.Frequency,
+                ChannelWidth = l.ChannelWidth,
+                Modulation = l.Modulation,
+                DistanceKm = l.DistanceKm,
+                CapacityMbps = l.CapacityMbps,
+                TxMbps = l.TxMbps,
+                RxMbps = l.RxMbps,
+                UtilizationPercent = l.UtilizationPercent ?? NetworkTrafficService.UtilOf(l.TxMbps, l.RxMbps, l.CapacityMbps),
+                SignalDbm = l.SignalDbm,
+                ErrorSeconds = l.ErrorSeconds,
+                IsBackup = l.IsBackup,
+                IsExternal = l.IsExternalTower,
+                LastSeenAt = lastSeen,
+                LastUpAt = l.LastUpAt,
+                LastDownAt = l.LastDownAt,
+                IsStale = !linked || lastSeen == null || now - lastSeen.Value > RadioLinkSync.FreshWindow,
+                HasTelemetry = linked && l.LastSeenAt != null
+            };
+        }
+
+        private static string TowerOf(RadioDevice d, Func<int?, string> towerName)
+            => towerName?.Invoke(d.TowerSiteId) ?? d.TowerSite?.Name;
     }
 
     public class RadioDeviceDetailResponse
@@ -509,6 +665,26 @@ namespace ISPSystem.DTOs
 
         /// <summary>متوسطُ زمنِ الإجابة بالميلي ثانية: البطيءُ يسبقُ الميّتَ دائماً.</summary>
         public double? LatencyMs { get; set; }
+
+        // ==== ما كان يُجمَعُ ولا يُرسَم: إعدادٌ حيٌّ وعدّادٌ محمول ====
+
+        /// <summary>مدةُ التشغيلِ عند آخرِ عيّنةٍ في الدلو: الانخفاضُ المفاجِئُ إعادةُ تشغيلٍ لا قياس.</summary>
+        public long? UptimeSeconds { get; set; }
+
+        /// <summary>قدرةُ الإرسالِ كما قرأَها الجهازُ في آخرِ عيّنةٍ من الدلو — لا ما نريدُهُ نحن.</summary>
+        public int? TxPowerDbm { get; set; }
+
+        public int? FrequencyMHz { get; set; }
+        public int? ChannelWidthMHz { get; set; }
+
+        /// <summary>
+        /// المرورُ في الدّلو من عدّادِ الجهازِ نفسه: الخطواتُ الموجبةُ بينَ عيّنتَينِ متتاليتَين.
+        /// عدّادٍ ارتدَّ إلى الوراءِ إعادةُ تشغيلٍ، فالخطوةُ عبرَها تُسقَطُ ولا تُحسَب —
+        /// فرقٌ سالبٌ يُجمَعُ في الدّلو يَبيعُ الصَّمتَ حملاً.
+        /// </summary>
+        public long? TrafficInBytes { get; set; }
+
+        public long? TrafficOutBytes { get; set; }
     }
 
     /// <summary>سلسلةُ قياسٍ لبطاقةٍ على نافذةٍ مختارة — مادةُ الرسمِ لا تفسيرُه.</summary>

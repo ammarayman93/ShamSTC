@@ -461,6 +461,16 @@ namespace ISPSystem.Services
                     bucket.ConnectedClients = hit.Select(s => s.ConnectedClients)
                         .Where(v => v != null).Select(v => v.Value).DefaultIfEmpty().Max();
                     if (hit.All(s => s.Outcome == "NeedsConfig")) bucket.ConnectedClients = null;
+
+                    // الإعدادُ الحيُّ يُقرأُ من آخرِ عيّنةٍ لا من متوسطِها: قناةٌ تبدّلت في
+                    // منتصفِ الدلو ليست «5180.5 ميغاهرتز»، ومتوسّطُ العدّادِ رقمٌ لا معنى له.
+                    var ordered = hit.OrderBy(s => s.SampledAt).ToList();
+                    bucket.UptimeSeconds = Last(ordered.Select(s => s.UptimeSeconds));
+                    bucket.TxPowerDbm = Last(ordered.Select(s => s.TxPowerDbm));
+                    bucket.FrequencyMHz = Last(ordered.Select(s => s.FrequencyMHz));
+                    bucket.ChannelWidthMHz = Last(ordered.Select(s => s.ChannelWidthMHz));
+                    bucket.TrafficInBytes = Carried(ordered.Select(s => s.TrafficInBytes));
+                    bucket.TrafficOutBytes = Carried(ordered.Select(s => s.TrafficOutBytes));
                 }
                 points.Add(bucket);
             }
@@ -482,6 +492,37 @@ namespace ISPSystem.Services
         {
             var list = values.Where(v => v != null).Select(v => v.Value).ToList();
             return list.Count == 0 ? null : Math.Round(list.Average(), 1);
+        }
+
+        /// <summary>آخرُ جوابٍ في الدلو: الإعدادُ الحيُّ لا متوسّطُ ما تبدّل.</summary>
+        private static long? Last(IEnumerable<long?> values) => values.LastOrDefault(v => v != null);
+
+        private static int? Last(IEnumerable<int?> values) => values.LastOrDefault(v => v != null);
+
+        /// <summary>
+        /// المرورُ داخلَ الدلو: مجموعُ الخطواتِ الموجبةِ بينَ عيّنتَين، ولا يمتدُّ الحسابُ
+        /// إلى الدلوِ السابق لأنَّ الفجوةَ بينَ جولتَينِ صمتٌ لا حمل. عيّنةٌ واحدةٌ جوابُها
+        /// فراغٌ لا صفر، وعدّادٌ ارتدَّ إلى الأولِ إعادةُ تشغيلٍ تُتَّخَذُ قاعدتُها الجديدةُ
+        /// رقماً ولا تُجمَعُ خطوتُها سالبة.
+        /// </summary>
+        private static long? Carried(IEnumerable<long?> ordered)
+        {
+            long? prev = null;
+            long sum = 0;
+            var stepped = false;
+
+            foreach (var value in ordered)
+            {
+                if (value == null) continue;
+                if (prev != null)
+                {
+                    stepped = true;
+                    if (value.Value > prev.Value) sum += value.Value - prev.Value;
+                }
+                prev = value;
+            }
+
+            return stepped ? sum : (long?)null;
         }
 
         // =========================================================

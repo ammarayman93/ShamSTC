@@ -140,15 +140,21 @@ public sealed class RadioTelemetrySchemaTests
         }
 
         var names = await db.QueryStringsAsync("SELECT Name FROM RadioAlertRules ORDER BY Name");
-        Assert.Equal(7, names.Count);
+        Assert.Equal(13, names.Count);
         Assert.Contains("إشارةٌ ضعيفة", names);
         Assert.Contains("انقطاعُ استجابة", names);
         Assert.Contains("توفّرٌ تحت الحد", names);
+        Assert.Contains("إقلاعٌ حديثٌ للعلبة", names);
+        Assert.Contains("نسخةٌ خارجَ المرجع", names);
 
         // كلُّها نظاميةٌ ومفتوحة: لا قاعدةَ تُبذرُ مطفأةً فتوهمُ المشغّلَ أن الأسطولَ مراقَب.
         var flags = await db.QueryStringsAsync(@"SELECT CONCAT(COUNT(*), '|', SUM(IsSystem), '|', SUM(Enabled), '|',
             SUM(ConsecutiveSamples < 1)) FROM RadioAlertRules");
-        Assert.Equal("7|7|7|0", Assert.Single(flags));
+        Assert.Equal("13|13|13|0", Assert.Single(flags));
+
+        // قاعدةُ نقطةِ الوصولِ وحدها مُقيَّدةُ الشكل: عدادُ المشتركين لا معنى له على وصلةٍ ثنائية.
+        var scoped = await db.QueryStringsAsync("SELECT CONCAT(Metric, '=', IFNULL(KindScope,'-')) FROM RadioAlertRules WHERE KindScope IS NOT NULL");
+        Assert.Equal("clients=AP", Assert.Single(scoped));
 
         // قاعدةُ المشغّلِ الخاصةُ لا تُلمَسُ في أيِّ ترقيةٍ بعدها، ولا تُكرَرُ البذورُ معَها.
         await db.ExecuteAsync(@"INSERT INTO RadioAlertRules
@@ -163,7 +169,7 @@ public sealed class RadioTelemetrySchemaTests
         }
 
         var after = await db.QueryStringsAsync(@"SELECT CONCAT(COUNT(*), '|', SUM(IsSystem)) FROM RadioAlertRules");
-        Assert.Equal("8|7", Assert.Single(after));
+        Assert.Equal("14|13", Assert.Single(after));
         var duplicates = await db.QueryStringsAsync(@"SELECT Name FROM RadioAlertRules GROUP BY Name HAVING COUNT(*) > 1");
         Assert.Empty(duplicates);
     }

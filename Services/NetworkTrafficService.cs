@@ -33,10 +33,7 @@ namespace ISPSystem.Services
         private const int MaxSpans = 60_000;
 
         /// <summary>عند هذه النسبة من السعة تُعد الوصلة مُشبعة وإن لم تسقط.</summary>
-        private const double SaturatedPercent = 85;
-
-        /// <summary>أقدم من هذا تتوقف القراءة عن أن تسمّي نفسها «الآن».</summary>
-        private static readonly TimeSpan StaleAfter = TimeSpan.FromMinutes(15);
+        internal const double SaturatedPercent = 85;
 
         /// <summary>حلقة محاسبية بفترة صلاحية: البداية من المحاسب، والنهاية acctstoptime.</summary>
         private class Span
@@ -631,7 +628,7 @@ namespace ISPSystem.Services
                     LastUpAt = l.LastUpAt,
                     LastDownAt = l.LastDownAt,
                     LastSeenAt = l.LastSeenAt,
-                    Stale = l.LastSeenAt == null || now - l.LastSeenAt > StaleAfter
+                    Stale = l.LastSeenAt == null || now - l.LastSeenAt > RadioLinkSync.FreshWindow
                 };
             }).ToList();
         }
@@ -1036,12 +1033,21 @@ namespace ISPSystem.Services
                 : (double?)null;
         }
 
-        private static double? UtilOf(double? tx, double? rx, int? capacityMbps)
+        /// <summary>
+        /// نسختُها في كاتبِ الوصلةِ المحفوظة: قاعدةٌ واحدةٌ للنسبةِ حتى لا يُعرَضَ عمودٌ
+        /// محفوظٌ بحسابٍ واللوحةُ بحسابٍ آخر.
+        /// </summary>
+        internal static double? UtilOf(double? tx, double? rx, int? capacityMbps)
         {
             if (capacityMbps == null || capacityMbps <= 0 || (tx == null && rx == null)) return null;
             return Math.Round(((tx ?? 0) + (rx ?? 0)) * 100.0 / capacityMbps.Value, 1);
         }
 
+        /// <summary>
+        /// صحّتُها محكومةٌ بنافذةِ كاتبِها نفسها: لوحةٌ تسمّي الوصلة «بلا قياسٍ» عند
+        /// الخامسةَ عشرةَ وبطاقةُ الجهازِ تعدُها حيّةً إلى الثلاثين تُعلّمُ على علبةٍ
+        /// سليمةٍ بخطأٍ — وأجهزةُ المشتركين لا تُسألُ أصلاً إلا كل ثلاث دورات.
+        /// </summary>
         private static string LinkHealth(string status, double? util, DateTime? lastSeenAt)
         {
             var s = (status ?? "").Trim();
@@ -1049,7 +1055,7 @@ namespace ISPSystem.Services
                 return "down";
             if (util != null && util >= SaturatedPercent) return "saturated";
             if (s.Equals("Degraded", StringComparison.OrdinalIgnoreCase)) return "degraded";
-            if (lastSeenAt == null || DateTime.Now - lastSeenAt.Value > StaleAfter) return "stale";
+            if (lastSeenAt == null || DateTime.Now - lastSeenAt.Value > RadioLinkSync.FreshWindow) return "stale";
             if (s.Equals("Online", StringComparison.OrdinalIgnoreCase)) return "up";
             return "unknown";
         }

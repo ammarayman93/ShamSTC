@@ -82,7 +82,11 @@ namespace ISPSystem.Models
         [MaxLength(120)]
         public string Name { get; set; }
 
-        /// <summary>signal | noise | snr | cpu | memory | unreachable | availability | firmware</summary>
+        /// <summary>
+        /// signal | noise | snr | cpu | memory | unreachable | availability | tx | rx |
+        /// clients | uptime | latency | firmware. القائمةُ الحيّةُ في KnownMetrics لا هنا،
+        /// واسمٌ يملأُ الشاشةَ ولا يقيسُهُ أحدٌ يجعلُ الجرسَ يصمتُ والبرجُ يبدو سليماً.
+        /// </summary>
         [MaxLength(32)]
         public string Metric { get; set; }
 

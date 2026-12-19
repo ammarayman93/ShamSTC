@@ -385,11 +385,13 @@ namespace ISPSystem.Services
                 // الوسمُ عابرٌ في الذاكرة إن لم يُحفظ، فتبقى البطاقة «Online» من جولةٍ
                 // سابقة وتُطمئن من لا يجب أن يطمئن. الحفظُ هُنا هو الخبرُ نفسه.
                 await _context.SaveChangesAsync(CancellationToken.None);
+                await RadioLinkSync.ForDevicesAsync(_context, new[] { id }, CancellationToken.None);
                 throw;
             }
 
             Snapshot(device, settings, DateTime.Now);
             await _context.SaveChangesAsync();
+            await RadioLinkSync.ForDevicesAsync(_context, new[] { id }, ct);
 
             return device;
         }
@@ -455,6 +457,7 @@ namespace ISPSystem.Services
                 }
             }
             await _context.SaveChangesAsync();
+            await RadioLinkSync.ForDevicesAsync(_context, devices.Select(d => d.Id));
 
             var rows = devices.Select(d => new RadioRefreshRow
             {
@@ -577,6 +580,14 @@ namespace ISPSystem.Services
                     Snapshot(d, r.Settings, now);
 
             await _context.SaveChangesAsync(ct);
+
+            // الساقطُ في هذه الجولةِ خبرٌ حيٌّ على الوصلة لا على البطاقةِ وحدها: من طَرقَ
+            // ولم يُجِبْ في هذه الجولةِ لا يُنتظَرُ حتى يَسقُطَ ختمُ آخرِ جوابٍ له.
+            var asked = devices
+                .Where(d => results.TryGetValue(d.Id, out var r) && r.Outcome != "Skipped")
+                .Select(d => d.Id)
+                .ToList();
+            if (asked.Count > 0) await RadioLinkSync.ForDevicesAsync(_context, asked, ct);
 
             return devices.Select(d => results.TryGetValue(d.Id, out var r)
                 ? r
@@ -896,6 +907,7 @@ namespace ISPSystem.Services
                 TowerSiteName = TowerName(d.TowerSiteId)
             };
 
+            var now = DateTime.Now;
             var detail = new RadioDeviceDetailResponse
             {
                 Device = await Shape(device),
@@ -905,25 +917,7 @@ namespace ISPSystem.Services
                 {
                     var isFrom = l.FromDeviceId == id;
                     var peer = isFrom ? l.ToDevice : l.FromDevice;
-                    return new RadioPtpRelation
-                    {
-                        LinkId = l.Id,
-                        Name = l.Name,
-                        LinkRole = l.LinkRole,
-                        Status = l.Status,
-                        Side = isFrom ? "From" : "To",
-                        PeerDeviceId = peer?.Id,
-                        PeerDeviceName = peer?.Name,
-                        PeerTowerName = peer != null ? TowerName(peer.TowerSiteId) : null,
-                        FromTowerName = l.FromDevice != null
-                            ? (TowerName(l.FromDevice.TowerSiteId) ?? l.FromTowerSite?.Name ?? l.FromEndpoint)
-                            : (l.FromTowerSite?.Name ?? l.FromEndpoint),
-                        ToTowerName = l.ToDevice != null
-                            ? (TowerName(l.ToDevice.TowerSiteId) ?? l.ToTowerSite?.Name ?? l.ToEndpoint)
-                            : (l.ToTowerSite?.Name ?? l.ToEndpoint),
-                        FromLinked = l.FromDeviceId != null,
-                        ToLinked = l.ToDeviceId != null
-                    };
+                    return RadioPtpRelation.Of(l, isFrom, peer, TowerName, now);
                 }).ToList()
             };
 
@@ -1107,6 +1101,16 @@ namespace ISPSystem.Services
                 || s.CpuLoadPercent != null || s.MemoryUsedPercent != null
                 || s.TrafficInBytes != null || s.TrafficOutBytes != null)
                 d.TelemetryReadAt = now;
+
+            // صورةُ هذه القراءةِ لا صورةَ القراءةِ التي قبلها: تُفرَّغُ ثم تُملأ، فتبقى
+            // اللهجةُ والبلدُ والنطاقُ منسوبةً إلى ما أجابَت به العلبةُ الآن. لا عمودَ لها
+            // بعد، فلا تُكتبُ في «ملاحظاتِ» المشغّل ولا تُختَرَعُ حين تسكتُ العلبة.
+            d.Observed.Clear();
+            if (s.Extra != null)
+            {
+                foreach (var kv in s.Extra)
+                    if (!string.IsNullOrWhiteSpace(kv.Value)) d.Observed[kv.Key] = kv.Value.Trim();
+            }
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace ISPSystem.Models
 {
@@ -176,6 +177,14 @@ namespace ISPSystem.Models
 
         [MaxLength(300)]
         public string Notes { get; set; }
+
+        /// <summary>
+        /// ما أجابَت به العلبةُ ولا عمودَ له في البطاقة بعد: اللهجةُ التي نجحت، وبلدُ
+        /// التنظيم، والنطاقُ كما يسمّيه الجهاز. محمولٌ لا محفوظٌ: يظهرُ في ردِّ القراءةِ
+        /// التي جرت، ولا تدّعيهِ قائمةٌ سُحبت من القاعدة — الأعمدةُ الجديدةُ قرارُ نشر.
+        /// </summary>
+        [NotMapped]
+        public Dictionary<string, string> Observed { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         public DateTime CreatedAt { get; set; } = DateTime.Now;
         public DateTime? UpdatedAt { get; set; }

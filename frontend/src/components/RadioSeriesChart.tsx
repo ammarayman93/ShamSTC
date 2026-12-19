@@ -5,7 +5,7 @@ import {
   CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis,
 } from 'recharts';
 import { CHART_SERIES, axisTick, gridStroke } from '../theme/charts';
-import { METRIC_UNIT, SERIES_FIELD, SERIES_GROUPS, metricLabel } from '../services/radioMeta';
+import { METRIC_UNIT, SERIES_FIELD, SERIES_GROUPS, SERIES_SCALE, formatMetric, humanBytes, humanDuration, metricLabel } from '../services/radioMeta';
 
 type Props = {
   series?: any;
@@ -34,7 +34,9 @@ export default function RadioSeriesChart({ series, height = 260, emptyNote }: Pr
     const row: Record<string, any> = { label: timeLabel(p.at, series?.window), samples: p.samples };
     (group?.series ?? []).forEach((s) => {
       const value = p[SERIES_FIELD[s.key]];
-      row[s.key] = value == null ? null : typeof value === 'boolean' ? Number(value) : value;
+      const num = value == null ? null : typeof value === 'boolean' ? Number(value) : Number(value);
+      const scale = SERIES_SCALE[s.key];
+      row[s.key] = num == null ? null : scale ? num / scale : num;
     });
     return row;
   }), [points, group, series?.window]);
@@ -49,6 +51,18 @@ export default function RadioSeriesChart({ series, height = 260, emptyNote }: Pr
 
   const leftUnit = group.unit;
   const right = visible.find((s) => s.axis === 'right');
+  const keyByName = new Map(visible.map((s) => [metricLabel(s.key), s.key]));
+  // المحورُ يُرسمُ بوحدةٍ مقروءة، والفقرةُ تُجيبُ بالرقمِ كما هو في العلبة: ثلاثُ ساعاتٍ
+  // وأربعَ عشرةَ دقيقةً لا «٣٫٢٣٦٧».
+  const formatPoint = (key: string, scaled: number): string => {
+    const scale = SERIES_SCALE[key];
+    const raw = scale ? scaled * scale : scaled;
+    if (key === 'uptime') return humanDuration(raw);
+    if (key === 'trafficIn' || key === 'trafficOut') return humanBytes(raw);
+    if (key === 'availability') return raw >= 0.5 ? 'متاح' : 'منقطع';
+    const unit = METRIC_UNIT[key];
+    return unit ? `${formatMetric(scaled)} ${unit}` : formatMetric(scaled);
+  };
 
   return (
     <Box>
@@ -67,14 +81,17 @@ export default function RadioSeriesChart({ series, height = 260, emptyNote }: Pr
             <CartesianGrid strokeDasharray="3 3" stroke={gridStroke(theme)} />
             <XAxis dataKey="label" tick={axisTick(theme)} minTickGap={22}
               stroke={alpha(theme.palette.text.primary, 0.35)} />
-            <YAxis yAxisId="left" tick={axisTick(theme)} width={44}
+            <YAxis yAxisId="left" tick={axisTick(theme)} width={44} tickFormatter={formatMetric}
               label={leftUnit ? { value: leftUnit, angle: -90, position: 'insideLeft', fontSize: 11 } : undefined} />
             {right && (
-              <YAxis yAxisId="right" orientation="right" tick={axisTick(theme)} width={40}
+              <YAxis yAxisId="right" orientation="right" tick={axisTick(theme)} width={40} tickFormatter={formatMetric}
                 label={{ value: METRIC_UNIT[right.key] || metricLabel(right.key), angle: -90, position: 'insideRight', fontSize: 11 }} />
             )}
             <ChartTip
-              formatter={(v: any, n: any) => [typeof v === 'number' ? v.toLocaleString('ar-SY') : '—', String(n)]}
+              formatter={(v: any, n: any) => {
+                const key = keyByName.get(String(n));
+                return [typeof v === 'number' && key ? formatPoint(key, v) : '—', String(n)];
+              }}
               labelFormatter={(l) => String(l)}
               contentStyle={{ direction: 'rtl', fontFamily: theme.typography.fontFamily, fontSize: 12.5 }} />
             <Legend wrapperStyle={{ fontSize: 12 }} formatter={(v: any) => String(v)} />

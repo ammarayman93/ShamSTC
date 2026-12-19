@@ -12,6 +12,7 @@ import {
   Save as SaveIcon, Tune as TuneIcon, Visibility as PreviewIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import RadioDeviceProfile from '../components/RadioDeviceProfile';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 
@@ -737,97 +738,12 @@ export default function RadioDevices() {
                 </Alert>
               )}
 
-              <Typography variant="subtitle2" gutterBottom>بيانات الجهاز</Typography>
-              <Grid container spacing={1.5} sx={{ mb: 2 }}>
-                {(() => {
-                  const d = detail.device || {};
-                  const rows: [string, any][] = [
-                    ['الاسم', d.name],
-                    ['الدور', ROLES.find((x) => x.value === d.role)?.label || d.role],
-                    ['النوع', d.kind === 'Unknown' ? 'نوع غير محدّد' : d.kind],
-                    ['الشركة', d.vendor],
-                    ['الموديل', d.model || '—'],
-                    ['الرقم التسلسلي', d.serialNumber || '—'],
-                    ['MAC', d.macAddress || '—'],
-                    ['IP الإدارة', `${d.managementIp || '—'}:${d.port ?? '—'} ${d.useTls ? 'https' : 'http'}`],
-                    ['اسم المستخدم', d.username || '—'],
-                    ['السر', d.hasPassword ? 'محفوظ مشفّراً' : 'غير محفوظ'],
-                    ['البرج', d.towerSiteName || '—'],
-                    ['المشترك', d.clientName || '—'],
-                    ['المرسِل المرتبط', d.parentDeviceName || '—'],
-                    ['حالة الاعتماد', LIFECYCLE_LABEL[d.lifecycle] || d.lifecycle || '—'],
-                    ['مصدر التسجيل', d.discoverySource || '—'],
-                    ['الحالة', STATUS_LABEL[d.status] ?? d.status ?? '—'],
-                    ['آخر قراءة', when(d.configReadAt)],
-                    ['التردد', d.frequencyMHz == null ? '—' : `${d.frequencyMHz} MHz`],
-                    ['عرض القناة', d.channelWidthMHz == null ? '—' : `${d.channelWidthMHz} MHz`],
-                    ['القدرة', d.txPowerDbm == null ? '—' : `${d.txPowerDbm} dBm`],
-                    ['SSID', d.ssid || '—'],
-                    ['الوضع', d.mode || '—'],
-                    ['الاستقطاب', d.polarity || '—'],
-                    ['فاصل الحماية', d.guardInterval || '—'],
-                    ['الإشارة', d.signalDbm == null ? '—' : `${d.signalDbm} dBm`],
-                    ['الضوضاء', d.noiseDbm == null ? '—' : `${d.noiseDbm} dBm`],
-                    ['نسبة الإشارة للضوضاء', d.snrDb == null ? '—' : `${d.snrDb} dB`],
-                    ['مدة التشغيل', d.uptimeSeconds == null ? '—' : `${d.uptimeSeconds} ثانية`],
-                    ['حمل المعالج', d.cpuLoadPercent == null ? '—' : `${d.cpuLoadPercent}%`],
-                    ['ذاكرة مستعملة', d.memoryUsedPercent == null ? '—' : `${d.memoryUsedPercent}%`],
-                    ['الأجهزة المتصلة', d.connectedClients == null ? '—' : `${d.connectedClients} جهاز`],
-                    ['ملاحظات', d.notes || '—'],
-                  ];
-                  return rows.map(([label, value]) => (
-                    <Grid item xs={6} md={4} key={label}>
-                      <Typography variant="caption" color="text.secondary" display="block">{label}</Typography>
-                      <Typography variant="body2">{value === '' || value == null ? '—' : String(value)}</Typography>
-                    </Grid>
-                  ));
-                })()}
-              </Grid>
-
-              <Divider sx={{ my: 1.5 }} />
-              <Typography variant="subtitle2" gutterBottom>العلاقات</Typography>
-              <Typography variant="body2" sx={{ mb: 0.5 }}>
-                <strong>المرسِل المرتبط:</strong>{' '}
-                {detail.parent ? `${detail.parent.name} (${detail.parent.managementIp || '—'})` : 'غير محدَّد'}
-              </Typography>
-              <Typography variant="body2" sx={{ mb: 0.5 }}>
-                <strong>المستقبِلات التابعة:</strong>{' '}
-                {(detail.children || []).length === 0
-                  ? 'لا شيء'
-                  : (detail.children || []).map((c: any) => `${c.name} (${c.managementIp || '—'})`).join('، ')}
-              </Typography>
-              <Box mt={1}>
-                <Typography variant="body2" gutterBottom><strong>وصلات PTP المرتبطة:</strong></Typography>
-                {(detail.ptpLinks || []).length === 0 ? (
-                  <Typography variant="body2" color="text.secondary">لا وصلات مرتبطة بهذا الجهاز</Typography>
-                ) : (
-                  <Table size="small">
-                    <TableHead>
-                      <TableRow>
-                        <TableCell>الوصلة</TableCell>
-                        <TableCell>الطرف الآخر</TableCell>
-                        <TableCell>من ← إلى</TableCell>
-                        <TableCell>الحالة</TableCell>
-                      </TableRow>
-                    </TableHead>
-                    <TableBody>
-                      {(detail.ptpLinks || []).map((l: any) => (
-                        <TableRow key={`${l.linkId}-${l.side}`}>
-                          <TableCell>{l.name}</TableCell>
-                          <TableCell>{l.peerDeviceName || (l.peerTowerName || '—')}</TableCell>
-                          <TableCell>{l.fromTowerName || '—'} ← {l.toTowerName || '—'}</TableCell>
-                          <TableCell>
-                            {STATUS_LABEL[l.status] ?? l.status}
-                            {(!l.fromLinked || !l.toLinked) && (
-                              <Chip size="small" color="warning" variant="outlined" label="طرف غير مرتبط" sx={{ ml: 0.5 }} />
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                )}
-              </Box>
+              <RadioDeviceProfile
+                detail={detail}
+                statusLabel={STATUS_LABEL}
+                lifecycleLabel={LIFECYCLE_LABEL}
+                roleLabel={(r: string) => ROLES.find((x) => x.value === r)?.label || r}
+              />
             </>
           )}
         </DialogContent>

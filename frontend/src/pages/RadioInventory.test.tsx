@@ -130,6 +130,16 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
                 username: 'admin', hasPassword: true, password: secret,
                 status: 'Unknown', lifecycle: 'Approved', towerSiteName: 'برج صحنايا',
                 parentDeviceName: 'مرسِل المزة', discoverySource: 'Manual',
+                driver: 'airOS', templateName: 'airOS 8', radioName: 'ath0',
+                frequencyMHz: 5745, band: '5 GHz', channelWidthMHz: 40, txPowerDbm: 24,
+                radioEnabled: true, country: 'SY', dialect: 'airOS-8', hasObservedExtras: true,
+                configReadAt: '2026-12-20T09:00:00', isStale: false,
+                telemetryReadAt: '2026-12-20T09:02:00', isTelemetryStale: false,
+                signalDbm: -71, noiseDbm: -92, snrDb: 21, txMbps: 30, rxMbps: 12,
+                uptimeSeconds: 93600, trafficInBytes: 1048576, trafficOutBytes: 52428800,
+                cpuLoadPercent: 18, memoryUsedPercent: 44, connectedClients: 0,
+                availability30d: 99.4, outages30d: 2, lastUpAt: '2026-12-19T22:10:00',
+                firmware: '8.7.2', firmwareBaseline: '8.7.4', firmwareDrift: true,
             },
             parent: { id: 2, name: 'مرسِل المزة', managementIp: '10.5.4.1' },
             children: [{ id: 11, name: 'مستقبِل فرعي', managementIp: '10.5.4.10' }],
@@ -138,6 +148,9 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
                 peerDeviceId: 2, peerDeviceName: 'مرسِل المزة',
                 fromTowerName: 'برج المزة', toTowerName: 'برج صحنايا',
                 fromLinked: true, toLinked: true,
+                frequency: '5745', band: '5 GHz', channelWidth: '40 MHz', modulation: '256QAM',
+                distanceKm: 4.2, capacityMbps: 80, txMbps: 30, rxMbps: 12, utilizationPercent: 52.5,
+                signalDbm: -71, isBackup: false, isExternal: false, hasTelemetry: true, isStale: false,
             }],
             reviewNotes: ['مستقبِل بلا مرسِل مرتبط: العلاقة غير محدَّدة وتحتاج مراجعة يدوية'],
         };
@@ -155,10 +168,34 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
         expect(screen.getAllByText('مرسِل المزة').length).toBeGreaterThan(0);
         expect(screen.getByText('مستقبِل فرعي (10.5.4.10)')).toBeInTheDocument();
         expect(screen.getByText('المزة ← صحنايا')).toBeInTheDocument();
-        expect(screen.getByText('محفوظ مشفّراً')).toBeInTheDocument();
+        expect(screen.getByText('محفوظة مشفّرة')).toBeInTheDocument();
         expect(screen.getByText(/العلاقة غير محدَّدة وتحتاج مراجعة يدوية/)).toBeInTheDocument();
         expect(screen.queryByText(secret)).not.toBeInTheDocument();
         expect(document.body.textContent).not.toContain(secret);
+
+        // البطاقةُ مقسّمةٌ: كلُّ قسمٍ من أقسامِ التشغيلِ الخمسةِ حاضرٌ لا قائمةٌ واحدةٌ طويلة.
+        for (const section of ['الهوية', 'اللاسلكي', 'الأداء', 'الموثوقية', 'البرنامج', 'العلاقات']) {
+            expect(screen.getByText(section)).toBeInTheDocument();
+        }
+
+        // ما كانَ مخفيّاً قبلَ هذه الجولة: النطاقُ والبلدُ واللهجةُ وختمُ القياسِ والتوفّرُ والانحراف.
+        expect(screen.getByText('5 GHz')).toBeInTheDocument();
+        expect(screen.getByText('SY')).toBeInTheDocument();
+        expect(screen.getByText('airOS-8')).toBeInTheDocument();
+        expect(screen.getByText('airOS')).toBeInTheDocument();
+        expect(screen.getByText('airOS 8')).toBeInTheDocument();
+        expect(screen.getByText('99.4%')).toBeInTheDocument();
+        expect(screen.getByText('النسخة خارج المرجع الموصوف')).toBeInTheDocument();
+        expect(screen.getAllByText('حيّ').length).toBeGreaterThan(0);
+
+        // جدولُ الوصلةِ لم يعدْ أربعةَ أعمدةٍ اسمية: الخصائصُ التشغيليةُ مقيسةٌ ومعروضة.
+        expect(screen.getByText('5745 · 5 GHz')).toBeInTheDocument();
+        expect(screen.getByText('80 Mbps')).toBeInTheDocument();
+        expect(screen.getByText('30 / 12 Mbps')).toBeInTheDocument();
+        expect(screen.getByText('52.5%')).toBeInTheDocument();
+        // الإشارةُ مرّتٌ مرّةً واحدةً: في بطاقةِ الجهازِ وفي صفِّ الوصلةِ المشتقِّ منها،
+        // فلا معنى أن تُعرَضَ قياساتُ الوصلةِ بلا رقمٍ معروفٍ الطرفِ الأضعف.
+        expect(screen.getAllByText('-71 dBm')).toHaveLength(2);
     });
 
     it('shows the parent selector only for a receiver and posts the chosen transmitter', async () => {

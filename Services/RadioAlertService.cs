@@ -49,7 +49,8 @@ namespace ISPSystem.Services
         internal const int LookbackHours = 48;
 
         internal static readonly string[] KnownMetrics =
-            { "signal", "noise", "snr", "cpu", "memory", "unreachable", "availability" };
+            { "signal", "noise", "snr", "cpu", "memory", "unreachable", "availability",
+              "tx", "rx", "clients", "uptime", "latency", "firmware" };
 
         private static readonly Dictionary<string, string> Units = new()
         {
@@ -59,7 +60,13 @@ namespace ISPSystem.Services
             ["cpu"] = "بالمئة",
             ["memory"] = "بالمئة",
             ["unreachable"] = "سؤالاً بلا جواب",
-            ["availability"] = "بالمئة"
+            ["availability"] = "بالمئة",
+            ["tx"] = "ميغابت/ث",
+            ["rx"] = "ميغابت/ث",
+            ["clients"] = "جهازاً",
+            ["uptime"] = "ثانيةً منذ الإقلاع",
+            ["latency"] = "ميلي ثانية",
+            ["firmware"] = "خارجَ المرجع"
         };
 
         public RadioAlertService(AppDbContext context, ILogger<RadioAlertService> logger)
@@ -99,7 +106,16 @@ namespace ISPSystem.Services
             var from = DateTime.Now.AddHours(-LookbackHours);
 
             var devices = await _context.RadioDevices.AsNoTracking()
-                .Select(d => new DeviceRow { Id = d.Id, Name = d.Name, Vendor = d.Vendor, Kind = d.Kind, Availability30d = d.Availability30d })
+                .Select(d => new DeviceRow
+                {
+                    Id = d.Id,
+                    Name = d.Name,
+                    Vendor = d.Vendor,
+                    Kind = d.Kind,
+                    Availability30d = d.Availability30d,
+                    Firmware = d.Firmware,
+                    FirmwareBaseline = d.FirmwareBaseline
+                })
                 .ToListAsync(ct);
 
             // الأحدثُ أولاً من الاستعلام: السلسلةُ تُقرأُ من الرأس، فلا تُكسَرُ دقيقةٌ جديدةٌ
@@ -117,7 +133,12 @@ namespace ISPSystem.Services
                     NoiseDbm = s.NoiseDbm,
                     SnrDb = s.SnrDb,
                     CpuLoadPercent = s.CpuLoadPercent,
-                    MemoryUsedPercent = s.MemoryUsedPercent
+                    MemoryUsedPercent = s.MemoryUsedPercent,
+                    TxMbps = s.TxMbps,
+                    RxMbps = s.RxMbps,
+                    ConnectedClients = s.ConnectedClients,
+                    UptimeSeconds = s.UptimeSeconds,
+                    DurationMs = s.DurationMs
                 })
                 .ToListAsync(ct);
             var history = rows.GroupBy(s => s.DeviceId).ToDictionary(g => g.Key, g => g.ToList());
@@ -140,7 +161,7 @@ namespace ISPSystem.Services
                 foreach (var device in devices.Where(d => Applies(rule, d.Vendor, d.Kind)))
                 {
                     var verdict = Assess(rule, device.Availability30d,
-                        history.GetValueOrDefault(device.Id) ?? new List<SampleRow>());
+                        history.GetValueOrDefault(device.Id) ?? new List<SampleRow>(), device.FirmwareDrift);
                     if (verdict == null) continue;
 
                     summary.Evaluated++;
@@ -238,6 +259,14 @@ namespace ISPSystem.Services
             public string Vendor { get; set; }
             public string Kind { get; set; }
             public double? Availability30d { get; set; }
+            public string Firmware { get; set; }
+            public string FirmwareBaseline { get; set; }
+
+            /// <summary>لا أساسَ موصوفٍ أو لا نسخةٍ مقروءة: لا حكم، لا «مطابق» ولا «منحرف».</summary>
+            public bool? FirmwareDrift
+                => string.IsNullOrWhiteSpace(FirmwareBaseline) || string.IsNullOrWhiteSpace(Firmware)
+                    ? null
+                    : !string.Equals(Firmware.Trim(), FirmwareBaseline.Trim(), StringComparison.OrdinalIgnoreCase);
         }
 
         private sealed class AlertRow
@@ -269,7 +298,8 @@ namespace ISPSystem.Services
         /// المنطقُ خالصٌ بلا قاعدةٍ ولا سياق: سطرٌ هنا يُثبتُ أنَّ ثلاثَ عيّناتٍ تحتَ الحدِّ
         /// تُفتَحُ واثنتانِ لا تُفتحان، وأنَّ الصمتَ لا يُغلِقُ ما فتحَهُ الجواب.
         /// </summary>
-        internal static Verdict Assess(RadioAlertRule rule, double? availability, List<SampleRow> newestFirst)
+        internal static Verdict Assess(RadioAlertRule rule, double? availability, List<SampleRow> newestFirst,
+            bool? firmwareDrift = null)
         {
             if (rule == null) return null;
             var metric = (rule.Metric ?? "").Trim().ToLowerInvariant();
@@ -284,6 +314,21 @@ namespace ISPSystem.Services
                     Value = availability,
                     At = DateTime.Now,
                     ProvesRecovery = clean
+                };
+            }
+
+            // النسخةُ خارجَ مرجعِ الأسطولِ حالةٌ على البطاقةِ لا عيّنةٌ في التاريخ: تُقاسُ
+            // مرةً واحدة، والاتجاهُ فيها «> ٠» لأنَّ الصفرَ هو التوفيقُ والواحدَ هو الانحراف.
+            // بلا مرجعٍ موصوفٍ لا حكمَ إطلاقاً — المقارنةُ مع فراغٍ تفتحُ جرساً لكلِّ بطاقة.
+            if (metric == "firmware")
+            {
+                if (firmwareDrift == null) return null;
+                return new Verdict
+                {
+                    Streak = 1,
+                    Value = firmwareDrift.Value ? 1d : 0d,
+                    At = DateTime.Now,
+                    ProvesRecovery = !firmwareDrift.Value
                 };
             }
 
@@ -343,6 +388,11 @@ namespace ISPSystem.Services
                 case "snr": return sample.SnrDb;
                 case "cpu": return sample.CpuLoadPercent;
                 case "memory": return sample.MemoryUsedPercent;
+                case "tx": return sample.TxMbps;
+                case "rx": return sample.RxMbps;
+                case "clients": return sample.ConnectedClients;
+                case "uptime": return sample.UptimeSeconds;
+                case "latency": return sample.DurationMs;
                 // الجوابُ صفرٌ والسكتةُ واحد: «لم يُجِب» هو القياسُ هنا لا وصفٌ له.
                 case "unreachable": return sample.IsUp ? 0d : 1d;
                 default: return null;
@@ -374,6 +424,11 @@ namespace ISPSystem.Services
             public double? SnrDb { get; set; }
             public double? CpuLoadPercent { get; set; }
             public double? MemoryUsedPercent { get; set; }
+            public double? TxMbps { get; set; }
+            public double? RxMbps { get; set; }
+            public int? ConnectedClients { get; set; }
+            public long? UptimeSeconds { get; set; }
+            public int? DurationMs { get; set; }
         }
 
         private static RadioAlert NewAlert(RadioAlertRule rule, int deviceId, string deviceName,
