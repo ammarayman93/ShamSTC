@@ -99,6 +99,7 @@ import { BrandMark, BrandTagline } from './Brand';
 import PageErrorBoundary from './PageErrorBoundary';
 import { ConfirmProvider } from './Confirm';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { clearUnreadLists, unreadListsText, useUnreadLists } from '../services/readState';
 
 const drawerWidth = 280;
@@ -409,8 +410,9 @@ export default function Layout() {
 
     useEffect(() => {
         loadAlerts();
-        const timer = setInterval(loadAlerts, 60000);
-        return () => clearInterval(timer);
+        // الجرسُ يعملُ في كلِّ شاشةٍ وفي كلِّ تبويبٍ مفتوح: بلا حاجزِ الاختباءِ كانَ
+        // كلُّ موظفٍ نسيَ اللوحةَ مفتوحةً يسألُ قائمةَ التنبيهاتِ كلَّ دقيقةٍ أبداً.
+        return startIdlePoll(loadAlerts, 60000);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [user?.type]);
 

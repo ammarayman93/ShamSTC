@@ -15,6 +15,7 @@ import {
 } from 'recharts';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
+import { useDebouncedValue } from '../services/debounce';
 import { useAuth } from '../context/AuthContext';
 import { TRAFFIC_COLORS } from '../theme/charts';
 
@@ -132,7 +133,11 @@ export default function Analytics() {
             .catch((err) => { noteUnread('الفروع', err); setBranches([]); });
     }, [canView]);
 
-    const client = clientId && Number(clientId) > 0 ? Number(clientId) : undefined;
+    // «بطاقةٌ رقمُها» يُكتَبُ رقماً: بلا سكونٍ كلُّ حرفٍ رحلةٌ إلى طبقةِ الإحصاء،
+    // وخمسةُ أرقامٍ تعني خمسَ رحلاتٍ لا يبقى من أثرِها إلا آخرُها على الشاشة.
+    // والرحلةُ تُبنى على النسخةِ الساكنةِ، فملفُّ Excel يخرجُ من نفسِ ما تراهُ.
+    const settledClient = useDebouncedValue(clientId, 400);
+    const client = settledClient && Number(settledClient) > 0 ? Number(settledClient) : undefined;
     const branch = branchId === '' ? undefined : branchId;
 
     /** رسالةُ الجسرِ العربيةُ تصلُ كما هي: «الخدمةُ معطّلة» غيرُ «لا بيانات في النطاقِ». */

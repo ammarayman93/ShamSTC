@@ -46,6 +46,9 @@ namespace ISPSystem.Controllers
             {
                 var now = DateTime.Now;
                 var today = now.Date;
+                var tomorrow = today.AddDays(1);
+                var monthStart = new DateTime(now.Year, now.Month, 1);
+                var monthEnd = monthStart.AddMonths(1);
                 // نافذة «تنتهي قريباً» رقمٌ في الإعدادات لا في الكود: كانت ثلاثة أيام
                 // ثابتةً في كل شاشة، فلا يديرها أحد. وطرفُها منتصفُ اليوم عند اللوحة
                 // والجرس معاً — لا الساعة، وإلا رقمت الشاشةُ معنى واحداً برقمين.
@@ -74,7 +77,7 @@ namespace ISPSystem.Controllers
                 // أسماءُ مراكزِه تُحمَّل مرةً واحدة وتُقابل في الذاكرة — لا قائمةَ
                 // أسماءٍ مضمَّنة في نصّ الاستعلام يُبطل الخطة.
                 var onlineClients = onlineNames.Count;
-                if (!scope.Unrestricted)
+                if (!scope.Unrestricted && onlineNames.Count > 0)
                 {
                     var ids = scope.BranchIds;
                     var mine = new System.Collections.Generic.HashSet<string>(
@@ -90,20 +93,31 @@ namespace ISPSystem.Controllers
 
                 var subs = _branches.FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId);
 
+                // أرقامُ الاشتراكاتِ الأربعةُ من قراءةٍ واحدةٍ لا أربع: كلُّ رقمٍ كانَ
+                // يمسحُ الجدولَ نفسَهُ بشرطٍ، فيدفعُ الموظّفُ ثمنَ أربعةِ أسئلةٍ في كلِّ
+                // فتحِ شاشةٍ مع أنَّ الخادمَ يستطيعُ أن يَعُدَّ الشروطَ في مسحٍ واحد.
+                // عددُ العملاءِ الحيّينَ يبقى سؤالاً مستقلّاً لأنَّهُ Distinct على عمودٍ
+                // غيرِ ما تعدُّهُ الشروطُ الأخرى، ودمجُهُ يعني حساباً في الذاكرةِ على
+                // جدولِ الاشتراكاتِ كلِّهِ.
+                var subStats = await subs
+                    .GroupBy(_ => 1)
+                    .Select(g => new
+                    {
+                        ExpiringToday = g.Count(s => s.IsActive && s.EndDate >= today && s.EndDate < tomorrow),
+                        ExpiringSoon = g.Count(s => s.IsActive && s.EndDate > now && s.EndDate <= expiringWindowEnd),
+                        Expired = g.Count(s => !s.IsActive && s.EndDate < now)
+                    })
+                    .FirstOrDefaultAsync();
+
                 var activeClients = await subs
                     .Where(s => s.IsActive && s.EndDate > now)
                     .Select(s => s.ClientId)
                     .Distinct()
                     .CountAsync();
 
-                var expiringToday = await subs
-                    .CountAsync(s => s.IsActive && s.EndDate >= today && s.EndDate < today.AddDays(1));
-
-                var expiringSoon = await subs
-                    .CountAsync(s => s.IsActive && s.EndDate > now && s.EndDate <= expiringWindowEnd);
-
-                var expiredClients = await subs
-                    .CountAsync(s => !s.IsActive && s.EndDate < now);
+                var expiringToday = subStats?.ExpiringToday ?? 0;
+                var expiringSoon = subStats?.ExpiringSoon ?? 0;
+                var expiredClients = subStats?.Expired ?? 0;
 
                 // 3. الباقات: الباقةُ نفسها مشتركة بين المراكز، لكن عددَ مشتركِيها ليس
                 // كذلك — فيُعدّ من اشتراكات النطاق لا من جدول الباقات.
@@ -115,32 +129,47 @@ namespace ISPSystem.Controllers
                     .ToListAsync();
 
                 // 4. المالية
+                // الشهرُ نطاقٌ لا دالةٌ على العمود: MONTH(Date)=6 يمنعُ MySQL من استعمالِ
+                // فهرسِ التاريخِ فيمسحُ جدولَ الدفعاتِ كلَّهُ كلَّ فتحِ شاشة، بينما النطاقُ
+                // [أولُ الشهرِ، أولُ التالي) سؤالٌ واحدٌ على الفهرس. والمتساويانِ يُجمَعانِ
+                // في قراءةٍ واحدةٍ لأنَّ «اليومَ» جزءٌ من «الشهرِ» لا جدولٌ غيرُه.
                 var pays = _branches.FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId);
 
-                var todayRevenue = await pays
-                    .Where(p => p.Status == "Completed" && p.Date >= today && p.Date < today.AddDays(1))
-                    .SumAsync(p => (decimal?)p.Amount) ?? 0;
-
-                var monthRevenue = await pays
-                    .Where(p => p.Status == "Completed" && p.Date.Month == now.Month && p.Date.Year == now.Year)
-                    .SumAsync(p => (decimal?)p.Amount) ?? 0;
-
-                var monthExpenses = await _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
-                    .Where(e => e.Date.Month == now.Month && e.Date.Year == now.Year)
-                    .GroupBy(e => 1)
-                    .Select(g => g.Sum(e => e.BaseAmount ?? e.Amount))
+                var revenue = await pays
+                    .Where(p => p.Status == "Completed" && p.Date >= monthStart && p.Date < monthEnd)
+                    .GroupBy(_ => 1)
+                    .Select(g => new
+                    {
+                        Month = g.Sum(p => p.Amount),
+                        Today = g.Sum(p => p.Date >= today && p.Date < tomorrow ? p.Amount : 0m)
+                    })
                     .FirstOrDefaultAsync();
 
-                // 5. الفواتير
+                var todayRevenue = revenue?.Today ?? 0m;
+                var monthRevenue = revenue?.Month ?? 0m;
+
+                var monthExpenses = await _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
+                    .Where(e => e.Date >= monthStart && e.Date < monthEnd)
+                    .SumAsync(e => (decimal?)(e.BaseAmount ?? e.Amount)) ?? 0m;
+
+                // 5. الفواتير: الثلاثةُ أرقامُها من مسحٍ واحدٍ لجدولٍ واحد — كانَ كلُّ
+                // رقمٍ يسألُ عن «غيرِ المدفوعةِ» من جديد.
                 var invoices = _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId);
 
-                var pendingInvoices = await invoices.CountAsync(i => !i.IsPaid && i.DueDate >= now);
+                var invoiceStats = await invoices
+                    .Where(i => !i.IsPaid)
+                    .GroupBy(_ => 1)
+                    .Select(g => new
+                    {
+                        Pending = g.Count(i => i.DueDate >= now),
+                        Overdue = g.Count(i => i.DueDate < now),
+                        OverdueAmount = g.Sum(i => i.DueDate < now ? i.Total : 0m)
+                    })
+                    .FirstOrDefaultAsync();
 
-                var overdueInvoices = await invoices.CountAsync(i => !i.IsPaid && i.DueDate < now);
-
-                var overdueAmount = await invoices
-                    .Where(i => !i.IsPaid && i.DueDate < now)
-                    .SumAsync(i => (decimal?)i.Total) ?? 0;
+                var pendingInvoices = invoiceStats?.Pending ?? 0;
+                var overdueInvoices = invoiceStats?.Overdue ?? 0;
+                var overdueAmount = invoiceStats?.OverdueAmount ?? 0m;
 
                 // 6. قوائم
                 var expiredList = await subs
@@ -252,8 +281,19 @@ namespace ISPSystem.Controllers
                 .FirstOrDefaultAsync();
 
             var subs = _branches.FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId);
-            var totalSubscriptions = await subs.CountAsync();
-            var activeSubscriptions = await subs.CountAsync(s => s.IsActive);
+            // عدّادانِ على جدولٍ واحدٍ في سؤالٍ واحد: لا معنىً في أن يمسحَ المُقيَّدُ
+            // اشتراكاتِ مركزِهِ مرّتينِ ليعرفَ كم منها وكم منها حيّ.
+            var subCounts = await subs
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    Total = g.Count(),
+                    Active = g.Count(s => s.IsActive)
+                })
+                .FirstOrDefaultAsync();
+
+            var totalSubscriptions = subCounts?.Total ?? 0;
+            var activeSubscriptions = subCounts?.Active ?? 0;
 
             return Ok(ApiResponse<object>.Ok(new
             {

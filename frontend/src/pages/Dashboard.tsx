@@ -16,6 +16,7 @@ import {
 } from '@mui/icons-material';
 import { alpha } from '@mui/material/styles';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { lira } from '../services/money';
 
 interface DashboardData {
@@ -137,8 +138,7 @@ export default function Dashboard() {
 
   useEffect(() => {
     fetchDashboard();
-    const interval = setInterval(() => fetchDashboard(true), 15000);
-    return () => clearInterval(interval);
+    return startIdlePoll(() => fetchDashboard(true), 15000);
   }, []);
 
   if (loading && !data) {

@@ -153,15 +153,8 @@ namespace ISPSystem.Services
         }
 
         internal static bool IsEligible(RadioDevice device, RadioTelemetryOptions options)
-        {
-            if (device == null || string.IsNullOrWhiteSpace(device.ManagementIp)) return false;
-            if (string.Equals(device.Lifecycle, "Rejected", StringComparison.OrdinalIgnoreCase)) return false;
-            if (!options.IncludePending
-                && !string.Equals(device.Lifecycle, "Approved", StringComparison.OrdinalIgnoreCase)) return false;
-            return (options.TargetDeviceIds.Length == 0 && options.TargetTowerIds.Length == 0)
-                || options.TargetDeviceIds.Contains(device.Id)
-                || (device.TowerSiteId.HasValue && options.TargetTowerIds.Contains(device.TowerSiteId.Value));
-        }
+            => device != null && IsEligibleRow(new EligibilityRow(device.Id, device.ManagementIp,
+                device.Lifecycle, device.TowerSiteId, device.TelemetryReadAt), options);
 
         /// <summary>الدورةُ الأولى تسألُ كلَّ شيء، ثم تُبطَأُ أجهزةُ المشتركين وحدَها.</summary>
         internal static bool IsDue(int cycle, RadioDevice device, RadioTelemetryOptions options)
@@ -534,12 +527,24 @@ namespace ISPSystem.Services
 
         public async Task<RadioTelemetryStatusResponse> StatusAsync(CancellationToken ct)
         {
-            var oldest = await _context.RadioMetricSamples.AsNoTracking()
-                .OrderBy(s => s.SampledAt).Select(s => (DateTime?)s.SampledAt).FirstOrDefaultAsync(ct);
-            var newest = await _context.RadioMetricSamples.AsNoTracking()
-                .OrderByDescending(s => s.SampledAt).Select(s => (DateTime?)s.SampledAt).FirstOrDefaultAsync(ct);
+            // أقدمُ عيّنةٍ وأحدثُها وعددها تُقرأُ من مسحةٍ واحدةٍ على فهرسِ التوقيت:
+            // ثلاثُ دوراتٍ على الجدولِ نفسِه كانت تُعيدُ مسحَ الفهرسِ كلَّ مرة، وشاشةُ
+            // التاريخِ تفتحُ بها لا بجولةِ قياسٍ جديدة.
+            var span = await _context.RadioMetricSamples.AsNoTracking()
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    Oldest = g.Min(s => (DateTime?)s.SampledAt),
+                    Newest = g.Max(s => (DateTime?)s.SampledAt),
+                    Stored = (long)g.Count(),
+                })
+                .FirstOrDefaultAsync(ct);
 
-            var devices = await _context.RadioDevices.AsNoTracking().ToListAsync(ct);
+            // خمسةُ أعمدةٍ قليلةِ العرضٍ تكفي: الأعمدةُ الثقيلةُ (لقطةُ الإعداداتِ وما يُرافقُها)
+            // لا تسكنُ بطاقةَ الحالة، وحملُ صفٍّ كاملٍ لكلِّ بطاقةٍ ثمنُهُ ما لا تُظهرُهُ الشاشة.
+            var devices = await _context.RadioDevices.AsNoTracking()
+                .Select(d => new EligibilityRow(d.Id, d.ManagementIp, d.Lifecycle, d.TowerSiteId, d.TelemetryReadAt))
+                .ToListAsync(ct);
 
             return new RadioTelemetryStatusResponse
             {
@@ -547,12 +552,32 @@ namespace ISPSystem.Services
                 IntervalSeconds = Math.Max(30, _options.IntervalSeconds),
                 SampleRetentionDays = _options.SampleRetentionDays,
                 ClosedAlertRetentionDays = _options.ClosedAlertRetentionDays,
-                DevicesEligible = devices.Count(d => IsEligible(d, _options)),
-                StoredSamples = await _context.RadioMetricSamples.AsNoTracking().LongCountAsync(ct),
-                OldestSample = oldest,
-                NewestSample = newest,
+                DevicesEligible = devices.Count(d => IsEligibleRow(d, _options)),
+                StoredSamples = span?.Stored ?? 0L,
+                OldestSample = span?.Oldest,
+                NewestSample = span?.Newest,
                 LastCycleAt = devices.Select(d => d.TelemetryReadAt).Max()
             };
+        }
+
+        /// <summary>خُمسُ عمودٍ من البطاقةِ تكفي لسؤالِ الحالة: ما عداها لا يُقرأُ هنا.</summary>
+        internal record EligibilityRow(int Id, string ManagementIp, string Lifecycle,
+            int? TowerSiteId, DateTime? TelemetryReadAt);
+
+        /// <summary>
+        /// القاعدةُ نفسُها على الصفِّ الخفيفِ الذي تُرجعُهُ بطاقةُ الحالة: لا نسختانِ تتباعَدانِ
+        /// بين ما تَعُدُّهُ الشاشةُ وما تسألُهُ الدورة.
+        /// </summary>
+        internal static bool IsEligibleRow(EligibilityRow row, RadioTelemetryOptions options)
+        {
+            if (row == null) return false;
+            if (string.IsNullOrWhiteSpace(row.ManagementIp)) return false;
+            if (string.Equals(row.Lifecycle, "Rejected", StringComparison.OrdinalIgnoreCase)) return false;
+            if (!options.IncludePending
+                && !string.Equals(row.Lifecycle, "Approved", StringComparison.OrdinalIgnoreCase)) return false;
+            return (options.TargetDeviceIds.Length == 0 && options.TargetTowerIds.Length == 0)
+                || options.TargetDeviceIds.Contains(row.Id)
+                || (row.TowerSiteId.HasValue && options.TargetTowerIds.Contains(row.TowerSiteId.Value));
         }
     }
 }

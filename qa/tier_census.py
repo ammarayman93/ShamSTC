@@ -17,6 +17,7 @@ fact_re = re.compile(r"\[\s*(Fact|Theory)\b")
 mysql_attr_re = re.compile(r"\bMySqlFact\b|\bMySqlTheory\b|SHAMSTC_TEST_MYSQL")
 http_re = re.compile(r"\bWebApplicationFactory\b|IClassFixture|IClassCollection")
 
+no_namespace = []
 rows = []
 unclassified = []
 SKIP_DIRS = {"bin", "obj", "TestResults"}
@@ -37,12 +38,18 @@ for path in sorted(found):
             # أحدٌ عليها، فلا بدَّ أن تُطبعَ لا أن تُتجاهَلَ.
             unclassified.append(name)
         continue
-    nspace = ns.group(1) if ns else "ISPSystem.Tests"
     facts = len(fact_re.findall(text))
+    if ns:
+        # الاسمُ الكاملُ يُقرأُ من تصريحِ النطاقِ في الملفِ نفسِهِ: الفلترُ يسألُ dotnet
+        # عن سلسلةٍ حرفيّةٍ، فاسمُ نطاقٍ مكتوبٌ ولا نظيرَ لهُ في الشيفرةِ يُخرجُ الصنفَ
+        # من الطبقتينِ معاً ولا فشلَ يصرخُ.
+        fqns = ["%s.%s" % (ns.group(1), c) for c in classes]
+    else:
+        fqns = list(classes)
+        no_namespace.append(name)
     mysql = len(mysql_attr_re.findall(text))
     needs_db = mysql > 0
     tier = "db" if needs_db else "unit"
-    fqns = ["%s.%s" % (nspace, c) for c in classes]
     rows.append({
         "file": name, "tier": tier, "facts": facts,
         "mysql_markers": mysql, "classes": fqns,
@@ -73,3 +80,7 @@ sys.stdout.write("UNIT_TIER_FILES=%s\n" % ",".join(r["file"] for r in unit_files
 sys.stdout.write("PROTECTED_DB=%s\n" % ",".join(r["file"] for r in db_files if r["protected"]))
 if unclassified:
     sys.stdout.write("UNCLASSIFIED_TEST_FILES=%s\n" % ",".join(unclassified))
+if no_namespace:
+    # صنفٌ بلا تصريحِ نطاقٍ اسمُهُ في الفلترِ مجرَّدٌ من النطاقِ، فتُطبعُ قائمةُ
+    # أولئك هنا: الاسمُ الوهميُّ يُخرجُ الحارسَ من الطبقتينِ ولا فشلَ يصرخُ.
+    sys.stdout.write("NO_NAMESPACE_TEST_FILES=%s\n" % ",".join(no_namespace))

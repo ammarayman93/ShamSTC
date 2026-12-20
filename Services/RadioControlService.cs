@@ -420,6 +420,7 @@ namespace ISPSystem.Services
             var read = new ConcurrentDictionary<int, RadioSettings>();
             var failed = new ConcurrentDictionary<int, Exception>();
             using var gate = new SemaphoreSlim(MaxParallelReads, MaxParallelReads);
+            var budget = Timeout + TimeSpan.FromSeconds(3);
 
             await Task.WhenAll(devices.Select(async d =>
             {
@@ -433,7 +434,29 @@ namespace ISPSystem.Services
                 {
                     try
                     {
-                        read[d.Id] = await WithLinkGuards(d, x => DriverFor(x).ReadAsync(Target(x), ct), ct);
+                        // سقفٌ لكلِّ علبةٍ لا للطلبِ كلِّه: مهلةُ HttpClient تعدُّ كلَّ
+                        // عمليةِ قراءةٍ على الوصلة، والجولةُ على علبةٍ واحدةٍ دخولٌ ثم
+                        // أسئلةٌ ثم خروج — فبلا هذا السقفِ تُطِلُّ علبةٌ صامتةٌ على مئةٍ
+                        // حيّةٍ وتبقى الشاشةُ تدورُ حتى يُبطِلَها الموظف. الجامعُ يضعُ
+                        // السقفَ نفسِهِ منذ كانَ «طويلُ الانتظارِ عطلُ وصلةٍ» خبراً يُجمَع.
+                        using var deviceToken = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        deviceToken.CancelAfter(budget);
+                        read[d.Id] = await WithLinkGuards(d, async x =>
+                        {
+                            try
+                            {
+                                return await DriverFor(x).ReadAsync(Target(x), deviceToken.Token);
+                            }
+                            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                            {
+                                // التحويلُ إلى عطلِ وصلةٍ لا إلى عطلٍ عام: القاطعُ يعملُ
+                                // للأولِ دونَ الثاني، وإلا طُرِقتِ العلبةُ الصامتةُ في كلِّ
+                                // تحديثٍ شاملٍ إلى أبدِ الآبدِ بلا استراحةٍ واحدة.
+                                throw new RadioLinkException(
+                                    $"انتهت مهلةُ قراءةِ {x.Name} — لم تُكمِلِ العلبةُ جوابَها في "
+                                    + $"{budget.TotalSeconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} ثانية");
+                            }
+                        }, ct);
                     }
                     catch (Exception ex) when (!ct.IsCancellationRequested)
                     {
@@ -805,7 +828,7 @@ namespace ISPSystem.Services
         {
             if (d == null) return null;
 
-            string towerName = null, clientName = null, templateName = null, parentName = null;
+            string towerName = null, clientName = null, parentName = null;
 
             if (d.TowerSiteId != null)
                 towerName = await _context.TowerSites.Where(t => t.Id == d.TowerSiteId)
@@ -817,15 +840,27 @@ namespace ISPSystem.Services
                 parentName = await _context.RadioDevices.Where(x => x.Id == d.ParentDeviceId)
                     .Select(x => x.Name).FirstOrDefaultAsync();
 
-            var templateId = d.TemplateId ?? (await _context.RadioDevices
-                .Where(x => x.Id == d.Id).Select(x => x.TemplateId).FirstOrDefaultAsync());
-            if (templateId != null)
-                templateName = await _context.RadioCommandTemplates.Where(t => t.Id == templateId)
-                    .Select(t => t.Name).FirstOrDefaultAsync();
-
-            return RadioDeviceResponse.From(d, towerName, clientName, templateName,
-                DriverFor(d).Name, DateTime.Now, parentName);
+            return Render(d, towerName, clientName, await TemplateNameAsync(d), parentName);
         }
+
+        /// <summary>
+        /// اسمُ القالبِ من البطاقةِ أولاً: من جلبَ «Include(d => d.Template)» لا يسألُ ثانيةً،
+        /// ومن لم يجلبهُ — كبطاقةٍ أُنشئتَ الآن — يُسألُ سؤالٌ واحدٌ بالمعرِّف. أمّا إعادةُ
+        /// سؤالِ جدولِ الأجهزةِ عن «TemplateId» الذي في اليدِ فليستْ توفيراً لسؤالٍ بل هُوَ
+        /// السؤالُ نفسُهُ مرّةً ثانيةً بلا جوابٍ جديد.
+        /// </summary>
+        private async Task<string> TemplateNameAsync(RadioDevice d)
+        {
+            if (d.Template != null) return d.Template.Name;
+            if (d.TemplateId == null) return null;
+            return await _context.RadioCommandTemplates.Where(t => t.Id == d.TemplateId)
+                .Select(t => t.Name).FirstOrDefaultAsync();
+        }
+
+        private RadioDeviceResponse Render(RadioDevice d, string towerName, string clientName,
+            string templateName, string parentName)
+            => RadioDeviceResponse.From(d, towerName, clientName, templateName,
+                DriverFor(d).Name, DateTime.Now, parentName);
 
         public async Task<List<RadioDeviceResponse>> ShapeMany(List<RadioDevice> devices)
         {
@@ -908,9 +943,18 @@ namespace ISPSystem.Services
             };
 
             var now = DateTime.Now;
+
+            // البطاقةُ المفصّلةُ تملكُ أسماءِ ما حولَها قبلَ أن ترسمَ نفسها: البرجُ في قاموسِ
+            // الأبراجِ الذي جُمِعَ للسطرِ كلِّه، والأبُ في اليدِ كياناً، والقالبُ جاءَ مع
+            // «Include». الذي يُطلَبُ وحدهُ اسمُ العميلِ المشترك، لأنَّهُ لم يُسألْ في جولةٍ.
+            var deviceClientName = device.ClientId == null ? null
+                : await _context.Clients.Where(c => c.Id == device.ClientId)
+                    .Select(c => c.FullName).FirstOrDefaultAsync();
+
             var detail = new RadioDeviceDetailResponse
             {
-                Device = await Shape(device),
+                Device = Render(device, TowerName(device.TowerSiteId), deviceClientName,
+                    await TemplateNameAsync(device), parent?.Name),
                 Parent = parent == null ? null : Summary(parent),
                 Children = children.Select(Summary).ToList(),
                 PtpLinks = links.Select(l =>

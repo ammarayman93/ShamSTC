@@ -55,7 +55,8 @@ namespace ISPSystem.Controllers
                 var result = await _control.ChangeSpeedAsync(req.Username, req.Profile,
                     req.MikroTikDeviceId, req.ApplyNow);
                 await AuditByUser(req.Username, "ChangeSpeed",
-                    $"باقة: {req.Profile} | تطبيق فوري: {req.ApplyNow} | جهاز: {req.MikroTikDeviceId}");
+                    $"باقة: {req.Profile} | تطبيق فوري: {req.ApplyNow} | جهاز: "
+                    + (req.MikroTikDeviceId?.ToString() ?? "راوتر الجلسة الحية"));
                 return Ok(ApiResponse<object>.Ok(result, "تم تغيير السرعة"));
             }
             catch (Exception ex)
@@ -112,7 +113,10 @@ namespace ISPSystem.Controllers
     {
         public string Username { get; set; }
         public string Profile { get; set; }
-        public int MikroTikDeviceId { get; set; }
+
+        // لا صفرَ هنا يعني «الجهازَ الافتراضيَّ»: رقمٌ غائبٌ في البطاقةِ مشترِكٌ لا ربطَ
+        // لهُ، والراوترَ الذي يسحبُ لهُ البياناتِ تعرفُهُ جلسةُ radacct لا هذا الحقلُ.
+        public int? MikroTikDeviceId { get; set; }
         public bool ApplyNow { get; set; } = true;
     }
 

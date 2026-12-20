@@ -12,6 +12,7 @@ import {
   Phone as PhoneIcon, MoreVert as MoreIcon, AssignmentInd as AssignIcon, LinkOff as UnassignIcon, OpenInNew as OpenIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
 
@@ -300,7 +301,6 @@ export default function TaskBoard() {
   const [wizard, setWizard] = useState(false);
   const [clients, setClients] = useState<any[]>([]);
   const [staff, setStaff] = useState<any[]>([]);
-  const timer = useRef<any>(null);
   const seq = useRef(0);
 
   const load = useCallback(async (quiet = false) => {
@@ -328,9 +328,8 @@ export default function TaskBoard() {
   useEffect(() => { load(); }, [load]);
 
   useEffect(() => {
-    if (!auto) { if (timer.current) clearInterval(timer.current); return; }
-    timer.current = setInterval(() => load(true), 45000);
-    return () => clearInterval(timer.current);
+    if (!auto) return;
+    return startIdlePoll(() => load(true), 45000);
   }, [auto, load]);
 
   // المنتقيات تُحمّل مرةً واحدة: قائمة العملاء كاملةٌ وقائمة الموظفين تُقرأ بلا صلاحياتهم.

@@ -14,6 +14,7 @@ import {
     History as UndoRenewIcon, Person as PersonIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
@@ -41,6 +42,24 @@ interface Overview {
     cpes: any[];
     addresses: any[];
 }
+
+// وجهةُ الطلبِ: سيرفرٌ مربوطٌ في البطاقةِ، أو راوترُ الجلسةِ الحيّةِ الذي تعرفُهُ الخلفيةُ
+// من radacct، أو لا واحدَ. كانَ الربطُ هو المقياسَ وحدَهُ، فأُطفِئتْ أزرارُ مشترِكٍ
+// يسحبُ البياناتِ الآنَ — ومنعُ الكتابةِ في radreply عندَ عدمِ الربطِ يمنعُ عملاً لا
+// يحتاجُ راوتراً. الشفافيةُ هنا نصٌّ يقولُ للموظفِ أينَ سيُكتَبُ الحدُّ.
+type ControlTarget = 'server' | 'session' | 'none';
+
+const disconnectNote: Record<ControlTarget, string> = {
+    server: 'فصل الجلسة عبر MikroTik المرتبط',
+    session: 'فصلُ الجلسةِ عبرَ راوترِ الجلسةِ الحيّةِ — البطاقةُ غيرُ مربوطةٍ بسيرفرٍ',
+    none: 'لا سيرفرَ مربوطٌ ولا جلسةٌ حيّةٌ — لا راوترَ يصلُ إليهِ الفصلُ',
+};
+
+const speedNote: Record<ControlTarget, string> = {
+    server: 'يُعدّل البروفيل على السيرفر المرتبط ثم يُعيد الجلسة عند التفعيل الفوري.',
+    session: 'يُعلَنُ البروفيلُ في RADIUS ويُقطَعُ راوترُ الجلسةِ الحيّةِ؛ البطاقةُ غيرُ مربوطةٍ بسيرفرٍ.',
+    none: 'يُعلَنُ البروفيلُ في RADIUS وحدَهُ إذ لا راوترَ مربوطٌ ولا جلسةٌ — لا حدَّ على السلكِ قبلَ أولِ اتصالٍ.',
+};
 
 interface LiveStats {
     isOnline?: boolean;
@@ -167,8 +186,9 @@ export default function Subscriber360() {
     useEffect(() => {
         load();
         loadLive();
-        const t = setInterval(loadLive, 15000);
-        return () => clearInterval(t);
+        // بطاقةُ مشتركٍ واحدةٍ كانت تفتحُ كلَّ خمسَ عشرةَ ثانيةً رحلةَ live-stats،
+        // وتلكَ الرحلةُ تقرأُ جدولَ الجلساتِ كلَّه: فلا تُفتَح والناظرُ في تبويبٍ آخر.
+        return startIdlePoll(loadLive, 15000);
     }, [load, loadLive]);
 
     useEffect(() => { if (canRadius) loadBoosts(); }, [canRadius, loadBoosts]);
@@ -225,7 +245,7 @@ export default function Subscriber360() {
             api.post('/device-control/change-speed', {
                 username: data?.client?.username,
                 profile,
-                mikroTikDeviceId: data?.client?.mikroTikServerId,
+                mikroTikDeviceId: data?.client?.mikroTikServerId ?? null,
                 applyNow: speedForm.applyNow,
             }));
         setSpeedOpen(false);
@@ -280,6 +300,7 @@ export default function Subscriber360() {
     const hasServer = !!client.mikroTikServerId;
     const days = subscription?.daysRemaining ?? null;
     const onlineState = onlineTone(live);
+    const controlTarget: ControlTarget = hasServer ? 'server' : onlineState === 'online' ? 'session' : 'none';
 
     return (
         <Box sx={{ direction: 'rtl', maxWidth: 1280, mx: 'auto' }}>
@@ -330,21 +351,24 @@ export default function Subscriber360() {
                         )}
                         {canDevice && (
                             <>
-                                <Tooltip title={hasServer ? 'فصل الجلسة عبر MikroTik' : 'المشترك غير مربوط بسيرفر'}>
+                                <Tooltip title={disconnectNote[controlTarget]}>
                                     <span>
                                         <Button
                                             size="small" color="warning" variant="outlined"
                                             startIcon={<FlashOffIcon />}
-                                            disabled={!hasServer || busy === 'تم إرسال طلب الفصل'}
+                                            disabled={controlTarget === 'none' || busy === 'تم إرسال طلب الفصل'}
                                             onClick={disconnect}
                                         >فصل</Button>
                                     </span>
                                 </Tooltip>
-                                <Button
-                                    size="small" variant="outlined" startIcon={<SpeedIcon />}
-                                    disabled={!hasServer}
-                                    onClick={() => setSpeedOpen(true)}
-                                >تغيير السرعة</Button>
+                                <Tooltip title={speedNote[controlTarget]}>
+                                    <span>
+                                        <Button
+                                            size="small" variant="outlined" startIcon={<SpeedIcon />}
+                                            onClick={() => setSpeedOpen(true)}
+                                        >تغيير السرعة</Button>
+                                    </span>
+                                </Tooltip>
                             </>
                         )}
                         {canBoost && (
@@ -883,7 +907,7 @@ export default function Subscriber360() {
                         label="تطبيق فوري (CoA على الجلسة القائمة)"
                     />
                     <Alert severity="info" sx={{ mt: 1 }}>
-                        يُعدّل البروفيل على السيرفر المرتبط ثم يُعيد الجلسة عند التفعيل الفوري.
+                        {speedNote[controlTarget]}
                     </Alert>
                 </DialogContent>
                 <DialogActions>

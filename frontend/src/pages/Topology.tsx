@@ -42,6 +42,7 @@ import {
 } from '@mui/icons-material';
 
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import DeviceDrawer, { type DeviceNodeInfo } from '../components/DeviceDrawer';
 import { alpha } from '@mui/material/styles';
 import { STATUS_COLORS } from '../theme/charts';
@@ -185,8 +186,7 @@ function TopologyCanvas() {
 
     useEffect(() => {
         load();
-        const timer = setInterval(load, 30000);
-        return () => clearInterval(timer);
+        return startIdlePoll(load, 30000);
     }, [load]);
 
     const { nodes, edges } = useMemo(() => {

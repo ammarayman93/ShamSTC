@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
     Alert, Box, Button, Chip, CircularProgress, Dialog, DialogActions, DialogContent,
     DialogTitle, FormControl, FormControlLabel, InputLabel, MenuItem, Paper, Select,
@@ -11,6 +11,7 @@ import {
     Save as SaveIcon, Search as SearchIcon, VisibilityOff as IgnoreIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { useAuth } from '../context/AuthContext';
 import { useConfirm } from '../components/Confirm';
 
@@ -150,8 +151,6 @@ export default function MikroTikDiscovery() {
     const [applyFor, setApplyFor] = useState<{ profile: Profile; deviceId: number | string; address: string; port: number; username: string; password: string } | null>(null);
     const [applyResult, setApplyResult] = useState<ApplyResult | null>(null);
 
-    const tick = useRef<number | undefined>(undefined);
-
     const load = useCallback(async (quiet = false) => {
         if (!quiet) setLoading(true);
         setError('');
@@ -176,9 +175,8 @@ export default function MikroTikDiscovery() {
     useEffect(() => {
         load();
         // تجديدٌ صامت: التبويبةُ تُفتح وتُنسى، والجهازُ الجديد يجب أن يظهر فيها
-        // وحده دون أن يضغط أحدٌ زراً كل دقيقة.
-        tick.current = window.setInterval(() => load(true), 20000);
-        return () => window.clearInterval(tick.current);
+        // وحده دون أن يضغط أحدٌ زراً كل دقيقة — أمّا مطويّةٌ بلا ناظرٍ فلا تُسأل.
+        return startIdlePoll(() => load(true), 20000);
     }, [load]);
 
     const visible = useMemo(() => {

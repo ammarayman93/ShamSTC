@@ -269,11 +269,18 @@ namespace ISPSystem.Services
                 .Where(p => p.Status == "Completed" && p.Date >= today && p.Date < endOfToday)
                 .SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
+            // عدٌّ ومجموعٌ في مسحةٍ واحدةٍ على القاعدةِ المرشَّحة: تحميلُ كلِّ فاتورةٍ متأخرةٍ
+            // إلى الذاكرةٍ ثم Ask Count()/Sum() عليها يَدفعُ بايتاتٍ لا تطلبُها الشاشة.
             var overdue = await _branches
                 .FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId)
                 .Where(i => !i.IsPaid && i.DueDate < now)
-                .Select(i => new { i.Total })
-                .ToListAsync();
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    Count = g.Count(),
+                    Amount = g.Sum(i => (decimal?)i.Total),
+                })
+                .FirstOrDefaultAsync();
 
             // الموادُ رفٌّ واحد للشركة حتى تُقسم المخازن (#117): عدٌّ لمركزٍ وحده
             // يوحي بأن الرفوف الأخرى فارغة.
@@ -285,33 +292,46 @@ namespace ISPSystem.Services
 
             var unassignedVisits = await Visits()
                 .CountAsync(r => OpenVisit.Contains(r.Status) && r.AssignedTo == null);
-            var openTickets = await Tickets()
-                .CountAsync(t => OpenTicket.Contains(t.Status) && (mine == null || t.AssignedTo == mine));
-            var urgentTickets = await Tickets()
-                .CountAsync(t => OpenTicket.Contains(t.Status) && HotPriority.Contains(t.Priority) && (mine == null || t.AssignedTo == mine));
-            var unassignedTickets = await Tickets()
-                .CountAsync(t => OpenTicket.Contains(t.Status) && t.AssignedTo == null);
-            var expiringToday = await Subs()
-                .CountAsync(s => s.IsActive && s.EndDate >= today && s.EndDate < endOfToday);
-            var expiredSubs = await Subs()
-                .CountAsync(s => !s.IsActive && s.EndDate < now);
+
+            // ثلاثةُ عدّاداتٍ على التذاكرِ كانت ثلاثَ مسحاتٍ للجدولِ نفسِه، وعدّادا الاشتراكاتِ
+            // مسحتين: كلُّ مجموعةٍ تُجمَعُ في سطرٍ واحدٍ بقاعدةِ الفرزِ نفسِها، فلا يختلفُ
+            // رقمٌ على اللوحةِ عن رقمٍ فيها لأنَّ صفّاً دخلَ بينَ السؤالِ والسؤال.
+            var ticketCounts = await Tickets()
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    Waiting = g.Count(t => OpenTicket.Contains(t.Status) && (mine == null || t.AssignedTo == mine)),
+                    Urgent = g.Count(t => OpenTicket.Contains(t.Status) && HotPriority.Contains(t.Priority)
+                        && (mine == null || t.AssignedTo == mine)),
+                    Unassigned = g.Count(t => OpenTicket.Contains(t.Status) && t.AssignedTo == null),
+                })
+                .FirstOrDefaultAsync();
+
+            var subCounts = await Subs()
+                .GroupBy(_ => 1)
+                .Select(g => new
+                {
+                    ExpiringToday = g.Count(s => s.IsActive && s.EndDate >= today && s.EndDate < endOfToday),
+                    Expired = g.Count(s => !s.IsActive && s.EndDate < now),
+                })
+                .FirstOrDefaultAsync();
 
             board.Counters = new OpsCountersDto
             {
                 VisitsToday = board.VisitsToday.Count,
                 VisitsOverdue = board.VisitsOverdue.Count,
                 VisitsUnassigned = unassignedVisits,
-                TicketsWaiting = openTickets,
-                TicketsUrgent = urgentTickets,
-                TicketsUnassigned = unassignedTickets,
+                TicketsWaiting = ticketCounts?.Waiting ?? 0,
+                TicketsUrgent = ticketCounts?.Urgent ?? 0,
+                TicketsUnassigned = ticketCounts?.Unassigned ?? 0,
                 TowersAttn = attn.Count,
                 PoolsNearFull = fullPools.Count,
-                SubsExpiringToday = expiringToday,
-                SubsExpired = expiredSubs,
+                SubsExpiringToday = subCounts?.ExpiringToday ?? 0,
+                SubsExpired = subCounts?.Expired ?? 0,
                 LowStock = lowStock.Count,
                 CollectedToday = collectedToday,
-                OverdueAmount = overdue.Sum(x => x.Total),
-                OverdueInvoices = overdue.Count,
+                OverdueAmount = overdue?.Amount ?? 0m,
+                OverdueInvoices = overdue?.Count ?? 0,
             };
 
             board.LowStock = lowStock.Take(20).ToList();

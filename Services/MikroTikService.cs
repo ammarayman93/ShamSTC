@@ -1633,9 +1633,13 @@ namespace ISPSystem.Services
             }
         }
 
-        public async Task<(bool Applied, PppSessionState Session)> UpdateUserSpeedByDeviceId(string username, string newProfile, int deviceId)
+        /// <summary>
+        /// تغييرُ حدِّ اسمٍ على جهازٍ برقمِهِ. رقمٌ غائبٌ أو صفرٌ ليسَ «جهازاً غيرَ موجودٍ»:
+        /// هو البطاقةُ لم تُربطْ، فيُمسى الافتراضيُّ لا غيرُ، ولا يُرمى اللومُ على صاحبِ الطلبِ.
+        /// </summary>
+        public async Task<(bool Applied, PppSessionState Session)> UpdateUserSpeedByDeviceId(string username, string newProfile, int? deviceId)
         {
-            var device = await GetDeviceAsync(deviceId);
+            var device = await GetDeviceForClientAsync(deviceId);
             return await UpdateUserSpeed(username, newProfile, device);
         }
 

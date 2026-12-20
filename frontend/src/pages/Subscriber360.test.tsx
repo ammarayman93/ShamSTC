@@ -4,11 +4,12 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Subscriber360 from './Subscriber360';
 
-const api = vi.hoisted(() => ({ get: vi.fn() }));
+const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }));
+const auth = vi.hoisted(() => ({ isAdmin: false }));
 
 vi.mock('../services/api', () => ({ default: api }));
 vi.mock('../context/AuthContext', () => ({
-    useAuth: () => ({ isAdmin: false, hasPermission: () => false }),
+    useAuth: () => ({ isAdmin: auth.isAdmin, hasPermission: () => false }),
 }));
 vi.mock('../components/Confirm', () => ({ useConfirm: () => vi.fn() }));
 vi.mock('../services/readState', () => ({ noteRead: vi.fn(), noteUnread: vi.fn() }));
@@ -29,6 +30,23 @@ const overview = {
 };
 const overviewRequest = vi.fn();
 
+const overviewBound = { ...overview, client: { ...overview.client, mikroTikServerId: 3 } };
+const offline = { isOnline: false, onlineUnknown: false };
+const online = { isOnline: true, onlineUnknown: false };
+
+// كلُّ طلبٍ مسمّى، وغيرُ المسمّى يسقط: الرحلةُ التي تمرُّ بصمتٍ عبر endpoint منسيِّ
+// لا تُخبِرُ أنَّ البطاقةَ لم تسألْ أحداً.
+function stubRequests(live: any, card: any = overview) {
+    overviewRequest.mockReset().mockResolvedValue({ data: { data: card } });
+    api.get.mockReset().mockImplementation((url: string) => {
+        if (url === '/subscribers/7/overview') return overviewRequest();
+        if (url === '/clients/7/live-stats') return Promise.resolve({ data: { data: live } });
+        if (url === '/radius/speed-boosts') return Promise.resolve({ data: { data: { data: [] } } });
+        if (url === '/radius/speed-boosts/active/7') return Promise.resolve({ data: { data: null } });
+        throw new Error(`طلب GET غير متوقع: ${url}`);
+    });
+}
+
 function mount() {
     return render(
         <MemoryRouter initialEntries={['/clients/7/overview']}>
@@ -42,14 +60,8 @@ function mount() {
 
 describe('بطاقة المشترك — حالات عرض محلية', () => {
     beforeEach(() => {
-        overviewRequest.mockReset().mockResolvedValue({ data: { data: overview } });
-        api.get.mockReset().mockImplementation((url: string) => {
-            if (url === '/subscribers/7/overview') return overviewRequest();
-            if (url === '/clients/7/live-stats') {
-                return Promise.resolve({ data: { data: { isOnline: true, onlineUnknown: false } } });
-            }
-            throw new Error(`طلب GET غير متوقع: ${url}`);
-        });
+        auth.isAdmin = false;
+        stubRequests(online);
     });
 
     it('يعرض البطاقة المحمّلة وأيقونة المشترك الحقيقية بدلاً من السقوط عند العرض', async () => {
@@ -92,5 +104,65 @@ describe('بطاقة المشترك — حالات عرض محلية', () => {
         expect(screen.queryByTestId('PersonIcon')).not.toBeInTheDocument();
         expect(screen.queryByText('لا توجد بيانات')).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'رجوع لقائمة المشتركين' })).toBeEnabled();
+    });
+});
+
+// الربطُ في البطاقةِ ليسَ هو القدرةَ على التحكّمِ: الخلفيةُ تفصلُ من راوترِ الجلسةِ
+// الحيّةِ وتُبلِغُ الحدَّ في RADIUS بغيرِ ربطٍ، فالشاشَةُ التي تُطفِئُ الأزرارَ عندَ
+// غيابِ رقمِ السيرفرِ تمنعُ عملاً قادراً وتُخبِرُ المشغّلَ أنَّ المشترك خارجٌ وهو يسحبُ.
+describe('بوّابةُ التحكّمِ في بطاقةِ المشتركِ — الجلسةُ الحيّةُ تكفي', () => {
+    beforeEach(() => {
+        auth.isAdmin = true;
+        api.post.mockReset().mockResolvedValue({ data: { data: { message: 'تم إرسال طلب الفصل' } } });
+    });
+
+    it('يفتح الفصلَ لمشترِكٍ بلا ربطٍ وجلسةٌ حيّةٌ، ويطلبُ بلا معرّفِ جهازٍ', async () => {
+        stubRequests(online);
+        const user = userEvent.setup();
+        mount();
+        await screen.findByRole('heading', { name: 'مشترك تجريبي' });
+
+        await user.click(screen.getByRole('button', { name: 'فصل' }));
+
+        expect(api.post).toHaveBeenCalledWith('/device-control/disconnect', {
+            username: 'subscriber-fixture-7',
+            mikroTikDeviceId: null,
+        });
+    });
+
+    it('يحفظُ معرّفَ السيرفرِ المرتبطِ في الطلبِ حين يكون الربطُ موجوداً', async () => {
+        stubRequests(online, overviewBound);
+        const user = userEvent.setup();
+        mount();
+        await screen.findByRole('heading', { name: 'مشترك تجريبي' });
+
+        await user.click(screen.getByRole('button', { name: 'فصل' }));
+
+        expect(api.post).toHaveBeenCalledWith('/device-control/disconnect', {
+            username: 'subscriber-fixture-7',
+            mikroTikDeviceId: 3,
+        });
+    });
+
+    it('يُطفِئُ الفصلَ عندَ لا ربطِ ولا جلسةٍ، ولا يُطفِئُ تغييرَ السرعةِ', async () => {
+        stubRequests(offline);
+        mount();
+        await screen.findByRole('heading', { name: 'مشترك تجريبي' });
+
+        expect(screen.getByRole('button', { name: 'فصل' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'تغيير السرعة' })).toBeEnabled();
+    });
+
+    it('يسمّي موضعَ كتابةِ الحدِّ في نافذةِ السرعةِ عندَ غيرِ المربوطِ ذي الجلسةِ', async () => {
+        stubRequests(online);
+        const user = userEvent.setup();
+        mount();
+        await screen.findByRole('heading', { name: 'مشترك تجريبي' });
+
+        await user.click(screen.getByRole('button', { name: 'تغيير السرعة' }));
+
+        expect(await screen.findByText(
+            'يُعلَنُ البروفيلُ في RADIUS ويُقطَعُ راوترُ الجلسةِ الحيّةِ؛ البطاقةُ غيرُ مربوطةٍ بسيرفرٍ.',
+        )).toBeInTheDocument();
     });
 });

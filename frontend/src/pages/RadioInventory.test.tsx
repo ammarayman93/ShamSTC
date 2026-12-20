@@ -32,6 +32,12 @@ function renderPage() {
     );
 }
 
+// كلُّ جولةِ تصفيةٍ تحملُ وريّاً يُبطَلُ عندَ الذي يليها، فوصفُ الرحلةٍ صارَ
+// { params, signal }: الحارسُ يقيسُ ما طُلبَ من الجدولِ لا شكلَ الوصفِ كلَّه.
+function radioParams(cfg: any) {
+    return expect.objectContaining({ params: expect.objectContaining(cfg) });
+}
+
 function mockApi(radios: any[] = [], detail: any = null) {
     api.get.mockImplementation((url: string, config?: any) => {
         if (url === '/radios') {
@@ -68,19 +74,16 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
         expect(screen.getByRole('button', { name: 'PTP' })).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'المستقبِلات' }));
-        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios', {
-            params: expect.objectContaining({ category: 'receivers' }),
-        }));
+        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios',
+            radioParams({ category: 'receivers' })));
 
         await user.click(screen.getByRole('button', { name: 'المرسِلات' }));
-        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios', {
-            params: expect.objectContaining({ category: 'transmitters' }),
-        }));
+        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios',
+            radioParams({ category: 'transmitters' })));
 
         await user.click(screen.getByRole('button', { name: 'PTP' }));
-        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios', {
-            params: expect.objectContaining({ category: 'ptp' }),
-        }));
+        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios',
+            radioParams({ category: 'ptp' })));
 
         await user.click(screen.getByRole('button', { name: 'كل الأجهزة' }));
         await waitFor(() => {
@@ -109,15 +112,14 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
 
         await user.type(screen.getByLabelText('نطاق IP'), '10.5.0.0/24');
 
-        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios', {
-            params: expect.objectContaining({
+        await waitFor(() => expect(api.get).toHaveBeenCalledWith('/radios',
+            radioParams({
                 towerId: 3,
                 vendor: 'Ubiquiti',
                 model: 'LHG 5',
                 lifecycle: 'Pending',
                 ipRange: '10.5.0.0/24',
-            }),
-        }));
+            })));
     });
 
     it('shows answers the box gave on an earlier read without needing a live one', async () => {

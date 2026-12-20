@@ -78,14 +78,36 @@ namespace ISPSystem.Services
         /// حتى يعود الاشتراك بالسرعة الجديدة دون انتظار.
         /// </summary>
         public async Task<object> ChangeSpeedAsync(string username, string profile,
-            int mikrotikDeviceId, bool applyNow = true)
+            int? mikrotikDeviceId, bool applyNow = true)
         {
             if (string.IsNullOrWhiteSpace(username))
                 throw new Exception("اسم المستخدم مطلوب");
             if (string.IsNullOrWhiteSpace(profile))
                 throw new Exception("اسم البروفايل مطلوب");
 
-            var (profileUpdated, pppSession) = await _mikroTik.UpdateUserSpeedByDeviceId(username, profile, mikrotikDeviceId);
+            // الربطُ في بطاقةِ العميلِ ليسَ من يحدّدُ الراوترَ، بل جلسةُ radacct المفتوحةُ:
+            // 372 من 410 مشترِكًا بلا ربطٍ وأزواجُهم على السلكِ، وكان الطلبُ بغيرِ رقمٍ
+            // يُلغى عند «جهازٍ رقم صفرَ لا وجودَ لهُ» لا عندَ عجزِ الشبكةِ.
+            var targetDeviceId = mikrotikDeviceId ?? await ResolveSessionDeviceIdAsync(username);
+
+            bool profileUpdated;
+            PppSessionState pppSession;
+            if (targetDeviceId.HasValue)
+            {
+                (profileUpdated, pppSession) =
+                    await _mikroTik.UpdateUserSpeedByDeviceId(username, profile, targetDeviceId);
+            }
+            else
+            {
+                // لا راوترَ معلومًا: لا كتابةَ على جهازٍ لا نعرفُهُ ولا صمتٌ يُقرأُ نجاحاً —
+                // السقفُ يُبلَّغُ في radreply والفصلُ يُبعَثُ إلى NAS الجلسةِ، وهي كلُّ ما
+                // يملِكُهُ راوترٌ يسألُ RADIUSَ؛ فإن كانَ محليّاً يقولُ الحدُّ القديمُ نفسُهُ.
+                profileUpdated = false;
+                pppSession = PppSessionState.None;
+                _logger.LogWarning(
+                    "تغييرُ سرعةِ {User}: لا ربطَ ولا جلسةٌ تُطابقُ بطاقةً في الجردِ — لم يُمسَّ سِرٌّ محليٌّ.",
+                    username);
+            }
 
             // السقفُ يُقرَأُ من مكانينِ والراوترُ هو من يحكمُ أيُّهما يسري: سِرٌّ محليٌّ
             // إن كانَ، وradreply إن كانَ يسألُ RADIUS. مع «use-radius=yes» لا سِرَّ هناك
@@ -100,7 +122,7 @@ namespace ISPSystem.Services
             var results = new List<CoaResult>();
             if (applyNow)
             {
-                var targets = await ResolveCoaTargetsAsync(mikrotikDeviceId, username);
+                var targets = await ResolveCoaTargetsAsync(targetDeviceId, username);
                 if (targets.Count > 0)
                     results = await _coa.SendDisconnectToManyAsync(
                         targets.Select(t => (t.Host, t.NasIdentifier, t.Secret)), username);
@@ -132,7 +154,7 @@ namespace ISPSystem.Services
             return new
             {
                 message = SpeedSentence(username, profile, profileUpdated, rateWritten, pppSession,
-                    results, applyNow, radacctClosed),
+                    results, applyNow, radacctClosed, targetDeviceId != null),
                 username,
                 profile,
                 profileUpdated,
@@ -169,7 +191,7 @@ namespace ISPSystem.Services
         /// </summary>
         internal static string SpeedSentence(string username, string profile, bool profileUpdated,
             bool rateWritten, PppSessionState session, IReadOnlyCollection<CoaResult> results,
-            bool applyNow, bool radacctClosed)
+            bool applyNow, bool radacctClosed, bool routerReached = true)
         {
             if (!profileUpdated && !rateWritten)
                 return $"لم يُكتَبْ حدُّ {username} ({profile}) لا في سِرِّ الراوترِ ولا في radreply — "
@@ -179,6 +201,10 @@ namespace ISPSystem.Services
             {
                 (true, true) => "في سِرِّ الراوترِ وفي radreply معاً",
                 (true, false) => "في سِرِّ الراوترِ وحدَهُ، ورُفِضَتِ القيمةُ في radreply فمن يسألُ RADIUSَ يبقى على القديمِ",
+                // «لا سِرَّ محليًّا» قولٌ على راوترٍ دُخِلَ إليهِ وحدَهُ؛ بغيرِ راوترٍ لم يُسألْ
+                // أحدٌ، فلا يجوزُ القطعُ بأنَّ الاسمَ لا سِرَّ لهُ على أيِّ جهازٍ في الشبكةِ.
+                _ when !routerReached => "في radreply وحدَهُ، فلم يُعرَفْ راوترُ هذا الحسابِ ليُكتَبَ سِرٌّ محليٌّ — "
+                    + "إن كانَ لا يسألُ RADIUSَ فالحدُّ على حالِهِ حتى تُربطَ البطاقةُ بالسيرفرِ",
                 _ => "في radreply وحدَهُ إذ لا سِرَّ محليًّا لهذا الاسمِ على الراوترِ",
             };
 
@@ -331,6 +357,30 @@ namespace ISPSystem.Services
                 _logger.LogWarning(ex, "CoA: لم تُقرأ جلسة {User} من radacct", username);
             }
             return ips;
+        }
+
+        /// <summary>
+        /// بطاقةُ الجهازِ الذي تجري عليهِ جلسةُ الحسابِ الآنَ، مُستدلّاً بعنوانِ NAS في
+        /// radacct. لا جلسةٍ ولا عنوانٍ مطابقٍ = لا رقمَ، ولا أوَّلَ راوترٍ مفعَّلٍ يُدفَعُ
+        /// إليهِ الحدُّ: كتابةٌ على برجٍ لا يعرفُ هذا الاسمَ تُقرَأُ نجاحاً في السجلِّ.
+        /// </summary>
+        private async Task<int?> ResolveSessionDeviceIdAsync(string username)
+        {
+            var sessionIps = await SessionNasIpsAsync(username);
+            if (sessionIps.Count == 0)
+                return null;
+
+            var devices = await _context.MikroTikDevices
+                .AsNoTracking()
+                .Where(d => d.IsEnabled)
+                .ToListAsync();
+            var match = devices.FirstOrDefault(d =>
+                OnIp(sessionIps, d.VpnIp) || OnIp(sessionIps, d.IpAddress));
+            if (match == null)
+                _logger.LogWarning(
+                    "تغييرُ سرعةِ {User}: جلسةٌ على {Nas} لا تُطابقُ بطاقةً في الجردِ — لا كتابةَ على مجهولٍ.",
+                    username, string.Join("، ", sessionIps));
+            return match?.Id;
         }
     }
 }

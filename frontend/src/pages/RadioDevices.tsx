@@ -109,7 +109,7 @@ export default function RadioDevices() {
 
   const [tplDialog, setTplDialog] = useState<any>(null);
 
-  const load = async () => {
+  const load = async (signal?: AbortSignal) => {
     setLoading(true);
     setError('');
     try {
@@ -122,12 +122,15 @@ export default function RadioDevices() {
           ipRange: ipFilter.trim() || undefined,
           category: category && category !== 'all' ? category : undefined,
         },
+        signal,
       });
-      setRadios(res.data?.data ?? []);
+      const rows = res.data?.data ?? [];
+      setRadios(rows);
     } catch (e: any) {
+      if (signal?.aborted || e?.code === 'ERR_CANCELED') return;
       setError(e.response?.data?.message || 'فشل تحميل أجهزة الراديو');
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   };
 
@@ -138,8 +141,15 @@ export default function RadioDevices() {
     } catch { /* البوابة تُقرأ من الردّ نفسه إن فشل سببها */ }
   };
 
+  const loadTransmitters = async () => {
+    try {
+      const res = await api.get('/radios', { params: { category: 'transmitters' } });
+      setTransmitters(res.data?.data ?? []);
+    } catch { /* بلا مرجعٍ تبقى الخانةُ فارغةً لا كاذبة */ }
+  };
+
   const loadRefs = async () => {
-    const [t, c, tpl, m, tx] = await Promise.all([
+    const [t, c, tpl, m] = await Promise.all([
       api.get('/network/towers')
         .then((r) => { noteRead('الأبراج'); return r; })
         .catch((err) => { noteUnread('الأبراج', err); return null; }),
@@ -154,9 +164,6 @@ export default function RadioDevices() {
       api.get('/radios/meta')
         .then((r) => r?.data?.data ?? null)
         .catch(() => null),
-      api.get('/radios', { params: { category: 'transmitters' } })
-        .then((r) => r?.data?.data ?? [])
-        .catch(() => []),
     ]);
     setTowers(t?.data?.data ?? []);
     setClients((c?.data?.data ?? []).map((x: any) => ({ id: x.id, fullName: x.fullName })));
@@ -164,7 +171,6 @@ export default function RadioDevices() {
     setMeta(m && typeof m === 'object' && !Array.isArray(m)
       ? { vendors: m.vendors ?? [], models: m.models ?? [], statuses: m.statuses ?? [], kinds: m.kinds ?? [], roles: m.roles ?? [], lifecycles: m.lifecycles ?? [] }
       : { vendors: [], models: [], statuses: [], kinds: [], roles: [], lifecycles: [] });
-    setTransmitters(Array.isArray(tx) ? tx : []);
   };
 
   useEffect(() => {
@@ -172,8 +178,21 @@ export default function RadioDevices() {
     return () => clearTimeout(t);
   }, [search]);
 
-  useEffect(() => { load(); }, [towerFilter, vendorFilter, modelFilter, statusFilter, lifecycleFilter, ipFilter, category, q]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { loadGate(); loadRefs(); }, []);
+  // لكلِّ جولةِ تصفيةٍ وريٌّ يُبطَلُ قبلَ أن يستقرَّ: إلّا يتقدَّمَّ جوابُ «الكلِّ» البطيءُ
+  // جوابَ «برجٍ واحدٍ» السريعَ فتُعرَضَ الشاشةُ على غيرِ ما اختارَ الموظف.
+  useEffect(() => {
+    const ctrl = new AbortController();
+    load(ctrl.signal);
+    return () => ctrl.abort();
+  }, [towerFilter, vendorFilter, modelFilter, statusFilter, lifecycleFilter, ipFilter, category, q]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { // eslint-disable-line react-hooks/exhaustive-deps
+    loadGate();
+    loadRefs();
+    // المرسِلاتُ تُطلَبُ وحدها لا تُقتَصُّ من جدولٍ قد يكون مُصفًّى أو متأخّراً:
+    // منتقيُ الأبِ يبقى صحيحاً في كلِّ شاشةٍ والرحلةُ صغيرةٌ لأنَّ الخادمَ يرجعُ بالمرسِلاتِ فقط.
+    loadTransmitters();
+  }, []);
 
   const counts = useMemo(() => radios.reduce((a: any, r) => {
     a[r.status] = (a[r.status] || 0) + 1;
@@ -405,7 +424,7 @@ export default function RadioDevices() {
         <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
           <TextField size="small" placeholder="بحث بالاسم أو IP أو الموديل" value={search}
             onChange={(e) => setSearch(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load()} />
-          <IconButton onClick={load} aria-label="إعادة تحميل القائمة"><RefreshIcon /></IconButton>
+          <IconButton onClick={() => load()} aria-label="إعادة تحميل القائمة"><RefreshIcon /></IconButton>
           <Button variant="outlined" startIcon={busy === -1 ? <CircularProgress size={16} /> : <RefreshIcon />}
             disabled={busy !== 0} onClick={refreshAll}>تحديث الكل</Button>
           <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>جهاز جديد</Button>

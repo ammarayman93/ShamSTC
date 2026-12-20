@@ -10,6 +10,7 @@ import {
     Refresh as RefreshIcon, Search as SearchIcon, Speed as SpeedIcon, Wifi as WifiIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
@@ -83,8 +84,7 @@ export default function RadiusSessions() {
 
     useEffect(() => {
         if (!auto) return;
-        const t = setInterval(() => load(true), REFRESH_MS);
-        return () => clearInterval(t);
+        return startIdlePoll(() => load(true), REFRESH_MS);
     }, [auto, load]);
 
     useEffect(() => {

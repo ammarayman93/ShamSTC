@@ -13,6 +13,7 @@ import {
     Area, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip as ChartTip, XAxis, YAxis,
 } from 'recharts';
 import api from '../services/api';
+import { startIdlePoll } from '../services/idlePoll';
 import { useAuth } from '../context/AuthContext';
 import { alpha, useTheme } from '@mui/material/styles';
 import { HEALTH_COLORS, TRAFFIC_COLORS } from '../theme/charts';
@@ -106,11 +107,10 @@ export default function NetworkTraffic() {
 
     useEffect(() => {
         if (!auto) return;
-        const t = setInterval(() => {
+        return startIdlePoll(() => {
             load(hours, true);
             if (tab === 1) loadMap();
         }, REFRESH_MS);
-        return () => clearInterval(t);
     }, [auto, hours, tab, load, loadMap]);
 
     if (!canView) {
