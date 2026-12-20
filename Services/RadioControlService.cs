@@ -1102,15 +1102,36 @@ namespace ISPSystem.Services
                 || s.TrafficInBytes != null || s.TrafficOutBytes != null)
                 d.TelemetryReadAt = now;
 
-            // صورةُ هذه القراءةِ لا صورةَ القراءةِ التي قبلها: تُفرَّغُ ثم تُملأ، فتبقى
-            // اللهجةُ والبلدُ والنطاقُ منسوبةً إلى ما أجابَت به العلبةُ الآن. لا عمودَ لها
-            // بعد، فلا تُكتبُ في «ملاحظاتِ» المشغّل ولا تُختَرَعُ حين تسكتُ العلبة.
+            // صورةُ هذه القراءةِ لا صورةُ القراءةِ التي قبلها: تُفرَّغُ ثم تُملأ، فيبقى الجوابُ
+            // الخامُ منسوباً إلى العلبةِ الآنَ وحده، فلا يُخلَطُ بما في الأعمدةِ من إرثِ الأسئلة.
             d.Observed.Clear();
             if (s.Extra != null)
             {
                 foreach (var kv in s.Extra)
                     if (!string.IsNullOrWhiteSpace(kv.Value)) d.Observed[kv.Key] = kv.Value.Trim();
             }
+
+            // وما لهُ عمودٌ في الجردِ يُحفَظُ حين أجابَت العلبةُ، وتُترَكُ القديمَةُ حين سكَتَت:
+            // لهجةٌ قُرِئتْ شهراً لا تُمحى لأنَّ علبةً لم تُجبْ عنها في هذه الجولة، كحالِ
+            // النسخةِ تماماً — البطاقةُ تُخبِرُ بما عُلِم، لا بما نَسيَ آخرُ سؤال.
+            var dialect = Answer(s, "dialect", 16);
+            if (dialect != null) d.Dialect = dialect;
+            var country = Answer(s, "country", 16);
+            if (country != null) d.ReportedCountry = country;
+            var band = Answer(s, "band", 24);
+            if (band != null) d.ReportedBand = band;
+        }
+
+        /// <summary>
+        /// جوابُ العلبةِ عن مفتاحٍ، مقطوعاً عند سعةِ العمود: العلبةُ طرفٌ خارجيٌّ يجيبُ بما
+        /// شاء، وسطرٌ أطولُ من عمودِهِ يُبطِلُ حفظَ البطاقةِ كلِّها لا خانةً واحدة.
+        /// </summary>
+        private static string Answer(RadioSettings s, string key, int max)
+        {
+            if (s?.Extra == null || !s.Extra.TryGetValue(key, out var raw) || string.IsNullOrWhiteSpace(raw))
+                return null;
+            var v = raw.Trim();
+            return v.Length <= max ? v : v.Substring(0, max);
         }
 
         /// <summary>

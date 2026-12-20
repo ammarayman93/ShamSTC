@@ -120,6 +120,22 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
         }));
     });
 
+    it('shows answers the box gave on an earlier read without needing a live one', async () => {
+        mockApi([{
+            id: 12, name: 'مستقبِلٌ بارد', vendor: 'Ubiquiti', role: 'Receiver', kind: 'PtP',
+            managementIp: '10.5.4.44', port: 443, useTls: true, username: 'admin', hasPassword: true,
+            status: 'Unknown', lifecycle: 'Approved', frequencyMHz: 5745, band: '5 GHz-L',
+            dialect: 'rpc', isStale: true,
+        }]);
+
+        renderPage();
+
+        // الأعمدةُ محفوظةٌ اليومَ في الجرد: بطاقةٌ لم تُقرَأْ هذه الساعةَ ما زالت تُخبِرُ
+        // بنطاقِها واللهجةِ التي أجابَت بها آخرَ مرة، لا تنتظرُ زرَّ «قراءةٍ حيّة».
+        expect(await screen.findByText('5 GHz-L')).toBeInTheDocument();
+        expect(screen.getByText('لهجة: rpc')).toBeInTheDocument();
+    });
+
     it('shows the device detail with relations and review notes and never renders a password', async () => {
         const user = userEvent.setup();
         const secret = 'hidden-secret-123';
@@ -132,7 +148,7 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
                 parentDeviceName: 'مرسِل المزة', discoverySource: 'Manual',
                 driver: 'airOS', templateName: 'airOS 8', radioName: 'ath0',
                 frequencyMHz: 5745, band: '5 GHz', channelWidthMHz: 40, txPowerDbm: 24,
-                radioEnabled: true, country: 'SY', dialect: 'airOS-8', hasObservedExtras: true,
+                radioEnabled: true, country: 'SY', dialect: 'api8', rawExtras: { routeros: '7.13.2', running: 'true' },
                 configReadAt: '2026-12-20T09:00:00', isStale: false,
                 telemetryReadAt: '2026-12-20T09:02:00', isTelemetryStale: false,
                 signalDbm: -71, noiseDbm: -92, snrDb: 21, txMbps: 30, rxMbps: 12,
@@ -181,9 +197,16 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
         // ما كانَ مخفيّاً قبلَ هذه الجولة: النطاقُ والبلدُ واللهجةُ وختمُ القياسِ والتوفّرُ والانحراف.
         expect(screen.getByText('5 GHz')).toBeInTheDocument();
         expect(screen.getByText('SY')).toBeInTheDocument();
-        expect(screen.getByText('airOS-8')).toBeInTheDocument();
+        expect(screen.getByText('api8')).toBeInTheDocument();
         expect(screen.getByText('airOS')).toBeInTheDocument();
         expect(screen.getByText('airOS 8')).toBeInTheDocument();
+        // الجوابُ الخامُ الذي لا عمودَ لهُ يُعرَضُ منسوباً بالعربيّةِ لا مفتاحاً أجنبياً.
+        expect(screen.getByText(/إصدارُ النظام «7\.13\.2»/)).toBeInTheDocument();
+        expect(screen.getByText(/واجهةُ الراديو «عاملة»/)).toBeInTheDocument();
+        // النسبةُ معلَنةٌ صراحةً: «من قراءةِ هذه الساعة» لا رقمٌ بلا عمر.
+        expect(screen.getByText('من قراءةِ هذه الساعة')).toBeInTheDocument();
+        // والفرقُ بين الخبرِ والإرثِ مكتوبٌ للمُشغّل: ما لهُ عمودٌ يبقى بعدَ سكوتِ العلبة.
+        expect(screen.getByText(/آخرُ ما أجابَت به العلبة/)).toBeInTheDocument();
         expect(screen.getByText('99.4%')).toBeInTheDocument();
         expect(screen.getByText('النسخة خارج المرجع الموصوف')).toBeInTheDocument();
         expect(screen.getAllByText('حيّ').length).toBeGreaterThan(0);

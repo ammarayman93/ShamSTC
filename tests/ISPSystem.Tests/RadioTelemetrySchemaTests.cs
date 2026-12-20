@@ -30,7 +30,8 @@ public sealed class RadioTelemetrySchemaTests
     private static readonly string[] NewRadioColumns =
     {
         "TelemetryReadAt", "FirmwareSeenAt", "FirmwareBaseline", "FirmwareChangedAt",
-        "LastUpAt", "LastDownAt", "Availability30d", "Outages30d"
+        "LastUpAt", "LastDownAt", "Availability30d", "Outages30d",
+        "Dialect", "ReportedCountry", "ReportedBand"
     };
 
     private static readonly (string Table, string Index)[] PhaseTwoIndexes =
@@ -100,7 +101,10 @@ public sealed class RadioTelemetrySchemaTests
             ("RadioDevices", "FirmwareBaseline", "varchar(64)"),
             ("RadioDevices", "Availability30d", "double"),
             ("RadioDevices", "Outages30d", "int"),
-            ("RadioDevices", "LastDownAt", "datetime(6)")
+            ("RadioDevices", "LastDownAt", "datetime(6)"),
+            ("RadioDevices", "Dialect", "varchar(16)"),
+            ("RadioDevices", "ReportedCountry", "varchar(16)"),
+            ("RadioDevices", "ReportedBand", "varchar(24)")
         };
 
         foreach (var (table, column, type) in expected)
@@ -118,6 +122,14 @@ public sealed class RadioTelemetrySchemaTests
                'UptimeSeconds','TrafficInBytes','TrafficOutBytes','TxMbps','RxMbps',
                'ConnectedClients','Firmware','DurationMs','ErrorKind','RadioEnabled')");
         Assert.Empty(nullable);
+
+        // «لم تُجِبِ العلبةُ» عمودٌ فارغٌ لا قيمةٌ افتراضية: «unknown» في عمودِ اللهجةِ يقرؤُهُ
+        // المشغّلُ جواباً من علبةٍ لم تُسأل، فمتى تبدّلَ المسارُ لم يُعرَفْ متى تبدّل.
+        Assert.Equal(new[] { "Dialect|YES|<null>", "ReportedBand|YES|<null>", "ReportedCountry|YES|<null>" },
+            await db.QueryStringsAsync(@"SELECT CONCAT(COLUMN_NAME, '|', IS_NULLABLE, '|', IFNULL(COLUMN_DEFAULT, '<null>'))
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'RadioDevices'
+                  AND COLUMN_NAME IN ('Dialect','ReportedCountry','ReportedBand') ORDER BY COLUMN_NAME"));
 
         foreach (var (table, index) in PhaseTwoIndexes)
             Assert.True(await IndexExistsAsync(db, table, index), $"الفهرس {index} غائب عن {table}");

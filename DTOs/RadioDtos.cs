@@ -154,14 +154,18 @@ namespace ISPSystem.DTOs
         /// </summary>
         public string Band { get; set; }
 
-        /// <summary>بلدُ التنظيمِ كما قرأَهُ المشغّلُ من الجهاز — قراءةٌ حيّةٌ فقط، فلا عمودَ له.</summary>
+        /// <summary>بلدُ التنظيمِ كما قرأتْهُ العلبة: جوابُ هذه القراءةِ المقدَّمُ على العمودِ المحفوظ.</summary>
         public string Country { get; set; }
 
-        /// <summary>لهجةُ المشغّلِ التي نجحت في هذه القراءة (api8/rpc/cgi-ap/cgi-sta) — حيّةٌ فقط.</summary>
+        /// <summary>لهجةُ المشغّلِ التي أجابَت (api8/rpc/cgi-ap/cgi-sta) — محفوظةٌ في الجردِ الآن.</summary>
         public string Dialect { get; set; }
 
-        /// <summary>هل حُملت هذه البطاقةُ بجوابٍ خامٍ لا عمودَ له؟ الشاشةُ تُميِّزُ الحيَّ بها.</summary>
-        public bool HasObservedExtras { get; set; }
+        /// <summary>
+        /// جوابٌ خامٌ لا عمودَ لهُ في الجردِ (إصدارُ النظامِ المُجاب، حالةُ واجهةِ الراديو):
+        /// يُعرَضُ في ردِّ القراءةِ التي جرت، ولا يُدَّعى في قائمةٍ سُحبت من القاعدة. مقصورٌ
+        /// على مفاتيحَ معروفةٍ — مشغّلٌ أضافَ مفتاحاً لا نعرفُهُ لا يبيعُ الشاشةِ نصّاً لم نُفسِّرْهُ.
+        /// </summary>
+        public Dictionary<string, string> RawExtras { get; set; } = new Dictionary<string, string>();
 
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; }
@@ -243,10 +247,10 @@ namespace ISPSystem.DTOs
                     && !string.Equals(r.Firmware.Trim(), r.FirmwareBaseline.Trim(), StringComparison.OrdinalIgnoreCase),
                 IsUnreachableConfig = string.IsNullOrWhiteSpace(r.ManagementIp),
                 Driver = driver,
-                Band = BandOf(r.FrequencyMHz, Seen(r, "band")),
-                Country = Seen(r, "country"),
-                Dialect = Seen(r, "dialect"),
-                HasObservedExtras = r.Observed != null && r.Observed.Count > 0,
+                Band = BandOf(r.FrequencyMHz, Seen(r, "band") ?? r.ReportedBand),
+                Country = Seen(r, "country") ?? r.ReportedCountry,
+                Dialect = Seen(r, "dialect") ?? r.Dialect,
+                RawExtras = RawSeen(r),
                 Notes = r.Notes,
                 CreatedAt = r.CreatedAt,
                 UpdatedAt = r.UpdatedAt
@@ -272,6 +276,20 @@ namespace ISPSystem.DTOs
             return r.Observed.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
                 ? value.Trim()
                 : null;
+        }
+
+        /// <summary>مفاتيحُ الجوابِ الخامِ التي تُفسَّرُ وتُعرَض: ما لا قائمةَ لهُ لا يخرجُ للمشغّل.</summary>
+        private static readonly string[] RawKeys = { "routeros", "running" };
+
+        private static Dictionary<string, string> RawSeen(RadioDevice r)
+        {
+            var map = new Dictionary<string, string>();
+            foreach (var key in RawKeys)
+            {
+                var value = Seen(r, key);
+                if (value != null) map[key] = value;
+            }
+            return map;
         }
 
         /// <summary>

@@ -1,7 +1,7 @@
 import { Box, Chip, Divider, Grid, Table, TableBody, TableCell, TableHead, TableRow, Typography, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { STATUS_COLORS } from '../theme/charts';
-import { clock, humanBytes, humanDuration } from '../services/radioMeta';
+import { clock, EXTRA_LABEL, EXTRA_VALUE, humanBytes, humanDuration } from '../services/radioMeta';
 
 type Props = {
   detail: any;
@@ -44,6 +44,8 @@ export default function RadioDeviceProfile({ detail, statusLabel = {}, lifecycle
   const live = !d.isStale && !!d.configReadAt;
   const teleLive = !d.isTelemetryStale && !!d.telemetryReadAt;
   const links: any[] = detail?.ptpLinks || [];
+  const extras: [string, string][] = Object.entries(d.rawExtras || {})
+    .map(([k, v]): [string, string] => [k, EXTRA_VALUE[String(v).toLowerCase()] || String(v)]);
 
   return (
     <Box>
@@ -71,7 +73,7 @@ export default function RadioDeviceProfile({ detail, statusLabel = {}, lifecycle
       </Section>
 
       <Section title="اللاسلكي" live={live}
-        hint={d.band ? 'النطاق باسمه كما تُسمّيه العلبة أو كما يُستنتَج من التردد' : undefined}>
+        hint={live ? 'من قراءةِ هذه الساعة' : (d.configReadAt ? `من آخرِ قراءةٍ ${clock(d.configReadAt)}` : 'لم تُقرأ العلبةُ بعد')}>
         <Grid container spacing={1.5}>
           <Field label="التردد" value={withUnit(d.frequencyMHz, 'MHz')} />
           <Field label="النطاق" value={d.band} />
@@ -85,9 +87,19 @@ export default function RadioDeviceProfile({ detail, statusLabel = {}, lifecycle
           <Field label="بلد التنظيم" value={d.country} />
           <Field label="لهجة المشغّل" value={d.dialect} />
         </Grid>
-        {d.hasObservedExtras && (
+        {extras.length > 0 && (
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-            بلد التنظيم ولهجة المشغّل من جواب العلبة في هذه القراءة، ولا يُحفظان في الجرد.
+            {`جوابٌ خامٌ من هذه القراءةِ وحدَها، لا يُحفَظُ في الجرد: ${extras.map(([k, v]) => `${EXTRA_LABEL[k] || k} «${v}»`).join('، ')}.`}
+          </Typography>
+        )}
+        {d.band && (
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+            النطاقُ باسمِ العلبةِ إن أسمعتْهُ، وإلا استنتاجٌ من الترددِ وفقَ مخصّصاتِ الاتحادِ الدوليِّ للاتصالات.
+          </Typography>
+        )}
+        {(d.country || d.dialect) && (
+          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
+            وبلدُ التنظيمِ واللهجةُ والنطاقُ آخرُ ما أجابَت به العلبة: تسكتُ في جولةٍ فلا تُمحى، وتُجِبْ فيُستبدَل.
           </Typography>
         )}
       </Section>

@@ -2433,6 +2433,9 @@ namespace ISPSystem.Data
                         Polarity VARCHAR(16) NULL,
                         GuardInterval VARCHAR(16) NULL,
                         Firmware VARCHAR(64) NULL,
+                        Dialect VARCHAR(16) NULL,
+                        ReportedCountry VARCHAR(16) NULL,
+                        ReportedBand VARCHAR(24) NULL,
                         SignalDbm DOUBLE NULL,
                         TxMbps DOUBLE NULL,
                         RxMbps DOUBLE NULL,
@@ -2538,6 +2541,15 @@ namespace ISPSystem.Data
                         Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareBaseline VARCHAR(64) NULL");
                     if (!ColumnExists("RadioDevices", "FirmwareChangedAt"))
                         Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareChangedAt datetime(6) NULL");
+                    // جوابٌ كان يضيعُ مع كلِّ قراءة: اللهجةُ التي نجحت، وبلدُ التنظيمِ كما
+                    // تسمّيهِ العلبة، والنطاقُ باسمِهِ عندها. كلُّها أوصافُ علبةٍ لا عدٌّ،
+                    // والصفوفُ القائمةُ ترثُ فراغاً يعني «لم تُجِب بعد» لا «لا تحملُ نطاقاً».
+                    if (!ColumnExists("RadioDevices", "Dialect"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN Dialect VARCHAR(16) NULL");
+                    if (!ColumnExists("RadioDevices", "ReportedCountry"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN ReportedCountry VARCHAR(16) NULL");
+                    if (!ColumnExists("RadioDevices", "ReportedBand"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN ReportedBand VARCHAR(24) NULL");
                     if (!ColumnExists("RadioDevices", "LastUpAt"))
                         Exec("ALTER TABLE RadioDevices ADD COLUMN LastUpAt datetime(6) NULL");
                     if (!ColumnExists("RadioDevices", "LastDownAt"))

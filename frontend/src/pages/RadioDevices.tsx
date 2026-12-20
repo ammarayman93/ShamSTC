@@ -513,6 +513,10 @@ export default function RadioDevices() {
                       <Chip size="small" variant="outlined"
                         label={ROLES.find((x) => x.value === r.role)?.label || r.role} />
                       {r.kind && <Chip size="small" variant="outlined" label={r.kind === 'Unknown' ? 'نوع غير محدّد' : r.kind} />}
+                      {r.band && <Chip size="small" variant="outlined" label={r.band} />}
+                      {/* لهجةُ المشغّلِ تُرى اليومَ في القائمةِ لا بعدَ قراءةٍ حيّةٍ فقط: أيُّ
+                          مسارٍ أجابَ هذه العلبةَ هو ما يفسّرُ فشلَ اليومَ أو نجاحَهُ. */}
+                      {r.dialect && <Chip size="small" variant="outlined" label={`لهجة: ${r.dialect}`} />}
                       {r.towerSiteName && <Chip size="small" label={r.towerSiteName} color="info" />}
                       {r.clientName && <Chip size="small" label={r.clientName} />}
                       {r.parentDeviceName && <Chip size="small" label={`مرتبط بـ ${r.parentDeviceName}`} color="secondary" />}

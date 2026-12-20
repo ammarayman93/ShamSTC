@@ -244,4 +244,100 @@ public class RadioTelemetryUnitTests
         Assert.Null(d.FirmwareChangedAt);
         Assert.Equal(Now, d.TelemetryReadAt);
     }
+
+    // ==== الجوابُ الذي لهُ عمودٌ في الجرد: يُحفَظُ حين يُجاب، ولا يُمحى حين تُطرَقُ علبةٌ ساكتة ====
+
+    [Fact]
+    public void SnapshotPersistsTheAnswersThatHaveColumnsAndKeepsTheRawImageToo()
+    {
+        var d = new RadioDevice { Name = "برجٌ" };
+        var s = new RadioSettings
+        {
+            Firmware = "v8.1.1",
+            Extra =
+            {
+                ["dialect"] = "api8",
+                ["country"] = "SY",
+                ["band"] = "5 GHz-L",
+                ["routeros"] = "7.15.1",
+                ["running"] = "true"
+            }
+        };
+
+        RadioControlService.Snapshot(d, s, Now);
+
+        Assert.Equal("api8", d.Dialect);
+        Assert.Equal("SY", d.ReportedCountry);
+        Assert.Equal("5 GHz-L", d.ReportedBand);
+        // العمودُ لا يستبدلُ الخبرَ بل يخزِنُهُ: صورةُ القراءةِ ما زالت كاملةً بجوابٍ لا عمودَ له.
+        Assert.Equal(5, d.Observed.Count);
+        Assert.Equal("7.15.1", d.Observed["routeros"]);
+    }
+
+    [Fact]
+    public void SilentBoxKeepsStoredAnswersAndItsRawImageDoesNotInheritThem()
+    {
+        var d = new RadioDevice
+        {
+            Dialect = "api8", ReportedCountry = "SY", ReportedBand = "5 GHz-L",
+            Firmware = "8.7.14", FirmwareSeenAt = Now.AddDays(-4)
+        };
+
+        // علبةٌ تجيبُ عن إصدارِ النظامِ وحده: لا يُسألُ عن اللهجةِ في هذه الجولة، فلا تُمسَح.
+        RadioControlService.Snapshot(d, new RadioSettings
+        {
+            Firmware = "8.7.14",
+            Extra = { ["routeros"] = "7.15.1" }
+        }, Now);
+
+        Assert.Equal("api8", d.Dialect);
+        Assert.Equal("SY", d.ReportedCountry);
+        Assert.Equal("5 GHz-L", d.ReportedBand);
+        // وصورةُ هذه القراءةِ لا صورةُ ما قبلها: لا يحملُ الردُّ لهجةً لم تُجَبِ الآن،
+        // فتعرفُ الشاشةُ أن العمودَ إرثٌ لا خبرُ هذه الساعة.
+        var carried = Assert.Single(d.Observed);
+        Assert.Equal("routeros", carried.Key);
+        Assert.Equal("7.15.1", carried.Value);
+    }
+
+    [Fact]
+    public void BlankAnswerIsNoAnswerAndLeavesTheStoredColumnAlone()
+    {
+        var d = new RadioDevice { Dialect = "rpc", ReportedCountry = "TR" };
+
+        RadioControlService.Snapshot(d, new RadioSettings
+        {
+            SignalDbm = -70,
+            Extra = { ["dialect"] = "   ", ["country"] = "" }
+        }, Now);
+
+        Assert.Equal("rpc", d.Dialect);
+        Assert.Equal("TR", d.ReportedCountry);
+        // وفراغٌ مُجابٌ عنه ليس جواباً يُعرَض: لا في العمودِ ولا في الصورة.
+        Assert.Empty(d.Observed);
+    }
+
+    [Theory]
+    [InlineData("dialect", "اللهجةُ التي لا نعرفُها لأنَّ علبةً مجنونةً سمّتها كذلك وطالت", 16)]
+    [InlineData("country", "جمهوريةٌ عربيةٌ سوريةٌ جديدةٌ باسمٍ طويلٍ جداً يتجاوزُ الستة عشر", 16)]
+    [InlineData("band", "5 GHz-Lower-Side-of-the-band-as-this-box-insists-on-naming-it", 24)]
+    public void OverLongAnswerIsClippedToItsColumnInsteadOfFailingTheSave(string key, string value, int width)
+    {
+        var d = new RadioDevice { Name = "برجٌ" };
+
+        // العلبةُ طرفٌ خارجيٌّ يجيبُ بما شاء: جوابٌ أطولُ من عمودِهِ كان سيُبطِلُ حفظَ
+        // البطاقةِ كلِّها — القُطيعةُ خسارةُ خانةٍ، والاستثناءُ خسارةُ القراءةِ كلِّها.
+        RadioControlService.Snapshot(d, new RadioSettings { Extra = { [key] = value } }, Now);
+
+        var stored = key switch
+        {
+            "dialect" => d.Dialect,
+            "country" => d.ReportedCountry,
+            _ => d.ReportedBand
+        };
+        Assert.Equal(width, stored.Length);
+        Assert.Equal(value.Trim().Substring(0, width), stored);
+        // والصورةُ الخامُ تبقى كاملةً لا مقطوعة: القطعُ قرارُ العمودِ لا قرارُ الجواب.
+        Assert.Equal(value.Trim(), d.Observed[key]);
+    }
 }

@@ -384,4 +384,71 @@ public class RadioLinkContractTests
         Assert.Equal(0d, matched.Value);
         Assert.True(matched.ProvesRecovery);
     }
+
+    // ==== البطاقةُ تُجيبُ من عمودِها حين تسكتُ العلبةُ هذه الساعة ====
+
+    private static RadioDevice Box(int? mhz = null, string dialect = null, string country = null,
+        string band = null, params (string Key, string Value)[] observed)
+    {
+        var d = new RadioDevice
+        {
+            Id = 3, Name = "برجٌ", FrequencyMHz = mhz,
+            Dialect = dialect, ReportedCountry = country, ReportedBand = band
+        };
+        foreach (var (key, value) in observed) d.Observed[key] = value;
+        return d;
+    }
+
+    private static RadioDeviceResponse Shaped(RadioDevice d)
+        => RadioDeviceResponse.From(d, null, null, null, "airOS", Now);
+
+    [Fact]
+    public void StoredAnswersSurfaceInTheCardWhenTheBoxSaidNothingThisRead()
+    {
+        // قائمةٌ سُحبت من القاعدةِ لا تحملُ جواباً حيّاً: قبلَ الأعمدةِ كانت هذه الخاناتُ
+        // تُعرَضُ فارغةً فتُوهمُ المشغّلَ أن العلبةَ لا تُخبِرُ عن لهجتِها.
+        var card = Shaped(Box(5745, "api8", "SY", "5 GHz-L"));
+
+        Assert.Equal("api8", card.Dialect);
+        Assert.Equal("SY", card.Country);
+        Assert.Equal("5 GHz-L", card.Band);
+        Assert.Empty(card.RawExtras);
+    }
+
+    [Fact]
+    public void ThisReadsAnswerOutranksTheStoredOneInTheSameReply()
+    {
+        // تبدّلتِ اللهجةُ اليومَ (airOS 5 ← 8): الردُّ يقولُ الجديدَ ولا يُصرُّ على الإرث،
+        // فالشاشةُ التي تُخبِرُ عن مسارِ البروتوكولِ يجب أن تُخبِرَ عن المسارِ الجاري.
+        var card = Shaped(Box(5745, "api8", "SY", "5 GHz-L",
+            ("dialect", "rpc"), ("country", "TR"), ("band", "5 GHz-U")));
+
+        Assert.Equal("rpc", card.Dialect);
+        Assert.Equal("TR", card.Country);
+        Assert.Equal("5 GHz-U", card.Band);
+    }
+
+    [Fact]
+    public void UninterpretedKeysNeverReachTheOperator()
+    {
+        // مشغّلٌ جديدٌ أضافَ مفتاحاً لا تفسيرَ عندَنا: النصُّ الخامُ بلا عنوانٍ ولا وحدةٍ
+        // لا يُباعُ للمشغّلِ خصلةً، فيبقى في البطاقةِ حتى يُعرَفَ ما يعني.
+        var card = Shaped(Box(5745, observed: new[]
+        {
+            ("routeros", "7.15.1"), ("running", "true"), ("something_new", "55"), ("band", "5 GHz-L")
+        }));
+
+        Assert.Equal(new[] { "routeros", "running" }, card.RawExtras.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal("7.15.1", card.RawExtras["routeros"]);
+        // وأما ما لهُ عمودٌ فيُقرأُ من الخانةِ الخاصةِ بهِ لا من قائمةِ الخام.
+        Assert.Equal("5 GHz-L", card.Band);
+    }
+
+    [Fact]
+    public void FrequencyStillNamesTheBandWhenTheBoxNeverDid()
+    {
+        // العمودُ فراغٌ لأن العلبةَ لم تُسمِّ نطاقَها قطّ: الحسابُ من الترددِ يبقى المرجع.
+        Assert.Equal("5 GHz", Shaped(Box(5745)).Band);
+        Assert.Null(Shaped(Box(1500)).Band);
+    }
 }
