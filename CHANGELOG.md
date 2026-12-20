@@ -2612,6 +2612,27 @@ family` وصفرُ استثناءٍ وصفرُ تحذيرٍ منذَ الإقل�
 77 ملفاً في حزمةِ الميزاتِ (+4003/−754) · البناءُ نظيفٌ بلا تحذير · 156 اختباراً أخضر
 (منها 12 على MySQL رميةٍ تُحذفُ بعدَ كلِّ تجربة) · الوسمُ `v1.1.0` = `d038f22` · الأساسُ `1797460`.
 
+## [5bd5a0d] - 2026-12-20 — الدفعة 1 من خطة التحسين
+
+### الأمان
+- **`/health/backup` مقيد بالـ loopback**: BackupHealthRestrictionMiddleware يعيد 404 لأي طلب خارجي
+- **CSP tightened**: `script-src 'self'` بلا `'unsafe-inline'` — onload المضمّن نُقل إلى font-loader.js خارجي
+- **CORS تحذير**: Startup.cs يحذّر إن ظهر `http://` في Cors:Origins على Production
+- **RADIO_ALLOW_INSECURE_HTTP**: الافتراضي `false` بدلاً من `true`
+
+### البنية
+- **ShutdownTimeout=30s**: إغلاق رقيق في Program.cs
+- **X-Request-Id**: nginx يمرر `$request_id` للباكند
+
+### النشر
+- **5bd5a0d**: منشور على الإنتاج (9 ملفات، +83/-5)
+- **اختبارات**: 773 unit ناجح (0 فشل)
+- **إثبات**: `/health`=200، `/health/backup` من الخارج=404، من الداخل=200، CSP=`script-src 'self'`
+- **وسوم تراجع**: rollback-20261220-before-batch1
+
+### التوثيق
+- docs/authorization.md — تفويض دائم للنشر ينجو من ضغط السياق
+
 ## [2ea043c] - 2026-12-20 — الدفعة 0 من خطة التحسين
 
 ### الأمان

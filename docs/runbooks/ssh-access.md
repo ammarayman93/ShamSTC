@@ -25,7 +25,7 @@
 ## النسخة الاحتياطية للمفتاح
 
 نسخة مشفرة من المفتاح الخاص موجودة على جهاز ثانٍ. لاستعادتها:
-- فك التشفير bằng المفتاح الرئيسي
+- فك التشفير بالمفتاح الرئيسي
 - انسخها إلى `~/.ssh/shamstc_vps_ed25519`
 - `chmod 600 ~/.ssh/shamstc_vps_ed25519`
 
@@ -45,3 +45,15 @@ ssh -p 2222 -i ~/.ssh/shamstc_vps_ed25519 root@179.67.210.56
 # تحقق من	fail2ban
 ssh root@179.67.210.56 "fail2ban-client status sshd"
 ```
+
+## درس ssh.socket (اكتُشف 2026-12-20)
+
+Ubuntu 24.04 يستخدم systemd socket activation افتراضياً: `ssh.socket` يسمع على المنفذ 22 فقط
+ويُمرّر الاتصالات لـ sshd. هذا يعني:
+
+- **تعديل `sshd_config` وحده لا يكفي**: لو أضفت `Port 2222` في `/etc/ssh/sshd_config.d/`
+  فإن `ss -tlnp` سيُظهر المنفذ 22 فقط (لأن ssh.socket هو الذي يربط، لا sshd مباشرة).
+- **الحل**: `systemctl stop ssh.socket && systemctl disable ssh.socket && systemctl restart ssh`
+  — بعد هذا يربط sshd مباشرة حسب التكوين.
+- **اسم الخدمة**: على Ubuntu هو `ssh` وليس `sshd`. أي `systemctl restart sshd` سيفشل.
+- **لا تُمكّن ssh.socket مرة أخرى** إلا إذا أردت منفذاً واحداً فقط (22).
