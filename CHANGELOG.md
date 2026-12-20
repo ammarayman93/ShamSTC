@@ -2611,3 +2611,34 @@ family` وصفرُ استثناءٍ وصفرُ تحذيرٍ منذَ الإقل�
 
 77 ملفاً في حزمةِ الميزاتِ (+4003/−754) · البناءُ نظيفٌ بلا تحذير · 156 اختباراً أخضر
 (منها 12 على MySQL رميةٍ تُحذفُ بعدَ كلِّ تجربة) · الوسمُ `v1.1.0` = `d038f22` · الأساسُ `1797460`.
+
+## [2ea043c] - 2026-12-20 — الدفعة 0 من خطة التحسين
+
+### الأمان
+- **SSH hardening**: Port 22+2222 معاً، PasswordAuthentication=no، MaxAuthTries=3
+- **fail2ban**: نشط مع banaction=nftables، jail على المنفذين، maxretry=3، bantime تصاعدي (10د→24س)
+- **ssh.socket**: معطّل (sshd يربط مباشرة)
+
+### النسخ الاحتياطي
+- **درّب الاستعادة**: سلسلة النسخ سليمة (SHAMBAK1 valid، config bundle، keyring)
+- **ملاحظة**: فك التشفير الكامل يحتاج أداة BackupCrypto CLI (مؤجل للدفعة 2)
+
+### البنية
+- **MySQL**: قرار توثيق innodb_buffer_pool_size=512M (تطبيق في الدفعة 2)
+- **Google Drive**: توثيق خطوات الترحيل إلى Service Account (تنفيذ بعد التشخيص)
+
+### النشر
+- **2ea043c**: منشور على الإنتاج (67 ملف، +5,245/-338)
+- **اختبارات**: 773 unit + 215 frontend = 988 اختبار ناجح
+- **وسوم تراجع**: rollback-20261220-before-deploy (5ce63f2)، rollback-20261220-after-deploy (2ea043c)
+
+### التوثيق
+- docs/runbooks/ssh-access.md — إجراءات الدخول للطوارئ
+- docs/runbooks/mysql-memory.md — تعارض BP vs mem_limit
+- docs/runbooks/gdrive-migration.md — خطوات الترحيل إلى SA
+
+### مؤجل
+- apt upgrade → الدفعة 2 (نافذة صيانة)
+- MySQL BP=512M تطبيق → الدفعة 2
+- Drive migration تنفيذ → بعد التشخيص
+- BackupCrypto CLI → الدفعة 2
