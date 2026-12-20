@@ -99,7 +99,7 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 | `TowerTelemetryWorker` | `Telemetry:Enabled` (true) | كلُّ `Telemetry:IntervalSeconds` = 45 ث | تُعطى البطاقةُ حالةَ «لا أعرفُ» لا «متصلٌ» |
 | `MikroTikDiscoveryWorker` | `MikroTikDiscovery:Enabled` (false) | كلُّ `IntervalMinutes` = 5، و`MaxParallelRouters` = 3 | لا اكتسابَ أجهزةٍ، واللوحةُ تقرأُ ما هو مسجَّلٌ فقط |
 | `BillingAutomationJob` | `Billing:Enabled` (true) | 01:30 | فاتورةٌ لم تصدرْ → تُرى في اللوحةِ لا في صمتٍ |
-| `RadacctMaintenanceService` | `Radacct:IndexesEnabled` (true) | 02:00 | فهارسُ/تنظيفُ الجلساتِ يتأخّرُ؛ `PostauthKeepDays` = 180 |
+| `RadacctMaintenanceService` | `Radacct:IndexesEnabled` (true) | 02:00 | فهارسُ/تنظيفُ الجلساتِ يتأخّرُ؛ `PostauthKeepDays` = 180 من `appsettings.json` لا من `.env` (الفجوةُ موثّقةٌ في [docs/runbooks/radpostauth-partitioning.md §٣](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/radpostauth-partitioning.md)) |
 | `UsageRollupService` | `Analytics:RollupsEnabled` (false) | كلُّ `Analytics:IntervalMinutes` = 15 singleton مُشغَّلٌ من نفسِ النسخةِ | `/api/analytics/rebuild` يستدعي العاملَ نفسَهُ لا نسخةً ثانيةَ من الحالةِ |
 | `QuotaGuardService` | `Quota:EnforceEnabled` (false) | كلُّ `Quota:IntervalMinutes` = 5 | لا قطعَ بالحِصةِ؛ `SendCoaDisconnect` يحتاجُ قراراً ثانياً |
 | `HrFridayGrantWorker` | بلا بوابةٍ — فاصلٌ ثابتٌ 6 ساعاتٍ | جمعاتُ «حاضر» | idempotent: كلُّ يومٍ له سجلٌّ أو بصمةٌ يُتخطّى، وإعادةُ تشغيلِ الحاويةِ لا تُضاعفُ شيئاً |
@@ -112,7 +112,7 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 | المسارُ | الدخولُ | ما يقولُ |
 |---|---|---|
 | `/health` | مجهولٌ (AllowAnonymous صراحةً) | فحصُ `database` (وسمُ live) فقط — حياةُ القاعدةِ |
-| `/health/backup` | مجهولٌ (AllowAnonymous صراحةً) | `BackupHealthCheck`: عمرُ أحدثِ نسخةٍ، حجمٌ صفرٌ، تشفيرٌ مُشعَلٌ بلا ملفٍ مشفّرٍ، فشلُ الدفعِ الخارجيِّ. **انتبهْ**: يقرأُ المجهولُ أسماءَ ملفاتِ النسخِ وحالَتَها (SECURITY.md §٩ بندُ ص٣) |
+| `/health/backup` | مجهولٌ (AllowAnonymous)، لكنَّهُ طرفيٌّ محليٌّ أو عنوانٌ في `Backup:HealthAllowedIps` وإلّا 404 ([Middleware/BackupHealthRestrictionMiddleware.cs:27-43](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Middleware/BackupHealthRestrictionMiddleware.cs#L27)) | `BackupHealthCheck`: عمرُ أحدثِ نسخةٍ، حجمٌ صفرٌ، تشفيرٌ مُشعَلٌ بلا ملفٍ مشفّرٍ، فشلُ الدفعِ الخارجيِّ. **انتبهْ**: القرارُ على عنوانٍ قد تكونُ ترويسةٌ كتبَتْهُ، لا اتصالٌ — البندُ 250 و[docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) |
 | `/api/schema/status` | مجهولٌ | حالةُ مخططِ `DatabaseUpgrader`: هل رُقّيَ، وكم فشلَ من 2123 عبارةٍ |
 
 السببُ الواحدُ لإظهارِ هذينِ المسارينَ بلا توكنٍ: فحصُ `docker-compose healthcheck` لا يحملُ ورقةَ دخولٍ، ولو أُغلقَا لصارت الحاويةُ «مريضةً» بلا عطلٍ. السقفُ أن ما يُعلَنُ للعالمِ يجبُ أن يكونَ قراراً لا سهواً — لذلكَ مكتوبٌ هنا وفي SECURITY.md.

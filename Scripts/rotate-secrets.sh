@@ -17,7 +17,7 @@
 #      يبادرُ بالسرِّ الجديدِ وإلا انقطعتْ مصادقةُ PPPoE لكلِّ جلسةٍ تعيدُ الاتصالَ
 #      في تلكَ الدقيقةِ — فلا تُفعَّلْ في ساعةِ ذروةٍ.
 #   ٤) جذرُ MySQL آخَرُ من يُمسُّ، ويُعادُ خَلقُ isp_mysql في نفسِ الخطوةِ: فحصُ
-#      صحتِها مبنِيٌّ من .env عندَ الخَلقِ (docker-compose.yml:52)، فتدويرُ الجذرِ
+#      صحتِها مبنِيٌّ من .env عندَ الخَلقِ (docker-compose.yml:89)، فتدويرُ الجذرِ
 #      بلا خَلقٍ يحوّلُها unhealthy خلالَ دقيقتينَ ويمنعُ كلَّ up -d بعدَهُ.
 #
 # القيمةُ الجديدةُ تسري في الحاوياتِ بإعادةِ الخَلقِ لا بإعادةِ التشغيلِ:
@@ -145,8 +145,8 @@ alter_mysql() { # $1=مستخدم  $2=سرٌّ جديدٌ  $3=وصفٌ للمُ�
 echo "=== قاعدةُ البياناتِ: المستخدمونَ لا الجذرُ ==="
 # الجذرُ في مقطعٍ مستقلٍّ بعدَ إعادةِ الخَلقِ، لسببينِ: كلُّ ALTER USER لاحقٍ يحتاجُ
 # جذراً لا يزالُ صالحاً، وفحصُ صحةِ isp_mysql يقرؤُ DB_ROOT_PASSWORD من إعدادِ الحاويةِ
-# (docker-compose.yml:52) — فتدويرُهُ قبلَ إعادةِ الخَلقِ يتركُ isp_mysql unhealthy،
-# وbackend لا يُخالُ لأنَّ شرطَ depends_on هو service_healthy (docker-compose.yml:128).
+# (docker-compose.yml:89) — فتدويرُهُ قبلَ إعادةِ الخَلقِ يتركُ isp_mysql unhealthy،
+# وbackend لا يُخالُ لأنَّ شرطَ depends_on هو service_healthy (docker-compose.yml:198).
 if wants DB_PASSWORD;        then NEW=$(gen); alter_mysql "$DB_U"      "$NEW" "DB_PASSWORD";        put DB_PASSWORD        "$NEW"; fi
 if wants RADIUS_DB_PASSWORD; then NEW=$(gen); alter_mysql "$RAD_U"     "$NEW" "RADIUS_DB_PASSWORD"; put RADIUS_DB_PASSWORD "$NEW"; fi
 if wants ANALYTICS_DB_PASSWORD; then NEW=$(gen); alter_mysql "$ANA_U"  "$NEW" "ANALYTICS_DB_PASSWORD"; put ANALYTICS_DB_PASSWORD "$NEW"; fi
@@ -155,7 +155,7 @@ if wants ANALYTICS_DB_PASSWORD; then NEW=$(gen); alter_mysql "$ANA_U"  "$NEW" "A
 # ٣) ما تبقى: البيئةُ وحدَها، والسرايا بعدَها
 # ---------------------------------------------------------------------------
 echo "=== البيئةُ ==="
-if wants REDIS_PASSWORD;        then NEW=$(gen); put REDIS_PASSWORD        "$NEW"; echo "  ✓ REDIS_PASSWORD — الجلساتُ الحيّةُ في redis تضيعُ (إعادةُ دخولٍ للموظفينِ)"; fi
+if wants REDIS_PASSWORD;        then NEW=$(gen); put REDIS_PASSWORD        "$NEW"; echo "  ✓ REDIS_PASSWORD — العلبةُ تُعادُ بمفتاحٍ جديدٍ؛ لا سطرَ في الشيفرةِ يقرؤُ redis اليومَ (docker-compose.yml:201)"; fi
 if wants JWT_KEY;               then NEW=$(gen); put JWT_KEY               "$NEW"; echo "  ✓ JWT_KEY — كلُّ توكنٍ صادرٍ يصبحُ مرفوضاً"; fi
 if wants RADIUS_SHARED_SECRET;  then NEW=$(gen); put RADIUS_SHARED_SECRET  "$NEW"
     echo "  ✓ RADIUS_SHARED_SECRET (وRadiusServer__Secret تابِعٌ لهُ)"

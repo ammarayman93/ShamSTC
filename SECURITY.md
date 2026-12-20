@@ -103,7 +103,7 @@
 | HSTS | `max-age=31536000; includeSubDomains` — مفعولٌ خلفَ Caddy على HTTPS، ومتجاهَلٌ على 8080 صريحاً | نفسُ الملفِ |
 | `server_tokens` | off؛ و`client_max_body_size` = 20M | [frontend/nginx.conf:21](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/nginx.conf#L21) |
 | `KnownNetworks` | تُقرأُ من إعدادٍ حتى لا يُخدَعَ `RemoteIpAddress` بترويسةٍ مزيفةٍ | [Startup.cs:445-454](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L445) |
-| منافذُ الحاوياتِ | كلُّ منشورٍ مقيّدٌ بـ`127.0.0.1` ما عدا الحافةَ: MySQL على `:${MYSQL_PUBLISH_PORT:-3309}`، Redis، الواجهةُ الخلفيّةُ 5000، evolution 8081؛ وcaddy وحدَهُ يفتحُ 80/443؛ و`isp_analytics` بلا منفذٍ منشورٍ | [docker-compose.yml:65](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docker-compose.yml#L65) |
+| منافذُ الحاوياتِ | كلُّ منشورٍ مقيّدٌ بـ`127.0.0.1` ما عدا الواجهةَ: MySQL على `127.0.0.1:${MYSQL_PUBLISH_PORT:-3309}` ([docker-compose.yml:77-78](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docker-compose.yml#L77))، Redis `:116-117`، الخلفيّةُ 5000 `:207-208`، evolution `:584-585`؛ والواجهةُ تخرجُ على `${WEB_PUBLISH_BIND:-0.0.0.0}:8080` (`:646-649`) فإغلاقُها إلى loopback قرارُ نشرٍ لا شيفرةٍ (الخيارُ موثّقٌ في التعليقِ نفسِهِ)؛ وcaddy وحدَهُ يفتحُ 80/443 (`:682-684`)؛ و`isp_analytics` بلا منفذٍ منشورٍ | [docker-compose.yml:77-78](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docker-compose.yml#L77) |
 
 `'unsafe-inline'` في script-src ليست سهواً ولا كسلاً: `index.html` يحملُ معالِجَ `onload` مضمّناً لتحميلِ الخطوطِ غيرِ الحاجبِ للرسمِ، وبلاهُ يبقى وجهُ التطبيقِ أبيضَ. هي إذنْ ثغرةٌ معروفةٌ مُعلَنةٌ بمفعولِها، لا سياسةٌ مثاليّةٌ مُدّعاةٌ.
 
@@ -126,7 +126,7 @@
 
 | الرقمُ | المفتوحُ | حالتهُ اليومَ |
 |---|---|---|
-| ص٣ | `/health/backup` بلا دخولٍ | **مقيسٌ في الشيفرةِ**: `AllowAnonymous()` مقصودٌ لأنَّ فحصَ الحاويةِ لا يحملُ توكنَاً، والمجهَرُ أنَّ القارئَ المجهولَ يعلمُ أسماءَ ملفاتِ النسخِ وعمرَها وحجمَها الصفريَّ وإن كانَ التشفيرُ مُشعَلٌ وهل دفعتِ الوجهةُ الخارجيةُ خطأً ([Services/BackupHealthCheck.cs:79-153](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Services/BackupHealthCheck.cs#L79)). القرارُ للمالكِ: تقييدٌ برمزٍ، أو إخفاءُ المسارِ عندَ الحافةِ |
+| ص٣ | `/health/backup` بلا دخولٍ | **أُغلِقَ في 1.1** (التزامُ 9532771): [Middleware/BackupHealthRestrictionMiddleware.cs:27-43](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Middleware/BackupHealthRestrictionMiddleware.cs#L27) يردُّ 404 لكلِّ عنوانٍ ليسَ طرفيّاً محليّاً ولا في `Backup:HealthAllowedIps`، ويُركَّبُ في [Startup.cs:619](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L619). `AllowAnonymous()` بقيَ مقصوداً لأنَّ فحصَ الحاويةِ لا يحملُ توكناً. **المفتوحُ الآنَ ترتيبٌ لا غيبةٌ**: `UseForwardedHeaders()` يسبقُ الحاجزَ ([Startup.cs:580](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L580)) و`KnownNetworks` تحملُ `172.16/12` و`192.168/16`، فمَن هو داخلَ شبكةِ دوكرِ يقدرُ أن يكتبَ `X-Forwarded-For: 127.0.0.1` فيُحسبَ طرفيّاً — والبعيدُ لا يقدرُ لأنَّ عنوانَ نقلِهِ غيرُ موثوقٍ فلا يُطبَّقُ الترويسةُ أصلاً. التفصيلُ والقياسُ في [docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) والبندُ رقم 250 |
 | م٨ | شهاداتُ TLS على بطاقاتِ الراديو | لم تُقسْ من هذهِ البيئةِ: لا وصولَ إلى أبراجِ الإنتاجِ، والقراءةُ الحيّةُ كانت عبرَ النفقِ على منفذٍ 80 في أجهزةٍ لم تُثبَتْ شهادتُها. والمرشِّحُ أن `Radio:AllowInsecureHttp` **true** افتراضياً ([Services/RadioControlService.cs:63](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Services/RadioControlService.cs#L63)) أي أنَّ البطاقةَ تُقبلُ بلا TLS؛ البابُ مُطفأٌ من أصلِهِ بـ`Radio:Control:Enabled=false`، لكنْ من يُشعّلُ التحكّمَ يقرأُ اعتماداتٍ على HTTP ما لم يفعِلِ TLS لكلِّ بطاقةٍ |
 | — | `root@%` وكلماتُ مرورٍ موحّدةٌ على الخادومِ الحيِّ | رُصِدَت في قياسِ 2026-12-18 على الإنتاجِ (انظرْ REMAINING-RISKS.md)؛ **لم تُعَدِ القراءةُ اليومَ** لأنَّ التكليفَ يمنعُ الاتصالَ بالإنتاجِ في هذهِ الدورةِ |
 | — | عدّادُ الحدودِ داخلَ العمليةِ | مذكورٌ في §٦؛ ليس ثغرةً مقفلةً ولا مُعلَنةً كنجاحٍ |
@@ -152,3 +152,11 @@
 4. حقلُ سرٍّ جديدٌ: لا يظهَرُ في قائمةٍ، ولا في السجلِّ، ولا في رسالةِ خطأٍ؛ يُختَبَرُ بـ«سطورُ التدقيقِ تحملُ الأطوالَ لا القيمَ» ويُضافُ إلى قائمةِ التنقيحِ.
 5. مسارٌ عامٌّ جديدٌ له سقفٌ في `GeneralRules`، وإلّا ورِثَ 600/دقيقة.
 6. كلُّ إصلاحٍ أمنيٍّ هنا جاءَ مع بوابةٍ تقيسُهُ؛ إصلاحٌ بلا قياسٍ يُترَكُ مفتوحاً في الوثيقةِ لا مُغلَقاً بالكلامِ.
+
+## ١٢) بابُ الإعلامِ عن ثغرةٍ (#241 / 4.12)
+
+الملفُ الخدميُّ [frontend/public/.well-known/security.txt](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/public/.well-known/security.txt) يُبنَى معِ الواجهةِ ويُخدَّمُ على `https://shamstc.tech/.well-known/security.txt` (RFC 9116، بدونِ ترويسةٍ ولا دخولٍ). قُيودُهُ أربعٌ محروسةٌ بـ`SecurityTxtGuardTests`: `Contact:` موجودٌ و`mailto:` على النطاقِ المنشورِ، و`Expires:` مستقبلٌ بأجلِ مراجعةٍ لا يقلُّ عن ثلاثينَ يوماً، وألّا يقعَ المسارُ خلفَ كتلةِ `proxy_pass` في nginx (وإلا ردَّتِ الخلفيةُ خطأَ واجهةِ برمجةٍ بدلَ البريدِ)، وألّا يُسقِطَهُ `frontend/.dockerignore` من سياقِ البناءِ.
+
+**شرطُ النشرِ قبلَ أيِّ بناءٍ للواجهةِ**: قياسُ 2026-12-20 لا يسجّلُ سجلَّ MX على `shamstc.tech`، فلا صندوقَ `security@` يصلُ إليهِ باحثٌ. الملفُ يسمّي بريداً واحداً؛ نشرُهُ بلا الصندوقِ يفتحُ باباً صمّاءَ — والبابُ الأصمُّ يُعلِّمُ الباحثَ أن ينشرَ علناً. لا حقلَ `Encryption:` لأنَّ لا مفتاحَ عاماً منشوراً، ولا زعمَ بسياسةِ مكافآتٍ لأنَّ لا سياسةٍ مكتوبةٍ.
+
+ما يُفعَلُ عندَ ورودِ بلاغٍ موثوقٍ: [docs/runbooks/security-incident.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) — الدليلُ يسبقُ أيَّ تدويرٍ، لأنَّ الأدلّةَ تسبقُ الإصلاحَ.

@@ -1,0 +1,6 @@
+# الإبلاغُ عن ثغرةٍ في منصّةِ shamstc.tech
+# رجاءً لا تختبرْ على حساباتِ مشتركينَ حقيقيينَ، ولا تُنشُرْ التفصيلَ قبلَ 90 يوماً من الإعلامِ.
+Contact: mailto:security@shamstc.tech
+Expires: 2027-12-21T23:59:59.000Z
+Preferred-Languages: ar, en
+Canonical: https://shamstc.tech/.well-known/security.txt

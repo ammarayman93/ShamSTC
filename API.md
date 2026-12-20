@@ -79,7 +79,8 @@ curl -s http://localhost:5000/swagger/v1/swagger.json -o qa/logs/swagger-browser
 ```
 UseForwardedHeaders → ExceptionMiddleware → UseRouting → UseCors("AllowFrontend")
   → ThrottleAuditMiddleware → UseIpRateLimiting → UseAuthentication → UseAuthorization
-  → SecurityAuditMiddleware → endpoints ( /health · /health/backup · MapControllers · /hubs/notifications )
+  → SecurityAuditMiddleware → BackupHealthRestrictionMiddleware → endpoints
+    ( /health · /health/backup · MapControllers · /hubs/notifications )
 ```
 
 - `UseForwardedHeaders` أولاً: بلا قبولِ `X-Forwarded-For` من nginx تُنسَبُ كلُّ الطلباتِ إلى عنوانِ
@@ -89,8 +90,12 @@ UseForwardedHeaders → ExceptionMiddleware → UseRouting → UseCors("AllowFro
   يُستدعى — وكانَ طوفانُ ٤٢٩ يمرُّ بلا أثرٍ.
 - `UseIpRateLimiting` **بعدَ** CORS: حتى تصلَ ٤٢٩ إلى الواجهةِ كرمزٍ مفهومٍ لا كـ«شبكةٍ غيرِ معروفةٍ».
 - `/health` و`/health/backup` مفتوحتانِ `AllowAnonymous` لأنَّ فحصَ الحاويةِ لا يحملُ توكناً؛
-  إغلاقُهُما يجعلُ الحاويةَ «غيرَ صحيحةٍ» بلا عطلٍ حقيقيٍّ. `/health/backup` مكشوفٌ للإنتاجِ وهو قرارٌ
-  معلَّقٌ للمالكِ (ص٣).
+  إغلاقُهُما يجعلُ الحاويةَ «غيرَ صحيحةٍ» بلا عطلٍ حقيقيٍّ. أمّا `/health/backup` فمقيّدٌ بعدَ ذلكَ
+  بـ`BackupHealthRestrictionMiddleware` ([Startup.cs:619](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L619)):
+  طرفيٌّ محليٌّ أو عنوانٌ في `Backup:HealthAllowedIps`، وإلّا 404 — لا 401، فوجودُ البابِ نفسِهِ لا يُعلَنُ.
+- الترتيبُ لهُ وجهانِ: `UseForwardedHeaders` في أعلى الوسائطِ، والحاجزُ بعدَهُ — فالعنوانُ الذي
+  يسألُهُ الحاجزُ قد يكونُ من ترويسةٍ لا من الاتصالِ. التفصيلُ والمِقياسُ في
+  [docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) (البندُ 250).
 
 ## ٦) حدودُ المعدّلِ المطبَّقةُ
 
