@@ -163,6 +163,45 @@ if [ -f docker-compose.yml ]; then
   fi
 fi
 
+# ---------------------------------------------------------------------------
+# حاجزُ نهاياتِ الأسطرِ (#245، قِيستِ الحالةُ 2026-12-20):
+#
+# وصلتْ شجرةُ السيرفرِ كلُّها بـ CRLF — 726 سطراً في docker-compose.yml و197 في
+# radius/entrypoint.sh و296 في infra/nftables/apply.sh، مع أنَّ المستودعَ نظيفٌ
+# LF تماماً (قِيسَ: صفرُ CR في كلِّ blobٍ في HEAD). السببُ أنَّ هذه الأداةَ تنقلُ
+# الشجرةَ العاملةَ بـ tar لا commit بنسخةٍ من المستودعِ، ومن يستعملُ git archive
+# يواجهُ النتيجةَ نفسَها: core.autocrlf=true يقلبُ \n إلى \r\n وقتَ التصديرِ.
+# لا خطأَ في أيِّ مكانٍ ولا رسالةَ فشلٍ — الملفُّ يُنقلُ ويُبنى ويقرأُهُ التطبيقُ،
+# ثم ينفجرُ حينَ يقرؤُهُ مفسّرٌ لينكسيٌّ:
+#   السطرُ الأولُ من سكربت  → #!/bin/sh\r = «bad interpreter»
+#   logrotate               → «lines must begin with a keyword or a filename»
+#   nftables                → سطرٌ مكسورٌ = قاعدةٌ ناقصةٌ في جدارٍ حيّ
+# .gitattributes (eol=lf) يُصلحُ جهةَ git وحدَها؛ وهذا الفحصُ يُصلحُ الجهةَ التي
+# ينقلُها هذا السكربتُ فعلاً، وهي الشجرةُ العاملةُ — فملفٌ CRLF في يدِك يصلُ ولو
+# صحَّتْ قواعدُ المستودعِ، لأنَّ tar لا يمرُّ بأيِّ مرشِّحٍ من مرشِّحاتِ git.
+#
+# الكشفُ بأمرِ file لا بـ grep: grep وawk هنا يضعانِ النصَّ في وضعٍ نصيٍّ فيبتلانِ
+# CR قبلَ المطابقةِ، وقد رجعا بصفرٍ على ملفٍ فيه 726 منها (قِيسَ على هذا الملفِ).
+# ---------------------------------------------------------------------------
+CRLF_LIST="$(find . \( -name .git -o -name node_modules -o -name bin -o -name obj \
+  -o -name dist -o -name logs -o -name __pycache__ -o -name .next -o -name .venv \
+  -o -name TestResults -o -name Backups \) -prune -o -type f -print0 2>/dev/null \
+  | xargs -0 file -N 2>/dev/null | grep 'with CRLF' | cut -d: -f1 | sed 's|^\./||')"
+CRLF_N=0
+[ -n "$CRLF_LIST" ] && CRLF_N="$(printf '%s\n' "$CRLF_LIST" | grep -c .)"
+if [ "$CRLF_N" = "0" ]; then
+  ok "الشجرةُ المنقولةُ نظيفةٌ من نهاياتِ CRLF"
+elif [ -f .gitattributes ] && grep -q 'eol=lf' .gitattributes; then
+  warn "$CRLF_N ملفّاً في الشجرةِ العاملةِ ما زالَ CRLF رغمَ .gitattributes — النقلُ بها ينشرُها مكسورةً"
+  bad "أعدِ الكتابةَ من الفهرسِ قبلَ --apply:  git add --renormalize . && git commit -m … && git checkout-index -a -f"
+else
+  bad "$CRLF_N ملفّاً CRLF ولا .gitattributes في الجذرِ: أضِف «* text=auto eol=lf» ثم أعدِ الكتابةَ من الفهرسِ"
+fi
+if [ "$CRLF_N" != "0" ]; then
+  printf '%s\n' "$CRLF_LIST" | grep . | head -8 | sed 's/^/      · /'
+  [ "$CRLF_N" -gt 8 ] && printf '      … و%s ملفّاً أخرى\n' "$((CRLF_N - 8))"
+fi
+
 head2 "2) الأمرُ"
 CMD="tar czf - $EXCLUDES -C . . | ssh $TARGET \"mkdir -p $DIR && tar xzf - -C $DIR && echo نقلٌ تمّ\""
 if [ "$APPLY" = 1 ]; then

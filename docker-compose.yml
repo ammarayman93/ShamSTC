@@ -43,7 +43,7 @@ services:
       - --lower-case-table-names=${MYSQL_LOWER_CASE_TABLE_NAMES:-0}
       # سجلُّ الاستعلاماتِ البطيئةِ (>2s): ملفٌ داخلُ حجمِ mysql لا مخرجٌ قياسيٌّ، فلا
       # يمسُّهُ سقفُ سجلاتِ دوكرِ (json-file 20m×3) ولا يدورُ وحدَهُ — دورانُهُ بيدِ
-      # infra/mysql/logrotate.shamstc-mysql على المضيفِ، وإلا ملأَ القرصَ كما ملأَهُ
+      # infra/logrotate/shamstc-mysql على المضيفِ، وإلا ملأَ القرصَ كما ملأَهُ
       # binlog من قبلُ. بلاهُ لا نعرفُ أيُّ استعلامٍ يُبطئُ الداشبوردَ حتى يشتكيَ مشترِكٌ.
       - --slow-query-log=1
       - --long-query-time=2

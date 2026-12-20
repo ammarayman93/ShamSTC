@@ -1,0 +1,129 @@
+# ============================================================================
+# ضبطُ نهاياتِ الأسطرِ عندَ التصديرِ لا عندَ القراءةِ فقط.
+#
+# لماذا هذا الملفَ موجودٌ أصلاً (قِيستِ الحالةُ 2026-12-20): النشرُ هنا لا يمرُّ
+# بـ git clone بل بـ
+#     git archive HEAD | ssh root@VPS "cd /root/ShamSTC && tar x"
+# و core.autocrlf=true على آلةِ التطويرِ كانَ يجعلُ git archive يُبدّلُ كلَّ \n
+# إلى \r\n وقتَ التصديرِ — فيخرجُ الأرشيفُ بملفٍ فيه 726 سطراً بـ CRLF من أصلِ
+# ملفٍ مخزونٍ في git بلا سطرٍ واحدٍ كذلك. النتيجةُ المقاسةُ على الإنتاجِ:
+#     radius/entrypoint.sh   197 سطراً CRLF   (نصٌّ يُنفَّذُ داخلَ حاويةٍ لينكس)
+#     infra/nftables/apply.sh 296              (كسرُ السطرِ يُبطلُ قواعدَ الجدارِ)
+#     /etc/logrotate.d/shamstc-mysql → «lines must begin with a keyword»
+# فملفاتُ إعدادٍ تُقرأُ في لينكسَ لا في ويندوز، وسطرُshebang بـ \r يجعلُ
+# /bin/sh\r أمراً غيرَ موجود.
+#
+# القاعدةُ: المستودعُ نظيفٌ LF (قِيسَ: HEAD بلا CR)، والتصديرُ يجبُ أن يبقى LF.
+# eol=lf هنا يتجاوزُ core.autocrlf محليّاً، فلا يعتمدُ التصديرُ على إعدادِ آلةٍ.
+# لا حاجةَ إلى git add --renormalize: الفهارسُ أصلاً بلا CR.
+#
+# ملاحظةٌ لمن يظنُّ أنَّ الأمرَ ينتهي عندَ النشرِ: git archive يحترمُ سماتِ
+# .gitattributes من commit HEAD نفسِه، فالتزامُ هذا الملفِ يكفي وحدَهُ ولا يحتاج
+# إعادةَ بناءٍ ولا تغييرَ إعدادٍ على السيرفرِ.
+# ============================================================================
+
+# الافتراضيُّ: تعرّفْ نصّاً ما ليس ثنائيّاً، وافرزْهُ LF حيثما كانَ الاستخدامُ.
+* text=auto eol=lf
+
+# ---------------------------------------------------------------------------
+# نصوصٌ تُقرأُ أو تُنفَّذُ على لينكسَ حصراً — صريحةٌ لا اعتمادٌ على الكشفِ
+# التلقائيِّ، لأنَّ ملفاً يخلو من الأسطرِ أو يبدأ بمحرِّفِ UTF-8 قد يُحسبُ
+# ثنائيّاً فيمرُّ بغيرِ معالجةٍ ويصلُ كما هو.
+# ---------------------------------------------------------------------------
+*.sh        text eol=lf
+*.bash      text eol=lf
+Dockerfile  text eol=lf
+Dockerfile.* text eol=lf
+*.dockerfile text eol=lf
+docker-compose*.yml text eol=lf
+*.yml       text eol=lf
+*.yaml      text eol=lf
+*.conf      text eol=lf
+*.nft       text eol=lf
+*.service   text eol=lf
+*.socket    text eol=lf
+*.timer     text eol=lf
+*.template  text eol=lf
+.env.example text eol=lf
+.env.*.example text eol=lf
+.gitignore  text eol=lf
+.gitattributes text eol=lf
+*.gitignore text eol=lf
+*.properties text eol=lf
+
+# الشجرةُ التي تُركَّبُ داخلَ الحاويةِ أو تُنفَّذُ على المضيفِ: صريحةٌ مرةً أخرى
+# حتى لو غيَّرَ أحدٌ اللاحقةَ في المستقبل.
+infra/**    text eol=lf
+radius/**   text eol=lf
+qa/**       text eol=lf
+Scripts/**  text eol=lf
+docs/**     text eol=lf
+tools/**    text eol=lf
+certs/*.pem text eol=lf
+
+# ---------------------------------------------------------------------------
+# مصدرُ التطبيقِ وأصولُ الواجهةِ — LF ثابتٌ حتى لا يتغيّرَ ملفٌّ كلَّ مرةٍ بينَ
+# آلةِ ويندوزَ وحاويةِ البناءِ، فيظهرُ الفرقُ تعديلاتٍ لا معنى لها في git diff.
+# ---------------------------------------------------------------------------
+*.cs        text eol=lf
+*.csproj    text eol=lf
+*.sln       text eol=lf
+*.props     text eol=lf
+*.targets   text eol=lf
+*.razor     text eol=lf
+*.ts        text eol=lf
+*.tsx       text eol=lf
+*.js        text eol=lf
+*.jsx       text eol=lf
+*.json      text eol=lf
+*.jsonc     text eol=lf
+*.md        text eol=lf
+*.html      text eol=lf
+*.css       text eol=lf
+*.scss      text eol=lf
+*.svg       text eol=lf
+*.xml       text eol=lf
+*.txt       text eol=lf
+*.sql       text eol=lf
+*.py        text eol=lf
+*.java      text eol=lf
+*.kt        text eol=lf
+*.gradle    text eol=lf
+*.pro       text eol=lf
+*.webmanifest text eol=lf
+
+# ---------------------------------------------------------------------------
+# ملفاتُ ويندوزَ وحدَها تستحقُ CRLF — لا شيءَ منها يُنشَرُ على السيرفرِ.
+# ---------------------------------------------------------------------------
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+
+# ---------------------------------------------------------------------------
+# ثنائياتٌ: أيُّ محاولةِ تبديلِ أسطرٍ تُفسدُها، فالتعريفُ صريحٌ لا استنتاجٌ.
+# ---------------------------------------------------------------------------
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.pdf  binary
+*.jar  binary
+*.aar  binary
+*.keystore binary
+*.jks  binary
+*.pfx  binary
+*.p12  binary
+*.gz   binary
+*.tgz  binary
+*.zip  binary
+*.woff binary
+*.woff2 binary
+*.ttf  binary
+*.otf  binary
+*.eot  binary
+*.mp3  binary
+*.mp4  binary
+*.docx binary
+*.xlsx binary
+*.pptx binary
