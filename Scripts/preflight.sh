@@ -799,6 +799,78 @@ case "${ana:-false}" in
 esac
 
 # ============================================================================
+# 11) بوابةُ الدخولِ نفسِها، ودورانُ سجلٍّ بطيءٍ مُثبَّتٍ فعلاً
+# ============================================================================
+# القسمانِ هنا وليدا قياسٍ لا تنظيرٍ (2026-12-20):
+#
+# أ) apt upgrade على أوبونتوِ 24.04 بترَ /etc/ssh/sshd_config إلى صفرِ بايتٍ، فزالت
+#    عِبارةُ Include ومعه توقّفُ sshd عن قراءةِ أيِّ ملفٍ في sshd_config.d/. صارَ
+#    المنفذُ 2222 غائباً وتُركتِ التصلُّباتُ (PasswordAuthentication، MaxAuthTries)
+#    بلا أثرٍ — والمفارقةُ أنَّ sshd -t كانَ يردُّ «سليم»، لأنَّه يفحصُ ما قرأَ لا ما
+#    كانَ ينبغي أن يقرأ. لا يُصلَحُ هذا من داخلِ الحاويةِ ولا من الشبكةِ بعدَ أن تُغلقَ
+#    البابَ؛ يبقى كونسولُ VNC عندَ المستضيفِ. لذا السؤالُ هنا قبلَ أن يُقلَع شيءٌ.
+#
+# ب) ملفُّ دورانٍ في المستودعِ ليس ملفّاً في /etc/logrotate.d/ على المضيفِ. بطءُ
+#    الاستعلاماتِ يُكتَّبُ فِي ملفٍ داخلَ حجمِ mysql لا فِي stdout، فسقَفُ سجلاتِ دوكرِ (20m×3)
+#    لا يمسُّهُ، وبلا دورانِ يأكلُ القرصَ كما أكلَهُ binlog من قبلُ (3.93G من 4.6G).
+#    والنسخةُ المثبَّتةُ قد تكونُ محمولةً على CRLF من أرشيفِ نشرٍ قديم، فيردُّ
+#    logrotate «lines must begin with a keyword» ويظلُّ السجلُّ بلا دورانٍ بصمتٍ.
+head2 "11) SSH وسجلُّ الاستعلاماتِ البطيئةِ"
+
+SSHD_MAIN=/etc/ssh/sshd_config
+if [ -r "$SSHD_MAIN" ]; then
+  if [ ! -s "$SSHD_MAIN" ]; then
+    fail "$SSHD_MAIN فارغٌ (صفرُ بايت) — لا Include فلا شيءَ من sshd_config.d/ يُقرأ: المنفذُ 2222 والتصلُّباتُ كلها مطبوعةٌ لا مطبَّقة. راجعْ docs/runbooks/ssh-access.md قبلَ أيِّ إعادةِ تشغيلٍ للخدمةِ"
+  elif grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' "$SSHD_MAIN"; then
+    ok "$SSHD_MAIN فيه Include لـ sshd_config.d/ — القطعُ المعلَّمةُ هنالكَ مقروءةٌ فعلاً"
+  else
+    fail "$SSHD_MAIN لا يحملُ سطرَ Include لـ /etc/ssh/sshd_config.d/ — كلُّ ملفٍ في ذلكَ الدليلِ حبرٌ على ورقٍ (sshd لا يقرؤُهُ ضمناً). أضِف: Include /etc/ssh/sshd_config.d/*.conf ثم systemctl reload ssh (reload لا restart: restartٌ يقطعُ جلستَك)"
+  fi
+  # هل القطعةُ الخاصةُ بهذا النشرِ موجودةٌ وما الذي يقرؤُهُ sshd فعلاً؟
+  if [ -d /etc/ssh/sshd_config.d ]; then
+    if [ -n "$(ls /etc/ssh/sshd_config.d/*shamstc* 2>/dev/null)" ]; then
+      ok "قطعةُ sshd_config.d الخاصةُ بالنشرِ موجودة ($(ls /etc/ssh/sshd_config.d/*shamstc* 2>/dev/null | wc -l) ملفّاً)"
+    else
+      warn "لا قطعةَ shamstc في sshd_config.d/ — المنافذُ والتصلُّباتُ على إعدادِ التوزيعةِ وحدَهُ"
+    fi
+    LIVE_PORTS="$(sshd -T 2>/dev/null | awk 'tolower($1)=="port"{printf "%s ", $2}')"
+    if [ -n "$LIVE_PORTS" ]; then
+      case " $LIVE_PORTS" in
+        *" 2222 "*) ok "sshd يسمعُ فعلاً على: $LIVE_PORTS (2222 حيّ)" ;;
+        *) fail "sshd -T يردُّ المنافذَ [$LIVE_PORTS] بلا 2222 — القطعةُ إمّا غيرُ مقروءةٍ لإلغاءِ Include أو مُتخطَّاةٌ بقطعةٍ أسبقِ ترتيباً (الأرقامُ الصغيرةُ تُقرأُ أخيراً)" ;;
+      esac
+      LIVE_PW="$(sshd -T 2>/dev/null | awk 'tolower($1)=="passwordauthentication"{print $2; exit}')"
+      case "${LIVE_PW:-}" in
+        no) ok "الدخولُ بكلمةِ المرورِ مغلقٌ في التكوينِ الحيِّ (passwordauthentication no)" ;;
+        "") warn "لم تُقرأْ passwordauthentication من sshd -T — راجعْه يدوياً: sshd -T | grep -i passwordauthentication" ;;
+        *) fail "passwordauthentication=$LIVE_PW في التكوينِ الحيّ — التصلُّبُ مكتوبٌ في sshd_config.d ولا يعمل" ;;
+      esac
+    else
+      warn "sshd -T لم يُرجِعْ شيئاً (يحتاجُ صلاحياتٍ عليا) — لا يمكنَ إثباتُ المنافذِ الحيّةِ من هنا"
+    fi
+  fi
+else
+  info "لا $SSHD_MAIN هنا — طبيعيٌّ إن أُجريَ الفحصُ من خارجِ المضيفِ (الفحصُ يُقرأُ على السيرفرِ نفسه)"
+fi
+
+LR=/etc/logrotate.d/shamstc-mysql
+if [ -f "$LR" ]; then
+  if file -N "$LR" 2>/dev/null | grep -q 'with CRLF'; then
+    fail "$LR بنهاياتِ CRLF — logrotate يردُّ «lines must begin with a keyword» ويبقى slow.log بلا دوران. أعدِ التنصيبَ من الشجرةِ بعدَ 61d4e9a: install -m 0644 infra/logrotate/shamstc-mysql $LR"
+  elif logrotate -d "$LR" >/dev/null 2>&1; then
+    LR_SEEN="$(logrotate -d -v "$LR" 2>&1 | grep -c 'log needs rotating\|considering\|rotating pattern' )"
+    ok "$LR مقروءٌ وصيغةً صحيحةً ($(printf '%s' "${LR_SEEN:-0}") سطرَ تحليلٍ)"
+    if [ -n "$(logrotate -d -v "$LR" 2>&1 | grep -i 'Handling 0 logs')" ]; then
+      warn "$LR صحيحٌ لكنه لا يجدُ ملفّاً الآن — طبيعيٌّ إن لم يكنْ بطيءُ الاستعلاماتِ كتبَ شيئاً بعدَ آخرِ إقلاع؛ تحققَ: ls -l /var/lib/docker/volumes/*_mysql_data/_data/slow.log"
+    fi
+  else
+    fail "$LR مرفوضٌ نحوياً — راجع-هِ:  logrotate -d $LR"
+  fi
+else
+  fail "لا $LR على المضيفِ — slow.log ينمو بلا سقفٍ على قرصٍ محدود. ثبّتْه: install -m 0644 infra/logrotate/shamstc-mysql $LR (الدليلُ في المستودعِ لا يُثبّتُ نفسَهُ: /etc/logrotate.d ملكُ المضيفِ لا compose)"
+fi
+
+# ============================================================================
 printf '\n'
 if [ "$FAILS" -gt 0 ]; then
   printf '\033[31m✗ %s حاجز و %s تحذير — لا تُقلاع قبل إصلاح الحواجز (فشل الإقلاع نفسه أو كسر صامت بعد نصف ساعة).\033[0m\n' "$FAILS" "$WARNS"
