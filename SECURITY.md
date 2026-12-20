@@ -159,4 +159,6 @@
 
 **شرطُ النشرِ قبلَ أيِّ بناءٍ للواجهةِ**: قياسُ 2026-12-20 لا يسجّلُ سجلَّ MX على `shamstc.tech`، فلا صندوقَ `security@` يصلُ إليهِ باحثٌ. الملفُ يسمّي بريداً واحداً؛ نشرُهُ بلا الصندوقِ يفتحُ باباً صمّاءَ — والبابُ الأصمُّ يُعلِّمُ الباحثَ أن ينشرَ علناً. لا حقلَ `Encryption:` لأنَّ لا مفتاحَ عاماً منشوراً، ولا زعمَ بسياسةِ مكافآتٍ لأنَّ لا سياسةٍ مكتوبةٍ.
 
+مسارُ الملفِ من المستودعِ إلى القرصِ مقيسٌ (2026-12-21): `npm run build` في الواجهةِ يُخرِجُ `dist/.well-known/security.txt` بحجمِ **397 بايتٍ** بلا سطرِ CR واحدٍ وينتهي بفاصلِ سطرٍ، فـ`try_files $uri` في [frontend/nginx.conf:127-129](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/nginx.conf#L127) يجدُهُ على القرصِ ويخدِمُهُ بـ`text/plain` من `mime.types` — لا حاجةَ إلى بابٍ خاصٍّ في nginx ولا إلى تعديلِ الصورةِ.
+
 ما يُفعَلُ عندَ ورودِ بلاغٍ موثوقٍ: [docs/runbooks/security-incident.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) — الدليلُ يسبقُ أيَّ تدويرٍ، لأنَّ الأدلّةَ تسبقُ الإصلاحَ.
