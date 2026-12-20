@@ -349,12 +349,21 @@ if [ "$off" = "true" ]; then
         RCLONE_CONFIG_*) [ -n "$_v" ] && export "$_k=$_v" ;;
       esac
     done < <(grep -E '^[[:space:]]*RCLONE_CONFIG_[A-Za-z0-9]+_[A-Za-z_]+=' "$ENV_FILE" 2>/dev/null || true)
-    to=""; command -v timeout >/dev/null 2>&1 && to="timeout 25"
+    to=""; command -v timeout >/dev/null 2>&1 && to="timeout 40"
     if command -v rclone >/dev/null 2>&1; then
-      if $to rclone lsf "$rname:" >/dev/null 2>&1; then
+      rerr="$($to rclone lsf "$rname:" 2>&1)"; rrc=$?
+      if [ "$rrc" = "0" ]; then
         ok "rclone يرى الوجهة '$rname' ويثِق أنها تعمل"
       else
-        fail "الوجهة '$rname' معرّفةٌ في .env لكن rclone لا يثِق بها — bash Scripts/drive-setup.sh --test"
+        # التمييزُ إلزاميٌّ: قِيسَ 2026-12-20 وجهٌ حيٌّ يردُّ المجلدَ ثم يُخطئُ في الجولةِ
+        # التاليةِ بلا تغييرٍ — client_id المشتركُ عندَ Google يُبطِئُ ويقطعُ، فالتوقيتُ
+        # ليس دليلاً على ميتِ الوجهةِ. الميتُ حقّاً يقولُ empty token أو didn't find section.
+        case "$rerr" in
+          *"empty token found"*|*"didn't find section"*|*"unknown remote"*)
+            fail "الوجهة '$rname' معرّفةٌ في .env لكن rclone لا يثِق بها — bash Scripts/drive-setup.sh --test" ;;
+          *)
+            warn "لم تُجبِ الوجهة '$rname' (rc=$rrc) — الأرجحُ بطءُ Google على client_id المشتركِ لا عطلُ توثيقٍ: $(printf '%s\n' "$rerr" | grep -m1 -E 'ERROR|CRITICAL|error:' | cut -c1-140)" ;;
+        esac
       fi
     else
       warn "rclone غيرُ مثبتةٍ على المضيف: ارفعها بـ bash Scripts/drive-setup.sh --install، واركبها بالطبقة infra/rclone/docker-compose.offsite.yml"
