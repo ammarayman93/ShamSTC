@@ -35,25 +35,36 @@ namespace ISPSystem.Tests
         }
 
         [Fact]
-        public void ContactIsAMailtoOnTheServedCanonicalDomain()
+        public void ContactIsAMailboxAndCanonicalIsHttps()
         {
             var fields = Fields(ServedFile());
 
             var contacts = fields.Where(f => f.Name == "contact").Select(f => f.Value).ToList();
             Assert.True(contacts.Count > 0, "لا حقلَ Contact: الملفُ بلا معنى عندَ RFC 9116.");
-            Assert.True(contacts.All(c => c.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)),
+            Assert.True(contacts.All(c => c is not null && c.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)),
                 "Contact ليسَ بريداً: نصُّ الملفِ كلُّهُ يُرسَلُ لا اتصالٌ واحدٌ.");
 
-            var canonical = Fields(ServedFile()).FirstOrDefault(f => f.Name == "canonical").Value;
+            // النطاقُ ليسَ بالضرورةِ نطاقَ المنصّةِ: القناةُ الحاليةُ بريدٌ خارجيٌّ مؤقتٌ
+            // (قرارُ المالكِ 2026-12-21) حتى يُنشَأَ تحويلُ security@shamstc.tech، فالحارسُ
+            // يسمّي عنواناً سليمَ الصيغةِ لا عنواناً على نطاقٍ بعينِهِ. ما لا يقدِرُ عليهِ
+            // اختبارٌ بلا شبكةٍ — هل للنطاقِ سجلُّ MX؟ — مقيسٌ عندَ النشرِ في DEPLOY-AR.md.
+            foreach (var contact in contacts)
+            {
+                var addr = contact!["mailto:".Length..].Split('?')[0].Trim();
+                Assert.True(Regex.IsMatch(addr, @"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+@[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]*[A-Za-z0-9])?)+$"),
+                    $"عنوانُ الاتصالِ «{addr}» ليسَ بريداً صالحاً (RFC 5322): الباحثُ يرسلُ فلا يصلُ.");
+                Assert.False(addr.EndsWith("@example.com", StringComparison.OrdinalIgnoreCase) ||
+                             addr.Contains("example.", StringComparison.OrdinalIgnoreCase) ||
+                             addr.Contains("your-", StringComparison.OrdinalIgnoreCase) ||
+                             addr.Split('@')[0].Length == 0,
+                    $"عنوانُ الاتصالِ «{addr}» قالبٌ أو اسمُ مثالٍ لم يُبدَّلْ — البابُ موجودٌ وصاحبُهُ لا أحدَ.");
+            }
+
+            var canonical = fields.FirstOrDefault(f => f.Name == "canonical").Value;
             Assert.NotNull(canonical);
-            Assert.True(Uri.TryCreate(canonical!, UriKind.Absolute, out var parsed) && parsed!.Scheme == Uri.UriSchemeHttps,
-                "Canonical ليسَ https: الوعدُ بالإبلاغِ المأمونِ يُقرأُ على قناةٍ مكشوفةٍ.");
-            var host = parsed!.Host;
-            Assert.True(contacts.Any(c =>
-                    c["mailto:".Length..].Split('?')[0]
-                     .Split('@') is { Length: 2 } box
-                     && string.Equals(box[1], host, StringComparison.OrdinalIgnoreCase)),
-                "بريدُ الاتصالِ على نطاقٍ غيرِ النطاقِ المنشورِ: الرسالةُ تذهبُ إلى صندوقٍ لا يقرأُهُ أحدٌ.");
+            Assert.True(Uri.TryCreate(canonical!, UriKind.Absolute, out var parsed) &&
+                        parsed!.Scheme == Uri.UriSchemeHttps && parsed.Host.Length > 0,
+                "Canonical ليسَ https باسمِ مضيفٍ: العنوانُ المرجعيُّ يُقرَأُ على قناةٍ مكشوفةٍ أو لا يُقرَأُ.");
         }
 
         [Fact]
@@ -128,38 +139,38 @@ namespace ISPSystem.Tests
                 string.Join("، ", killers) + $") — البناءُ ينجحُ والرابطُ العامُّ يردُّ صفحةَ الواجهةِ على {WebPath}.");
         }
 
-    /// <summary>حُقولُ RFC 9116: «اسم: قيمة»، مع تخطّي أسطرِ التعليقاتِ والفارغةِ.</summary>
-    private static List<(string Name, string? Value)> Fields(string text)
-    {
-        var found = new List<(string, string?)>();
-        foreach (var line in text.Split('\n'))
+        /// <summary>حُقولُ RFC 9116: «اسم: قيمة»، مع تخطّي أسطرِ التعليقاتِ والفارغةِ.</summary>
+        private static List<(string Name, string? Value)> Fields(string text)
         {
-            var l = line.TrimEnd('\r').Trim();
-            if (l.Length == 0 || l.StartsWith("#", StringComparison.Ordinal)) continue;
-            var colon = l.IndexOf(':');
-            if (colon <= 0) { found.Add((l, null)); continue; }
-            found.Add((l[..colon].Trim().ToLowerInvariant(), l[(colon + 1)..].Trim()));
-        }
-        return found;
-    }
-
-    /// <summary>متنُ الكتلةِ من القوسِ المفتاحِ إلى مغلقِهِ.</summary>
-    private static string Block(string text, int openBrace)
-    {
-        var depth = 0;
-        for (var i = openBrace; i < text.Length; i++)
-        {
-            if (text[i] == '{') depth++;
-            else if (text[i] == '}')
+            var found = new List<(string, string?)>();
+            foreach (var line in text.Split('\n'))
             {
-                depth--;
-                if (depth == 0) return text[(openBrace + 1)..i];
+                var l = line.TrimEnd('\r').Trim();
+                if (l.Length == 0 || l.StartsWith("#", StringComparison.Ordinal)) continue;
+                var colon = l.IndexOf(':');
+                if (colon <= 0) { found.Add((l, null)); continue; }
+                found.Add((l[..colon].Trim().ToLowerInvariant(), l[(colon + 1)..].Trim()));
             }
+            return found;
         }
-        return text[(openBrace + 1)..];
-    }
 
-    private static string RepositoryRoot()
+        /// <summary>متنُ الكتلةِ من القوسِ المفتاحِ إلى مغلقِهِ.</summary>
+        private static string Block(string text, int openBrace)
+        {
+            var depth = 0;
+            for (var i = openBrace; i < text.Length; i++)
+            {
+                if (text[i] == '{') depth++;
+                else if (text[i] == '}')
+                {
+                    depth--;
+                    if (depth == 0) return text[(openBrace + 1)..i];
+                }
+            }
+            return text[(openBrace + 1)..];
+        }
+
+        private static string RepositoryRoot()
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
             while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Program.cs")))
