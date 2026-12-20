@@ -224,6 +224,16 @@ docker compose build backend frontend
 docker compose -f docker-compose.yml -f infra/rclone/docker-compose.offsite.yml up -d backend frontend
 ```
 
+**الأرشيفُ يخرجُ بـ CRLF إن لم يكن `.gitattributes`.** قِيستِ الحالةُ على الإنتاجِ (2026-12-20): كلُّ ملفٍ في `/root/ShamSTC` وصلَ بنهاياتِ ويندوزَ — `docker-compose.yml` 726 سطراً، `radius/entrypoint.sh` 197، `infra/nftables/apply.sh` 296 — مع أنَّ كلَّ `blob` في `HEAD` نظيفُ LF تماماً (صفرُ CR مقيسٌ). السببُ `core.autocrlf=true` على جهازِ التطويرِ: يُبدّلُ الأسطرَ **وقتَ التصديرِ**، فالأرشيفُ وحدهُ هو المصابُ لا المستودعُ ولا نسخةُ العملِ عندَ غيرِك. ولا رسالةَ فشلٍ في أيِّ مكانٍ — يُقرأُ الملفُ ويُبنى ويقلعُ التطبيقُ، ثم ينفجرُ حينَ يقرؤُهُ مفسّرٌ لينكسيٌّ: `#!/bin/sh\r` = «bad interpreter»، و`logrotate` يردُّ «lines must begin with a keyword or a filename»، وسطرٌ مكسورٌ في `apply.sh` قاعدةٌ ناقصةٌ في جدارٍ حيّ.
+
+العلاجُ ثابتٌ في الجذرِ: `.gitattributes` بسطرِ `* text=auto eol=lf` مع `eol=lf` صريحٍ لكلِّ ما يُقرأُ على لينكسَ، و`eol=crlf` لـ`.bat`/`.cmd` وحدَها، و`binary` للصورِ والأرشيفاتِ. وهو يُصلحُ `git archive` لأنَّ الأرشيفَ يحترمُ سماتِ الـ commit نفسِهِ فلا يحتاجُ إعداداً على أحدٍ. أمّا `Scripts/sync-to-vps.sh` فينقلُ الشجرةَ العاملةَ بـ `tar` ولا يمرُّ بأيِّ مرشِّحِ git، فلهُ حاجزٌ يعدُّ ملفاتِ CRLF ويرفضُ `--apply`؛ والحاجزُ يستثني UTF-16/32 لأنَّ CR فيها تمثيلُ حرفٍ لا خطأُ سطرٍ (قِيسَ على `database/migration.sql`)، ويكشفُ بأمرِ `file` لا بـ `grep` لأنَّ `grep` و`awk` في MSYS يبتلانِ CR قبلَ المطابقةِ ويعودانِ بصفرٍ على ملفٍ فيه 726 منها.
+
+إن كانتِ الشجرةُ العاملةُ نفسها CRLF (تاريخُ checkoutٍ قديمٍ قبلَ `.gitattributes`) فالفحصُ وحدَهُ لا يكفي: `git add --renormalize . && git commit` ثم إعادةُ كتابةٍ من الفهرسِ. التحققُ قبلَ أيِّ نشرٍ بسطرٍ واحدٍ:
+
+```bash
+git archive HEAD | tar -tO --wildcards '*.sh' | tr -cd '\r' | wc -c   # يجبُ صفرٌ
+```
+
 **`--strip-components=1` يُفسدُ الشجرة.** أعضاءُ الأرشيفِ بلا بادئة (`Controllers/X.cs` لا `ShamSTC/Controllers/X.cs`)، فالعلامةُ تقطعُ أولَ جزءٍ من كلِّ مسار: `tests/ISPSystem.Tests/X.cs` يصيرُ `ISPSystem.Tests/X.cs` في الجذر (يتداخلُ مع مشروع `.csproj` الرئيسي فيفشلُ `dotnet publish`)، و`Dockerfile` يُمحى تماماً (فيتحوّلُ البناءُ إلى جسرِ واتساب)، و`Services/X.cs` يصيرُ `X.cs` في الجذر (أنواعٌ مكررة). إن حصلَ هذا فعلاجُهُ استخراجٌ إلى مجلدٍ نظيفٍ بلا `--strip-components` ثم تبديلُ `/root/ShamSTC` بالكامل مع حفظِ `.env` و`infra/wireguard/config/`.
 
 **`up -d` بلا ملفِ rclone يُسقِطُ النسخَ الخارجي.** `docker compose up -d backend` وحدهُ يُعيدُ إنشاءَ الحاويةِ بلا تركيبَي `rclone` فيفشلُ `/health/backup` بعدَ ساعات. الأمرُ الصحيحُ دائماً:
