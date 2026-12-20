@@ -335,6 +335,17 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                         + "حقيقي أو تطبيق APK سيُرفض عند preflight. أضف Cors__Origins__0=https://نطاقك");
             }
 
+            // CORS في الإنتاج: تحذير إن وُجد http:// (لا https://) — التوكنات تسافر مكشوفة.
+            if (!Env.IsDevelopment())
+            {
+                var httpOrigins = corsOrigins.Where(o => o.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                    && !o.Contains("localhost") && !o.Contains("127.0.0.1")).ToArray();
+                if (httpOrigins.Length > 0)
+                    _startupWarnings.Add(
+                        $"Cors:Origins يحتوي عناوين http:// في الإنتاج ({string.Join(", ", httpOrigins)}) — "
+                        + "التوكنات تسافر مكشوفة. غيّرها إلى https://");
+            }
+
             // الدفعُ الخارجي لا يعمل إلا فوق نسخةٍ مشفّرة — ملفٌّ صريحٌ في Google Drive
             // يساوي قاعدةَ البيانات كلَّها بيد من سرق التوكن. فمن رفع Offsite ونسي
             // Encryption يرى «نسخة ناجحة» كلَّ ليلة بلا رفعٍ ولا شكوى أبداً.
@@ -603,6 +614,9 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                     c.DocExpansion(Swashbuckle.AspNetCore.SwaggerUI.DocExpansion.None);
                 });
             }
+
+            // /health/backup حسّاس — لا نكشفه إلا للـ loopback + IP مصرّح بها
+            app.UseMiddleware<BackupHealthRestrictionMiddleware>();
 
             app.UseEndpoints(endpoints =>
             {

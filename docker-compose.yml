@@ -345,6 +345,7 @@ services:
       # بعد كم ساعةٍ من الصمت تعتبرُ صحةُ النظام أن النسخ توقّفت. هو الباب الذي
       # يُبقي /health صادقاً على نسخةٍ ليليةٍ بطيئة دون أن يُنذِر كل ساعتين.
       Backup__HealthMaxAgeHours: ${BACKUP_HEALTH_MAX_AGE_HOURS:-36}
+      Backup__HealthAllowedIps: ${BACKUP_HEALTH_ALLOWED_IPS:-}
       Backup__MinIntervalHours: ${BACKUP_MIN_INTERVAL_HOURS:-20}
       Backup__EncryptedKeepCount: ${BACKUP_ENCRYPTED_KEEP_COUNT:-30}
       Backup__IncludeKeyRing: ${BACKUP_INCLUDE_KEYRING:-true}

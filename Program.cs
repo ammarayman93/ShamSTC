@@ -90,6 +90,7 @@ namespace ISPSystem
 
         public static IHostBuilder CreateHostBuilder(string[] args) =>
             Host.CreateDefaultBuilder(args)
+                .ConfigureHostOptions(o => o.ShutdownTimeout = TimeSpan.FromSeconds(30))
                 // الإعداداتُ تُقرأ من مجلد العمل لا من جوار البرنامج: من أطلق
                 // `dotnet /مسار/ISPSystem.dll` من خارج مجلده يقلع التطبيق بملف إعداداتٍ
                 // غائب — توكناتٌ بلا جمهورٍ ترفضها كلُّ شاشة بعد كل دخول، وعمّالٌ تظنّ
