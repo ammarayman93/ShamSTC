@@ -41,6 +41,12 @@ services:
       # اضبط MYSQL_LOWER_CASE_TABLE_NAMES=1 قبل أول تهيئة للحجم عند استعادة نسخة
       # مأخوذة من Windows. على حجم قائم لن يقلع MySQL بقيمة مختلفة عن المخزّنة.
       - --lower-case-table-names=${MYSQL_LOWER_CASE_TABLE_NAMES:-0}
+      # سجلُّ الاستعلاماتِ البطيئةِ (>2s): يُكتَبُ داخلَ الحاويةِ في /var/lib/mysql/
+      # ويُلتقطُ بسقفِ السجلِّ العامِّ (20m × 3). بلاهُ لا نعرفُ أيُّ استعلامٍ يُبطئُ
+      # الداشبوردَ حتى يشتكي مشترِكٌ.
+      - --slow-query-log=1
+      - --long-query-time=2
+      - --slow-query-log-file=/var/lib/mysql/slow.log
     environment:
       # عمودٌ واحدٌ في القاعدةِ كلِّها من نوعِ TIMESTAMP هو radpostauth.authdate
       # (قِيسَ باستعلامِ information_schema)، فهو وحدَهُ الذي يتأثّرُ بهذهِ المنطقةِ:
@@ -85,6 +91,7 @@ services:
     mem_limit: 2g
     logging: *default-logging
     restart: unless-stopped
+    stop_grace_period: 60s
 
   redis:
     image: redis:7-alpine
@@ -115,6 +122,7 @@ services:
     mem_limit: 512m
     logging: *default-logging
     restart: unless-stopped
+    stop_grace_period: 15s
 
   # network_mode: host — لا NAT لحزم RADIUS، ومنفذ CoA 3799 متاح مباشرة.
   # لذلك لا ports: ولا networks: هنا (Docker يرفضهما مع host).
@@ -163,6 +171,16 @@ services:
     mem_limit: 256m
     logging: *default-logging
     restart: unless-stopped
+    # RADIUS على network_mode: host فلا يمكن فحصه من داخل حاوية أخرى.
+    # الفحصُ هنا من المضيف عبر radclient — يطلبُ Access-Request ويردُّ بـ Access-Accept
+    # أو رفضٍ، فلا يكفي TCP open لأنّ freeradius قد يكون حياً لكن قاعدةُ MySQL مقطوعة.
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'User-Name=test,User-Password=test' | radclient -x 127.0.0.1:${RADIUS_AUTH_PORT:-1812} auth ${RADIUS_SHARED_SECRET:?Set RADIUS_SHARED_SECRET in .env} 2>&1 | grep -q 'Access-Accept\\|Access-Reject'"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 30s
 
   backend:
     build:
@@ -397,6 +415,7 @@ services:
     mem_limit: 1g
     logging: *default-logging
     restart: unless-stopped
+    stop_grace_period: 30s
 
   # خدمةُ التحليلات المصاحبة (#122): بايثون تقرأ التلخيصَ الساعي/اليومي وتحسب
   # التوزيعَ الإحصائيّ، و.NET يبقى البوابةَ التي تعرف مَن المتكلّم.
@@ -442,6 +461,13 @@ services:
     cpus: 1.0
     logging: *default-logging
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 20s
 
   # سحبُ بصماتِ جهازِ ZKTeco (#326): عاملٌ مصاحبٌ يدخلُ الجهازَ على 4370 ويَدفعُ
   # السجلاتِ إلى بوابةِ الاستقبال. على شبكة المضيف لأن نفق WireGuard يعيش فيها،
@@ -480,6 +506,14 @@ services:
     mem_limit: 128m
     logging: *default-logging
     restart: unless-stopped
+    # zk-puller على network_mode: host — الفحصُ عبر HTTP للباكند الذي يخاطبه.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:5000/health >/dev/null 2>&1"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    stop_grace_period: 15s
 
   # ===== جسرُ واتساب (#327) =====
   # Evolution API تحملُ جلسةَ واتساب (جهازٌ مرتبطٌ برمز QR)، وقاعدتُها خاصةٌ بها
@@ -499,6 +533,13 @@ services:
     mem_limit: 256m
     logging: *default-logging
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    stop_grace_period: 15s
 
   evolution:
     image: evoapicloud/evolution-api:v2.3.8
@@ -542,6 +583,13 @@ services:
     mem_limit: 640m
     logging: *default-logging
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 20s
 
   wa-bridge:
     build:
@@ -570,6 +618,14 @@ services:
     mem_limit: 96m
     logging: *default-logging
     restart: unless-stopped
+    # wa-bridge بلا منفذٍ مباشرٍ — الفحصُ عبر Evolution التي يعتمد عليها.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://evolution:8080/ 2>/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 15s
+    stop_grace_period: 15s
 
   frontend:
     build:
@@ -603,6 +659,7 @@ services:
     mem_limit: 288m
     logging: *default-logging
     restart: unless-stopped
+    stop_grace_period: 15s
 
   # HTTPS تلقائي (شهادة + تجديد بلا بريد ولا يد) أمام الواجهة. اختياري بالكامل:
   #   docker compose --profile tls up -d
@@ -637,6 +694,7 @@ services:
     mem_limit: 128m
     logging: *default-logging
     restart: unless-stopped
+    stop_grace_period: 10s
 
 networks:
   isp_network:

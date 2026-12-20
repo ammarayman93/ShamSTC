@@ -6,7 +6,7 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<TreatWarningsAsErrors>false</TreatWarningsAsErrors>
 		<NoWarn>$(NoWarn);CS8632;CS8618;CS8600;CS8601;CS8602;CS8603;CS8604</NoWarn>
-		<DefaultItemExcludes>$(DefaultItemExcludes);tests/**</DefaultItemExcludes>
+		<DefaultItemExcludes>$(DefaultItemExcludes);tests/**;tools/**</DefaultItemExcludes>
 	</PropertyGroup>
 
 	<ItemGroup>

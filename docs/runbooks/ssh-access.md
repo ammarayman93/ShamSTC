@@ -57,3 +57,45 @@ Ubuntu 24.04 يستخدم systemd socket activation افتراضياً: `ssh.soc
   — بعد هذا يربط sshd مباشرة حسب التكوين.
 - **اسم الخدمة**: على Ubuntu هو `ssh` وليس `sshd`. أي `systemctl restart sshd` سيفشل.
 - **لا تُمكّن ssh.socket مرة أخرى** إلا إذا أردت منفذاً واحداً فقط (22).
+
+## درس apt upgrade (2026-12-20)
+
+`apt upgrade` على Ubuntu 24.04 قد يُحدّث النواة ويُعيد التشغيل تلقائياً. بعد reboot:
+
+### الأعراض
+- SSH لا يستجيب على أي منفذ (22 أو 2222)
+- ICMP (ping) فاشل
+- HTTP/HTTPS فاشل
+- من كونسول VNC: `systemctl status ssh` يُظهر `disabled`
+- من كونسول VNC: `ip route show` لا يُظهر `default via ...`
+- من كونسول VNC: `ping 8.8.8.8` → `Network is unreachable`
+
+### السبب
+1. `ssh.service` كان `disabled` (ربما بسبب ssh.socket أو إعداد سابق)
+2. `apt upgrade` حدّث حزمة شبكة أو نواة وأزال المسار الافتراضي
+
+### الاستعادة (من كونسول VNC في Hostinger)
+1. **تسجيل الدخول**: `root` + كلمة المرور (من لوحة Hostinger → الإعدادات → تحديث كلمة المرور)
+2. **إعادة SSH**:
+   ```bash
+   systemctl enable ssh
+   systemctl restart ssh
+   ```
+3. **إعادة المسار الافتراضي**:
+   ```bash
+   #gateway الصحيح لـ Hostinger:
+   ip route add default via 179.67.210.254 dev eth0
+   #أو تطبيق netplan (يُعيد كل شيء):
+   netplan apply
+   systemctl restart systemd-resolved
+   ```
+4. **التحقق**:
+   ```bash
+   ping -c 2 8.8.8.8
+   curl -sS https://shamstc.tech -o /dev/null -w "%{http_code}"
+   ```
+
+### منع التكرار
+- قبل `apt upgrade`: `systemctl is-enabled ssh` — إن كان `disabled`، فعّله أولاً
+- `apt upgrade` على VPS يحتاج مراقبة: لا تتركه في الخلفية دون متابعة
+- إن احتاج reboot: `systemctl enable ssh` قبل reboot
