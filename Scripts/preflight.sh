@@ -206,14 +206,33 @@ head2 "4) المنافذ على المضيف"
 # RADIUS على شبكة المضيف (UDP) ومنافذ النشر من .env
 if command -v ss >/dev/null 2>&1; then
   busy_tcp() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
+  # منافذُ هذا المشروعِ نفسِهِ المنشورةُ الآن. البابُ وُضعَ للفحصِ قبلَ الإقلاعِ لكنَّهُ
+  # يُشغَّلُ بعدَهُ أيضاً (§3 في DEPLOY-AR.md ودورياتُ الصيانةِ)، فالطبقةُ العاملةُ تجعلُ
+  # منفذَها مشغولاً حتماً. قِيسَ 2026-12-20: أربعةُ حواجزَ كاذبةٍ (1812/1813 و8080/3309)
+  # شاغلُها isp_radius وisp_backend وisp_mysql أنفسُها. التمييزُ لا الإلغاءُ: الغريبُ يبقى حاجزاً.
+  OWN_PUB=""
+  command -v docker >/dev/null 2>&1 && OWN_PUB="$(for cid in $(docker compose ps -q 2>/dev/null); do
+      docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{ if $b }}{{ $p }} {{ end }}{{ end }}' "$cid" 2>/dev/null
+    done | tr -d '\r\n')"
+  own_pub() { case " $OWN_PUB " in *" $1/$2 "*) return 0 ;; *) return 1 ;; esac; }
   for p in 1812 1813 3799; do
     if ss -lun 2>/dev/null | grep -qE "[:.]$p\b"; then
-      fail "UDP $p مشغول — FreeRADIUS على شبكة المضيف ولن يسمع، فلا يدخل أحد"
+      if own_pub "$p" udp; then
+        ok "UDP $p مشغولٌ بحاويةِ هذا المشروعِ نفسِها (طبقةٌ عاملة) — ليس حاجزاً"
+      else
+        fail "UDP $p مشغولٌ بماردٍ خارجَ المشروعِ — FreeRADIUS على شبكة المضيف ولن يسمع، فلا يدخل أحد"
+      fi
     else ok "UDP $p حرّ"; fi
   done
   for p in "$(env_get "$ENV_FILE" WEB_PUBLISH_PORT)" "$(env_get "$ENV_FILE" MYSQL_PUBLISH_PORT)"; do
     [ -n "$p" ] || continue
-    busy_tcp "$p" && fail "TCP $p مشغول مسبقاً على المضيف" || ok "TCP $p حرّ"
+    if busy_tcp "$p"; then
+      if own_pub "$p" tcp; then
+        ok "TCP $p مشغولٌ بنشرِ حاوياتِ هذا المشروعِ (طبقةٌ عاملة) — ليس حاجزاً"
+      else
+        fail "TCP $p مشغولٌ مسبقاً بماردٍ خارجَ المشروعِ"
+      fi
+    else ok "TCP $p حرّ"; fi
   done
 else
   warn "ss غير موجود — تحقّق يدوياً من 1812/1813/3799 UDP و80/443 TCP"
@@ -310,7 +329,13 @@ if [ "$off" = "true" ]; then
       _k="${_kv%%=*}"; _v="${_kv#*=}"
       _k="$(printf '%s' "$_k" | tr -d '[:space:]')"
       _v="$(printf '%s' "$_v" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-      case "$_k" in RCLONE_CONFIG_*) export "$_k=$_v" ;; esac
+      case "$_k" in
+        # لا تُصدَّر القيمةُ الفارغةُ إطلاقاً: متغيّرُ بيئةٍ فارغٌ يتقدَّمُ على rclone.conf
+        # فيقولُ rclone «empty token found» ويظنُّ القارئُ أنَّ الوجهةَ ميّتة. قِيسَ على
+        # الإنتاجِ 2026-12-20: RCLONE_CONFIG_DRIVE_TOKEN= فارغٌ في .env، والفحصُ يردُّ
+        # fail، بينما rclone lsf drive: على المضيفِ بلا هذا التصديرِ يعيدُ المجلدَ حيّاً.
+        RCLONE_CONFIG_*) [ -n "$_v" ] && export "$_k=$_v" ;;
+      esac
     done < <(grep -E '^[[:space:]]*RCLONE_CONFIG_[A-Za-z0-9]+_[A-Za-z_]+=' "$ENV_FILE" 2>/dev/null || true)
     to=""; command -v timeout >/dev/null 2>&1 && to="timeout 25"
     if command -v rclone >/dev/null 2>&1; then
