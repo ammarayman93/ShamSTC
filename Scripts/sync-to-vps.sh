@@ -182,11 +182,16 @@ fi
 #
 # الكشفُ بأمرِ file لا بـ grep: grep وawk هنا يضعانِ النصَّ في وضعٍ نصيٍّ فيبتلانِ
 # CR قبلَ المطابقةِ، وقد رجعا بصفرٍ على ملفٍ فيه 726 منها (قِيسَ على هذا الملفِ).
+# واستُثنيَ UTF-16/32 لأنَّ كلَّ حرفٍ ASCIIٍّ فيهما يُمثَّلُ باثنينِ بايتٍ أحدهما
+# صفرٌ، فسطرٌ واحدٌ فيهما يحملُ CR حرفيّاً دونَ أن يكونَ خطأَ نهاياتِ أسطرٍ؛
+# قِيسَ هذا على database/migration.sql (UTF-16 LE، 292 سطراً، سليمةٌ تماماً)،
+# وحذفُ CR منها بالـsed يقلبُها إلى «data» بلا معنى — فالتصفيةُ جزءٌ من الصحةِ.
 # ---------------------------------------------------------------------------
 CRLF_LIST="$(find . \( -name .git -o -name node_modules -o -name bin -o -name obj \
   -o -name dist -o -name logs -o -name __pycache__ -o -name .next -o -name .venv \
   -o -name TestResults -o -name Backups \) -prune -o -type f -print0 2>/dev/null \
-  | xargs -0 file -N 2>/dev/null | grep 'with CRLF' | cut -d: -f1 | sed 's|^\./||')"
+  | xargs -0 file -N 2>/dev/null | grep 'with CRLF' \
+  | grep -v -e 'UTF-16' -e 'UTF-32' | cut -d: -f1 | sed 's|^\./||')"
 CRLF_N=0
 [ -n "$CRLF_LIST" ] && CRLF_N="$(printf '%s\n' "$CRLF_LIST" | grep -c .)"
 if [ "$CRLF_N" = "0" ]; then
