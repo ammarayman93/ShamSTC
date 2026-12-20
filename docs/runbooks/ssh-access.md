@@ -99,3 +99,55 @@ Ubuntu 24.04 يستخدم systemd socket activation افتراضياً: `ssh.soc
 - قبل `apt upgrade`: `systemctl is-enabled ssh` — إن كان `disabled`، فعّله أولاً
 - `apt upgrade` على VPS يحتاج مراقبة: لا تتركه في الخلفية دون متابعة
 - إن احتاج reboot: `systemctl enable ssh` قبل reboot
+
+## درس sshd_config الفارغ (2026-12-20)
+
+نفس الليلة، عَرَضٌ مختلفٌ تماماً: sshd **يعمل** والمنفذ 22 **يفتح**، لكن 2222 اختفى
+والتحصين كله انقلب. لا شيء في السجل يشكو.
+
+### الأعراض
+- `ss -tlnp | grep 2222` → لا شيء، مع أن `70-shamstc-ports.conf` فيه `Port 2222`
+- `sshd -T | grep -i '^port'` → `port 22` فقط (وهو الحكم، لا الملف)
+- `sshd -T | grep -iE 'passwordauth|maxauth'` → `passwordauthentication yes`
+  و`maxauthtries 6` — أي رجوعٌ إلى افتراضات البناء لا إلى ما كتبته
+
+### السبب
+`/etc/ssh/sshd_config` صار **0 بايت**. حزمة `openssh-server` عند الترقية تترك
+الملف المعَدَّل محلياً كما هو وتنسخ الجديد إلى `sshd_config.dpkg-*` — لكن إن كان
+المكتوبُ فيه كلُّه في أسطر `Include` فقط، أو تدخّلَ `cloud-init` بإعادة الكتابة،
+يبقى ملفٌ فارغٌ بلا سطر `Include` إطلاقاً.
+
+**القاعدة التي تُنسى**: sshd لا يقرأ `/etc/ssh/sshd_config.d/` إلا إذا أمرَهُ
+`/etc/ssh/sshd_config` بذلك. لا وجود ضمنيّ للدليل. ملفٌ أمٌ فارغٌ = كل التحصين
+المكتوب في الـdrop-ins معطَّلٌ بصمت، والمنفذ 2222 معها.
+
+### الإصلاح (ثلاث لقطات)
+```bash
+# ١) تحقق أنه فارغ فعلاً — لا تفترض
+wc -c /etc/ssh/sshd_config
+
+# ٢) أعد سطر Include وحده، بعد نسخة احتياطية
+cp -a /etc/ssh/sshd_config /root/sshd_config.bak.$(date +%Y%m%d)
+printf 'Include /etc/ssh/sshd_config.d/*.conf\n' > /etc/ssh/sshd_config
+chmod 644 /etc/ssh/sshd_config
+
+# ٣) افحص قبل أن تُعيد التشغيل — sshd -t لا يقطع جلسة
+sshd -t && sshd -T | grep -iE '^(port|passwordauth|permitrootlogin|maxauth|kbdinter)'
+```
+
+ثم أعد التحميل لا إعادة التشغيل: `systemctl reload ssh` يجعل sshd يُعيد تنفيذ
+نفسه فيبقي الجلسات القائمة ويربط المنافيذ الجديدة. إعادة التشغيل تقطعك إن أخطأت.
+
+**لا تُعد التشغيل قبل أن ترى `Port 22` في المخرجات.** إن كان 2222 هو المنفذ
+الوحيد في الـdrop-in وأخطأتَ في مساره، فأنت خارج السيرفر وتحتاج VNC.
+
+### الحارس
+فحصٌ واحدٌ يكفي لأن يُجرى بعد كل ترقية حزم:
+
+```bash
+sshd -T 2>/dev/null | grep -qx 'passwordauthentication no' && echo OK || echo "تحصين SSH مطفأ"
+test -s /etc/ssh/sshd_config || echo "sshd_config فارغ"
+```
+
+الترقية الآمنة على هذا السيرفر: `apt-get -o Dpkg::Options::="--force-confold" upgrade`
+تُبقي ملفات الإعداد كما هي بدل أن تُدخل افتراضات الحزمة.
