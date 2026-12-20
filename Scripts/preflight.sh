@@ -206,19 +206,31 @@ head2 "4) المنافذ على المضيف"
 # RADIUS على شبكة المضيف (UDP) ومنافذ النشر من .env
 if command -v ss >/dev/null 2>&1; then
   busy_tcp() { ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE "[:.]$1\$"; }
-  # منافذُ هذا المشروعِ نفسِهِ المنشورةُ الآن. البابُ وُضعَ للفحصِ قبلَ الإقلاعِ لكنَّهُ
+  # منافذُ هذا المشروعِ نفسِهِ المشغولةُ الآن. البابُ وُضعَ للفحصِ قبلَ الإقلاعِ لكنَّهُ
   # يُشغَّلُ بعدَهُ أيضاً (§3 في DEPLOY-AR.md ودورياتُ الصيانةِ)، فالطبقةُ العاملةُ تجعلُ
   # منفذَها مشغولاً حتماً. قِيسَ 2026-12-20: أربعةُ حواجزَ كاذبةٍ (1812/1813 و8080/3309)
   # شاغلُها isp_radius وisp_backend وisp_mysql أنفسُها. التمييزُ لا الإلغاءُ: الغريبُ يبقى حاجزاً.
-  OWN_PUB=""
-  command -v docker >/dev/null 2>&1 && OWN_PUB="$(for cid in $(docker compose ps -q 2>/dev/null); do
-      docker inspect -f '{{range $p, $b := .NetworkSettings.Ports}}{{ if $b }}{{ $p }} {{ end }}{{ end }}' "$cid" 2>/dev/null
-    done | tr -d '\r\n')"
-  own_pub() { case " $OWN_PUB " in *" $1/$2 "*) return 0 ;; *) return 1 ;; esac; }
+  # المسارُانِ معاً لأنَّ واحداً لا يكفي:
+  #   docker port  ← النشرُ على الجسرِ (8080، 3309). لا يُجعَّلُ NetworkSettings هنا لأنَّ
+  #                  مُجمِّعَ دوكرِ على هذا المضيفِ يرفضُ range $k,$v («unexpected , in range»).
+  #   pid↔cgroup   ← شبكةُ المضيفِ: FreeRADIUS يملكُ 1812 بلا نشرٍ إطلاقاً، فجدولُ النشرِ فارغٌ.
+  PROJECT_IDS="$(docker compose ps -q 2>/dev/null | tr '\n' ' ' | tr -d '\r')"
+  OWN_PUB="$(for cid in $PROJECT_IDS; do docker port "$cid" 2>/dev/null; done | tr '\n' ' ' | tr -d '\r')"
+  own_pub() { printf '%s' "$OWN_PUB" | grep -qE ":$1\b"; }
+  own_pid() {
+    [ -n "$1" ] && [ -n "$PROJECT_IDS" ] || return 1
+    local cg; cg="$(tr '\0' '\n' < "/proc/$1/cgroup" 2>/dev/null | tr -d '\r')"
+    [ -n "$cg" ] || return 1
+    for id in $PROJECT_IDS; do
+      case "$cg" in *"$id"*) return 0 ;; esac
+    done
+    return 1
+  }
+  port_pid() { ss -l${1}np 2>/dev/null | grep -E "[:.]$2\b" | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | head -1; }
   for p in 1812 1813 3799; do
     if ss -lun 2>/dev/null | grep -qE "[:.]$p\b"; then
-      if own_pub "$p" udp; then
-        ok "UDP $p مشغولٌ بحاويةِ هذا المشروعِ نفسِها (طبقةٌ عاملة) — ليس حاجزاً"
+      if own_pub "$p" || own_pid "$(port_pid u "$p")"; then
+        ok "UDP $p تملكُهُ طبقتُنا العاملةُ نفسها — ليس حاجزاً"
       else
         fail "UDP $p مشغولٌ بماردٍ خارجَ المشروعِ — FreeRADIUS على شبكة المضيف ولن يسمع، فلا يدخل أحد"
       fi
@@ -227,8 +239,8 @@ if command -v ss >/dev/null 2>&1; then
   for p in "$(env_get "$ENV_FILE" WEB_PUBLISH_PORT)" "$(env_get "$ENV_FILE" MYSQL_PUBLISH_PORT)"; do
     [ -n "$p" ] || continue
     if busy_tcp "$p"; then
-      if own_pub "$p" tcp; then
-        ok "TCP $p مشغولٌ بنشرِ حاوياتِ هذا المشروعِ (طبقةٌ عاملة) — ليس حاجزاً"
+      if own_pub "$p" || own_pid "$(port_pid t "$p")"; then
+        ok "TCP $p تملكُهُ طبقتُنا العاملةُ نفسها — ليس حاجزاً"
       else
         fail "TCP $p مشغولٌ مسبقاً بماردٍ خارجَ المشروعِ"
       fi
