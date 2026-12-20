@@ -458,8 +458,11 @@ namespace ISPSystem.Services
                     bucket.CpuLoadPercent = Avg(hit.Select(s => s.CpuLoadPercent));
                     bucket.MemoryUsedPercent = Avg(hit.Select(s => s.MemoryUsedPercent));
                     bucket.LatencyMs = Avg(hit.Select(s => s.DurationMs == null ? (double?)null : s.DurationMs.Value));
-                    bucket.ConnectedClients = hit.Select(s => s.ConnectedClients)
-                        .Where(v => v != null).Select(v => v.Value).DefaultIfEmpty().Max();
+                    // أعلىُ ما أُجيبَ في الدلو، لا أعلىُ ما افترضنا: صفرةُ المجموعِ الفارغِ
+                    // كانت تقولُ «لا مشتركين» لعلبةٍ لم تُجِبْ قطّ، والخبَرانِ مختلفان.
+                    var clients = hit.Select(s => s.ConnectedClients)
+                        .Where(v => v != null).Select(v => v.Value).ToList();
+                    bucket.ConnectedClients = clients.Count > 0 ? clients.Max() : (int?)null;
                     if (hit.All(s => s.Outcome == "NeedsConfig")) bucket.ConnectedClients = null;
 
                     // الإعدادُ الحيُّ يُقرأُ من آخرِ عيّنةٍ لا من متوسطِها: قناةٌ تبدّلت في

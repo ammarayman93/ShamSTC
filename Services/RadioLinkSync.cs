@@ -39,6 +39,7 @@ namespace ISPSystem.Services
             public double? SignalDbm { get; set; }
             public DateTime? LastUpAt { get; set; }
             public DateTime? LastDownAt { get; set; }
+            public long? ErrorSeconds { get; set; }
         }
 
         /// <summary>
@@ -80,6 +81,14 @@ namespace ISPSystem.Services
             var wasDown = IsDead(link.Status);
             var isDown = IsDead(status);
 
+            // ثوانيُ الانقطاعِ تُغلَقُ عندَ الصعودِ لا في أثناءِ السقوط: انقطاعٌ لم ينتهِ
+            // بعدُ ليس ماضياً يُجمَع، ومن جمعَهُ ثم جمعَهُ ثانيةً بعدَ إعادةِ تشغيلٍ عدَّ
+            // ساعةً واحدةً انقطاعَين. والعدّادُ تراكميٌّ فيُزادُ ولا يُستبدَل، وساقطٌ بلا
+            // ختمِ سقوطٍ في السجلّ لا يُخترَعُ لهُ مدى.
+            var errorSeconds = link.ErrorSeconds;
+            if (!isDown && wasDown && link.LastDownAt != null && now > link.LastDownAt.Value)
+                errorSeconds = (errorSeconds ?? 0L) + (long)(now - link.LastDownAt.Value).TotalSeconds;
+
             return new LinkState
             {
                 Status = status,
@@ -89,7 +98,8 @@ namespace ISPSystem.Services
                 UtilizationPercent = util,
                 SignalDbm = signals.Count > 0 ? signals.Min() : (double?)null,
                 LastUpAt = !isDown && wasDown ? now : link.LastUpAt,
-                LastDownAt = isDown && !wasDown ? now : link.LastDownAt
+                LastDownAt = isDown && !wasDown ? now : link.LastDownAt,
+                ErrorSeconds = errorSeconds
             };
         }
 
@@ -111,7 +121,8 @@ namespace ISPSystem.Services
                 || link.UtilizationPercent != state.UtilizationPercent
                 || link.SignalDbm != state.SignalDbm
                 || link.LastUpAt != state.LastUpAt
-                || link.LastDownAt != state.LastDownAt;
+                || link.LastDownAt != state.LastDownAt
+                || link.ErrorSeconds != state.ErrorSeconds;
 
             if (!changed) return false;
 
@@ -123,6 +134,7 @@ namespace ISPSystem.Services
             link.SignalDbm = state.SignalDbm;
             link.LastUpAt = state.LastUpAt;
             link.LastDownAt = state.LastDownAt;
+            link.ErrorSeconds = state.ErrorSeconds;
             return true;
         }
 

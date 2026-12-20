@@ -1120,6 +1120,10 @@ namespace ISPSystem.Services
             if (country != null) d.ReportedCountry = country;
             var band = Answer(s, "band", 24);
             if (band != null) d.ReportedBand = band;
+
+            // عاملةٌ أم مُفعَّلة: تُحفَظُ دلالةُ النصِّ لا نصُّه، لأنَّ ما يقرؤهُ المشغّلُ
+            // حالةٌ تُقارَنُ بالنيةِ لا حرفٌ من العلبة. جوابٌ ليس نعم ولا لا كسكوتٍ تام.
+            if (Flag(s, "running") is { } running) d.RadioRunning = running;
         }
 
         /// <summary>
@@ -1132,6 +1136,20 @@ namespace ISPSystem.Services
                 return null;
             var v = raw.Trim();
             return v.Length <= max ? v : v.Substring(0, max);
+        }
+
+        /// <summary>
+        /// جوابٌ نعم/لا من العلبة، أو لا جواب. «true» و«1» و«yes» أوجهٌ مختلفةٌ لنفسِ
+        /// الحالةِ بين المشغّلات، وما ليس أحداً منها لا يُجعَلُ «راقدة»: صمتٌ يُترَكُ.
+        /// </summary>
+        private static bool? Flag(RadioSettings s, string key)
+        {
+            var v = Answer(s, key, 16);
+            if (v == null) return null;
+            if (bool.TryParse(v, out var b)) return b;
+            if (v.Equals("yes", StringComparison.OrdinalIgnoreCase) || v == "1") return true;
+            if (v.Equals("no", StringComparison.OrdinalIgnoreCase) || v == "0") return false;
+            return null;
         }
 
         /// <summary>

@@ -104,6 +104,13 @@ namespace ISPSystem.Models
         // ---- آخر ما قُرئ من الراديو (صورة، لا مصدر حقيقة) ----
 
         public bool? RadioEnabled { get; set; }
+
+        /// <summary>
+        /// هل الواجهةُ عاملةٌ فعلاً؟ جوابُ علبةِ MikroTik وحدَها حتى الآن. «مُفعَّلة» نيةٌ في
+        /// الإعداد، و«عاملة» حالٌ على الهواء: بينَهما وصلةٌ نصفُها ساقطٌ يطمئنُّ إليها المشغّل.
+        /// </summary>
+        public bool? RadioRunning { get; set; }
+
         public int? FrequencyMHz { get; set; }
         public int? ChannelWidthMHz { get; set; }
         public int? TxPowerDbm { get; set; }

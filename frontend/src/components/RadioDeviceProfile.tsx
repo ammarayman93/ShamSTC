@@ -1,7 +1,7 @@
 import { Box, Chip, Divider, Grid, Table, TableBody, TableCell, TableHead, TableRow, Typography, useTheme } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import { STATUS_COLORS } from '../theme/charts';
-import { clock, EXTRA_LABEL, EXTRA_VALUE, humanBytes, humanDuration } from '../services/radioMeta';
+import { clock, humanBytes, humanDuration } from '../services/radioMeta';
 
 type Props = {
   detail: any;
@@ -44,8 +44,9 @@ export default function RadioDeviceProfile({ detail, statusLabel = {}, lifecycle
   const live = !d.isStale && !!d.configReadAt;
   const teleLive = !d.isTelemetryStale && !!d.telemetryReadAt;
   const links: any[] = detail?.ptpLinks || [];
-  const extras: [string, string][] = Object.entries(d.rawExtras || {})
-    .map(([k, v]): [string, string] => [k, EXTRA_VALUE[String(v).toLowerCase()] || String(v)]);
+  // مُفعَّلةٌ في الإعداد، عاملةٌ على الهواء: الجوابانِ مختلفان، وأحدُهما يُطمئنُ باطلاً.
+  const running = d.radioRunning == null ? null : (d.radioRunning ? 'عاملة' : 'راقدة');
+  const stalled = d.radioEnabled === true && d.radioRunning === false;
 
   return (
     <Box>
@@ -84,12 +85,13 @@ export default function RadioDeviceProfile({ detail, statusLabel = {}, lifecycle
           <Field label="فاصل الحماية" value={d.guardInterval} />
           <Field label="SSID" value={d.ssid} />
           <Field label="المُردِّد مفعّل" value={d.radioEnabled == null ? 'لم تُجِب العلبة' : (d.radioEnabled ? 'نعم' : 'لا')} />
+          <Field label="واجهة الراديو عاملة" value={running ?? 'لم تُجِب العلبة'} />
           <Field label="بلد التنظيم" value={d.country} />
           <Field label="لهجة المشغّل" value={d.dialect} />
         </Grid>
-        {extras.length > 0 && (
-          <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-            {`جوابٌ خامٌ من هذه القراءةِ وحدَها، لا يُحفَظُ في الجرد: ${extras.map(([k, v]) => `${EXTRA_LABEL[k] || k} «${v}»`).join('، ')}.`}
+        {stalled && (
+          <Typography variant="caption" color="warning.main" display="block" sx={{ mt: 0.5 }}>
+            المُردِّدُ مُفعَّلٌ في الإعدادِ والواجهةُ راقدةٌ على الهواء: العلبةُ حيّةٌ وطرفُ الوصلةِ ساقط، فلا يطمئنَّ إليها رقمُ التوفّر.
           </Typography>
         )}
         {d.band && (
@@ -97,9 +99,9 @@ export default function RadioDeviceProfile({ detail, statusLabel = {}, lifecycle
             النطاقُ باسمِ العلبةِ إن أسمعتْهُ، وإلا استنتاجٌ من الترددِ وفقَ مخصّصاتِ الاتحادِ الدوليِّ للاتصالات.
           </Typography>
         )}
-        {(d.country || d.dialect) && (
+        {(d.country || d.dialect || running) && (
           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-            وبلدُ التنظيمِ واللهجةُ والنطاقُ آخرُ ما أجابَت به العلبة: تسكتُ في جولةٍ فلا تُمحى، وتُجِبْ فيُستبدَل.
+            وبلدُ التنظيمِ واللهجةُ والنطاقُ وحالةُ الواجهةِ آخرُ ما أجابَت به العلبة: تسكتُ في جولةٍ فلا تُمحى، وتُجِبْ فيُستبدَل.
           </Typography>
         )}
       </Section>

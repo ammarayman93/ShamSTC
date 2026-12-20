@@ -148,7 +148,7 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
                 parentDeviceName: 'مرسِل المزة', discoverySource: 'Manual',
                 driver: 'airOS', templateName: 'airOS 8', radioName: 'ath0',
                 frequencyMHz: 5745, band: '5 GHz', channelWidthMHz: 40, txPowerDbm: 24,
-                radioEnabled: true, country: 'SY', dialect: 'api8', rawExtras: { routeros: '7.13.2', running: 'true' },
+                radioEnabled: true, radioRunning: true, country: 'SY', dialect: 'api8',
                 configReadAt: '2026-12-20T09:00:00', isStale: false,
                 telemetryReadAt: '2026-12-20T09:02:00', isTelemetryStale: false,
                 signalDbm: -71, noiseDbm: -92, snrDb: 21, txMbps: 30, rxMbps: 12,
@@ -200,9 +200,12 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
         expect(screen.getByText('api8')).toBeInTheDocument();
         expect(screen.getByText('airOS')).toBeInTheDocument();
         expect(screen.getByText('airOS 8')).toBeInTheDocument();
-        // الجوابُ الخامُ الذي لا عمودَ لهُ يُعرَضُ منسوباً بالعربيّةِ لا مفتاحاً أجنبياً.
-        expect(screen.getByText(/إصدارُ النظام «7\.13\.2»/)).toBeInTheDocument();
-        expect(screen.getByText(/واجهةُ الراديو «عاملة»/)).toBeInTheDocument();
+        // الجوابانِ مختلفان: «مُفعَّل» نيةٌ في الإعدادِ ظهرَت وحدَها، و«عاملة» حالٌ على
+        // الهواءِ تُعرَضُ باسمِها، ولا شاهدَ على انقطاعٍ لم يقع.
+        expect(screen.getByText('المُردِّد مفعّل')).toBeInTheDocument();
+        expect(screen.getByText('واجهة الراديو عاملة')).toBeInTheDocument();
+        expect(screen.getByText('عاملة')).toBeInTheDocument();
+        expect(screen.queryByText(/راقدة/)).not.toBeInTheDocument();
         // النسبةُ معلَنةٌ صراحةً: «من قراءةِ هذه الساعة» لا رقمٌ بلا عمر.
         expect(screen.getByText('من قراءةِ هذه الساعة')).toBeInTheDocument();
         // والفرقُ بين الخبرِ والإرثِ مكتوبٌ للمُشغّل: ما لهُ عمودٌ يبقى بعدَ سكوتِ العلبة.
@@ -219,6 +222,52 @@ describe('RadioDevices — التصنيف والمرشحات وتفاصيل ال
         // الإشارةُ مرّتٌ مرّةً واحدةً: في بطاقةِ الجهازِ وفي صفِّ الوصلةِ المشتقِّ منها،
         // فلا معنى أن تُعرَضَ قياساتُ الوصلةِ بلا رقمٍ معروفٍ الطرفِ الأضعف.
         expect(screen.getAllByText('-71 dBm')).toHaveLength(2);
+    });
+
+    it('calls an enabled-but-dormant interface an outage instead of a healthy card', async () => {
+        const user = userEvent.setup();
+        // العلبةُ حيّةٌ تُقرأُ والدائرةُ مُفعَّلةُ النيةِ والجوابُ «راقدة»: هذه وصلةٌ نصفُها
+        // ساقطٌ لا برجٌ هادئ، فالتوفّرُ وحدَهُ يُطَمْئِنُ باطلاً إن لم يظهرِ الخبرانِ معاً.
+        const row = {
+            id: 31, name: 'مستقبِلٌ راقد', vendor: 'MikroTik', role: 'Receiver', kind: 'PtP',
+            managementIp: '10.5.4.71', port: 8728, useTls: false, username: 'admin', hasPassword: true,
+            status: 'Online', lifecycle: 'Approved', radioName: 'wlan1',
+            radioEnabled: true, radioRunning: false, frequencyMHz: 5745, band: '5 GHz',
+        };
+        mockApi([row], { device: { ...row, radioRunning: false, configReadAt: '2026-12-20T09:00:00' } });
+
+        renderPage();
+
+        expect(await screen.findByText('واجهةٌ راقدة')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'تفاصيل الجهاز' }));
+        expect(await screen.findByText(/تفاصيل الجهاز: مستقبِلٌ راقد/)).toBeInTheDocument();
+        expect(screen.getByText('راقدة')).toBeInTheDocument();
+        expect(screen.getByText(/الواجهةُ راقدةٌ على الهواء/)).toBeInTheDocument();
+    });
+
+    it('leaves the interface state unknown for a box that never answers about it', async () => {
+        const user = userEvent.setup();
+        // مشغّلٌ لا يجيبُ عن «running» أصلاً: البطاقةُ تبقى «لم تُجِب» — «راقدة» تُصنعُ من
+        // صمتٍ لا من جواب، وإلا صارَ كلُّ airOS في الشبكةِ منقطعاً لم يسألْهُ أحد.
+        const row = {
+            id: 32, name: 'علبةٌ لا تُجيب', vendor: 'Ubiquiti', role: 'Receiver', kind: 'PtP',
+            managementIp: '10.5.4.72', port: 443, useTls: true, username: 'admin', hasPassword: true,
+            status: 'Online', lifecycle: 'Approved', radioName: 'ath0',
+            radioEnabled: true, frequencyMHz: 5745, band: '5 GHz',
+        };
+        mockApi([row], { device: { ...row, radioRunning: null, configReadAt: '2026-12-20T09:00:00' } });
+
+        renderPage();
+
+        expect(await screen.findByText('علبةٌ لا تُجيب')).toBeInTheDocument();
+        expect(screen.queryByText('واجهةٌ راقدة')).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'تفاصيل الجهاز' }));
+        expect(await screen.findByText(/تفاصيل الجهاز: علبةٌ لا تُجيب/)).toBeInTheDocument();
+        expect(screen.getByText('واجهة الراديو عاملة')).toBeInTheDocument();
+        expect(screen.getByText('لم تُجِب العلبة')).toBeInTheDocument();
+        expect(screen.queryByText(/راقدة/)).not.toBeInTheDocument();
     });
 
     it('shows the parent selector only for a receiver and posts the chosen transmitter', async () => {

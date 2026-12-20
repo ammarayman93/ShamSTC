@@ -412,7 +412,8 @@ public class RadioLinkContractTests
         Assert.Equal("api8", card.Dialect);
         Assert.Equal("SY", card.Country);
         Assert.Equal("5 GHz-L", card.Band);
-        Assert.Empty(card.RawExtras);
+        // وحالةُ الواجهةِ لا تُختَرَعُ من الإرث: لم تُحفظْ في الجردِ، فلا تُعرَضُ «عاملة» ولا «راقدة».
+        Assert.Null(card.RadioRunning);
     }
 
     [Fact]
@@ -429,19 +430,33 @@ public class RadioLinkContractTests
     }
 
     [Fact]
-    public void UninterpretedKeysNeverReachTheOperator()
+    public void AKeyNobodyInterpretsDoesNotBecomeAnAnswerInTheCard()
     {
-        // مشغّلٌ جديدٌ أضافَ مفتاحاً لا تفسيرَ عندَنا: النصُّ الخامُ بلا عنوانٍ ولا وحدةٍ
-        // لا يُباعُ للمشغّلِ خصلةً، فيبقى في البطاقةِ حتى يُعرَفَ ما يعني.
+        // مشغّلٌ أضافَ مفتاحاً لا خانةَ لهُ عندَنا: لا يُختَرَعُ لهُ رقمٌ في عمودٍ مجاور
+        // ولا يمشي للمشغّلِ نصّاً خاماً بلا تفسير، فيبقى في البطاقةِ حتى يُعرَفَ معناه.
         var card = Shaped(Box(5745, observed: new[]
         {
             ("routeros", "7.15.1"), ("running", "true"), ("something_new", "55"), ("band", "5 GHz-L")
         }));
 
-        Assert.Equal(new[] { "routeros", "running" }, card.RawExtras.Keys.OrderBy(k => k, StringComparer.Ordinal));
-        Assert.Equal("7.15.1", card.RawExtras["routeros"]);
-        // وأما ما لهُ عمودٌ فيُقرأُ من الخانةِ الخاصةِ بهِ لا من قائمةِ الخام.
         Assert.Equal("5 GHz-L", card.Band);
+        Assert.Null(card.Dialect);
+        Assert.Null(card.Country);
+    }
+
+    [Fact]
+    public void TheInterfaceStateSurvivesWhenTheCardIsReReadFromTheInventory()
+    {
+        // بطاقةُ التفاصيلِ تُبنى من استعلامٍ جديدٍ لا من ذاكرةِ القراءة: جوابٌ بلا عمودٍ
+        // كان يضيعُ هناك، فتبقى «واجهةٌ راقدة» خبراً لا يُرى إلا ساعةَ تُطرَقُ العلبة.
+        var stored = Box(5745);
+        stored.RadioEnabled = true;
+        stored.RadioRunning = false;
+
+        var card = Shaped(stored);
+
+        Assert.True(card.RadioEnabled);
+        Assert.False(card.RadioRunning);
     }
 
     [Fact]
@@ -450,5 +465,79 @@ public class RadioLinkContractTests
         // العمودُ فراغٌ لأن العلبةَ لم تُسمِّ نطاقَها قطّ: الحسابُ من الترددِ يبقى المرجع.
         Assert.Equal("5 GHz", Shaped(Box(5745)).Band);
         Assert.Null(Shaped(Box(1500)).Band);
+    }
+
+    // ==== ثوانيُ الانقطاعِ تُغلَقُ عندَ الصعود ====
+
+    [Fact]
+    public void ARecoveredLinkBooksTheSecondsItSpentDown()
+    {
+        var link = Link(Card(1, "Online", Now), Card(2, "Online", Now), status: "Offline");
+        link.LastDownAt = Now.AddMinutes(-25);
+
+        var state = State(link);
+
+        Assert.Equal("Online", state.Status);
+        Assert.Equal(1500, state.ErrorSeconds);
+        Assert.Equal(Now, state.LastUpAt);
+    }
+
+    [Fact]
+    public void AnOutageStillFallingIsNotBookedAsTimeAlreadySpent()
+    {
+        // انقطاعٌ لم ينتهِ بعدُ ليس ماضياً يُجمَع: لو أُضيفَ في كلِّ جولةٍ لصارَ ساعتانِ
+        // انقطاعاً مدّتهُ نصفُ ساعة، ولقرأَ المشغّلُ في تقريرِ البرجِ رقماً لا يوجد.
+        var link = Link(Card(1, "Unreachable", Now), Card(2, "Unreachable", Now), status: "Offline");
+        link.LastDownAt = Now.AddMinutes(-40);
+
+        var state = State(link);
+
+        Assert.Equal("Offline", state.Status);
+        Assert.Null(state.ErrorSeconds);
+        Assert.Equal(Now.AddMinutes(-40), state.LastDownAt);
+    }
+
+    [Fact]
+    public void AHealthyLinkInventsNoErrorTime()
+    {
+        // الفراغُ هنا جوابٌ لا صفر: «لم تسقط» غيرُ «سقطت صفرَ ثانية» عندَ من يجمعُ الأعمدة.
+        Assert.Null(State(Link(Card(1, "Online", Now), Card(2, "Online", Now), status: "Online")).ErrorSeconds);
+    }
+
+    [Fact]
+    public void ASecondOutageIsAddedToTheFirstInsteadOfReplacingIt()
+    {
+        var link = Link(Card(1, "Online", Now), Card(2, "Online", Now), status: "Unreachable");
+        link.LastDownAt = Now.AddMinutes(-10);
+        link.ErrorSeconds = 600;
+
+        Assert.Equal(1200, State(link).ErrorSeconds);
+    }
+
+    [Fact]
+    public void AStampFromAheadOfTheClockDoesNotSubtractFromTheBook()
+    {
+        // ساعَتانِ بين علبةٍ وسيرفرٍ كان تكفي لتُنقِصَ العدّادَ ساعةً كاملةً كلَّ جولة.
+        var link = Link(Card(1, "Online", Now), Card(2, "Online", Now), status: "Offline");
+        link.LastDownAt = Now.AddMinutes(5);
+
+        Assert.Null(State(link).ErrorSeconds);
+    }
+
+    [Fact]
+    public void ARepeatOfTheSameCycleBooksTheStreakOnce()
+    {
+        // الكتابةُ هي ما يُدخِلُ الرقمَ في السجلّ، وإعادةُ الجولةِ لا تُعيدُ الحساب:
+        // جامعٌ يعملُ كلَّ خمسِ دقائق كان سيعدُّ الانقطاعَ نفسَه مرتينِ في اليوم.
+        var a = Card(1, "Online", Now);
+        var b = Card(2, "Online", Now);
+        var link = Link(a, b, status: "Offline");
+        link.LastDownAt = Now.AddMinutes(-25);
+
+        Assert.True(RadioLinkSync.Apply(link, a, b, Now));
+        Assert.Equal(1500, link.ErrorSeconds);
+
+        Assert.False(RadioLinkSync.Apply(link, a, b, Now));
+        Assert.Equal(1500, link.ErrorSeconds);
     }
 }

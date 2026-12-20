@@ -78,15 +78,6 @@ export const humanDuration = (seconds?: number | null): string => {
   if (m > 0) return `${m.toLocaleString('ar-SY')} د`;
   return `${(s % 60).toLocaleString('ar-SY')} ث`;
 };
-/**
- * ما تجيبُ به العلبةُ ولا عمودَ لهُ في الجردِ يُعرَضُ منسوباً لا خاماً: «running=true»
- * حرفٌ أصليٌّ من العلبةِ لا يقرأُهُ الميدانُ كذلك، والمقصودُ «واجهةُ الراديو عاملة».
- * المفاتيحُ هنا هي ما يمرّهُ العقدُ وحدَهُ (rawExtras): ما لهُ عمودٌ يُعرَضُ في خانَتِهِ.
- */
-export const EXTRA_LABEL: Record<string, string> = {
-  routeros: 'إصدارُ النظام', running: 'واجهةُ الراديو',
-};
-export const EXTRA_VALUE: Record<string, string> = { true: 'عاملة', false: 'راقدة' };
 export const SEVERITY: Record<string, { label: string; color: string }> = {
   info: { label: 'معلومة', color: STATUS_COLORS.unknown },
   warning: { label: 'تحذير', color: STATUS_COLORS.degraded },
@@ -117,9 +108,4 @@ export const dayClock = (v?: string | null) => {
   if (!v) return '—';
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleDateString('ar-SY', { dateStyle: 'short' });
-};
-export const isStaleRead = (at?: string | null, hours = 24): boolean => {
-  if (!at) return false;
-  const d = new Date(at);
-  return !Number.isNaN(d.getTime()) && Date.now() - d.getTime() > hours * 3600_000;
 };

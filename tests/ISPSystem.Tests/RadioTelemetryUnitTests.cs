@@ -340,4 +340,113 @@ public class RadioTelemetryUnitTests
         // والصورةُ الخامُ تبقى كاملةً لا مقطوعة: القطعُ قرارُ العمودِ لا قرارُ الجواب.
         Assert.Equal(value.Trim(), d.Observed[key]);
     }
+
+    // ==== حارسُ الاكتمالِ: لا جوابَ يُرى مرةً ثم يضيع ====
+
+    [Fact]
+    public void EveryAnswerTheBoxesGiveHasADurableHomeInTheCard()
+    {
+        // المشغّلونَ يكتبونَ في Extra خمسةَ مفاتيحَ لا سادسَ لها: dialect وcountry وband
+        // من airOS، وband وrouteros وrunning من MikroTik. مفتاحٌ لا خانةَ لهُ في الجردِ
+        // يُعرَضُ في ردِّ القراءةِ ثم يُمحى عندَ أولِ بطاقةٍ تُفتحُ من القاعدة — وهذا
+        // الحارسُ يُمسَكُ يومَ يُضيفُ مشغّلٌ جديداً جواباً لم ينتبهْ إليهِ أحد.
+        var d = new RadioDevice { Name = "برجٌ" };
+
+        RadioControlService.Snapshot(d, new RadioSettings
+        {
+            Firmware = "7.15.1",
+            Extra =
+            {
+                ["dialect"] = "api8",
+                ["country"] = "SY",
+                ["band"] = "5 GHz-L",
+                ["routeros"] = "7.15.1",
+                ["running"] = "true"
+            }
+        }, Now);
+
+        Assert.Equal("api8", d.Dialect);
+        Assert.Equal("SY", d.ReportedCountry);
+        Assert.Equal("5 GHz-L", d.ReportedBand);
+        Assert.Equal("7.15.1", d.Firmware);
+        Assert.True(d.RadioRunning);
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("false", false)]
+    [InlineData("1", true)]
+    [InlineData("no", false)]
+    public void TheInterfaceAnswerIsStoredAsAStateNotAsItsLetters(string answer, bool expected)
+    {
+        var d = new RadioDevice { Name = "برجٌ" };
+
+        RadioControlService.Snapshot(d, new RadioSettings { Extra = { ["running"] = answer } }, Now);
+
+        Assert.Equal(expected, d.RadioRunning);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("ربما")]
+    public void AnUnintelligibleInterfaceAnswerIsSilenceAndDoesNotCallTheInterfaceDead(string answer)
+    {
+        // «راقدة» خبرٌ يقولُ إنَّ العلبةَ أجابتْ بأنَّ واجهتَها لا تعمل. لو صارَ حرفٌ لا
+        // يُفهَمُ — أو فراغٌ — جواباً، أُعلِنَ انقطاعٌ لم يحدثْ في بطاقةٍ حيّة.
+        var d = new RadioDevice { Name = "برجٌ", RadioRunning = true };
+
+        RadioControlService.Snapshot(d, new RadioSettings { Extra = { ["running"] = answer } }, Now);
+
+        Assert.True(d.RadioRunning);
+    }
+
+    [Fact]
+    public void ABoxThatNeverAsksAboutTheInterfaceLeavesItUnknown()
+    {
+        // مشغّلُ airOS لا يجيبُ عن running أصلاً: بطاقتُهُ تبقى «لم تُجِب» لا «راقدة»،
+        // فلا تُبنى عليهِ إنذاراتُ وصلةٍ لم تُطرَق.
+        var d = new RadioDevice { Name = "برجٌ", RadioEnabled = true };
+
+        RadioControlService.Snapshot(d, new RadioSettings { RadioEnabled = true, Extra = { ["dialect"] = "api8" } }, Now);
+
+        Assert.Null(d.RadioRunning);
+    }
+
+    // ==== علبةُ MikroTik: ما تُجيبُ به في رحلةِ الموردِ لا يُرمى في البحر ====
+
+    [Fact]
+    public void TheBoardNameInTheResourceTripAlreadyTakenBecomesTheModel()
+    {
+        // board-name كان مجلوباً في proplist ثم لا أحدَ يقرؤُه، فبقيَ حقلُ «الموديل»
+        // فارغاً في جردِ كلِّ علبةٍ من هذا الطرازِ مع أنَّ جوابَها كان في اليد.
+        var s = new RadioSettings();
+
+        RadioRouterOsDriver.FromResource(s, new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["version"] = "7.15.1",
+            ["board-name"] = "RB5009UPr+S5UH",
+            ["uptime"] = "5w2d04:11:22",
+            ["cpu-load"] = "3"
+        });
+
+        Assert.Equal("7.15.1", s.Firmware);
+        Assert.Equal("RB5009UPr+S5UH", s.Model);
+        Assert.Equal(3_211_882L, s.UptimeSeconds);
+        Assert.Equal(3, s.CpuLoadPercent);
+    }
+
+    [Fact]
+    public void ABoxThatNamesNoBoardLeavesTheModelAloneInsteadOfBlankingIt()
+    {
+        // الموردُ يُقرأُ للزينة: سَقَطَ أو لم يُجِبْ عن اللوحةِ لا يُمحى ما في البطاقةِ من اسم.
+        var s = new RadioSettings { Model = "mANT 19S" };
+
+        RadioRouterOsDriver.FromResource(s, new System.Collections.Generic.Dictionary<string, string>
+        {
+            ["version"] = "7.15.1"
+        });
+
+        Assert.Equal("mANT 19S", s.Model);
+    }
 }

@@ -2425,6 +2425,7 @@ namespace ISPSystem.Data
                         LastSeenAt datetime(6) NULL,
                         LastError VARCHAR(300) NULL,
                         RadioEnabled TINYINT(1) NULL,
+                        RadioRunning TINYINT(1) NULL,
                         FrequencyMHz INT NULL,
                         ChannelWidthMHz INT NULL,
                         TxPowerDbm INT NULL,
@@ -2541,6 +2542,11 @@ namespace ISPSystem.Data
                         Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareBaseline VARCHAR(64) NULL");
                     if (!ColumnExists("RadioDevices", "FirmwareChangedAt"))
                         Exec("ALTER TABLE RadioDevices ADD COLUMN FirmwareChangedAt datetime(6) NULL");
+                    // «مُفعَّلة» و«عاملة» ليسا واحداً: الأولى نيةٌ في الإعدادِ يسألُ عنها كلُّ
+                    // مشغّل، والثانية جوابُ علبةِ MikroTik وحدَها كانت تضيعُ مع الجولة. الصفوفُ
+                    // القائمةُ ترثُ فراغاً يعني «لم تُجِب» لا «الواجهةُ راقدة».
+                    if (!ColumnExists("RadioDevices", "RadioRunning"))
+                        Exec("ALTER TABLE RadioDevices ADD COLUMN RadioRunning TINYINT(1) NULL");
                     // جوابٌ كان يضيعُ مع كلِّ قراءة: اللهجةُ التي نجحت، وبلدُ التنظيمِ كما
                     // تسمّيهِ العلبة، والنطاقُ باسمِهِ عندها. كلُّها أوصافُ علبةٍ لا عدٌّ،
                     // والصفوفُ القائمةُ ترثُ فراغاً يعني «لم تُجِب بعد» لا «لا تحملُ نطاقاً».

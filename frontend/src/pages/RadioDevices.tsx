@@ -556,6 +556,11 @@ export default function RadioDevices() {
                       <span><Chip size="small" color={STATUS_COLOR[r.status] || 'default'} label={STATUS_LABEL[r.status] ?? r.status} /></span>
                     </Tooltip>
                     {r.radioEnabled === false && <Chip size="small" color="warning" label="مفصول" sx={{ ml: 0.5 }} />}
+                    {/* مُفعَّلٌ لا يعمل: العلبةُ حيّةٌ في القائمةِ والوصلتُها ساقطةٌ من هذا الطرف،
+                        فلا يُحفَظُ الخبرانِ تحتَ «مفصول» لأنَّ أحدهُما إعدادٌ والآخرَ عطل. */}
+                    {r.radioEnabled !== false && r.radioRunning === false && (
+                      <Chip size="small" color="error" label="واجهةٌ راقدة" sx={{ ml: 0.5 }} />
+                    )}
                   </TableCell>
                   <TableCell>
                     <Typography variant="caption" color={r.isStale ? 'text.secondary' : 'success.main'}>

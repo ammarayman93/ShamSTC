@@ -259,14 +259,20 @@ namespace ISPSystem.Services
 
         /// <summary>
         /// قياساتُ الصندوق من /system/resource: نسخةُ النظام هي ما تراقبه شاشةُ الأسطول،
-        /// والمهلةُ والذاكرةُ هما ما يفرّقان علبةً مثقلةً عن علبةٍ ميتة.
+        /// والمهلةُ والذاكرةُ هما ما يفرّقان علبةً مثقلةً عن علبةٍ ميتة. داخليٌّ لأنَّ العلبةَ
+        /// على الهواءِ لا تُسألُ في الاختبار، ومقصودُ هذا المحوّلِ أن يُختبَرَ لا أن يُخمَّن.
         /// </summary>
-        private static void FromResource(RadioSettings s, Dictionary<string, string> resource)
+        internal static void FromResource(RadioSettings s, Dictionary<string, string> resource)
         {
             if (resource == null || resource.Count == 0) return;
 
             var version = RouterOsWire.Value(resource, "version");
             if (!string.IsNullOrWhiteSpace(version)) s.Firmware = version.Trim();
+
+            // اللوحةُ مجلوبةٌ في نفسِ الرحلةِ منذ كان «RB5009UPr+S5UH» جوابَ العلبةِ عن
+            // موديلِها: تُترَكُ يدوياً حين سَكَتَت، ولا تُختَرَعُ اسماً تجارياً من رقمِ اللوحة.
+            var board = RouterOsWire.Value(resource, "board-name");
+            if (!string.IsNullOrWhiteSpace(board)) s.Model = board.Trim();
 
             s.UptimeSeconds = RadioMetrics.UptimeSeconds(RouterOsWire.Value(resource, "uptime"));
             s.CpuLoadPercent = RadioMetrics.Percent(RouterOsWire.Value(resource, "cpu-load"));

@@ -161,11 +161,11 @@ namespace ISPSystem.DTOs
         public string Dialect { get; set; }
 
         /// <summary>
-        /// جوابٌ خامٌ لا عمودَ لهُ في الجردِ (إصدارُ النظامِ المُجاب، حالةُ واجهةِ الراديو):
-        /// يُعرَضُ في ردِّ القراءةِ التي جرت، ولا يُدَّعى في قائمةٍ سُحبت من القاعدة. مقصورٌ
-        /// على مفاتيحَ معروفةٍ — مشغّلٌ أضافَ مفتاحاً لا نعرفُهُ لا يبيعُ الشاشةِ نصّاً لم نُفسِّرْهُ.
+        /// هل واجهةُ الراديو عاملةٌ فعلاً؟ لا تُخلَطْ بـ radioEnabled: تلك نيةُ الإعدادِ في
+        /// البطاقة، وهذه حالُ الهواءِ كما تجيبُ العلبة. مُفعَّلةٌ راقدةٌ = وصلةٌ نصفُها ساقط.
+        /// الفراغُ جوابُ «لم تُجِب هذه العلبةُ عن هذا» — مشغّلٌ لا يجيبُ عنهُ لا يُجعَلُ «راقدة».
         /// </summary>
-        public Dictionary<string, string> RawExtras { get; set; } = new Dictionary<string, string>();
+        public bool? RadioRunning { get; set; }
 
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; }
@@ -212,6 +212,7 @@ namespace ISPSystem.DTOs
                 LastSeenAt = r.LastSeenAt,
                 LastError = r.LastError,
                 RadioEnabled = r.RadioEnabled,
+                RadioRunning = r.RadioRunning,
                 FrequencyMHz = r.FrequencyMHz,
                 ChannelWidthMHz = r.ChannelWidthMHz,
                 TxPowerDbm = r.TxPowerDbm,
@@ -250,7 +251,6 @@ namespace ISPSystem.DTOs
                 Band = BandOf(r.FrequencyMHz, Seen(r, "band") ?? r.ReportedBand),
                 Country = Seen(r, "country") ?? r.ReportedCountry,
                 Dialect = Seen(r, "dialect") ?? r.Dialect,
-                RawExtras = RawSeen(r),
                 Notes = r.Notes,
                 CreatedAt = r.CreatedAt,
                 UpdatedAt = r.UpdatedAt
@@ -276,20 +276,6 @@ namespace ISPSystem.DTOs
             return r.Observed.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value)
                 ? value.Trim()
                 : null;
-        }
-
-        /// <summary>مفاتيحُ الجوابِ الخامِ التي تُفسَّرُ وتُعرَض: ما لا قائمةَ لهُ لا يخرجُ للمشغّل.</summary>
-        private static readonly string[] RawKeys = { "routeros", "running" };
-
-        private static Dictionary<string, string> RawSeen(RadioDevice r)
-        {
-            var map = new Dictionary<string, string>();
-            foreach (var key in RawKeys)
-            {
-                var value = Seen(r, key);
-                if (value != null) map[key] = value;
-            }
-            return map;
         }
 
         /// <summary>

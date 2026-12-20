@@ -540,6 +540,9 @@ public sealed class RadioTelemetryCollectionTests
 
         Assert.False(bucket.IsUp!.Value);
         Assert.Equal(2, bucket.Samples);
+        // سكونٌ تامٌّ لا يُرسمُ «لا مشتركين»: العلبةُ لم تُجِبْ عن العددِ في الجولةِ كلِّها،
+        // والرقمُ صفرٌ هنا شهادةُ فراغٍ لم تُطرَقْ لها علبة.
+        Assert.Null(bucket.ConnectedClients);
     }
 
     // =========================================================

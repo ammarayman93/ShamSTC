@@ -26,9 +26,9 @@ public sealed class RadioUpgradeTests
         "ParentDeviceId", "Lifecycle", "DiscoverySource", "DiscoveredAt", "ApprovedAt",
         "ApprovedByUserId", "NoiseDbm", "SnrDb", "UptimeSeconds", "CpuLoadPercent",
         "MemoryUsedPercent", "TrafficInBytes", "TrafficOutBytes",
-        // ثلاثةُ أجوبةٍ كانت تسقطُ مع كلِّ قراءة: تُضافُ بحارسٍ واحدٍ مع أخواتِها، فلا
+        // أربعةُ أجوبةٍ كانت تسقطُ مع كلِّ قراءة: تُضافُ بحارسٍ واحدٍ مع أخواتِها، فلا
         // تُطلَبُ من نسخةٍ لم تعرفْها إلا لتُبنى، ولا يُعادُ بناؤها فتسقطَ إجاباتٌ محفوظة.
-        "Dialect", "ReportedCountry", "ReportedBand"
+        "Dialect", "ReportedCountry", "ReportedBand", "RadioRunning"
     };
 
     private static readonly (string Table, string Index)[] NewIndexes =
@@ -66,17 +66,19 @@ public sealed class RadioUpgradeTests
                 $"العمود {column} لم يُضف إلى RadioDevices");
 
         // نمطُ الحياة يرث Approved لكل صفٍّ قديم، والعلاقاتُ الجديدة تبقى فارغةً لا مخمَّنة.
-        // وأعمدةُ الجوابِ ترثُ فراغاً: علبةٌ لم تُسألْ بالأمسِ لا تُصبحُ «api8» بقرارِ الترقية.
+        // وأعمدةُ الجوابِ ترثُ فراغاً: علبةٌ لم تُسألْ بالأمسِ لا تُصبحُ «api8» بقرارِ الترقية،
+        // ولا «راقدةً» بقرارِهِ: الصفرُ هنا شهادةُ انقطاعٍ لم تُطرَقْ لها العلبةُ قطّ.
         var defaults = await db.QueryStringsAsync(@"SELECT CONCAT_WS('|',
             Lifecycle, IFNULL(ParentDeviceId, '<null>'), IFNULL(DiscoverySource, '<null>'),
             IFNULL(DiscoveredAt, '<null>'), IFNULL(ApprovedAt, '<null>'), IFNULL(ApprovedByUserId, '<null>'),
             IFNULL(NoiseDbm, '<null>'), IFNULL(TrafficInBytes, '<null>'),
-            IFNULL(Dialect, '<null>'), IFNULL(ReportedCountry, '<null>'), IFNULL(ReportedBand, '<null>'))
+            IFNULL(Dialect, '<null>'), IFNULL(ReportedCountry, '<null>'), IFNULL(ReportedBand, '<null>'),
+            IFNULL(RadioRunning, '<null>'))
             FROM RadioDevices ORDER BY Id");
         Assert.Equal(new[]
         {
-            "Approved|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>",
-            "Approved|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>"
+            "Approved|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>",
+            "Approved|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>|<null>"
         }, defaults);
 
         var legacyRows = await db.QueryStringsAsync(@"SELECT CONCAT_WS('|',
