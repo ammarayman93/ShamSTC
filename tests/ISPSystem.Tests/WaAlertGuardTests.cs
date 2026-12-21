@@ -249,14 +249,16 @@ namespace ISPSystem.Tests
         [Fact]
         public void RejectProbeGatesOnClassesNotOnTheRawTotal()
         {
-            // عتبةُ المالكِ الحرفيةُ (ألفُ رفضٍ/ساعةٍ) تُتجاوَزُ كلَّ ساعةٍ اليومَ: قيسَ
+            // عتبةُ التكليفِ الأولى (ألفُ رفضٍ/ساعةٍ) تحتَ خطِّ الأساسِ المقيسِ: قيسَ
             // 2026-12-21 **2,478 رفضاً في 60 دقيقةً**، جُلُّها اشتراكٌ منتهٍ يُعيدُ الطلبَ.
-            // فمن جعلَ المجموعَ بوّابةً أكلَ رصيدَ الإنذاراتِ اليوميَّ (200) وسكِتَ عن
-            // العطلِ الحقيقيِّ — وهو ثمانيةُ رفضاتٍ لحساباتٍ ساريةِ التاريخِ.
+            // قرارُ المالكِ بعدَ القياسِ: المجموعُ سقفُ أمانٍ وحدَهُ عندَ 6,000، مطفأٌ
+            // افتراضياً ولا يرقى إلى «حرجٍ» أبداً — فلو بوّبتِ الساعةُ العاديةُ لأَكَلَ
+            // الفحصُ رصيدَ الإنذاراتِ اليوميَّ وسكِتَ عن العطلِ الحقيقيِّ: ثمانيةُ رفضاتٍ
+            // لحساباتٍ ساريةٍ.
             var script = RepoFile("Scripts", "check-radius-rejects.sh");
             foreach (var key in new[]
                      {
-                         "WINDOW_MINUTES", "REJECT_WARN", "REJECT_CRIT", "VALID_REJECT_WARN",
+                         "WINDOW_MINUTES", "TOTAL_REJECT_WARN", "VALID_REJECT_WARN",
                          "VALID_REJECT_CRIT", "UNKNOWN_NAME_WARN", "UNKNOWN_NAME_CRIT", "WA_NOTIFY"
                      })
             {
@@ -275,13 +277,27 @@ namespace ISPSystem.Tests
             Assert.Contains("\"$valid\" -ge \"$valid_crit\"", script, StringComparison.Ordinal);
             Assert.Contains("\"$unknown_names\" -ge \"$name_crit\"", script, StringComparison.Ordinal);
 
-            // المجموعُ لا يحكمُ إلا باستدعاءٍ صريحٍ من مشغّلٍ يقظٍ.
+            // المجموعُ لا يحكمُ إلا باستدعاءٍ صريحٍ من مشغّلٍ يقظٍ، وحينَ يُشعَّلُ لا يعطي
+            // إلا تحذيراً: الحرجُ للأصنافِ وحدَها، لأنَّ رقمَ الساعةِ لا يفرّقُ بينَ علبةٍ
+            // تُعيدُ الطلبَ وبوابةٍ انكسرتْ.
+            Assert.Contains("total_gate=0", script, StringComparison.Ordinal);
+            Assert.Contains("TOTAL_REJECT_WARN:-6000", script, StringComparison.Ordinal);
             Assert.Contains("--total-gate", script, StringComparison.Ordinal);
-            var totals = script.Replace("\r\n", "\n").Split('\n')
-                .Where(l => l.Contains("\"$rejects\" -ge")).ToList();
-            Assert.True(totals.Count > 0,
+            var lines = script.Replace("\r\n", "\n").Split('\n');
+            var totalJudges = new List<string>();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (!lines[i].Contains("\"$rejects\" -ge", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+                totalJudges.Add(lines[i]);
+                Assert.DoesNotContain("level=\"critical\"",
+                    string.Join("\n", lines.Skip(i).Take(2)), StringComparison.Ordinal);
+            }
+            Assert.True(totalJudges.Count > 0,
                 "لم يعُدِ المجموعُ مذكوراً في السُّلَّمِ — اختلَّ العقدُ الذي يُقرَأُ عليهِ هذا الحارسُ.");
-            Assert.True(totals.All(l => l.Contains("total_gate")),
+            Assert.True(totalJudges.All(l => l.Contains("total_gate")),
                 "المجموعُ يحكمُ بغيرِ --total-gate: الفحصُ يوقظُ المشغّلَ كلَّ ساعةٍ على رقمٍ هو خطُّ " +
                 "الأساسِ، فلا يبقى رصيدٌ للإنذارِ في الساعةِ التي يسقطُ فيها شيءٌ حقّاً.");
 
@@ -333,9 +349,18 @@ namespace ISPSystem.Tests
                 "رموزُ خروجِ الفحصِ ليس لها صفٌّ في §٤: المشغّلُ يقرّرُ من الجدولِ لا من السجلِّ.");
             Assert.Contains("radpostauth_authdate_idx", alerts, StringComparison.Ordinal);
 
+            // عينُ cron لا تُشعَّلُ بوابةَ المجموعِ: ساعةٌ عاديةٌ بـ2,478 رفضاً يجبُ أن تمرَّ
+            // صامتةً، وإلا ذابتِ السقوفُ التي تفرّقُ العطلَ عن الزحامِ. والصفُّ الذي يقرؤُهُ
+            // المشغّلُ يحملُ الرقمَ لا الوصفَ، وإلا كانَ السقفُ في الشيفرةِ لا في الدليلِ.
+            Assert.DoesNotContain("--total-gate", cron[0].Value, StringComparison.Ordinal);
+            var rejectRow = Regex.Match(alerts, @"(?m)^\|\s*`check-radius-rejects\.sh`[^\n]*$").Value;
+            Assert.Contains("TOTAL_REJECT_WARN", rejectRow, StringComparison.Ordinal);
+            Assert.Contains("6,000", rejectRow, StringComparison.Ordinal);
+
             var runbook = RepoFile("docs", "runbooks", "radius-down.md");
             Assert.Contains("Scripts/check-radius-rejects.sh", runbook, StringComparison.Ordinal);
             Assert.Contains("--total-gate", runbook, StringComparison.Ordinal);
+            Assert.Contains("6,000", runbook, StringComparison.Ordinal);
             // الرقمُ الذي يشرحُ لماذا لا تُقسُ صنفَ «السارِيَ» على يومٍ كاملٍ.
             Assert.Contains("63,429", runbook, StringComparison.Ordinal);
         }

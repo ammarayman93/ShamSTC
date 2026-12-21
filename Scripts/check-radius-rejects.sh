@@ -6,6 +6,7 @@
 #   bash Scripts/check-radius-rejects.sh
 #   bash Scripts/check-radius-rejects.sh --window 15 --top
 #   VALID_REJECT_WARN=20 UNKNOWN_NAME_WARN=100 bash Scripts/check-radius-rejects.sh
+#   bash Scripts/check-radius-rejects.sh --total-gate          # الحكمُ بالمجموعِ أيضاً
 #
 # لماذا عدٌّ من `radpostauth` لا من سجلِّ الحاويةِ؟ لأنَّ السجلَّ يدورُ أو يملأُ القرصَ
 # (قيسَ 166 ميغابايت/يومٍ لراوترٍ واحدٍ معَ التحديثاتِ الدوريةِ)، أمَّا الجدولُ فسطرٌ لكلِّ
@@ -25,8 +26,11 @@
 #   · بلا بطاقةٍ — رفضٌ لأسماءٍ لا بطاقةَ لها: تخمينُ بياناتٍ أو راوترٌ يبعثُ أسماءً لا
 #     وجودَ لها. العبرةُ بعددِ الأسماءِ لا بعددِ المحاولاتِ، لأنَّ علبةً واحدةً تُعيدُ
 #     الطلبَ كلَّ ثلاثِ ثوانٍ تصنعُ مئاتِ الرفضِ باسمٍ واحدٍ: 200 اسمٍ تحذيرٌ، 600 حرجٌ.
-#   · المجموعُ — للعينِ لا للحكمِ: عتبةُ المالكِ (1,000/ساعةٍ) تبقى بيدِهِ بـ`--total-gate`،
-#     لأنَّ كلَّ ساعةٍ اليومَ تتجاوزُها، فتأكلُ رصيدَ الإنذاراتِ اليوميَّ بلا جديدٍ.
+#   · المجموعُ — مطفأٌ افتراضياً: قرارُ المالكِ 2026-12-21 بعدَ قياسِ 2,478 رفضاً في الساعةِ
+#     خطَّ أساسٍ. عتبةُ التكليفِ الأولى (1,000) كانتْ تحتَ خطِّ الأساسِ فتوقظُ المشغّلَ
+#     كلَّ ساعةٍ على رقمٍ هو عاديٌّ؛ صارَ المجموعُ سقفَ أمانٍ وحدَهُ، لا يُشعَّلُ إلا
+#     بـ`--total-gate` صراحةً، وحينَ يُشعَّلُ يعطي تحذيراً عندَ `TOTAL_REJECT_WARN` (6,000)
+#     ولا يعطي حرجاً أبداً — الحرجُ للأصنافِ وحدَها.
 #
 # تحذيرٌ من نافذةٍ واسعةٍ: لا تُقسِمْ «السارِيَ» على يومٍ كاملٍ بمقارنةِ `Expiration`
 # بوقتِنا الآنَ — القياسُ أعطى 63,429 «سارياً» في 24 ساعةً مقابلَ 8 في 60 دقيقةً، لأنَّ
@@ -45,8 +49,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mysql_container="${MYSQL_CONTAINER:-isp_mysql}"
 database="${RADIUS_DB:-isp_system}"
 window="${WINDOW_MINUTES:-60}"
-warn="${REJECT_WARN:-1000}"
-crit="${REJECT_CRIT:-3000}"
+total_warn="${TOTAL_REJECT_WARN:-6000}"
 valid_warn="${VALID_REJECT_WARN:-50}"
 valid_crit="${VALID_REJECT_CRIT:-200}"
 name_warn="${UNKNOWN_NAME_WARN:-200}"
@@ -59,19 +62,18 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --window) window="${2:-}"; shift 2 ;;
         --window=*) window="${1#*=}"; shift ;;
-        --warn) warn="${2:-}"; shift 2 ;;
-        --crit) crit="${2:-}"; shift 2 ;;
+        --total-warn) total_warn="${2:-}"; shift 2 ;;
         --container) mysql_container="${2:-}"; shift 2 ;;
         --db) database="${2:-}"; shift 2 ;;
         --total-gate) total_gate=1; shift ;;
         --top) show_top=1; shift ;;
         --no-notify) notify=0; shift ;;
-        -h|--help) sed -n '2,43p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,44p' "$0"; exit 0 ;;
         *) echo "خيارٌ غيرُ معروفٍ: $1" >&2; exit 3 ;;
     esac
 done
 
-for n in "$window" "$warn" "$crit" "$valid_warn" "$valid_crit" "$name_warn" "$name_crit"; do
+for n in "$window" "$total_warn" "$valid_warn" "$valid_crit" "$name_warn" "$name_crit"; do
     case "$n" in
         ''|*[!0-9]*) echo "النوافذُ والأسقافُ أرقامٌ صحيحةٌ فقط (window=$window سارٍ=$valid_warn/$valid_crit أسماءٌ=$name_warn/$name_crit)." >&2; exit 3 ;;
     esac
@@ -143,10 +145,8 @@ elif [ "$valid" -ge "$valid_warn" ]; then
     level="warning"; reason="${valid} رفضاً لحساباتٍ ساريةٍ (من ${valid_warn})"
 elif [ "$unknown_names" -ge "$name_warn" ]; then
     level="warning"; reason="${unknown_names} اسماً بلا بطاقةٍ (من ${name_warn})"
-elif [ "$total_gate" = "1" ] && [ "$rejects" -ge "$crit" ]; then
-    level="critical"; reason="المجموعُ تجاوزَ ${crit} معَ --total-gate"
-elif [ "$total_gate" = "1" ] && [ "$rejects" -ge "$warn" ]; then
-    level="warning"; reason="المجموعُ تجاوزَ ${warn} معَ --total-gate"
+elif [ "$total_gate" = "1" ] && [ "$rejects" -ge "$total_warn" ]; then
+    level="warning"; reason="المجموعُ تجاوزَ ${total_warn} معَ --total-gate، والصنفُ وحدَهُ لا المجموعُ"
 fi
 # بلا بطاقةٍ تُرفَضُ ألفَ مرةٍ باسمٍ واحدٍ هي علبةٌ تُعيدُ الطلبَ، لا هجومٌ: لا تُرفَعُ
 # إلى «حرجٍ» ما دامَ اسمٌ واحدٌ يغطّي نصفَ الرفضِ.
@@ -164,7 +164,7 @@ fi
 
 if [ -z "$level" ]; then
     echo "✓ $msg"
-    echo "  (سارٍ: ${valid_warn}/${valid_crit} · بلا بطاقةٍ: ${name_warn}/${name_crit} اسماً · المجموعُ لا يحكمُ — بوابةُ المجموعِ بـ--total-gate عندَ ${warn}/${crit})"
+    echo "  (سارٍ: ${valid_warn}/${valid_crit} · بلا بطاقةٍ: ${name_warn}/${name_crit} اسماً · المجموعُ ${rejects} لا يحكمُ — بوابةُ المجموعِ مطفأةٌ، وتُشعَّلُ بـ--total-gate عندَ ${total_warn} تحذيراً فقط)"
     exit 0
 fi
 
