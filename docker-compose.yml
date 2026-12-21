@@ -364,6 +364,11 @@ services:
       # Link لا يمسُّ هذا السطرُ شيئاً؛ ومن يرفعُه ويحوّلُ القناةَ Http يجدُه جاهزاً.
       Messaging__Http__Url: ${MESSAGING_HTTP_URL:-http://wa-bridge:8099/send}
       Messaging__Http__ApiKey: ${MESSAGING_HTTP_API_KEY:-}
+      # إعادةُ محاولةِ الرسائلِ التي لم تخرج (#254): سقفُ المحاولاتِ ثمَّ سَلَّمُ الانتظارِ،
+      # وسقفُ العمرِ الذي يُغلَقُ بعدَهُ النصُّ بلا إرسالٍ — صفرٌ في الأخيرِ يُعطِّلُ الإغلاقَ.
+      Messaging__Retry__MaxAttempts: ${MESSAGING_RETRY_MAX_ATTEMPTS:-5}
+      Messaging__Retry__BackoffMinutes: ${MESSAGING_RETRY_BACKOFF_MINUTES:-2,10,30,120}
+      Messaging__Retry__RetireAfterHours: ${MESSAGING_RETIRE_AFTER_HOURS:-72}
       Backup__Directory: /app/Backups
       Backup__RetentionDays: ${BACKUP_RETENTION_DAYS:-30}
       Backup__CreateDaily: ${BACKUP_CREATE_DAILY:-true}

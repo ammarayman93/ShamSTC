@@ -1012,6 +1012,8 @@ namespace ISPSystem.Data
             // شاشة الموظف تفتح على «المعلّقة أولاً»: الحالة ثم الأحدث، وبعدها عدّاد الأيام.
             modelBuilder.Entity<OutboxMessage>().HasIndex(m => new { m.Status, m.CreatedAt });
             modelBuilder.Entity<OutboxMessage>().HasIndex(m => new { m.Kind, m.CreatedAt });
+            // المسحُ الخلفيُّ يسألُ عن «المستحقُّ الآن» لا عن الأحدثِ: الحالةُ ثم الموعدُ.
+            modelBuilder.Entity<OutboxMessage>().HasIndex(m => new { m.Status, m.NextAttemptAt });
             // حذف المشترك أو اشتراكه لا يمحو ما قُرّر إرساله: السجلّ شاهدٌ لا بندٌ في الملَف.
             modelBuilder.Entity<OutboxMessage>()
                 .HasOne(m => m.Client).WithMany()

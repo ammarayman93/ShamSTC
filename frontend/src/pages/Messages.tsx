@@ -58,7 +58,7 @@ interface Preview {
 }
 
 const STATUS_COLOR: Record<string, 'success' | 'warning' | 'error' | 'default'> = {
-  Sent: 'success', Pending: 'warning', Failed: 'error', Skipped: 'default',
+  Sent: 'success', Pending: 'warning', Failed: 'error', Skipped: 'default', Expired: 'default',
 };
 
 const KIND_LABEL: Record<string, string> = {
@@ -265,6 +265,7 @@ export default function Messages() {
               <MenuItem value="Sent">مرسلة ({statusCounts.Sent || 0})</MenuItem>
               <MenuItem value="Failed">فاشلة ({statusCounts.Failed || 0})</MenuItem>
               <MenuItem value="Skipped">بلا رقم ({statusCounts.Skipped || 0})</MenuItem>
+              <MenuItem value="Expired">انقضت صلاحيتها ({statusCounts.Expired || 0})</MenuItem>
             </TextField>
           </Grid>
           <Grid item xs={12} md={5}>
@@ -295,7 +296,7 @@ export default function Messages() {
                   لا رسائل في هذا النطاق — تُكتب الرسالةُ عند إنشاء حسابٍ أو تفعيلٍ أو اقتراب انتهاء.
                 </TableCell></TableRow>
               ) : rows.map((r) => (
-                <TableRow key={r.id} hover sx={{ opacity: r.status === 'Skipped' ? 0.6 : 1 }}>
+                <TableRow key={r.id} hover sx={{ opacity: (r.status === 'Skipped' || r.status === 'Expired') ? 0.6 : 1 }}>
                   <TableCell><Chip size="small" variant="outlined" label={r.kindLabel} /></TableCell>
                   <TableCell>
                     <Box onClick={() => setDetail(r)} sx={{ cursor: 'pointer' }}>{r.clientName || '—'}</Box>

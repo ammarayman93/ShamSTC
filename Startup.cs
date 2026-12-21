@@ -154,6 +154,9 @@ services.AddHostedService<HrFridayGrantWorker>();
             // جامعُ قياساتِ الراديو: مُطفأٌ افتراضياً — كلُّ دورةٍ تسألُ علباً على الهواء،
             // فقرارُ تشغيلِهِ من البيئةِ لا من ضربةِ نشر.
             services.AddHostedService<RadioTelemetryWorker>();
+            // صندوقُ الرسائلِ الخارجة: إعادةُ محاولةٍ بسقفٍ وسَلَّمِ انتظارٍ، ثمَّ إغلاقُ ما
+            // انقضتْ صلاحيتُهُ — فلا يبقى معلَّقاً شهوراً كما فعلَ 99 سطراً من عصرِ الرابطِ.
+            services.AddHostedService<OutboxRetryWorker>();
 
             // Singleton Services
             services.AddSingleton<JwtService>();

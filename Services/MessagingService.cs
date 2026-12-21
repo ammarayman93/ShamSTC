@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Net.Http;
 using System.Text;
@@ -46,6 +47,8 @@ namespace ISPSystem.Services
         public const string StatusSent = "Sent";
         public const string StatusFailed = "Failed";
         public const string StatusSkipped = "Skipped";
+        /// <summary>انقضتْ صلاحيتُ النصِّ قبلَ أن يخرج: لا يُرسَلُ الخبرُ بعدَ أسبوعٍ، ويُعادُ يدويّاً إن قرّرَ الموظف.</summary>
+        public const string StatusExpired = "Expired";
 
         public const string ProviderLink = "Link";
         public const string ProviderHttp = "Http";
@@ -140,7 +143,16 @@ namespace ISPSystem.Services
             if (!c.Enabled)
                 note = "المفتاح العام معطّل — لا تُكتب رسائل جديدة ولا تُرسل.";
             else if (c.SendsDirectly)
-                note = "القناة: مزوّد HTTP. يرسل النظام بنفسه ويسجّل نتيجة كل محاولة.";
+            {
+                // سياسةُ إعادةِ المحاولةِ تُعرَضُ في الشاشةِ لأنها سلوكٌ يقرؤُهُ المحاسبُ
+                // حين تتأخّرُ رسالةٌ: كم نُعيدُ، ومتى نُقلِعُ — لا رقمٌ مخفيٌّ في ملفِ بيئة.
+                var p = CurrentPlan();
+                note = "القناة: مزوّد HTTP. يرسل النظام بنفسه ويسجّل نتيجة كل محاولة، ثمّ يعيدُ المحاولةَ حتى " +
+                       p.MaxAttempts + " مراتٍ بسَلَّمِ انتظارٍ (" + string.Join("،", p.Backoff) + " دقيقة). " +
+                       (p.RetireAfterHours > 0
+                           ? "وما طالَ عمرُهُ عن " + p.RetireAfterHours + " ساعةً بلا إرسالٍ يُغلَقُ بأنَّ صلاحيتَهُ انقضتْ."
+                           : "والإغلاقُ بالتقادمِ معطَّلٌ، فتبقى السطورُ معلّقةً حتى يقرّرَ موظفٌ.");
+            }
             else if (string.Equals(c.Provider, ProviderHttp, StringComparison.OrdinalIgnoreCase))
                 note = "القناة: مزوّد HTTP لكن رابط الإرسال غير مضبوط. حدّد Messaging__Http__Url في البيئة؛ " +
                        "وبدونه تُكتب الرسائل معلّقة ولا يخرج منها شيء.";
@@ -583,18 +595,21 @@ namespace ISPSystem.Services
                     row.Status = StatusSent;
                     row.SentAt = DateTime.Now;
                     row.Error = null;
+                    row.NextAttemptAt = null;
                 }
                 else
                 {
                     row.Status = StatusFailed;
                     row.Error = ClampError($"رفضَ المزوّد (HTTP {(int)response.StatusCode})" +
                                            (snippet.Length == 0 ? "" : $": {snippet}"));
+                    ScheduleNextAttempt(row);
                 }
             }
             catch (Exception ex)
             {
                 row.Status = StatusFailed;
                 row.Error = ClampError("لم يُقبل نداء المزوّد: " + ex.Message);
+                ScheduleNextAttempt(row);
             }
 
             try
@@ -605,6 +620,20 @@ namespace ISPSystem.Services
             {
                 _logger.LogWarning(ex, "أُرسلت رسالةٌ #{Id} ولم تُحدَّث حالتها", row.Id);
             }
+        }
+
+        /// <summary>
+        /// بعدَ كلِّ فشلٍ يُحسَبُ الموعدُ القادمُ أو يُلغى: المحاولةُ بلا سقفٍ تُحوِّلُ
+        /// مزوِّداً ميتاً إلى طابورٍ لا ينتهي، والمحاولةُ بلا انتظارٍ تقرعُ البابَ كلَّ خمس
+        /// دقائق. الإلغاءُ (null) هو ما يُخرِجُ السطرَ من مسحةِ المستحقّينَ بالفهرسِ وحدَه.
+        /// </summary>
+        private void ScheduleNextAttempt(OutboxMessage row)
+        {
+            var plan = CurrentPlan();
+            row.NextAttemptAt = OutboxRetryPolicy.NextAttempt(DateTime.Now, row.Attempts, plan.MaxAttempts, plan.Backoff);
+            if (row.NextAttemptAt == null && row.Status == StatusFailed)
+                row.Error = ClampError(row.Error +
+                    $" — أُغلِقتْ بعد {row.Attempts} محاولاتٍ؛ الإعادةُ التاليةُ بقرارِ موظفٍ من شاشةِ الرسائلِ لا بالحلقةِ.");
         }
 
         private static async Task<string> SafeBodyAsync(HttpResponseMessage response)
@@ -625,6 +654,198 @@ namespace ISPSystem.Services
         {
             s = (s ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
             return s.Length <= MaxError ? s : s.Substring(0, MaxError - 1) + "…";
+        }
+
+        // ====== سياسةُ إعادةِ المحاولةِ (قيمتُها من البيئةِ لا من شاشةٍ ولا من القاعدةِ) ======
+
+        private sealed class RetryPlan
+        {
+            public int MaxAttempts;
+            public int[] Backoff;
+            public int RetireAfterHours;
+            public int Batch;
+            public int SweepMinutes;
+        }
+
+        private RetryPlan CurrentPlan()
+        {
+            int N(string key, int def) =>
+                int.TryParse(_config[key], NumberStyles.Integer, CultureInfo.InvariantCulture, out var v) ? v : def;
+
+            return new RetryPlan
+            {
+                MaxAttempts = OutboxRetryPolicy.ClampAttempts(
+                    N("Messaging:Retry:MaxAttempts", OutboxRetryPolicy.DefaultMaxAttempts)),
+                Backoff = OutboxRetryPolicy.ParseBackoff(_config["Messaging:Retry:BackoffMinutes"]),
+                RetireAfterHours = Math.Max(0,
+                    N("Messaging:Retry:RetireAfterHours", OutboxRetryPolicy.DefaultRetireAfterHours)),
+                Batch = OutboxRetryPolicy.ClampBatch(
+                    N("Messaging:Retry:Batch", OutboxRetryPolicy.DefaultBatch)),
+                SweepMinutes = OutboxRetryPolicy.ClampSweepMinutes(
+                    N("Messaging:Retry:SweepMinutes", OutboxRetryPolicy.DefaultSweepMinutes))
+            };
+        }
+
+        /// <summary>كم تدقُّ الحلقةُ الخلفيةُ بابَ الصندوقِ بالدقائق — يقرؤُهُ العامِلُ لا الشاشة.</summary>
+        public int RetrySweepMinutes() => CurrentPlan().SweepMinutes;
+
+        /// <summary>خلاصةُ دورةٍ واحدةٍ من المسحِ — تُكتَبُ في السجلِّ، فلا تُقاسُ القناةُ بالحدسِ.</summary>
+        public sealed class SweepReport
+        {
+            /// <summary>أسطرٌ سُدِّدت لأنَّ صلاحيتَها انقضتْ أو لأنَّ الواقعَ أبطلَها.</summary>
+            public int Retired;
+            /// <summary>أسطرٌ نُديَ بها على المزوّدِ في هذهِ الدورة.</summary>
+            public int Attempted;
+            public int Delivered;
+            /// <summary>فشلتْ ولها موعدٌ قادمٌ في السَّلَّم.</summary>
+            public int Deferred;
+            /// <summary>فشلتْ واستُنزِفَت محاولاتُها، فبقيتْ مغلقةً حتى يقرّرَ إنسان.</summary>
+            public int Closed;
+            /// <summary>هل كانتِ القناةُ تدفعُ بنفسِها؟ لا — تعني أنَّ المسحَ تقاعدٌ فقط.</summary>
+            public bool ChannelLive;
+        }
+
+        /// <summary>
+        /// دورةُ مسحٍ واحدةٌ: تُقفلُ القديمَ ثم تُعيدُ المستحقَّ.
+        ///
+        /// الترتيبُ مقصودٌ: التقاعدُ أولاً، وإلا أعادتِ الدورةُ نصّاً عمرُهُ أسبوعانِ لأنَّهُ
+        /// لم يستنفدْ محاولاتِهِ بعد. القياسُ على الإنتاجِ 2026-12-21: 99 سطراً معلّقاً من
+        /// عصرِ رابطِ واتسابِ (82 تفعيلاً و14 ترحيباً و3 تجديدٌ وفواتيرُ) لم يقرَأْها أحدٌ
+        /// ولم يُقرَّها موظفٌ — لا يُرسَلُ منها شيءٌ اليومَ، ويُغلَقُ كلُّها بالسببِ.
+        ///
+        /// لا شيءَ هنا يمسُّ المالَ ولا الاشتراكاتِ: تُحدَّثُ حالةُ السطرِ وحدَها.
+        /// </summary>
+        public async Task<SweepReport> SweepAsync()
+        {
+            var report = new SweepReport();
+            var c = await ReadAsync();
+            if (!c.Enabled) return report;
+
+            var plan = CurrentPlan();
+            var now = DateTime.Now;
+            DateTime? cutoff = plan.RetireAfterHours > 0 ? now.AddHours(-plan.RetireAfterHours) : (DateTime?)null;
+
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            // 1) التقاعدُ: معلّقٌ أو فاشلٌ وطالَ عمرُهُ عن النافذةِ — لا يُرسَلُ، ويُختَمُ بالسببِ.
+            if (cutoff != null)
+            {
+                var limit = cutoff.Value;
+                var stale = await db.OutboxMessages
+                    .Where(m => (m.Status == StatusPending || m.Status == StatusFailed) && m.CreatedAt <= limit)
+                    .OrderBy(m => m.CreatedAt)
+                    .Take(plan.Batch)
+                    .ToListAsync();
+
+                foreach (var row in stale)
+                {
+                    row.Status = StatusExpired;
+                    row.NextAttemptAt = null;
+                    row.Error = ClampError(
+                        $"انقضتْ صلاحيةُ النصِّ: كُتِبَ قبل {AgeDays(row.CreatedAt, now)} يوماً ولم يخرجْ — " +
+                        "ما يتأخَّرُ هذا الطولَ خبرٌ وصلَ متأخراً لا وعدٌ معلَّقٌ، وأعدْ إرسَالَهُ يدويّاً إن أردتَهُ.");
+                    report.Retired++;
+                }
+
+                if (report.Retired > 0) await db.SaveChangesAsync();
+            }
+
+            // 2) الإعادةُ: لمن تدفعُ القناةُ نفسَها إليها فقط. رابطُ واتسابَ لا يُعادُ إليهِ آليّاً.
+            if (!c.SendsDirectly) return report;
+            report.ChannelLive = true;
+
+            var fresh = cutoff ?? DateTime.MinValue;
+            var due = await db.OutboxMessages
+                .Where(m => m.Provider == ProviderHttp
+                            && (m.Status == StatusPending || m.Status == StatusFailed)
+                            && m.Attempts < plan.MaxAttempts
+                            && m.CreatedAt > fresh
+                            && (m.NextAttemptAt == null || m.NextAttemptAt <= now))
+                .OrderBy(m => m.CreatedAt)
+                .Take(plan.Batch)
+                .ToListAsync();
+
+            if (due.Count == 0) return report;
+
+            // حقائقُ التازةِ تُجلَبُ مجمّعةً: لا سؤالٌ لكلِّ سطرٍ في قاعدةٍ تحملُ آلافَ الرسائل.
+            var subIds = due.Where(m => m.SubscriptionId != null)
+                .Select(m => m.SubscriptionId.Value).Distinct().ToList();
+            var ends = subIds.Count == 0
+                ? new Dictionary<int, DateTime>()
+                : (await db.Subscriptions.AsNoTracking()
+                    .Where(s => subIds.Contains(s.Id))
+                    .Select(s => new { s.Id, s.EndDate }).ToListAsync())
+                    .ToDictionary(x => x.Id, x => x.EndDate);
+
+            var invoiceIds = new List<int>();
+            foreach (var m in due)
+                if (m.Kind == KindInvoice && OutboxRetryPolicy.TryReadSubjectId(m.DedupeKey, out var iid)
+                    && !invoiceIds.Contains(iid))
+                    invoiceIds.Add(iid);
+            var paid = invoiceIds.Count == 0
+                ? new Dictionary<int, bool>()
+                : (await db.Invoices.AsNoTracking()
+                    .Where(i => invoiceIds.Contains(i.Id))
+                    .Select(i => new { i.Id, i.IsPaid }).ToListAsync())
+                    .ToDictionary(x => x.Id, x => x.IsPaid);
+
+            foreach (var row in due)
+            {
+                bool exists;
+                DateTime? liveEnd = null;
+                bool? invoicePaid = null;
+
+                if (row.Kind == KindWelcome)
+                    exists = row.ClientId != null;
+                else if (row.Kind == KindInvoice)
+                {
+                    exists = false;
+                    if (OutboxRetryPolicy.TryReadSubjectId(row.DedupeKey, out var iid) &&
+                        paid.TryGetValue(iid, out var isPaid))
+                    {
+                        exists = true;
+                        invoicePaid = isPaid;
+                    }
+                }
+                else
+                {
+                    exists = false;
+                    if (row.SubscriptionId != null &&
+                        ends.TryGetValue(row.SubscriptionId.Value, out var endAt))
+                    {
+                        exists = true;
+                        liveEnd = endAt;
+                    }
+                }
+
+                var reason = OutboxRetryPolicy.StaleReason(row.Kind, row.DedupeKey, exists, liveEnd, invoicePaid);
+                if (reason != null)
+                {
+                    row.Status = StatusExpired;
+                    row.NextAttemptAt = null;
+                    row.Error = ClampError(reason);
+                    report.Retired++;
+                    continue;
+                }
+
+                // النصُّ يُعادُ كما حُفِظَ: لا يُعادُ توليدُهُ، فالكلمةُ السريةُ لم تعدْ معلومةً لأحدٍ،
+                // وما يقرؤُهُ الموظفُ في الشاشةِ يجبُ أن يبقى ما أُرسِلَ فعلاً.
+                await DeliverAsync(c, db, row, row.Body);
+                report.Attempted++;
+                if (row.Status == StatusSent) report.Delivered++;
+                else if (row.NextAttemptAt != null) report.Deferred++;
+                else report.Closed++;
+            }
+
+            await db.SaveChangesAsync();
+            return report;
+        }
+
+        private static int AgeDays(DateTime createdAt, DateTime now)
+        {
+            var d = (int)Math.Floor((now - createdAt).TotalDays);
+            return d < 0 ? 0 : d;
         }
 
         // ===================== القراءة والعمليات =====================
@@ -886,6 +1107,7 @@ namespace ISPSystem.Services
             StatusSent => "أُرسلت",
             StatusFailed => "فشلت",
             StatusSkipped => "بلا رقم",
+            StatusExpired => "انقضتْ",
             _ => status
         };
 

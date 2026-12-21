@@ -46,7 +46,7 @@ namespace ISPSystem.Models
         /// <summary>Link = رابط واتساب يفتحه الموظّف. Http = مزوّدٌ يدفع النظام إليه بنفسه.</summary>
         public string Provider { get; set; } = "Link";
 
-        /// <summary>Pending | Sent | Failed | Skipped</summary>
+        /// <summary>Pending | Sent | Failed | Skipped | Expired — الأخيرةُ انقضتْ صلاحيتُها، لا حُذفتْ.</summary>
         public string Status { get; set; } = "Pending";
 
         /// <summary>
@@ -57,6 +57,14 @@ namespace ISPSystem.Models
         public string DedupeKey { get; set; }
 
         public int Attempts { get; set; }
+
+        /// <summary>
+        /// أبكرُ لحظةٍ تجوزُ فيها محاولةٌ جديدة، أو null حين لا قادمة: مُرسَلةٌ، أو
+        /// مستنفدةُ المحاولاتِ، أو معلّقةٌ على قناةٍ لا تدفعُ نفسَها. بلا هذا العمودِ لا فرق
+        /// بين «فشلتْ للتوِّ» و«فشلتْ ولا مُعيدَ لها» — والمسحُ الخلفيُّ يقرأُ المستحقَّ من
+        /// الفهرسِ لا من كاملِ الصندوقِ.
+        /// </summary>
+        public DateTime? NextAttemptAt { get; set; }
 
         /// <summary>سبب الفشل أو سبب التجاوز — بالعربية، ليُفهم بلا فتح سجلات السيرفر.</summary>
         public string Error { get; set; }

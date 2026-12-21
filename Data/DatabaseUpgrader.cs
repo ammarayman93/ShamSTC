@@ -1089,8 +1089,10 @@ namespace ISPSystem.Data
                         CreatedByUserId INT NULL,
                         CreatedAt datetime(6) NOT NULL,
                         SentAt datetime(6) NULL,
+                        NextAttemptAt datetime(6) NULL,
                         UNIQUE KEY IX_OutboxMessages_DedupeKey (DedupeKey),
                         KEY IX_OutboxMessages_Status_CreatedAt (Status, CreatedAt),
+                        KEY IX_OutboxMessages_Status_NextAttemptAt (Status, NextAttemptAt),
                         KEY IX_OutboxMessages_Kind_CreatedAt (Kind, CreatedAt),
                         KEY IX_OutboxMessages_ClientId (ClientId),
                         KEY IX_OutboxMessages_SubscriptionId (SubscriptionId),
@@ -1102,6 +1104,18 @@ namespace ISPSystem.Data
                             REFERENCES Users (Id) ON DELETE SET NULL
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 }
+
+                // ===== إعادةُ محاولةِ الرسائلِ الخارجة (#254 — البند 2.5) =====
+                // موعدُ المحاولةِ القادمة لا يُستنتَجُ من Attempts: الصفُّ المستنفَدُ والصفُّ
+                // الذي لم يُجرَّبْ بعدُ سيّانِ لولا هذا العمود، فتعودُ الحلقةُ تقرعُ مزوِّداً
+                // ميتاً كلَّ خمسِ دقائقَ إلى الأبد. الفهرسُ على (Status, NextAttemptAt) هو ما
+                // يجعلُ المسحَ يقرأُ المستحقَّ وحدَهُ. الإضافَةُ NULL بلا قيمةٍ افتراضيةٍ:
+                // السطورُ القائمةُ لا تُعادُ جميعَها في أولِ دورةٍ بعدَ الترقيةِ — تُراجَعُ
+                // بالتقادمِ لا بالانفعالِ (القياسُ على الإنتاجِ: 99 سطراً معلّقاً من عصرِ الرابطِ).
+                if (TableExists("OutboxMessages") && !ColumnExists("OutboxMessages", "NextAttemptAt"))
+                    Exec("ALTER TABLE OutboxMessages ADD COLUMN NextAttemptAt datetime(6) NULL");
+                if (ColumnExists("OutboxMessages", "NextAttemptAt"))
+                    CreateIndex("OutboxMessages", "IX_OutboxMessages_Status_NextAttemptAt", "(Status, NextAttemptAt)");
 
                 // ===== عروض السعر: أسطر بأسعار منسوخة تتحوّل فاتورة بيع عند الموافقة =====
                 if (!TableExists("Quotations"))

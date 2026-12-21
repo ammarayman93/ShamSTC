@@ -90,7 +90,7 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 
 ## ٥) العشرةُ العمالُ الخلفيونَ
 
-المُسجَّلونَ في [Startup.cs:136-156](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L136):
+المُسجَّلونَ في [Startup.cs:136-159](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L136):
 
 | العاملُ | بوابةُ الإشعالِ | دورتُهُ | إن تعثّرَ |
 |---|---|---|---|
@@ -104,6 +104,7 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 | `QuotaGuardService` | `Quota:EnforceEnabled` (false) | كلُّ `Quota:IntervalMinutes` = 5 | لا قطعَ بالحِصةِ؛ `SendCoaDisconnect` يحتاجُ قراراً ثانياً |
 | `HrFridayGrantWorker` | بلا بوابةٍ — فاصلٌ ثابتٌ 6 ساعاتٍ | جمعاتُ «حاضر» | idempotent: كلُّ يومٍ له سجلٌّ أو بصمةٌ يُتخطّى، وإعادةُ تشغيلِ الحاويةِ لا تُضاعفُ شيئاً |
 | `RadioTelemetryWorker` | `Radio:Telemetry:Enabled` (false) | كلُّ `IntervalSeconds` = 300، مع تصفيةِ `TargetDeviceIds`/`TargetTowerIds` | لا عيناتٍ جديدةً؛ الاحتفاظُ 30 يوماً للقياساتِ و90 للتنبيهاتِ المغلقةِ |
+| `OutboxRetryWorker` | بوابةُ القناةِ في الإعداداتِ (`messaging_*`)؛ لا بوابةَ بيئةٍ للإشعالِ | كلُّ `Messaging:Retry:SweepMinutes` = 5 د، 45 ث الأولى | لا شيءَ يخسَرُ: سطرٌ يبقى Pending حتى الدورةِ التالية، والتقاعدُ بـ`RetireAfterHours` = 72 ساعةً يُغلِقُ بالسببِ لا بالحذفِ (`docs/runbooks/outbox-stuck-messages.md`) |
 
 قاعدةُ العملِ: عاملٌ يلمسُ العالمَ الخارجيَّ لا يُشعَّلُ بضربةِ نشرٍ، وعاملٌ يقرّرُ مالاً يجبُ أن يكونَ الإثباتُ عليهِ في البوابةِ قبلَ الإشعالِ (انظرْ `HrFridayGrantTests` و`UsageRollupTests`).
 
