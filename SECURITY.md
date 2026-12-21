@@ -99,13 +99,23 @@
 | `X-Frame-Options` | `SAMEORIGIN` — لا زراعةَ لصفحةِ دخولٍ في إطارٍ خارجيٍّ | نفسُ الملفِ |
 | `Referrer-Policy` | `strict-origin-when-cross-origin` | نفسُ الملفِ |
 | `Permissions-Policy` | `camera=(self)` (ماسحُ الباركودِ حيٌّ) والباقي مُطفأٌ | نفسُ الملفِ |
-| CSP | `default-src 'self'`؛ `script-src` و`style-src` يحملانِ `'unsafe-inline'`، و`connect-src` يحملُ `ws:` و`wss:`، و`img-src`/`frame-src` تحملانِ `blob:` | نفسُ الملفِ |
+| CSP | `default-src 'self'`؛ و`script-src 'self'` **بلا** `'unsafe-inline'` (الاستثناءُ نُقلَ إلى `frontend/public/font-loader.js` خارجيٍّ، قيسَ 2026-12-21)؛ و`style-src` وحدَهُ يحملُ `'unsafe-inline'` مع `fonts.googleapis.com`؛ و`connect-src` يحملُ `ws:` و`wss:`، و`img-src`/`frame-src` تحملانِ `blob:` | [frontend/security-headers.conf:38](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/security-headers.conf#L38) |
 | HSTS | `max-age=31536000; includeSubDomains` — مفعولٌ خلفَ Caddy على HTTPS، ومتجاهَلٌ على 8080 صريحاً | نفسُ الملفِ |
 | `server_tokens` | off؛ و`client_max_body_size` = 20M | [frontend/nginx.conf:21](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/nginx.conf#L21) |
 | `KnownNetworks` | تُقرأُ من إعدادٍ حتى لا يُخدَعَ `RemoteIpAddress` بترويسةٍ مزيفةٍ | [Startup.cs:445-454](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L445) |
 | منافذُ الحاوياتِ | كلُّ منشورٍ مقيّدٌ بـ`127.0.0.1` ما عدا الواجهةَ: MySQL على `127.0.0.1:${MYSQL_PUBLISH_PORT:-3309}` ([docker-compose.yml:77-78](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docker-compose.yml#L77))، Redis `:116-117`، الخلفيّةُ 5000 `:207-208`، evolution `:584-585`؛ والواجهةُ تخرجُ على `${WEB_PUBLISH_BIND:-0.0.0.0}:8080` (`:646-649`) فإغلاقُها إلى loopback قرارُ نشرٍ لا شيفرةٍ (الخيارُ موثّقٌ في التعليقِ نفسِهِ)؛ وcaddy وحدَهُ يفتحُ 80/443 (`:682-684`)؛ و`isp_analytics` بلا منفذٍ منشورٍ | [docker-compose.yml:77-78](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docker-compose.yml#L77) |
 
-`'unsafe-inline'` في script-src ليست سهواً ولا كسلاً: `index.html` يحملُ معالِجَ `onload` مضمّناً لتحميلِ الخطوطِ غيرِ الحاجبِ للرسمِ، وبلاهُ يبقى وجهُ التطبيقِ أبيضَ. هي إذنْ ثغرةٌ معروفةٌ مُعلَنةٌ بمفعولِها، لا سياسةٌ مثاليّةٌ مُدّعاةٌ.
+`'unsafe-inline'` لم تبقَ في `script-src`: كانَ سببُها معالِجَ `onload` مضمّناً في
+`index.html` ينقلُ رابطَ الخطوطِ من `media="print"` إلى `all`، فاستُخرِجَ إلى
+[frontend/public/font-loader.js](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/public/font-loader.js)
+يُحمَّلُ بـ`<script src="/font-loader.js" defer>` — صفرُ معالِجٍ مضمّنٍ في
+[index.html](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/frontend/index.html)
+(قيسَ 2026-12-21)، فأيُّ حقنِ سكربتٍ مضمّنٍ من ردِّ خادمٍ أو من حقلِ اسمٍ يرفضُهُ
+المتصفحُ عندَ `script-src 'self'`.
+أمّا `style-src` فاستثنائُها معلومُ السببِ: مكتبةُ التنسيقِ MUI تكتبُ خصائصَ نمطٍ
+مضمّنةً على العقدِ، فبدونِها يفقدُ التطبيقُ تنسيقَهُ — ثغرةٌ معلَنةٌ بمفعولِها لا سهوٌ،
+وحارسُ `SecurityHeadersGuardTests` يربطُ كلَّ `'unsafe-inline'` في السياسةِ بـ`style-src`
+وحدهُ ويسقطُ إن رجعتْ إلى `script-src` أو لم تُرفَعْ الترويسةُ بـ`always`.
 
 ## ٨) العزلُ بينَ المراكزِ: ما يُثبَتُ وما لا يُدّعى
 
@@ -126,7 +136,7 @@
 
 | الرقمُ | المفتوحُ | حالتهُ اليومَ |
 |---|---|---|
-| ص٣ | `/health/backup` بلا دخولٍ | **أُغلِقَ في 1.1** (التزامُ 9532771): [Middleware/BackupHealthRestrictionMiddleware.cs:27-43](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Middleware/BackupHealthRestrictionMiddleware.cs#L27) يردُّ 404 لكلِّ عنوانٍ ليسَ طرفيّاً محليّاً ولا في `Backup:HealthAllowedIps`، ويُركَّبُ في [Startup.cs:619](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L619). `AllowAnonymous()` بقيَ مقصوداً لأنَّ فحصَ الحاويةِ لا يحملُ توكناً. **المفتوحُ الآنَ ترتيبٌ لا غيبةٌ**: `UseForwardedHeaders()` يسبقُ الحاجزَ ([Startup.cs:580](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L580)) و`KnownNetworks` تحملُ `172.16/12` و`192.168/16`، فمَن هو داخلَ شبكةِ دوكرِ يقدرُ أن يكتبَ `X-Forwarded-For: 127.0.0.1` فيُحسبَ طرفيّاً — والبعيدُ لا يقدرُ لأنَّ عنوانَ نقلِهِ غيرُ موثوقٍ فلا يُطبَّقُ الترويسةُ أصلاً. التفصيلُ والقياسُ في [docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) والبندُ رقم 250 |
+| ص٣ | `/health/backup` بلا دخولٍ | **أُغلِقَ في 1.1** (التزامُ 9532771): [Middleware/BackupHealthRestrictionMiddleware.cs:27-43](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Middleware/BackupHealthRestrictionMiddleware.cs#L27) يردُّ 404 لكلِّ عنوانٍ ليسَ طرفيّاً محليّاً ولا في `Backup:HealthAllowedIps`. `AllowAnonymous()` بقيَ مقصوداً لأنَّ فحصَ الحاويةِ لا يحملُ توكناً. **الباقي نشرٌ لا شيفرةٌ**: كانَ القرارُ يقعُ على عنوانٍ تكتبُهُ ترويسةٌ — `UseForwardedHeaders()` يسبقُ الحاجزَ و`KnownNetworks` تحملُ `172.16/12` و`192.168/16`، فمَن داخلَ شبكةِ دوكرَ يكتبُ `X-Forwarded-For: 127.0.0.1` فيُحسبَ طرفيّاً (البعيدُ لا يقدرُ: عنوانُ نقلِهِ غيرُ موثوقٍ فلا تُقرأُ ترويستُهُ). رُفِعَ الحاجزُ إلى رأسِ المسارِ قبلَ الترويساتِ المنقولةِ ([Startup.cs:587](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L587) و[:590](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L590)) في 2026-12-21، وحارسُ الترتيبِ والخرقِ `BackupHealthOrderGuardTests`؛ النشرُ لم يتمْ، فالترويسةُ ما زالتْ تفتحُ البابَ على الحيِّ. التفصيلُ والقياسُ في [docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) والبندُ رقم 250 |
 | م٨ | شهاداتُ TLS على بطاقاتِ الراديو | لم تُقسْ من هذهِ البيئةِ: لا وصولَ إلى أبراجِ الإنتاجِ، والقراءةُ الحيّةُ كانت عبرَ النفقِ على منفذٍ 80 في أجهزةٍ لم تُثبَتْ شهادتُها. والمرشِّحُ أن `Radio:AllowInsecureHttp` **true** افتراضياً ([Services/RadioControlService.cs:63](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Services/RadioControlService.cs#L63)) أي أنَّ البطاقةَ تُقبلُ بلا TLS؛ البابُ مُطفأٌ من أصلِهِ بـ`Radio:Control:Enabled=false`، لكنْ من يُشعّلُ التحكّمَ يقرأُ اعتماداتٍ على HTTP ما لم يفعِلِ TLS لكلِّ بطاقةٍ |
 | — | `root@%` وكلماتُ مرورٍ موحّدةٌ على الخادومِ الحيِّ | رُصِدَت في قياسِ 2026-12-18 على الإنتاجِ (انظرْ REMAINING-RISKS.md)؛ **لم تُعَدِ القراءةُ اليومَ** لأنَّ التكليفَ يمنعُ الاتصالَ بالإنتاجِ في هذهِ الدورةِ |
 | — | عدّادُ الحدودِ داخلَ العمليةِ | مذكورٌ في §٦؛ ليس ثغرةً مقفلةً ولا مُعلَنةً كنجاحٍ |

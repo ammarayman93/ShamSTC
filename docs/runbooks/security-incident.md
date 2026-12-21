@@ -185,32 +185,42 @@ bash Scripts/preflight.sh | tail -20
   `docker exec isp_backend curl -fsS http://127.0.0.1:5000/health/backup` (من داخلِ
   الحاويةِ فقط، §٨)، وافحصْ راوتراً من `/ppp active` إن دُرِّرَ سرُّ الراديوسِ.
 
-## ٨) بابٌ يبقى مفتوحاً على نحوٍ خبيثٍ: `/health/backup`
+## ٨) `/health/backup`: كانَ يُفتحُ بترويسةٍ، فأُغلقَ بالترتيبِ (#250)
 
-البابُ مقصودٌ أن يكونَ للمضيفِ وحدَهُ (`Middleware/BackupHealthRestrictionMiddleware.cs`
-+ `Startup.cs:619`، وتقييدُهُ في `docker-compose.yml:373`). لكنَّ الترتيبَ في
-`Startup.cs:580` يجعلُ القرارَ على عنوانٍ **يمكنُ تزويرُ عنوانِهِ**:
+قصدُ البابِ: المضيفُ وحدَهُ (`Middleware/BackupHealthRestrictionMiddleware.cs`
++ `docker-compose.yml:373`). القياسُ السابقُ (2026-12-18) وجدَ أنَّ القرارَ لا يقعُ على
+الاتصالِ بل على ترويسةٍ: الوسيطُ يسألُ `Connection.RemoteIpAddress`، و
+`UseForwardedHeaders()` كانَ يكتبُ تلكَ الخاصيةَ من `X-Forwarded-For` متى جاءَ المُرسِلُ من
+الشبكاتِ المعروفةِ — و`Startup.cs` يضيفُ `172.16.0.0/12`، أي شبكةَ دوكرَ الداخليةَ. فكانَ
+سطرٌ واحدٌ من أيِّ جارٍ في الشبكةِ يفتحُ حالةَ النسخِ. وكانَ لذلكَ سبب ثانٍ:
+`frontend/nginx.conf` في `location /health` لا يُعيدُ كتابةَ `X-Forwarded-For` (بخلافِ
+`location /api/`)، فتصلُ السلسلةُ التي يرسلُها العميلُ كما هي.
 
-1. `UseForwardedHeaders()` يسبقُ الوسيطَ المقيِّدَ، و`Startup.cs:455-464` يضيفُ
-   `172.16.0.0/12` إلى الشبكاتِ المعروفةِ — وهي شبكةُ دوكرَ الداخليّةُ.
-2. `frontend/nginx.conf` في `location /health` لا يُعيدُ كتابةَ `X-Forwarded-For`
-   (بخلافِ `location /api/`)، فالسلسلةُ التي يرسلُها العميلُ تمرُّ كما هي.
+الإصلاحُ موضعٌ لا منطقٌ: `app.UseMiddleware<BackupHealthRestrictionMiddleware>()` صارَ
+قبلَ `app.UseForwardedHeaders()` ([Startup.cs:587](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L587)
+و[:590](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L590))، فالكائنُ
+`Middleware/BackupHealthRestrictionMiddleware.cs` لم يتغيَّرْ سطرٌ فيهِ. عندَها يبقى العنوانُ
+طرفَ TCP: من المضيفِ (loopback) أو من `Backup:HealthAllowedIps` فقط، وغيرُ ذلكَ 404.
 
-النتيجةُ: عميلٌ على الإنترنتِ **لا** يفتحُ البابَ — لأنَّ مسارَ Caddy يُضيفُ عنوانَهُ
-الحقيقيَّ إلى السلسلةِ، ومسارَ 8080 المباشرَ يجعلُ ندّهُ غيرَ معروفٍ فلا تُقرأُ السلسلةُ
-أصلاً. لكنَّ **مَن كانَ داخلَ شبكةِ دوكرَ أو على المضيفِ** يرسلُ `X-Forwarded-For: 127.0.0.1`
-فيُقرأُ طرفياً محليّاً. وفي حادثٍ يكونُ فيها `isp_backend` جذراً ويقرأُ `.env` مباشرةً،
-فهذا تسهيلٌ لا كشفٌ جديدٌ — لهذا لم يُرفَعْ كحادثٍ، ورُفِعَ كبندٍ (#250) لترتيبِ الوسيطِ
-قبلَ `UseForwardedHeaders`. الفحصُ الذي يُسكِتُ الجدلَ (من المضيفِ، قراءةٌ فقط):
+البرهانُ في `BackupHealthOrderGuardTests` (اختبارٌ على الشيفرةِ، لا على سيرفرٍ حيٍّ): حارسُ
+موضعٍ نصّيٌّ على `Startup.cs`، وإعادةُ إنتاجٍ للترتيبينِ على الوسائطِ الحقيقيةِ تُثبتُ أنَّ
+القديمَ كانَ يُخرَقُ، وأنَّ loopback والسجلَّ المصرّحَ بهِ يمرّانِ بعدَ النقلِ، وأنَّ عنواناً
+عامّاً لا يفتحُ البابَ بالترتيبينِ لأنَّ `KnownNetworks` لا تقبلُ ترويستَهُ.
+
+الفحصُ الذي يُسكِتُ الجدلَ على الإنتاجِ (قراءةٌ فقط، GET بلا أثرٍ) — يُعادُ بعدَ النشرِ:
 
 ```bash
-docker exec isp_backend curl -s -o /dev/null -w 'loopback=%{http_code}\n' http://127.0.0.1:5000/health/backup
-docker exec isp_backend curl -s -o /dev/null -w 'spoof=%{http_code}\n' \
-  -H 'X-Forwarded-For: 8.8.8.8' http://127.0.0.1:5000/health/backup
+B=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' isp_backend)
+curl -s -o /dev/null -w 'real-loopback=%{http_code}\n' http://127.0.0.1:5000/health/backup
+curl -s -o /dev/null -w 'bridge-peer=%{http_code}\n' "http://${B}:5000/health/backup"
+curl -s -o /dev/null -w 'forged-loopback=%{http_code}\n' \
+  -H 'X-Forwarded-For: 127.0.0.1' "http://${B}:5000/health/backup"
 ```
 
-سطرُ `loopback=200` متوقعٌ (وهو ما يحتاجُهُ الفحصُ اليدويُّ)؛ أمَّا إن رأيتَ `200` من
-مسارٍ يمرُّ عبرَ واجهةٍ عامةٍ فالبابُ مكشوفٌ فعلاً، وارجعْ إلى §٥ فوراً.
+`real-loopback=200` مطلوبٌ (فحصُ الصحيّةِ اليدويُّ)، و`bridge-peer` و`forged-loopback`
+يجبُ أن يبقيا 404 — الثاني نفسُهُ كانَ يُرجعُ 200 قبلَ الإصلاحِ لأنَّ ندّهُ (`172.18.0.1`
+من جسرِ دوكرَ) داخلُ الشبكةِ المعروفةِ. أمّا إن رأيتَ `200` من مسارٍ يمرُّ عبرَ واجهةٍ
+عامةٍ فالبابُ مكشوفٌ فعلاً، وارجعْ إلى §٥ فوراً.
 
 ## ٩) ما لا يُفعَلُ وقتَ الحادثِ
 

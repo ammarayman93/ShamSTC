@@ -576,6 +576,16 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                     .CreateLogger("ISPSystem.Startup").LogWarning("{StartupWarning}", warning);
             }
 
+            // /health/backup حسّاس — لا يُكشفُ إلا للـ loopback + عنوانٍ مصرّحٍ به.
+            // موضعُهُ هنا هو الإصلاحُ نفسَهُ (#250): UseForwardedHeaders يستبدلُ
+            // Connection.RemoteIpAddress بما في ترويسةِ X-Forwarded-For متى جاءَ المُرسِلُ
+            // من KnownNetworks (10/8 و172.16/12 و192.168/16 — أي حاويةٍ على شبكةِ دوكر)،
+            // فالحاجزُ بعدَهُ كانَ يقرأُ العنوانَ الذي يكتبُهُ الطالبُ: سطرُ
+            // «X-Forwarded-For: 127.0.0.1» من أيِّ جارٍ في الشبكةِ كانَ يفتحُ حالةَ النسخِ.
+            // قبلَهُ يبقى العنوانُ هو طرفَ TCP الحقيقيَّ فلا يفتحُ إلا لمن وصلَ فعلاً من
+            // loopback أو من Backup:HealthAllowedIps. البرهانُ في BackupHealthOrderGuardTests.
+            app.UseMiddleware<BackupHealthRestrictionMiddleware>();
+
             // يجب أن يسبق أي وسيط يعتمد على عنوان العميل (الحدّ من الطلبات وسجل التدقيق).
             app.UseForwardedHeaders();
 
@@ -615,9 +625,8 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                 });
             }
 
-            // /health/backup حسّاس — لا نكشفه إلا للـ loopback + IP مصرّح بها
-            app.UseMiddleware<BackupHealthRestrictionMiddleware>();
-
+            // المقيّدُ إلى حالةِ النسخِ رُفِعَ إلى رأسِ المسارِ (أعلى Configure) لأنَّ
+            // موضِعَهُ هو الحكمُ في عنوانِ العميلِ — لا تُعيدْهُ إلى ما بعدَ UseForwardedHeaders.
             app.UseEndpoints(endpoints =>
             {
                 // الصحةُ تُعلَن مفتوحةً صراحةً: سياسةُ الافتراضِ تطلب دخولا، وفحصُ

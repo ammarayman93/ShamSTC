@@ -77,25 +77,33 @@ curl -s http://localhost:5000/swagger/v1/swagger.json -o qa/logs/swagger-browser
 ## ٥) الوسائطُ بترتيبِها، والترتيبُ هنا عقدٌ
 
 ```
-UseForwardedHeaders → ExceptionMiddleware → UseRouting → UseCors("AllowFrontend")
-  → ThrottleAuditMiddleware → UseIpRateLimiting → UseAuthentication → UseAuthorization
-  → SecurityAuditMiddleware → BackupHealthRestrictionMiddleware → endpoints
+BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddleware → UseRouting
+  → UseCors("AllowFrontend") → ThrottleAuditMiddleware → UseIpRateLimiting → UseAuthentication
+  → UseAuthorization → SecurityAuditMiddleware → endpoints
     ( /health · /health/backup · MapControllers · /hubs/notifications )
 ```
 
-- `UseForwardedHeaders` أولاً: بلا قبولِ `X-Forwarded-For` من nginx تُنسَبُ كلُّ الطلباتِ إلى عنوانِ
-  الحاويةِ، فيصيرُ الحدُّ ضيّقاً على الشرعيّينَ جميعاً. الثقةُ ممنوحةٌ للحلقةِ الراجعةِ وشبكاتِها
-  الخاصّةِ فقط.
+- `UseForwardedHeaders` في رأسِ المسارِ (بعدَ حاجزِ النسخِ مباشرةً، ولاحقاً كلُّ وسيطٍ
+  يعتمدُ عنوانَ العميلِ): بلا قبولِ `X-Forwarded-For` من nginx تُنسَبُ كلُّ الطلباتِ إلى
+  عنوانِ الحاويةِ، فيصيرُ الحدُّ ضيّقاً على الشرعيّينَ جميعاً. الثقةُ ممنوحةٌ للحلقةِ الراجعةِ
+  وشبكاتِها الخاصّةِ فقط.
 - `ThrottleAuditMiddleware` **قبلَ** المقيِّدِ: الطلبُ المقصوصُ لا ينزلُ لأسفلَ، فأيُّ سجلٍّ بعدَهُ لا
   يُستدعى — وكانَ طوفانُ ٤٢٩ يمرُّ بلا أثرٍ.
 - `UseIpRateLimiting` **بعدَ** CORS: حتى تصلَ ٤٢٩ إلى الواجهةِ كرمزٍ مفهومٍ لا كـ«شبكةٍ غيرِ معروفةٍ».
 - `/health` و`/health/backup` مفتوحتانِ `AllowAnonymous` لأنَّ فحصَ الحاويةِ لا يحملُ توكناً؛
   إغلاقُهُما يجعلُ الحاويةَ «غيرَ صحيحةٍ» بلا عطلٍ حقيقيٍّ. أمّا `/health/backup` فمقيّدٌ بعدَ ذلكَ
-  بـ`BackupHealthRestrictionMiddleware` ([Startup.cs:619](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L619)):
+  بـ`BackupHealthRestrictionMiddleware` ([Startup.cs:587](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L587)):
   طرفيٌّ محليٌّ أو عنوانٌ في `Backup:HealthAllowedIps`، وإلّا 404 — لا 401، فوجودُ البابِ نفسِهِ لا يُعلَنُ.
-- الترتيبُ لهُ وجهانِ: `UseForwardedHeaders` في أعلى الوسائطِ، والحاجزُ بعدَهُ — فالعنوانُ الذي
-  يسألُهُ الحاجزُ قد يكونُ من ترويسةٍ لا من الاتصالِ. التفصيلُ والمِقياسُ في
-  [docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md) (البندُ 250).
+- الترتيبُ عقدٌ هنا لا توصيفٌ: `BackupHealthRestrictionMiddleware` يسبقُ
+  `UseForwardedHeaders` لأنَّهُ يسألُ `Connection.RemoteIpAddress`، وذلكَ الوسيطُ يكتبُ هذهِ
+  الخاصيةَ من `X-Forwarded-For` متى جاءَ المُرسِلُ من `KnownNetworks`
+  (10/8 و172.16/12 و192.168/16 — أي حاويةٍ على شبكةِ دوكر). بعدَهُ كانَ العنوانُ من رأسِ
+  الطالبِ: سطرُ `X-Forwarded-For: 127.0.0.1` من جارٍ في الشبكةِ يفتحُ حالةَ النسخِ؛ قبلَهُ
+  يبقى العنوانُ هو طرفَ TCP لا رأساً يكتبُهُ الطالبُ. البرهانُ مزدوجٌ في `BackupHealthOrderGuardTests` (حارسُ موضعٍ
+  نصّيٌّ + إعادةُ إنتاجٍ للترتيبينِ على الوسائطِ الحقيقيةِ تُثبتُ أنَّ القديمَ كانَ يُخرَقُ،
+  قيسَ 2026-12-21)، والتفصيلُ في
+  [docs/runbooks/security-incident.md §٨](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/security-incident.md)
+  (البندُ 250: أُغلقَ في الشيفرةِ 2026-12-21، ولم يُنشَر بعد).
 
 ## ٦) حدودُ المعدّلِ المطبَّقةُ
 
