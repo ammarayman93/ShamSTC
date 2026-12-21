@@ -151,3 +151,81 @@ test -s /etc/ssh/sshd_config || echo "sshd_config فارغ"
 
 الترقية الآمنة على هذا السيرفر: `apt-get -o Dpkg::Options::="--force-confold" upgrade`
 تُبقي ملفات الإعداد كما هي بدل أن تُدخل افتراضات الحزمة.
+
+## تثبيتُ المسارِ الافتراضيِّ وssh (قِيسَ 2026-12-21)
+
+درسُ 2026-12-20 تركَ السيرفرَ بلا بوابةٍ ولا ssh بعدَ ترقيةِ الحزم. التثبيتُ الآنَ
+في ملفٍّ واحدٍ، فلا رجوعَ إلى `ip route add` يدويٍّ يموتُ مع أولِ إقلاعٍ:
+`/root/50-cloud-init.yaml` فيه `routes: - to: default via: 179.67.210.254`، ونسخةُ ما قبلَ
+التطبيقِ `50-cloud-init.yaml.bak-20261221-0734`. بعدَ `netplan apply` صارَ المسارُ
+مملوكاً لـ networkd، والفرقُ يظهرُ في كلمةٍ واحدةٍ:
+
+```bash
+ip route show default        # المفروض: default via 179.67.210.254 dev eth0 proto static
+```
+
+لو جاءَ السطرُ بلا `proto static` فالمسارُ يدويٌّ أُعيدَ إدخالُهُ، لا netplanٍ كتبَهُ —
+أي أنّهُ سيضيعُ مرةً أخرى. لم يُنفَّذ reboot بعدَ التثبيتِ (بأمرِ المالكِ)، فالثباتُ عبرَ
+إقلاعٍ حقيقيٍّ لم يُختبَرْ بعدَ. بعدَ أولِ إقلاعٍ طبيعيٍّ — تحديثٍ أو انقطاعٍ من Hostinger:
+
+```bash
+ip route show default | grep -c 'proto static'   # 1 = الإعدادُ ثبت
+systemctl is-enabled ssh                          # enabled = لن يموتَ الدخولُ بتكرارِ 2026-12-20
+```
+
+إن خرجَ الأولُ صفراً أو الثانيُ `disabled`: كونسول VNC، ثمَّ `netplan generate && netplan apply`
+و`systemctl enable ssh` — لا `ip route add` ثمَّ نوم.
+
+## أقرانُ wg0 (المقيسُ 2026-12-21، وإزالةُ rb5009-test)
+
+المرجعُ الحيُّ ثلاثةُ أقرانَ، لكلِّ راوترٍ نصفُ /24 الخاصُّ بهِ إضافةً إلى شبكاتِ الأبراج:
+
+| peer | الملصقُ في `wg0.conf` | AllowedIPs | الحالةُ عندَ الفحصِ |
+|---|---|---|---|
+| 10.200.0.3 | `# HamVilat` (CCR2004) | /32 + 11 شبكةَ أبراجٍ | handshake حيّ، rx 1.39 GiB |
+| 10.200.0.4 | `# Ham_Rihane` | /32 + 5 شبكات | handshake حيّ، rx 513 MiB |
+| 10.200.0.5 | `# EynTarma` | /32 + 9 شبكات | handshake حيّ، rx 380 MiB |
+
+الملصقُ يسبقُهُ `[Peer]` لا العكسُ: من يقرأُ الوصفَ على أنّهُ سطرُ الكتلةِ السابقةِ يُزيحُ
+كلَّ الأسماءِ عن عناوينِها.
+
+**أُزيلَ القرانُ الرابعُ `10.200.0.2` (`# rb5009-test`) في 2026-12-21 بأمرِ المالكِ** بعدَ أن
+قرّرتِ الأدلةُ أنّهُ بقايا نفقِ إدارةٍ من راوترٍ اختباريٍّ: صفرُ handshake وصفرُ بايتٍ
+مستقبلاً على مدى تسعةَ عشرَ ساعةً من عملِ الحاوية، آخرُ جلسةِ محاسبةٍ منهُ 2026-12-07 12:05
+(يومَ مسحِ الأقرانِ)، ولا صفَّ لهُ في `nasrouters` ولا في `mikrotikdevices`، ولا ذكرَ لهُ في
+`clients.conf` (المدخلُ `peer_1 = 10.200.0.0/24`) ولا في مجموعةِ `radius_wan_clients`.
+
+الفخُّ الذي يُفسدُ الحذفَ لو نُفِّذَ بالأمرِ وحدَهُ: `add-peer.sh` يكتبُ في
+`infra/wireguard/config/wg0.conf` (المرجعُ)، بينما الصورةُ عندَ الإقلاعِ تقرأُ
+`infra/wireguard/config/wg_confs/wg0.conf`. فمن حذفَ بالـ`wg set` فقط، أو عدَّلَ ملفَّ
+الإقلاعِ فقط، أعادَ القرانَ أولُ تشغيلٍ أو أولُ إضافةِ peerٍ. الصحيحُ ما عُمِلَ:
+
+```bash
+docker exec shamstc-wireguard cp -a /etc/wireguard/wg0.conf /etc/wireguard/wg0.conf.bak-del-20261221
+docker exec shamstc-wireguard wg set wg0 peer <PUBKEY> remove
+cp -p /root/ShamSTC/infra/wireguard/config/wg0.conf{,.bak-del-20261221}; chmod 600 /root/ShamSTC/infra/wireguard/config/wg0.conf.bak-del-20261221
+sed -i '37,42d' /root/ShamSTC/infra/wireguard/config/wg0.conf          # كتلة rb5009-test وحدَها
+cp -p /root/ShamSTC/infra/wireguard/config/wg0.conf /root/ShamSTC/infra/wireguard/config/wg_confs/wg0.conf
+```
+
+الإثباتُ بعدَ التنفيذِ (لا `wg show` وحدَهُ — هو حالٌ لا قرارٌ):
+
+```bash
+docker exec shamstc-wireguard sh -c 'wg show wg0 peers | wc -l'                     # 3
+docker exec shamstc-wireguard sh -c 'wg-quick strip /config/wg0.conf | grep -c "^PublicKey"'   # 3 = ما سيُحمَّلُ عندَ الإقلاعِ
+md5sum /root/ShamSTC/infra/wireguard/config/wg0.conf /root/ShamSTC/infra/wireguard/config/wg_confs/wg0.conf   # بصمتانِ متطابقتانِ
+docker exec -i isp_mysql sh -c 'MYSQL_PWD="$MYSQL_ROOT_PASSWORD" mysql -N -B isp_system -e \
+ "SELECT NASIPAddress,COUNT(*) FROM radacct WHERE AcctUpdateTime>NOW()-INTERVAL 3 MINUTE GROUP BY NASIPAddress;"'  # 3 سيرفراتٍ تُحاسبُ
+nft list chain ip radius_guard input | grep tunnel        # عدّادُ radius-via-tunnel يزيدُ بعدَ الحذفِ
+```
+
+التراجعُ سطرانِ فقط (الملفانِ محفوظانِ، والحلقةُ لم تُمَسّ):
+
+```bash
+cp -p /root/ShamSTC/infra/wireguard/config/wg0.conf.bak-del-20261221 /root/ShamSTC/infra/wireguard/config/wg0.conf
+cp -p /root/ShamSTC/infra/wireguard/config/wg0.conf /root/ShamSTC/infra/wireguard/config/wg_confs/wg0.conf
+```
+
+**بندٌ معروفٌ لا عطلٌ**: `clients.conf` يقبلُ `10.200.0.0/24` كلَّها عميلاً واحدَ بصيغةٍ
+واحدةٍ، فأيُّ قرانٍ على النفقِ يستطيعُ أن يُصدرَ محاسبةً بأيِّ اسمِ NASٍ شاء. تضييقُ السطرِ
+إلى /32 لكلِّ راوترٍ قرارُ المالكِ، لا يُنفَّذُ في جولةِ توثيقٍ.

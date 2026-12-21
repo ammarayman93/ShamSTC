@@ -149,6 +149,32 @@ bash Scripts/check-radius-rejects.sh --window 60 --top     # قراءةٌ فقط
 `radpostauth_authdate_idx` وهو موجودٌ على الإنتاجِ (قيسَ 2026-12-21) — بلاهُ يتحوّلُ كلُّ فحصٍ
 إلى مسحٍ كاملٍ لجدولٍ بـ823 ألفَ سطرٍ (التفصيلُ في radpostauth-partitioning.md). الجدولةُ في
 docs/runbooks/monitoring-alerts.md §٣.
+
+### الأسماءُ الغريبةُ لا تُنسَبُ إلى قرانِ WireGuardٍ
+
+قيسَ 2026-12-21 على عنوانٍ بعينِهِ: `48:DB:50:69:BC:C1` ظهرَ في سجلِّ RouterOS كـ«PPPoE
+connection established» ثمَّ «user `test` authentication failed — radius timeout». على
+السيرفرِ نفسِهِ: **صفرُ أثرٍ** — لا سطرَ في `/var/log/freeradius/radius.log` (21.9 م.ب حتى
+لحظةِ الفحصِ)، ولا في سجلِّ الحاويةِ، ولا في `journalctl` لأسبوعينِ، ولا صفاً واحداً في
+تسعةِ أعمدةِ MACٍ (`clients`، `subscribercpes`، `mikrotikdiscovereddevices`، `accesspoints`،
+`devices`، `radiodevices`، `staticipassignments`، `ptplinks`، `discoveryownerships`).
+والـ OUI يعودُ إلى **HUAWEI TECHNOLOGIES**، لا إلى MikroTik.
+
+الاستنتاجُ العمليُّ: «radius timeout» يفسّرُ الصمتَ — الطلبُ لم يُجَبْ فلم يتركْ أثراً في
+`radpostauth` ولا في `radacct`، فلا تبحثْ عنهُ هناك. وبما أنَّ WireGuardَ طبقةٌ ثالثةٌ فلا
+MACَ للقرانِ أصلاً، ومن يربطُ عنوانَ MACٍ بـpeerٍ فإنّما يربطُهُ بجهازٍ **وراءَ** الراوترِ:
+علبةُ مشتركٍ مضبوطةٌ على اسمٍ خاطئٍ (`test`) أو CPE هواويٍّ أُعيدَ ضبطُهُ. الإثباتُ محليٌّ
+على الراوترِ وحدَهُ:
+
+```
+/ip arp print where mac-address="48:DB:50:69:BC:C1"
+/ip dhcp-server lease print where mac-address="48:DB:50:69:BC:C1"
+```
+
+ولا يحلُّ السؤالَ من السيرفرِ أيُّ استعلامٍ: `radpostauth` لا عمودَ NASَ فيهِ، فلا نسبةَ
+بينَ محاولةٍ وراوترَ منها. (الإجراءُ الذي اتُّخِذَ على القرانِ 10.200.0.2 وتوثيقُهُ في
+docs/runbooks/ssh-access.md — أقرانُ wg0.)
+
 ## ٧) القطعُ عن بُعدٍ (CoA) — لا تعدْ بهِ الآن
 
 قيسَ 2026-12-18: **لا مستمعاً على UDP/3799**. أيْ أنَّ أوامرَ القطعِ لا تعملُ من هذهِ
