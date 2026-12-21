@@ -71,13 +71,24 @@ namespace ISPSystem.Services
         public bool Enabled => _options.Enabled;
         public string BaseUrl => _options.BaseUrl;
 
-        /// <summary>سببٌ عربيٌّ واحد قبل أي رحلة: لماذا لا توجد أرقام — لا صمتٌ يُقرأ «لا استهلاك».</summary>
+        /// <summary>
+        /// سببٌ عربيٌّ واحد قبل أي رحلة: لماذا لا توجد أرقام — لا صمتٌ يُقرأ «لا استهلاك».
+        ///
+        /// الحالةُ الأولى قرارٌ إداريٌّ لا عطلٌ، فأن تُسمَّى «معطّلة» بلا مفتاحٍ ولا بديلٍ
+        /// يجعلُ المحاسبَ يفتحَ تذكرةً على لوحةٍ تعملُ كما صُمِّمَت؛ لذلك يُذكرُ اسمُ المفتاحِ
+        /// في القاعدةِ واسمُ الموصِلِ في البيئةِ معاً، ويُقالُ صراحةً إنَّ رفعَهُ نافذةٌ لا زرٌّ.
+        /// </summary>
         public string Readiness()
         {
             if (!_options.Enabled)
-                return "خدمةُ التحليلات المصاحبة معطّلة (Analytics:Service:Enabled=false)";
+                return "مطفوءةٌ بإعدادِ المالكِ لا بعطلٍ: Analytics:Service:Enabled=false "
+                    + "(البيئة: ANALYTICS_SERVICE_ENABLED). المنصةُ تُحصي بلا الطبقةِ المصاحبةِ، "
+                    + "وهذا السببُ يردُ مكانَ أيِّ رقمٍ منها؛ تُفعَّلُ بـANALYTICS_SERVICE_ENABLED=true "
+                    + "مع ANALYTICS_INTERNAL_TOKEN لا يقلُّ عن 32 محرفاً — قرارُ بنيةٍ يحتاجُ نافذةً "
+                    + "وقياساً، لا زراً في الشاشةِ.";
             if (string.IsNullOrEmpty(AnalyticsServiceOptions.TokenFromEnvironment()))
-                return $"التوكنُ الداخلي غيرُ مضبوط في البيئة ({AnalyticsServiceOptions.TokenEnvVar})";
+                return $"مفعولةٌ (ANALYTICS_SERVICE_ENABLED=true) لكن التوكنُ الداخليُّ غيرُ مضبوطٍ في "
+                    + $"البيئة ({AnalyticsServiceOptions.TokenEnvVar}) — فلا سؤالَ يُرسَلُ إلى {_options.BaseUrl}.";
             return null;
         }
 

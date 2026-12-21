@@ -763,6 +763,9 @@ public sealed class RadioTelemetryCollectionTests
         var status = await Service(ctx, new RadioTelemetryOptions()).StatusAsync(CancellationToken.None);
 
         Assert.False(status.Enabled);
+        // الجامعُ مطفوءٌ بالإعدادِ، فالجملةُ تسمّي المفتاحَ ولا تكتفي بنفيِ الحركةِ.
+        Assert.Equal(RadioTelemetryService.StateOff, status.State);
+        Assert.Contains("Radio:Telemetry:Enabled=false", status.Note, StringComparison.Ordinal);
         Assert.Equal(300, status.IntervalSeconds);
         Assert.Equal(30, status.SampleRetentionDays);
         Assert.Equal(90, status.ClosedAlertRetentionDays);

@@ -5,6 +5,12 @@ import api from '../services/api';
 import RadioDeviceHistory from '../components/RadioDeviceHistory';
 import { clock } from '../services/radioMeta';
 
+// خمسُ حالاتٍ لا اثنتانِ: «مطفوءٌ بإعدادِ المالكِ» خبرٌ مختلفٌ عن «مفعولٌ وسكتَتِ الدورةُ»،
+// وتلوينُ هذا بذا يُرسلُ ناظراً إلى وصلةٍ سليمةٍ أو يُبقِيهِ ساكتاً عن جمعٍ لا يقطر.
+const TONE: Record<string, 'success' | 'info' | 'warning' | 'error'> = {
+  Running: 'success', Off: 'info', NoTarget: 'warning', NoCycle: 'warning', Stalled: 'error',
+};
+
 export default function RadioHistory() {
   const [params, setParams] = useSearchParams();
   const deviceId = Number(params.get('deviceId'));
@@ -30,8 +36,8 @@ export default function RadioHistory() {
     <Typography color="text.secondary" mb={2}>قراءة من العينات المحفوظة فقط؛ لا اتصال بالأجهزة ولا تغيير لإعداداتها.</Typography>
     {loading && <LinearProgress />}
     {error && <Alert severity="error">{error}</Alert>}
-    {status && <Alert severity={status.enabled ? 'info' : 'warning'} sx={{ mb: 2 }}>
-      {status.enabled ? 'جامع القياسات مفعّل' : 'جامع القياسات متوقف؛ يمكن عرض العينات المحفوظة سابقاً'}
+    {status && <Alert severity={TONE[status.state] ?? 'info'} sx={{ mb: 2 }}>
+      {status.note}
       <Typography variant="caption" display="block">آخر دورة: {clock(status.lastCycleAt)} · الاحتفاظ: {status.sampleRetentionDays} يوماً</Typography>
     </Alert>}
     <TextField select label="الجهاز" value={Number.isInteger(deviceId) && deviceId > 0 ? deviceId : ''}

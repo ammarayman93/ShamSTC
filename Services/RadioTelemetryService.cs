@@ -154,7 +154,7 @@ namespace ISPSystem.Services
 
         internal static bool IsEligible(RadioDevice device, RadioTelemetryOptions options)
             => device != null && IsEligibleRow(new EligibilityRow(device.Id, device.ManagementIp,
-                device.Lifecycle, device.TowerSiteId, device.TelemetryReadAt), options);
+                device.Lifecycle, device.TowerSiteId, device.TelemetryReadAt, device.LastError), options);
 
         /// <summary>الدورةُ الأولى تسألُ كلَّ شيء، ثم تُبطَأُ أجهزةُ المشتركين وحدَها.</summary>
         internal static bool IsDue(int cycle, RadioDevice device, RadioTelemetryOptions options)
@@ -543,26 +543,105 @@ namespace ISPSystem.Services
             // خمسةُ أعمدةٍ قليلةِ العرضٍ تكفي: الأعمدةُ الثقيلةُ (لقطةُ الإعداداتِ وما يُرافقُها)
             // لا تسكنُ بطاقةَ الحالة، وحملُ صفٍّ كاملٍ لكلِّ بطاقةٍ ثمنُهُ ما لا تُظهرُهُ الشاشة.
             var devices = await _context.RadioDevices.AsNoTracking()
-                .Select(d => new EligibilityRow(d.Id, d.ManagementIp, d.Lifecycle, d.TowerSiteId, d.TelemetryReadAt))
+                .Select(d => new EligibilityRow(d.Id, d.ManagementIp, d.Lifecycle, d.TowerSiteId,
+                    d.TelemetryReadAt, d.LastError))
                 .ToListAsync(ct);
+
+            var eligible = devices.Count(d => IsEligibleRow(d, _options));
+            var lastCycle = devices.Where(d => IsEligibleRow(d, _options)).Select(d => d.TelemetryReadAt).Max();
+
+            // السببُ إن كانَ فشلٌ لا إيقافٌ: العمودُ يُمحى عندَ أولِ قراءةٍ تنجح، فما بقيَ فيهِ
+            // نصٌّ جوابُ العلبةِ لا تخمينُ اللوحةِ — و«متوقفٌ» بلا سببٍ تُرسلُ ناظراً إلى وصلةٍ سليمة.
+            var firstError = devices
+                .Where(d => IsEligibleRow(d, _options) && !string.IsNullOrWhiteSpace(d.LastError))
+                .OrderBy(d => d.Id)
+                .Select(d => d.LastError.Trim())
+                .FirstOrDefault();
+
+            var (state, note) = Explain(_options.Enabled, Math.Max(30, _options.IntervalSeconds),
+                eligible, lastCycle, firstError, DateTime.Now);
 
             return new RadioTelemetryStatusResponse
             {
                 Enabled = _options.Enabled,
+                State = state,
+                Note = note,
+                SampleError = firstError,
                 IntervalSeconds = Math.Max(30, _options.IntervalSeconds),
                 SampleRetentionDays = _options.SampleRetentionDays,
                 ClosedAlertRetentionDays = _options.ClosedAlertRetentionDays,
-                DevicesEligible = devices.Count(d => IsEligibleRow(d, _options)),
+                DevicesEligible = eligible,
                 StoredSamples = span?.Stored ?? 0L,
                 OldestSample = span?.Oldest,
                 NewestSample = span?.Newest,
-                LastCycleAt = devices.Select(d => d.TelemetryReadAt).Max()
+                LastCycleAt = lastCycle
             };
         }
 
-        /// <summary>خُمسُ عمودٍ من البطاقةِ تكفي لسؤالِ الحالة: ما عداها لا يُقرأُ هنا.</summary>
+        /// <summary>خمسةُ أحوالٍ لا حالةٌ واحدةٌ تُطلَقُ على الجميعِ «متوقف».</summary>
+        internal const string StateOff = "Off";
+        internal const string StateNoTarget = "NoTarget";
+        internal const string StateNoCycle = "NoCycle";
+        internal const string StateStalled = "Stalled";
+        internal const string StateRunning = "Running";
+
+        /// <summary>
+        /// ما تَعنيهِ الأرقامُ في بطاقةِ الحالةِ بجملةٍ عربيةٍ واحدةٍ. والصمتُ هنا خمسةُ أحوالٍ لا واحدٌ:
+        /// مطفوءٌ بقرارِ المالكِ، ومفعولٌ بلا بطاقةٍ في النطاقِ، ومفعولٌ لم تبدأ دورتُهُ، ومفعولٌ
+        /// توقّفَتْ دورتُهُ، ويعملُ — والأولُ قرارٌ إداريٌّ لا يُنزَلُ منزلةَ العطلِ، والأخيرُ وحدهُ
+        /// يحتاجُ سبباً. السقفُ أربعةُ أمثالِ الدورةِ لأنه أقصى ما يصنعُهُ التراجعُ في العاملِ:
+        /// من تجاوزَهُ لا يُنتظَرُ أن يعودَ وحدَهُ.
+        /// </summary>
+        internal static (string State, string Note) Explain(bool enabled, int intervalSeconds,
+            int eligible, DateTime? lastCycle, string sampleError, DateTime now)
+        {
+            var every = Math.Max(30, intervalSeconds);
+
+            if (!enabled)
+                return (StateOff,
+                    "مطفوءٌ بإعدادِ المالكِ لا بعطلٍ: Radio:Telemetry:Enabled=false "
+                    + "(في البيئة RADIO_TELEMETRY_ENABLED). لا دورةَ قراءةٍ، وما يُعرَضُ هنا عيِّناتٌ "
+                    + $"حُفظتْ قبلَ الإطفاءِ؛ وتُستأنَفُ بدورةٍ كلَّ {every} ثانيةً برفْعِ الإعدادِ.");
+
+            if (eligible == 0)
+                return (StateNoTarget,
+                    "مفعولٌ (Radio:Telemetry:Enabled=true) لكن لا بطاقةَ مؤهَّلةً واحدة: كلُّ البطاقاتِ "
+                    + "خارجَ نطاقِ التصفيةِ (Radio:Telemetry:TargetDeviceIds/TargetTowerIds) أو بلا عنوانِ "
+                    + "إدارةٍ أو غيرُ معتمدةِ الدورةِ — فلا عيِّناتٍ جديدةٍ متوقَّعةٌ ولا عطلَ يُبحثُ عنهُ.");
+
+            if (!lastCycle.HasValue)
+                return (StateNoCycle,
+                    $"مفعولٌ وفي نطاقِهِ {eligible} بطاقةً مؤهَّلةً، لكن لم تُختَمْ دورةٌ بعدُ على أيٍّ منها "
+                    + $"(الدورةُ كلَّ {every} ثانيةً) — انتظرْ جولةً أولى، أو اقرأْ سطرَ الجامعِ في سجلِّ الخدمةِ.");
+
+            var silence = now - lastCycle.Value;
+            if (silence > TimeSpan.FromSeconds(every * 4L))
+                return (StateStalled,
+                    $"مفعولٌ لكن الجولةَ ساكتةٌ منذَ {Shown(silence)} (آخرُ قراءةٍ ناجحةٍ "
+                    + $"{lastCycle.Value:yyyy-MM-dd HH:mm}، والدورةُ كلَّ {every} ثانيةً)"
+                    + (string.IsNullOrWhiteSpace(sampleError)
+                        ? " — لا جوابَ خطأٍ محفوظٌ على بطاقةٍ مؤهَّلةٍ، فالحالُ انتظارٌ لا رفضٌ."
+                        : $" — وآخرُ جوابٍ من البطاقاتِ: «{sampleError}»."));
+
+            return (StateRunning,
+                $"يعملُ: آخرُ جولةٍ {lastCycle.Value:yyyy-MM-dd HH:mm} (قبلَ {Shown(silence)})، "
+                + $"وفي نطاقِهِ {eligible} بطاقةً مؤهَّلةً، والدورةُ كلَّ {every} ثانيةً."
+                + (string.IsNullOrWhiteSpace(sampleError)
+                    ? ""
+                    : $" وبطاقةٌ أو أكثرُ آخرُ جوابِها: «{sampleError}»."));
+        }
+
+        /// <summary>طولُ الصمتِ بصيغةٍ لا تُخطِئُ الناظرَ ساعةً بيومٍ.</summary>
+        private static string Shown(TimeSpan span)
+            => span.TotalHours < 1
+                ? $"{Math.Max(1, (int)Math.Round(span.TotalMinutes))} دقيقةً"
+                : span.TotalDays < 2
+                    ? $"{Math.Round(span.TotalHours)} ساعةً"
+                    : $"{(int)Math.Round(span.TotalDays)} يوماً";
+
+        /// <summary>خمسةُ أعمدةٍ من البطاقةِ تكفي لسؤالِ الحالة: ما عداها لا يُقرأُ هنا.</summary>
         internal record EligibilityRow(int Id, string ManagementIp, string Lifecycle,
-            int? TowerSiteId, DateTime? TelemetryReadAt);
+            int? TowerSiteId, DateTime? TelemetryReadAt, string LastError);
 
         /// <summary>
         /// القاعدةُ نفسُها على الصفِّ الخفيفِ الذي تُرجعُهُ بطاقةُ الحالة: لا نسختانِ تتباعَدانِ

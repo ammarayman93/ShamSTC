@@ -715,6 +715,19 @@ namespace ISPSystem.DTOs
     public class RadioTelemetryStatusResponse
     {
         public bool Enabled { get; set; }
+
+        /// <summary>
+        /// حالُ الجامعِ بكلمةٍ: `Off` أو `NoTarget` أو `NoCycle` أو `Stalled` أو `Running`. الشاشةُ تُلوِّنُ
+        /// بها، وبجانبِها جملةٌ تقولُ ما لا تقولُهُ الكلمةُ — فمطفوءٌ بقرارٍ ليس متوقفاً بعطلٍ.
+        /// </summary>
+        public string State { get; set; }
+
+        /// <summary>جملةُ الحالةِ العربيةُ: تسمّي مفتاحَ الإعدادِ إن كانَ إيقافاً، وجوابَ العلبةِ إن كانَ فشلاً.</summary>
+        public string Note { get; set; }
+
+        /// <summary>آخرُ جوابٍ خاطئٍ محفوظٍ على بطاقةٍ مؤهَّلةٍ — نصُّ العلبةِ لا تخمينُ اللوحةِ.</summary>
+        public string SampleError { get; set; }
+
         public int IntervalSeconds { get; set; }
         public int SampleRetentionDays { get; set; }
         public int ClosedAlertRetentionDays { get; set; }

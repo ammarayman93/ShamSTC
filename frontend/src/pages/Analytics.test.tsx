@@ -136,11 +136,14 @@ describe('Analytics', () => {
     it('keeps the Arabic bridge reason for a dead sidecar instead of an empty screen', async () => {
         routes({
             '/branches/options': { data: [] },
-            '/analytics/service/daily': { reject: { response: { status: 503, data: { message: 'خدمةُ التحليلاتِ المصاحبة معطّلةٌ' } } } },
+            '/analytics/service/daily': { reject: { response: { status: 503, data: {
+                message: 'مطفوءةٌ بإعدادِ المالكِ لا بعطلٍ: Analytics:Service:Enabled=false (البيئة: ANALYTICS_SERVICE_ENABLED).',
+            } } } },
         });
         renderPage();
 
-        expect(await screen.findByText('خدمةُ التحليلاتِ المصاحبة معطّلةٌ')).toBeInTheDocument();
+        expect(await screen.findByText(/Analytics:Service:Enabled=false/)).toBeInTheDocument();
+        expect(screen.getByText(/ANALYTICS_SERVICE_ENABLED/)).toBeInTheDocument();
         expect(screen.queryByText(/صفرُ مقاطعَ/)).not.toBeInTheDocument();
     });
 

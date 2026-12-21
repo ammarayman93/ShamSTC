@@ -321,8 +321,8 @@ public sealed class RadioDetailQueryBudgetTests : IAsyncLifetime
     private static DateTime Stamped(DateTime at) => new(at.Ticks - at.Ticks % 10, at.Kind);
 
     /// <summary>
-    /// سؤالانِ لا أكثر: مسحةٌ واحدةٌ تجمعُ أقدمَ عيّنةٍ وأحدثَها وعددها، وسؤالٌ بأربعةِ أعمدةٍ
-    /// عن البطاقاتِ التي ستسألُها الدورةُ ومتى آخرُ جولةٍ عليها.
+    /// سؤالانِ لا أكثر: مسحةٌ واحدةٌ تجمعُ أقدمَ عيّنةٍ وأحدثَها وعددها، وسؤالٌ بخمسةِ أعمدةٍ
+    /// عن البطاقاتِ التي ستسألُها الدورةُ ومتى آخرُ جولةٍ عليها، وآخرُ جوابٍ بلغَ بطاقةً منها.
     /// </summary>
     private const int StatusRoundCeiling = 2;
 
