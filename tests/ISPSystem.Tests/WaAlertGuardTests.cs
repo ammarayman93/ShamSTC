@@ -12,6 +12,7 @@ namespace ISPSystem.Tests
     /// <c>wa-bridge/notify_cli.py</c> و<c>wa-bridge/Dockerfile</c> و
     /// <c>Scripts/notify-wa.sh</c> و<c>Scripts/cert-expiry-check.sh</c> و
     /// <c>Scripts/disk-check.sh</c> و<c>Scripts/check-radius-rejects.sh</c> و
+    /// <c>Scripts/audit-weekly-review.sh</c> و
     /// <b>docker-compose.yml</b> ودليلُ الجدولةِ.
     /// البابُ يمسُّ عالَمَينِ لا واحدَ (رقمُ مشغّلٍ في واتسابٍ، وشهادةٌ وقرصٌ ورفضٌ على
     /// المضيفِ)، ولا اختبارَ وحدةٍ آخرَ يراهُ: إذا اتَّسَعت قائمةُ مَن يُنذِر، أو صارَ
@@ -337,6 +338,158 @@ namespace ISPSystem.Tests
             Assert.Contains("--total-gate", runbook, StringComparison.Ordinal);
             // الرقمُ الذي يشرحُ لماذا لا تُقسُ صنفَ «السارِيَ» على يومٍ كاملٍ.
             Assert.Contains("63,429", runbook, StringComparison.Ordinal);
+        }
+
+        // ── 5.2: مراجعةُ التدقيقِ الأسبوعيّةُ ────────────────────────────────
+
+        [Fact]
+        public void AuditReviewReadsAuditLogsAndCarriesNoHand()
+        {
+            var script = RepoFile("Scripts", "audit-weekly-review.sh");
+
+            // قوائمُ السياساتِ أسماءُ أفعالٍ لاتينيّةٌ (Update/Delete)، فلا تُحسَبُ يداً.
+            var policyLines = Regex.Matches(script, @"(?m)^(MACHINE_ACTIONS|SENSITIVE_ACTIONS|POWER_ACTIONS|KNOWN_OUTCOMES)=")
+                .Cast<Match>().Count();
+            Assert.Equal(4, policyLines);
+            var body = Regex.Replace(script, @"(?m)^(MACHINE_ACTIONS|SENSITIVE_ACTIONS|POWER_ACTIONS|KNOWN_OUTCOMES)=.*$", "");
+            var hands = new[]
+            {
+                @"(?i)\bupdate\b", @"(?i)\binsert\b", @"(?i)\bdelete\b", @"(?i)\balter\b",
+                @"(?i)\bdrop\b", @"(?i)\btruncate\b", @"(?m)^\s*rm\s", "docker run", "systemctl", "mysqldump"
+            };
+            var hits = hands.Where(p => Regex.IsMatch(body, p)).ToList();
+            Assert.True(hits.Count == 0,
+                "مراجعةُ التدقيقِ لامستْ يَدُها شيئاً (" + string.Join("، ", hits) + "): هي عينٌ على " +
+                "سجلٍّ لا يُقرَأُ — قرارُ الاحتفاظِ والحذفِ للمشغّلِ، ولا سياسةَ حذفٍ في المستودعِ حتى اليومِ.");
+
+            // مصدرُ الحكمِ جدولُ التدقيقِ وحدهُ، بنافذةٍ على `Date` تمشِي على فهرسِهِ.
+            Assert.Contains("from AuditLogs", script, StringComparison.Ordinal);
+            Assert.Contains("Date >= now() - interval ${days} day", script, StringComparison.Ordinal);
+            Assert.Contains("AUDIT_DAYS:-7", script, StringComparison.Ordinal);
+
+            // الترميزُ عقدٌ لا تفضيلٌ: زبونُ mysql في الحاويةِ latin1 افتراضاً، فبلا
+            // utf8mb4 تخرجُ الأسماءُ العربيةُ «؟؟؟» — والملخّصُ الذي لا يقرّهُ مشغّلٌ
+            // بحكمٍ على شيءٍ لا يُرىَ.
+            // واسمُ القاعدةِ حجةٌ موضعيّةٌ لا جزءٌ من نصِّ الأمرِ: لا ينفُذُ من البيئةِ
+            // ولا من سطرِ cron شيءٌ إلى الصدفِ الذي يجرِي في الحاويةِ.
+            Assert.Contains("mysql --default-character-set=utf8mb4 -N -B \"$1\"", script, StringComparison.Ordinal);
+            Assert.Contains("_ \"$database\"", script, StringComparison.Ordinal);
+            Assert.Contains("*[!A-Za-z0-9_-]*", script, StringComparison.Ordinal);
+            Assert.Contains("*[!A-Za-z0-9_.-]*", script, StringComparison.Ordinal);
+
+            // السرُّ لا يبرحُ الحاويةَ: الأمرُ كلُّهُ داخلَ اقتباسٍ مفردٍ، فـ`MYSQL_PWD`
+            // تُقيَّمُ عندَ `sh` الداخِلِيِّ لا على المضيفِ (حيثُ لا قيمةَ لهُ أصلاً).
+            Assert.Contains("'MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\"", script, StringComparison.Ordinal);
+            Assert.DoesNotContain("mysql -p", script, StringComparison.Ordinal);
+
+            // «لم نقرأْ» ليستْ «لا شيءَ يستحقُّ»: خروجٌ 3 معَ إنذارٍ، لا صمتٌ أخضرُ.
+            Assert.True(Regex.IsMatch(script, @"تعذّرَ قراءةُ[\s\S]{0,320}exit 3"),
+                "سقوطُ القاعدةِ لم يعُدْ يُرىَ مفشولاً: مراجعةٌ ترجعُ ناجحةً حين لا تقرأُ " +
+                "تُطمنُ المشغّلَ أسبوعاً بعدَ أسبوعٍ على سجلٍّ لم يقرؤهُ أحدٌ.");
+            Assert.Contains("bash \"$HERE/notify-wa.sh\" \"$level\"", script, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void AuditReviewJudgesOnNamedClassesNeverOnRowTotals()
+        {
+            var script = RepoFile("Scripts", "audit-weekly-review.sh");
+            foreach (var key in new[]
+                     {
+                         "MYSQL_CONTAINER", "AUDIT_DB", "LEAK_CRIT", "UNATTR_WARN", "SENSITIVE_BLANK_CRIT",
+                         "DENIED_WARN", "LOGIN_FAIL_WARN", "SILENT_DAYS_WARN", "WA_NOTIFY",
+                         "--no-notify", "--emit", "--days", "--container", "--db"
+                     })
+            {
+                Assert.Contains(key, script, StringComparison.Ordinal);
+            }
+
+            // عددُ الأسطرِ ليس خبراً: 76% من النافذةِ بصَّامةٌ تكتبُ، فالآليُّ مفصولٌ
+            // عن اليدِ، والسطرُ بلا اسمٍ لا يُحاسَبُ إلا إن جاءَ من كاتبٍ يدويٍّ.
+            var machine = Regex.Match(script, @"(?m)^MACHINE_ACTIONS=(?<v>.+)$").Groups["v"].Value;
+            foreach (var writer in new[] { "IngestPunches", "BillingAutomation", "FridayGrant" })
+            {
+                Assert.Contains(writer, machine, StringComparison.Ordinal);
+            }
+            Assert.Contains("is_machine \"$a\" || unattributed=", script, StringComparison.Ordinal);
+            Assert.Contains("SENSITIVE_ACTIONS=\"", script, StringComparison.Ordinal);
+            foreach (var act in new[] { "ViewPassword", "RevealSecret", "SetPassword" })
+            {
+                Assert.Contains(act, script, StringComparison.Ordinal);
+            }
+            Assert.Contains("\"$sens_blank\" -ge \"$sens_blank_crit\"", script, StringComparison.Ordinal);
+            Assert.Contains("\"$leak_rows\" -ge \"$leak_crit\"", script, StringComparison.Ordinal);
+
+            // الأسرارُ: تُعَدُّ ولا تُرسَلُ. `Details` يدخلُ شرطاً صارماً (تسميةُ سرٍّ ثمَّ
+            // «=» أو «:» ثمَّ ثمانيَ رموزٍ) — الشكلُ الواسعُ أعطى 17 ظنّاً كلها أسماءُ أجهزةٍ.
+            Assert.Contains("Details regexp", script, StringComparison.Ordinal);
+            Assert.Contains("[A-Za-z0-9+/=_.-]{8,}", script, StringComparison.Ordinal);
+            Assert.Contains("[[:space:]]*[=:][[:space:]]*", script, StringComparison.Ordinal);
+            var projections = script.Replace("\r\n", "\n").Split('\n')
+                .Where(l => l.TrimStart().StartsWith("select", StringComparison.Ordinal))
+                .Where(l => Regex.IsMatch(l, @"(?i)(select|,)\s+Details\b(?!\s*regexp)"))
+                .ToList();
+            Assert.True(projections.Count == 0,
+                "مراجعةُ التدقيقِ تسرّبُ نصَّ الأسطرِ (" + projections.Count + " موضعاً): عمودُ Details " +
+                "قد يحملُ ما لا يقرؤهُ طرفٌ ثالثٌ، فهو عدٌّ في الشرطِ لا عمودٌ في الجوابِ.");
+
+            // الجوابُ رقمٌ أو لا حكمَ: قيمةٌ غيرُ رقميّةٍ تعني أنَّ المخطّطَ تغيّرَ،
+            // والحسابُ بعدها يبنى على وهمٍ.
+            Assert.Contains("جوابُ القاعدةِ غيرُ رقميٍّ", script, StringComparison.Ordinal);
+            Assert.Contains("''|*[!0-9]*)", script, StringComparison.Ordinal);
+
+            // مفرداتُ `Outcome` عقدٌ مشتركُ: ما يقرأهُ السكربتُ هو ما وعدَ بهِ الموديلُ،
+            // وقيمةٌ خارجَ القائمتينِ = مسارُ كتابةٍ جديدٌ لم يُوثَقْ.
+            var known = Regex.Match(script, @"(?m)^KNOWN_OUTCOMES=""?(?<v>[^""]+)""?$").Groups["v"].Value
+                .Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            Assert.True(known.Length >= 6, "قائمةُ مفرداتِ Outcome قصيرةٌ: قِيَسَت ستُّ قيمٍ على الإنتاجِ.");
+            var model = RepoFile("Models", "AuditLog.cs");
+            var undocumented = known.Where(k => !model.Contains(k, StringComparison.Ordinal)).ToList();
+            Assert.True(undocumented.Count == 0,
+                "قيمٌ في KNOWN_OUTCOMES لا يذكرُها Models/AuditLog.cs (" + string.Join("، ", undocumented) +
+                "): المقيسُ والعقدُ المكتوبُ افترقا، والمراجعةُ الأسبوعيّةُ تفقدُ مرجعَها.");
+        }
+
+        [Fact]
+        public void AuditReviewDigestFitsTheBridgeInsteadOfBeingDropped()
+        {
+            // الجسرُ يردُّ 400 على ما يزيدُ على MAX_TEXT، والردُّ 400 إلقاءٌ لا تأجيلٌ:
+            // ملخّصٌ طويلٌ = مراجعةٌ لا تصلُ أبداً، والفحصُ أخضرُ.
+            var ceiling = int.Parse(Regex.Match(Bridge(), @"MAX_TEXT\s*=\s*(\d+)").Groups[1].Value);
+            var script = RepoFile("Scripts", "audit-weekly-review.sh");
+            var budget = int.Parse(Regex.Match(script, @"AUDIT_TEXT_MAX:-(\d+)").Groups[1].Value);
+            Assert.True(budget > 0 && budget <= ceiling - 100,
+                $"سقفُ الملخّصِ ({budget}) لم يعُدْ يتركُ هامشاً تحتَ سقفِ الجسرِ ({ceiling}): " +
+                "وسومُ الجسرِ وبادِئتُهُ تُضافُ إلى النصِّ، فالرسالةُ الأطولُ تُطرَحُ ولا تُقطَعُ.");
+
+            Assert.Contains("\"${#digest}\" -le \"$text_max\"", script, StringComparison.Ordinal);
+            // الترتيبُ قرارٌ: الوصفُ يُطاحُ قبلَ الحكمِ، والأقسامُ الستّةُ الأولى لا تُمسُّ.
+            Assert.Contains("for victim in actors targets power actions vocab", script, StringComparison.Ordinal);
+            Assert.Equal(5, Regex.Matches(script, @"keep_(?<v>\w+)=1").Cast<Match>()
+                .Select(m => m.Groups["v"].Value).Distinct().Count());
+            Assert.Contains("بُترَ النصُّ", script, StringComparison.Ordinal);
+            Assert.Contains("digest=\"${digest:0:$(( text_max - 24 ))}", script, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void AuditReviewIsScheduledAndItsLadderWrittenDown()
+        {
+            var alerts = RepoFile("docs", "runbooks", "monitoring-alerts.md");
+            // سطرُ cron لا سطرُ نصٍّ: البندُ المرقّمُ الذي يذكرُ الاسمَ ليس جدولةً.
+            var cron = Regex.Matches(alerts, @"(?m)^\d[^\n]*bash Scripts/audit-weekly-review\.sh[^\n]*$")
+                .Cast<Match>().ToList();
+            Assert.True(cron.Count == 1,
+                "مراجعةُ التدقيقِ غيرُ مجدولةٍ جدولةً واحدةً في §٣ — بلا cron لا رسالةَ أسبوعيةً، " +
+                "وبسطرينِ يُرسَلُ الملخّصُ مرتينِ ويأكلُ سقفَ اليومِ.");
+            var fields = cron[0].Value.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            Assert.True(fields.Length > 5 && fields[4] != "*",
+                "جدولةُ المراجعةِ ليست أسبوعيّةً (حقلُ اليومِ من الأسبوعِ «" + (fields.Length > 4 ? fields[4] : "?") +
+                "»): التكليفُ رسالةٌ كلَّ أسبوعٍ، واليوميّةُ تُكرِّرُ نفسَ الأسطرِ وتستنفدُ السقفَ.");
+
+            Assert.True(Regex.IsMatch(alerts, @"\|\s*`audit-weekly-review\.sh`\s*\|"),
+                "رموزُ خروجِ المراجعةِ ليس لها صفٌّ في §٤: المشغّلُ يفرّقُ بينَ «لا شيءَ» و«لم تُقرَأْ» " +
+                "من الجدولِ لا من قراءةِ السكربتِ.");
+            Assert.Contains("audit-weekly-review.sh", RepoFile("OPERATIONS.md"), StringComparison.Ordinal);
+            Assert.Contains("#258", RepoFile("CHANGELOG.md"), StringComparison.Ordinal);
         }
 
         private static string ServiceBlock(string compose, string serviceName)

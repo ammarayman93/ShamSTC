@@ -25,7 +25,12 @@ namespace ISPSystem.Models
 
         // ===== تعميق السجل =====
 
-        /// <summary>معرّف الحساب في جدول المستخدمين (null للمسجلين غير المعروفين)</summary>
+        /// <summary>
+        /// معرّف الحساب وقت الحدث. الفضاءُ رقمٌ واحدٌ لجدولينِ: توكنُ اللوحةِ يحملُ
+        /// Users.Id وتوكنُ بوابةِ العميلِ يحملُ Clients.Id في الحقلِ نفسِهِ، فالفاعلُ
+        /// يُقرَأُ من Username لا من هنا (قِيسَ 2026-12-21: 455 سطراً بمعرّفٍ لا يوجدُ
+        /// في Users وكلُّها موجودةٌ في Clients).
+        /// </summary>
         public int? UserId { get; set; }
 
         /// <summary>دور الحساب وقت الحدث — الصلاحيات تتغير والسجل يبقى ثابتاً</summary>
@@ -36,10 +41,16 @@ namespace ISPSystem.Models
 
         public string Method { get; set; }
 
-        /// <summary>Success / Denied / Failed / Info</summary>
+        /// <summary>
+        /// نتيجةُ الحدثِ. القيمُ السبعُ هذه هي ما يقرؤهُ Scripts/audit-weekly-review.sh
+        /// من قياسِ الإنتاجِ (2026-12-21): Success / Denied / Failed / Failure /
+        /// Unauthenticated / Warning / Info. Failed قرارُ صلاحيةٍ من الوسيطِ، وFailure
+        /// فشلُ عمليةٍ على مرفأٍ، وقيمةٌ ثامنةٌ تظهرُ = مسارُ كتابةٍ جديدٌ لم يُوثَقْ.
+        /// </summary>
         public string Outcome { get; set; }
 
-        /// <summary>تفاصيل التغيير أو سبب الرفض — JSON مختصر بلا أسرار</summary>
+        /// <summary>تفاصيل التغيير أو سبب الرفض — JSON مختصر بلا أسرار؛ يُعَدُّ فيه
+        /// ولا يُرسَلُ: مراجعُ الأسبوعِ تقرأُ عددَ الشكوكِ لا نصَّ الأسطرِ.</summary>
         public string Details { get; set; }
     }
 }
