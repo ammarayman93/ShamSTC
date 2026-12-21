@@ -18,6 +18,7 @@
 | لا أستطيعُ الدخولَ إلى السيرفرِ نفسِهِ | [ssh-access.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/ssh-access.md) |
 | ضغطُ ذاكرةٍ أو `Out of memory` في السجلِّ | [mysql-memory.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/mysql-memory.md) |
 | نُقلَت النسخُ إلى حسابِ Drive آخرَ | [gdrive-migration.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/gdrive-migration.md) |
+| شهادةٌ تنتهي أو قرصٌ يمتلئُ ولا يعلمُ أحدٌ | [monitoring-alerts.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/monitoring-alerts.md) |
 
 ## ثلاثُ قواعدَ تسري على كلِّ الأدلةِ
 

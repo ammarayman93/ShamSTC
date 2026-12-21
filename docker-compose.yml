@@ -619,6 +619,20 @@ services:
       WA_JITTER: ${WA_JITTER:-10}
       WA_DAILY_MAX: ${WA_DAILY_MAX:-200}
       WA_SYNC_WAIT: ${WA_SYNC_WAIT:-9}
+      # كم ينتظر الجسرُ قبل أن يعيدَ تسليمَ رسالةٍ فشلتْ (× رقم المحاولة، ثلاث مرات).
+      WA_RETRY_BACKOFF: ${WA_RETRY_BACKOFF:-15}
+      # بابُ الإنذارِ التشغيلي (/notify): رقمُ المشغّلِ وحدَه، وسقفٌ وساعاتُ صمتٍ
+      # مستقلّةٌ عن رسائلِ المشتركين — صمتُ هذا البابِ أسوأُ من تأخيرِ رسالةِ ترحيبٍ.
+      # لا قيمةَ للرقمِ هنا: يُقرَأُ من .env، ولا يظهرُ في أيِّ ردٍّ ولا في السجلِّ.
+      WA_ADMIN_NUMBER: ${WA_ADMIN_NUMBER:-}
+      WA_NOTIFY_DAILY_MAX: ${WA_NOTIFY_DAILY_MAX:-40}
+      WA_NOTIFY_GAP_CRITICAL: ${WA_NOTIFY_GAP_CRITICAL:-0}
+      WA_NOTIFY_GAP_WARNING: ${WA_NOTIFY_GAP_WARNING:-600}
+      WA_NOTIFY_GAP_INFO: ${WA_NOTIFY_GAP_INFO:-3600}
+      WA_NOTIFY_DEDUPE_SECONDS: ${WA_NOTIFY_DEDUPE_SECONDS:-3600}
+      # مَن يحقُّ له أن يُنذِر: حلقةُ الوصولِ فقط، لأنَّ الإنذارَ يُنادى من داخلِ الحاويةِ
+      # (Scripts/notify-wa.sh). لا ترويسةَ وكيلٍ تُصدَّقُ هنا (#250).
+      WA_NOTIFY_NETS: ${WA_NOTIFY_NETS:-127.0.0.0/8,::1}
       TZ: Asia/Damascus
     networks:
       - isp_network

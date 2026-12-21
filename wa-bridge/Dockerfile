@@ -1,7 +1,9 @@
 FROM python:3.12-alpine
 
 WORKDIR /app
-COPY bridge.py .
+# الزبونُ يركبُ مع الجسرِ لأنَّ بابَ /notify لا يُفتَحُ إلا من حلقةِ الوصولِ: من داخلِ
+# الحاويةِ يكونُ مصدرُ الصلةِ 127.0.0.1 حقّاً، فلا منفذَ منشوراً ولا استثناءً في الشبكةِ (#252).
+COPY bridge.py notify_cli.py ./
 
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8099
