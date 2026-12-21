@@ -254,6 +254,40 @@ class NotifyTest(unittest.TestCase):
         code, body = self.post("/notify", {"severity": "critical", "text": "   "})
         self.assertEqual(code, 400, body)
 
+    def test_an_over_length_alert_is_refused_at_the_door_and_counted(self):
+        """السقفُ إلقاءٌ لا تأجيلٌ: لا بدَّ أن يُرىَ جوابٌ صريحٌ وعدٌّ، لا صمتٌ أخضرُ."""
+        before = bridge._stats.get("oversize_refused", 0)
+        silent_before = bridge._stats.get("notify_suppressed", 0)
+        code, body = self.post("/notify", {"severity": "warning", "text": "انقطاعٌ " * 800})
+        self.assertEqual(code, 400, body)
+        self.assertIn("الحدّ", body["error"])
+        self.assertEqual(_OUT, [], "خرجَ نصٌّ ردَّهُ الجسرُ")
+        self.assertEqual(len(bridge._queue), 0, "جلسَ المرفوضُ في الطابورِ ينتظرُ عاملةً")
+        self.assertEqual(bridge._stats["oversize_refused"], before + 1,
+                         "رُفِضَ الإنذارُ بحجمِهِ ولا عدَّ يسألُهُ أحدٌ")
+        self.assertEqual(bridge._stats["notify_suppressed"], silent_before,
+                         "عُدَّ الرفضُ بحجمِهِ إسكاتاً — والسببانِ مختلفانِ")
+        self.assertEqual(bridge._notify_today, 0, "حُرقَ مكانٌ يوميٌّ لإنذارٍ لم يصطفَّ")
+
+    def test_the_longest_text_the_door_accepts_really_delivers(self):
+        """الحدُّ يُحسَبُ معَ وسمِ المستوىِ: آخرُ نصٍّ يدخلُ يجبُ أن يخرجَ لا أن يُبتَرَ."""
+        self.start_worker()
+        prefix = f"[إنذارُ {bridge.NOTIFY_LABELS['warning']}] "
+        code, body = self.post("/notify", {"severity": "warning",
+                                           "text": "س" * (bridge.MAX_TEXT - len(prefix))})
+        self.assertEqual(code, 200, body)
+        self.assertTrue(self.drain(1), f"لم يخرجِ الإنذارُ عندَ الحدِّ: {_OUT}")
+        self.assertEqual(len(_OUT[0][1]), bridge.MAX_TEXT)
+
+    def test_an_over_length_customer_message_is_counted_too(self):
+        """بابُ المشتركينَ نفسُ السقفِ، فلا يبقى الإلقاءُ فيهِ بلا شاهدٍ."""
+        before = bridge._stats.get("oversize_refused", 0)
+        code, body = self.post("/send", {"to": "963944111111",
+                                         "text": "x" * (bridge.MAX_TEXT + 1)})
+        self.assertEqual(code, 400, body)
+        self.assertEqual(bridge._stats["oversize_refused"], before + 1)
+        self.assertEqual(len(bridge._queue), 0)
+
     def test_notify_is_inert_without_an_admin_number(self):
         original = bridge.ADMIN_NUMBER
         bridge.ADMIN_NUMBER = ""
@@ -366,6 +400,17 @@ class AlertPathTest(unittest.TestCase):
         disk = self.read("Scripts", "disk-check.sh")
         self.assertIn("DISK_WARN_PERCENT", disk)
         self.assertIn("df -Pi", disk)
+
+    def test_the_shipped_summary_cap_stays_under_the_door(self):
+        """3,900 ليستْ ذوقاً: ملخّصُ الفحصِ + وسمُ الجسرِ يجبُ أن يمرَّا بلا إلقاءٍ."""
+        review = self.read("Scripts", "audit-weekly-review.sh")
+        match = re.search(r"AUDIT_TEXT_MAX:-([0-9]+)", review)
+        self.assertTrue(match, "اختفى سقفُ الملخّصِ من السكربتِ — لا شيءَ يربطُهُ بالجسرِ")
+        cap = int(match.group(1))
+        longest_prefix = max(len(f"[إنذارُ {label}] ") for label in bridge.NOTIFY_LABELS.values())
+        self.assertLess(cap + longest_prefix, bridge.MAX_TEXT,
+                        "الملخّصُ الأسبوعيُّ وسَمُهُ يصيرانِ معاً فوقَ سقفِ البابِ، "
+                        "فتُرمَى مراجعةُ التدقيقِ عندَ الجسرِ ولا تصلُ المشغّلَ أبداً.")
 
 
 class NotifyCliTest(unittest.TestCase):

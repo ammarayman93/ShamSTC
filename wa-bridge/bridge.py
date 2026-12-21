@@ -91,7 +91,8 @@ _sent_today = 0
 _notify_today = 0
 _notify_last = {}
 _notify_seen = {}
-_stats = {"sent": 0, "failed": 0, "last_error": "", "notified": 0, "notify_suppressed": 0}
+_stats = {"sent": 0, "failed": 0, "last_error": "", "notified": 0, "notify_suppressed": 0,
+          "oversize_refused": 0}
 
 
 def _digits(raw):
@@ -403,6 +404,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         alert = f"[إنذارُ {NOTIFY_LABELS[severity]}] {text}"
         if len(alert) > MAX_TEXT:
+            # الرفضُ عندَ البابِ إلقاءٌ لا تأجيلٌ: بلا عدٍّ لا يعلمُ المشغّلُ أنَّ
+            # إنذاراً كُتِبَ ولم يصلْ. المكانُ اليوميُّ لم يُحفَظْ بعدُ، فلا يُحرَقُ هنا.
+            with _cv:
+                _stats["oversize_refused"] += 1
             self._json(400, {"ok": False, "error": "النصّ أطول من الحدّ"})
             return
 
@@ -460,6 +465,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(400, {"ok": False, "error": "النصّ فارغ"})
             return
         if len(text) > MAX_TEXT:
+            with _cv:
+                _stats["oversize_refused"] += 1
             self._json(400, {"ok": False, "error": "النصّ أطول من الحدّ"})
             return
 
