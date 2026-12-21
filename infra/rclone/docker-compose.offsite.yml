@@ -21,7 +21,11 @@ services:
       - ${RCLONE_BIN:-/usr/local/bin/rclone}:/usr/local/bin/rclone:ro
       # ملفُ remote إن أُنشئ بـ `rclone config`. يُستغنى عنه بتعريفِ الوجهةِ بالمتغيّرات
       # تحت (RCLONE_CONFIG_DRIVE_*)، فيبقى المجلدُ فارغاً ولا يضرّ.
-      - ${RCLONE_CONFIG_DIR:-/root/.config/rclone}:/root/.config/rclone:ro
+      # للقراءةِ فقط تُفسِدُ التوكنَ المجدَّدَ: إذا انتهتْ صلاحيتُهُ كتبتِ الأداةُ الحزمةَ
+      # الجديدةَ في rclone.conf، فبلا كتابةٍ يضيعُ التحديثُ بموتِ الحاويةِ ويتوقّفُ الدفعُ
+      # الخارجيُّ بعدَ أولِ إعادةِ إقلاعٍ بلا رسالةٍ تُذكر (#247). الخطرُ محدودٌ: المجلدُ
+      # على المضيفِ root/700 ولا يقرؤُهُ من الحاوياتِ غيرُ هذه.
+      - ${RCLONE_CONFIG_DIR:-/root/.config/rclone}:/root/.config/rclone:rw
     environment:
       # لا سرَّ في هذا الملف: القيمُ كلها من .env (وهو خارج git بصفحته 600).
       # rclone يقرأ أيَّ remote من البيئة وحدها بلا ملفٍ إطلاقاً، فالتوكنُ لا يُكتب
