@@ -342,6 +342,15 @@ services:
       Quota__EnforceEnabled: ${QUOTA_ENFORCE_ENABLED:-false}
       Quota__IntervalMinutes: ${QUOTA_INTERVAL_MINUTES:-5}
       Quota__SendCoaDisconnect: ${QUOTA_SEND_COA_DISCONNECT:-false}
+      # مُصالحةُ اللوحةِ مع radcheck (#255 — البند 2.7): جردُ الفارقِ بينَ ما بيعَ وما
+      # يُخدَمُ. البابانِ منفصلانِ — الأوّلُ يقرّرُ هل تُقرَأُ الدورةُ، والثاني هل تمدُّ
+      # اليدُ وتكتبُ Auth-Type Reject. مطفآنِ افتراضياً: أولُ دورةٍ على الإنتاجِ جردٌ.
+      Radius__Reconcile__Enabled: ${RADIUS_RECONCILE_ENABLED:-false}
+      Radius__Reconcile__AutoRepair: ${RADIUS_RECONCILE_AUTO_REPAIR:-false}
+      Radius__Reconcile__IntervalMinutes: ${RADIUS_RECONCILE_INTERVAL_MINUTES:-60}
+      Radius__Reconcile__MaxRepairs: ${RADIUS_RECONCILE_MAX_REPAIRS:-20}
+      Radius__Reconcile__QuietMinutes: ${RADIUS_RECONCILE_QUIET_MINUTES:-10}
+      Radius__Reconcile__DateToleranceMinutes: ${RADIUS_RECONCILE_DATE_TOLERANCE_MINUTES:-10}
       # بابُ كشفِ الأسرارِ للأدمن (#275): موصدٌ افتراضياً لأنَّ ما خلفَهُ مفاتيحُ حيّة،
       # ولا يُفتَحُ إلا وقتَ الحاجةِ ثم يُوصَد — الشاشةُ تشرحُ الإطفاءَ ولا تشتكي منه.
       Secrets__RevealEnabled: ${SECRETS_REVEAL_ENABLED:-false}

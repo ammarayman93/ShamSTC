@@ -157,6 +157,10 @@ services.AddHostedService<HrFridayGrantWorker>();
             // صندوقُ الرسائلِ الخارجة: إعادةُ محاولةٍ بسقفٍ وسَلَّمِ انتظارٍ، ثمَّ إغلاقُ ما
             // انقضتْ صلاحيتُهُ — فلا يبقى معلَّقاً شهوراً كما فعلَ 99 سطراً من عصرِ الرابطِ.
             services.AddHostedService<OutboxRetryWorker>();
+            // مُصالحةُ اللوحةِ مع RADIUS: كاتبُ الشبكةِ الواحدُ يُحذِّرُ حين يفشلُ سطرٌ ولا أحدَ
+            // يعودُ خلفَ التحذيرِ، فالحلقةُ هي ما يُغلقُ تلكَ الدائرةَ. مُطفأةٌ افتراضياً
+            // (Radius:Reconcile:Enabled) ويدُ الإصلاحِ مطفأةٌ وحدَها (AutoRepair) — أولُ جردٍ يُقرَأُ.
+            services.AddHostedService<RadiusReconcileWorker>();
 
             // Singleton Services
             services.AddSingleton<JwtService>();
@@ -170,6 +174,9 @@ services.AddHostedService<HrFridayGrantWorker>();
             // Scoped Services
             services.AddScoped<UserService>();
             services.AddScoped<RadiusService>();
+            // مُصالحةُ RADIUS نطاقاً: تقرأُ DbContext مرةً في الدورةِ، والعاملُ الخلفيُّ
+            // يفتحُ نطاقَهُ بنفسِهِ كما يفعلُ رقيبُ الحِصصِ.
+            services.AddScoped<RadiusReconcileService>();
             services.AddScoped<RadiusClientService>();
             services.AddScoped<AuditService>();
             services.AddScoped<InvoiceService>();

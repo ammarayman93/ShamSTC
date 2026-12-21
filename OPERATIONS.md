@@ -84,13 +84,14 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 | `MikroTik:Enabled` | **false** | كلُّ ما يلمسُ الراوتراتِ |
 | `Radio:AllowInsecureHttp` | **true** | القبولُ بمنفذٍ 80 بلا TLS — مُطفَأٌ افتراضياً في التحكّمِ (`Radio:Control:Enabled=false`) |
 | `Radio:AllowLoopbackTargets` | **false** | لا عنوانُ `127.x` لجهازِ راديوٍ |
+| `Radius:Reconcile:Enabled` / `Radius:Reconcile:AutoRepair` | **false** / **false** | جردُ الانحرافِ بين اللوحةِ و`radcheck` / اليدُ التي تُصلِحُهُ (بابانِ لا بابٌ واحدٌ، لأنَّ الإصلاحَ `Auth-Type Reject` على ناسٍ حقيقيّينَ) |
 | `Jwt:SessionHours` | 5 | عمرُ التوكنِ |
 
 القاعدةُ التي تحكمُ القائمةَ كلَّها: كلُّ ما يغيّرُ حالةً في العالمِ الحقيقيِّ (يقطعُ مشتركاً، يأمُرُ راديوًا، يمسحُ راوترًا، ينقلُ مالاً) يبدأُ **مطفوّاً**، وكلُّ ما يقرأُ فقط يعملُ. التشغيلُ بمتغيّرِ بيئةٍ مثل `Quota__EnforceEnabled=true`، ومن يُشعّلُ بنداً في القائمةِ أعلاه يكتبُ في السجلِّ ماذا أشعلَ ولِمَ.
 
-## ٥) العشرةُ العمالُ الخلفيونَ
+## ٥) العمالُ الخلفيونَ الاثنا عشرَ
 
-المُسجَّلونَ في [Startup.cs:136-159](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L136):
+المُسجَّلونَ في [Startup.cs:136-163](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L136):
 
 | العاملُ | بوابةُ الإشعالِ | دورتُهُ | إن تعثّرَ |
 |---|---|---|---|
@@ -105,6 +106,7 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 | `HrFridayGrantWorker` | بلا بوابةٍ — فاصلٌ ثابتٌ 6 ساعاتٍ | جمعاتُ «حاضر» | idempotent: كلُّ يومٍ له سجلٌّ أو بصمةٌ يُتخطّى، وإعادةُ تشغيلِ الحاويةِ لا تُضاعفُ شيئاً |
 | `RadioTelemetryWorker` | `Radio:Telemetry:Enabled` (false) | كلُّ `IntervalSeconds` = 300، مع تصفيةِ `TargetDeviceIds`/`TargetTowerIds` | لا عيناتٍ جديدةً؛ الاحتفاظُ 30 يوماً للقياساتِ و90 للتنبيهاتِ المغلقةِ |
 | `OutboxRetryWorker` | بوابةُ القناةِ في الإعداداتِ (`messaging_*`)؛ لا بوابةَ بيئةٍ للإشعالِ | كلُّ `Messaging:Retry:SweepMinutes` = 5 د، 45 ث الأولى | لا شيءَ يخسَرُ: سطرٌ يبقى Pending حتى الدورةِ التالية، والتقاعدُ بـ`RetireAfterHours` = 72 ساعةً يُغلِقُ بالسببِ لا بالحذفِ (`docs/runbooks/outbox-stuck-messages.md`) |
+| `RadiusReconcileWorker` | بوابتانِ: `Radius:Reconcile:Enabled` (false) للجردِ و`AutoRepair` (false) لليدِ | كلُّ `Radius:Reconcile:IntervalMinutes` = 60 د، 45 ث الأولى، وسقفُ `MaxRepairs` = 20 في الدورةِ | دورةٌ تسقطُ لا تُسقِطُ الحاويةَ: الانحرافُ باقٍ في القاعدةِ يُقرَأُ الدورةَ القادمةَ (`docs/runbooks/radius-drift-reconcile.md`) |
 
 قاعدةُ العملِ: عاملٌ يلمسُ العالمَ الخارجيَّ لا يُشعَّلُ بضربةِ نشرٍ، وعاملٌ يقرّرُ مالاً يجبُ أن يكونَ الإثباتُ عليهِ في البوابةِ قبلَ الإشعالِ (انظرْ `HrFridayGrantTests` و`UsageRollupTests`).
 

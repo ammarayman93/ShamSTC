@@ -652,6 +652,57 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// حالةُ هويةٍ واحدةٍ كما هي في radcheck الآن: أسطرٌ موجودةٌ؟ فيها سرٌّ؟ عليها
+        /// رفضٌ؟ وما سطرُ تاريخِها؟ الأربعةُ معاً هي ما تحتاجُهُ المُصالحةُ، فلا تُسألُ
+        /// البطاقةُ أربعةَ أسئلةٍ لكلِ اسمٍ — ثلاثُ مئةِ بطاقةٍ كانت ألفاً ومئتي رحلةٍ.
+        /// </summary>
+        public sealed class IdentityState
+        {
+            public string Username;
+            public bool HasCredentials;
+            public bool IsRejected;
+            public string Expiration;
+        }
+
+        /// <summary>
+        /// جردُ radcheck كاملاً بجملةٍ واحدةٍ: لكلِ اسمٍ سطرٌ، و«لا سطرَ» لا تظهرُ هنا لأنَّ
+        /// من لا سطرَ لهُ لا يُسألُ عنهُ. قائمةٌ فارغةٌ بعدَ IsReachable=true تعني جدولاً
+        /// خالياً حقّاً؛ ومعهَا false تعني أنَّ الجردَ مجهولٌ لا صفرٌ.
+        /// </summary>
+        public async Task<List<IdentityState>> GetIdentityStatesAsync()
+        {
+            var rows = new List<IdentityState>();
+            if (!HasDatabase) return rows;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    @"SELECT username,
+                             MAX(attribute IN ('Cleartext-Password','User-Password','Crypt-Password','NT-Password')),
+                             MAX(attribute = 'Auth-Type' AND value = 'Reject'),
+                             MAX(CASE WHEN attribute = 'Expiration' THEN value END)
+                      FROM radcheck GROUP BY username", conn);
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync())
+                {
+                    rows.Add(new IdentityState
+                    {
+                        Username = r.GetString(0),
+                        HasCredentials = !r.IsDBNull(1) && Convert.ToInt32(r.GetValue(1)) == 1,
+                        IsRejected = !r.IsDBNull(2) && Convert.ToInt32(r.GetValue(2)) == 1,
+                        Expiration = r.IsDBNull(3) ? null : r.GetString(3)
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetIdentityStatesAsync failed");
+            }
+            return rows;
+        }
+
+        /// <summary>
         /// هل لهذه الهوية بابٌ مفتوح في الشبكة الآن؟ Known=false هي تعذّرُ السؤال
         /// (قاعدة موصدة) لا غيابُ الحساب، فالحكمُ على الاسم بالجهل يمنع بيعاً صحيحاً.
         /// </summary>

@@ -17,6 +17,7 @@ namespace ISPSystem.Controllers
     {
         private readonly RadiusClientService _radiusClient;
         private readonly RadiusSessionService _sessions;
+        private readonly RadiusReconcileService _reconcile;
         private readonly SpeedBoostService _boosts;
         private readonly AuditService _audit;
         private readonly AppDbContext _context;
@@ -27,6 +28,7 @@ namespace ISPSystem.Controllers
         public RadiusController(
             RadiusClientService radiusClient,
             RadiusSessionService sessions,
+            RadiusReconcileService reconcile,
             SpeedBoostService boosts,
             AuditService audit,
             AppDbContext context,
@@ -36,6 +38,7 @@ namespace ISPSystem.Controllers
         {
             _radiusClient = radiusClient;
             _sessions = sessions;
+            _reconcile = reconcile;
             _boosts = boosts;
             _audit = audit;
             _context = context;
@@ -169,6 +172,48 @@ namespace ISPSystem.Controllers
                 $"و{report.OrphanTotal} هويةً بلا بطاقة");
             return Ok(ApiResponse<object>.Ok(report,
                 report.Fixed == 0 ? "لا شيء ليُضبط — الحدُّ مكتوبٌ حيث يجب" : $"ضُبط الحدّ لـ{report.Fixed} هوية"));
+        }
+
+        /// <summary>
+        /// مُصالحةُ اللوحةِ مع radcheck (#255 — البند 2.7): جردٌ لا كتابة. يُجيبُ عن
+        /// «كم باباً مفتوحاً على خطٍّ منتهٍ؟» و«كم مشتركاً دفعَ وبطاقتهُ مرفوضةٌ؟»
+        /// ويُسَمّي اليتامى بلا أن يمسَّ أحداً. للأدمن وحدَه: دفترُ البطاقاتِ كلِّها،
+        /// وليس لموظفِ مركزٍ أن يقرأَ أسماءَ جيرانِه.
+        /// </summary>
+        [HttpGet("reconcile")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetReconcile([FromQuery] int take = 50)
+        {
+            if (take is < 1 or > 500)
+                return BadRequest(ApiResponse<string>.Fail("عدد سجلات الجرد يجب أن يكون بين 1 و500"));
+            return Ok(ApiResponse<object>.Ok(await _reconcile.ReconcileAsync(false, take)));
+        }
+
+        /// <summary>
+        /// الكتابةُ محصورةٌ في ثلاثةِ أفعالٍ: قفلُ بابٍ مفتوحٍ على منتهٍ، ورفعُ رفضٍ عن
+        /// حيٍّ، وإعادةُ كتابةِ سطرِ Expiration. لا تُنشئُ حساباً ولا تلمسُ radreply ولا
+        /// تحذفُ هويةً — واليدُ تقفُ خلفَ Radius:Reconcile:AutoRepair، وسقفُ الدورةِ حاكمٌ
+        /// حتى معَها: من يفتحُ البابَينِ معاً لا يريدُ ثلاثَ مئةِ كتابةٍ في دقيقة.
+        /// </summary>
+        [HttpPost("reconcile/apply")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> ApplyReconcile([FromQuery] int take = 50)
+        {
+            if (take is < 1 or > 500)
+                return BadRequest(ApiResponse<string>.Fail("عدد سجلات الجرد يجب أن يكون بين 1 و500"));
+
+            var report = await _reconcile.ReconcileAsync(true, take);
+            var knobs = _reconcile.Knobs();
+            await _audit.Log("RadiusReconcile", "System", 0,
+                $"مُصالحةُ RADIUS: {report.Cards} بطاقةً، {report.Critical} حرجاً، " +
+                $"{report.Repaired} إصلاحاً من سقفِ {knobs.MaxRepairs}، {report.Failed} تعذّرَ، " +
+                $"{report.Deferred} أُجِّلَ، {report.OrphanTotal} هويةً بلا بطاقةٍ.");
+            return Ok(ApiResponse<object>.Ok(report,
+                report.Reachable
+                    ? report.Repaired == 0
+                        ? "لا شيءَ ليُصلَح — اللوحةُ وRADIUS متطابقانِ في حدودِ هذه الدورة"
+                        : $"أُصلِحَ {report.Repaired} بطاقةً"
+                    : "لم تُقرَأْ قاعدةُ RADIUS، فلا جردَ ولا كتابة"));
         }
 
         /// <summary>
