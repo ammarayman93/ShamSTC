@@ -351,6 +351,20 @@ services:
       Radius__Reconcile__MaxRepairs: ${RADIUS_RECONCILE_MAX_REPAIRS:-20}
       Radius__Reconcile__QuietMinutes: ${RADIUS_RECONCILE_QUIET_MINUTES:-10}
       Radius__Reconcile__DateToleranceMinutes: ${RADIUS_RECONCILE_DATE_TOLERANCE_MINUTES:-10}
+      # جالِبُ الجلساتِ البائتةِ (#256 — البند 2.6): أسطرُ radacct بلا Stop تحجزُ
+      # Simultaneous-Use وتُخطِئُ عدَّادَ «المتصلين»: خطٌّ واحدٌ أوقفَ ثلاثةً وتسعينَ
+      # حساباً اثنتي عشرةَ ليلةً. البابانِ مطفآنِ — Enabled للجردِ الدوريةِ وAutoClose
+      # لليدِ، لأنَّ إغلاقَ جلسةٍ حيّةٍ خطأٌ في الفوترةِ وفي الشاشةِ معاً. الإغلاقُ لا
+      # يقعُ إلا على سطرٍ أثبتَ راوترُهُ أنَّ صاحبَهُ ليسَ عنده، وسقفُ الدورةِ يمنعُ
+      # موجةً لو انقطعَ نفقٌ أو برجٌ فبدَا كلُّ سطرٍ عليهِ بائتاً.
+      Radius__StaleSessions__Enabled: ${RADIUS_STALE_ENABLED:-false}
+      Radius__StaleSessions__AutoClose: ${RADIUS_STALE_AUTO_CLOSE:-false}
+      Radius__StaleSessions__IntervalMinutes: ${RADIUS_STALE_INTERVAL_MINUTES:-10}
+      Radius__StaleSessions__StaleMinutes: ${RADIUS_STALE_QUIET_MINUTES:-15}
+      Radius__StaleSessions__MaxCloses: ${RADIUS_STALE_MAX_CLOSES:-200}
+      Radius__StaleSessions__AlertAt: ${RADIUS_STALE_ALERT_AT:-50}
+      Radius__StaleSessions__ScanRows: ${RADIUS_STALE_SCAN_ROWS:-300}
+      Radius__StaleSessions__TerminateCause: ${RADIUS_STALE_TERMINATE_CAUSE:-Stale-Timeout}
       # بابُ كشفِ الأسرارِ للأدمن (#275): موصدٌ افتراضياً لأنَّ ما خلفَهُ مفاتيحُ حيّة،
       # ولا يُفتَحُ إلا وقتَ الحاجةِ ثم يُوصَد — الشاشةُ تشرحُ الإطفاءَ ولا تشتكي منه.
       Secrets__RevealEnabled: ${SECRETS_REVEAL_ENABLED:-false}

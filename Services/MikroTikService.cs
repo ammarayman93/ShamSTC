@@ -1006,6 +1006,30 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// هل بابُ الـAPI مفتوحٌ أصلاً؟ يسألُهُ مُغلِقُ الجلساتِ البائتةِ قبلَ أن يُحاوِلَ
+        /// كلَّ علبةٍ على حِدَةٍ: مع «MikroTik:Enabled=false» لا إثباتَ من راوترٍ، والجوابُ
+        /// يُقالُ مرّةً في التقريرِ لا مئةُ استثناءٍ في السجلِّ.
+        /// </summary>
+        public bool IsApiEnabled => _enabled;
+
+        /// <summary>
+        /// عناوينُ ARP كما يراها الراوترُ نفسُهُ. قائمةٌ لا عدٌّ: من قرأَ ARPَ راوترٍ
+        /// مجاورٍ برهنَ حضوراً في غيرِ محلِّهِ، والفشلُ يُرمى لا يُرجَعُ صفراً — صفرُ
+        /// «لم نُجِبْ» و«لا أحدَ عندَنَا» حالتانِ، والثانيةُ وحدَها دليلُ غيابٍ.
+        /// </summary>
+        public async Task<List<string>> GetArpAddressesAsync(int deviceId)
+        {
+            var rows = GetDataRows(await ExecuteOnDeviceIdAsync(deviceId, "/ip/arp/print"));
+            var addresses = new List<string>(rows.Count);
+            foreach (var row in rows)
+            {
+                var address = GetValue(row, "address");
+                if (!string.IsNullOrWhiteSpace(address)) addresses.Add(address.Trim());
+            }
+            return addresses;
+        }
+
+        /// <summary>
         /// يجلب جلسات PPP الفعلية من كل الأجهزة المفعّلة بالتوازي.
         /// لا تُعامل نتيجة RADIUS كمصدر نهائي عندما استجاب الراوتر المرتبط،
         /// لأن سجل radacct قد يبقى مفتوحاً بعد انقطاع مفاجئ للعميل.

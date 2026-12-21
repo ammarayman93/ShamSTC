@@ -18,6 +18,7 @@ namespace ISPSystem.Controllers
         private readonly RadiusClientService _radiusClient;
         private readonly RadiusSessionService _sessions;
         private readonly RadiusReconcileService _reconcile;
+        private readonly StaleSessionService _stale;
         private readonly SpeedBoostService _boosts;
         private readonly AuditService _audit;
         private readonly AppDbContext _context;
@@ -29,6 +30,7 @@ namespace ISPSystem.Controllers
             RadiusClientService radiusClient,
             RadiusSessionService sessions,
             RadiusReconcileService reconcile,
+            StaleSessionService stale,
             SpeedBoostService boosts,
             AuditService audit,
             AppDbContext context,
@@ -39,6 +41,7 @@ namespace ISPSystem.Controllers
             _radiusClient = radiusClient;
             _sessions = sessions;
             _reconcile = reconcile;
+            _stale = stale;
             _boosts = boosts;
             _audit = audit;
             _context = context;
@@ -214,6 +217,60 @@ namespace ISPSystem.Controllers
                         ? "لا شيءَ ليُصلَح — اللوحةُ وRADIUS متطابقانِ في حدودِ هذه الدورة"
                         : $"أُصلِحَ {report.Repaired} بطاقةً"
                     : "لم تُقرَأْ قاعدةُ RADIUS، فلا جردَ ولا كتابة"));
+        }
+
+        /// <summary>
+        /// جردُ الجلساتِ البائتةِ (#256 — البند 2.6): كم سطراً مفتوحاً بلا Stop، وكم منها
+        /// حيٌّ عندَ راوترِهِ، وكم منها صامتٌ ولا سبيلَ لإثباتِ غيابِهِ. قراءةٌ لا تكتبُ:
+        /// لا تُغلَقُ حصةٌ من شاشةٍ بلا أن تُقرَأَ العلبةُ نفسُها. للأدمنِ وحدَهُ — أسماءُ
+        /// المشتركين وعناوينُهم على مستوىِ الشركةِ كلِّها.
+        /// </summary>
+        [HttpGet("stale-sessions")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> GetStaleSessions([FromQuery] int take = 100)
+        {
+            if (take is < 1 or > StaleSessionPolicy.MaxScanRows)
+                return BadRequest(ApiResponse<string>.Fail($"عدد سجلات الجرد يجب أن يكون بين 1 و{StaleSessionPolicy.MaxScanRows}"));
+
+            var report = await _stale.RunAsync(false, take);
+            var knobs = _stale.Knobs();
+            return Ok(ApiResponse<object>.Ok(report,
+                report.RadiusReachable
+                    ? $"{report.Ghosts} جلسةً مُثبَتةَ الغيابِ من {report.OpenRows} سطراً مفتوحاً، و{report.SilentUnproven} صامتاً بلا إثباتٍ " +
+                      $"(مهلةُ الصمتِ {knobs.StaleMinutes}د، سقفُ الدورةِ {knobs.MaxCloses}) — جردٌ لا إغلاق"
+                    : "لم تُقرَأْ قاعدةُ RADIUS، فلا جردَ"));
+        }
+
+        /// <summary>
+        /// اليدُ هنا إغلاقٌ محاسبيٌّ لسطرٍ واحدٍ بمفتاحِهِ، لا مسحُ أسماءٍ: لا يُمَسُّ سطرٌ
+        /// إلا إذا أجابتِ العلبةُ أنَّ صاحبَها ليسَ عندها، ولا تُغلَقُ أكثرَ من سقفِ الدورةِ،
+        /// ولا يُختلَعُ وقتُ الجلسةِ (Acct-Stop الحقيقيُّ يحملُ عدّادَ الراوترِ). تُكتَبُ
+        /// في auditlogs لأنَّ كلَّ سطرٍ يُغلَقُ هنا سؤالٌ عن فوترةٍ لا عن صحةِ شاشةٍ.
+        /// </summary>
+        [HttpPost("stale-sessions/close")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> CloseStaleSessions([FromQuery] int take = 100)
+        {
+            if (take is < 1 or > StaleSessionPolicy.MaxScanRows)
+                return BadRequest(ApiResponse<string>.Fail($"عدد سجلات الجرد يجب أن يكون بين 1 و{StaleSessionPolicy.MaxScanRows}"));
+
+            var report = await _stale.RunAsync(true, take);
+            var knobs = _stale.Knobs();
+            await _audit.Log("StaleSessions", "RadAcct", 0,
+                $"إغلاقٌ يدويٌّ للجلساتِ البائتةِ: {report.Closed} إغلاقاً من {report.Ghosts} شبحاً مُثبَتاً " +
+                $"({report.OpenRows} سطراً مفتوحاً، {report.SilentUnproven} صامتاً بلا إثباتٍ، {report.AlreadyClosed} سبقتْهُ الشبكةُ، " +
+                $"{report.SkippedByCeiling} فوقَ سقفِ {knobs.MaxCloses}، {report.Failed} تعذّرَ) " +
+                $"| مهلةُ صمتٍ {knobs.StaleMinutes}د وacctterminatecause={report.TerminateCause} | {report.Note}");
+
+            if (report.Alert != null)
+                await _audit.Log("StaleSessions", "RadAcct", 0, report.Alert, "Warning");
+
+            return Ok(ApiResponse<object>.Ok(report,
+                report.RadiusReachable
+                    ? report.Closed == 0
+                        ? "لم يُغلَقْ شيءٌ — لا شبحَ مُثبَتاً من راوترِهِ في حدودِ هذه الدورةِ"
+                        : $"أُغلِقَ {report.Closed} جلسةً مُثبَتةَ الغيابِ برأْيِ راوترِها"
+                    : "لم تُقرَأْ قاعدةُ RADIUS، فلا إغلاقَ"));
         }
 
         /// <summary>

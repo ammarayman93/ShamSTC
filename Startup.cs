@@ -161,6 +161,11 @@ services.AddHostedService<HrFridayGrantWorker>();
             // يعودُ خلفَ التحذيرِ، فالحلقةُ هي ما يُغلقُ تلكَ الدائرةَ. مُطفأةٌ افتراضياً
             // (Radius:Reconcile:Enabled) ويدُ الإصلاحِ مطفأةٌ وحدَها (AutoRepair) — أولُ جردٍ يُقرَأُ.
             services.AddHostedService<RadiusReconcileWorker>();
+            // جالِبُ الجلساتِ البائتةِ: مُطفأٌ باباً ويداً (Radius:StaleSessions:Enabled /
+            // :AutoClose). السبب أنَّ ما خلفَ البابِ سطرُ محاسبةٍ يُغلَقُ وحياةُ مشتركٍ على
+            // الشاشةِ: أولُ دورةٍ جردٌ يُقرَأُ من /api/radius/stale-sessions، والإغلاقُ
+            // لا يقعُ إلا على سطرٍ أثبتتِ العلبةُ نفسُها أنَّ صاحبَهُ ليسَ عندها.
+            services.AddHostedService<StaleSessionWorker>();
 
             // Singleton Services
             services.AddSingleton<JwtService>();
@@ -177,6 +182,11 @@ services.AddHostedService<HrFridayGrantWorker>();
             // مُصالحةُ RADIUS نطاقاً: تقرأُ DbContext مرةً في الدورةِ، والعاملُ الخلفيُّ
             // يفتحُ نطاقَهُ بنفسِهِ كما يفعلُ رقيبُ الحِصصِ.
             services.AddScoped<RadiusReconcileService>();
+            // مُثبِتُ الحضورِ على العلبةِ: طبقةُ سؤالٍ واحدةٌ (PPP/HotSpot + ARP) يستعملُها
+            // الجردُ اليدويُّ والحلقةُ الخلفيةُ معاً، فلا يُغلَقُ سطرٌ برأيِ شاشةٍ ولا برأيٍ
+            // ثانٍ مختلفٍ عن رأيِ اللوحةِ.
+            services.AddScoped<INasPresenceProbe, MikroTikNasPresenceProbe>();
+            services.AddScoped<StaleSessionService>();
             services.AddScoped<RadiusClientService>();
             services.AddScoped<AuditService>();
             services.AddScoped<InvoiceService>();

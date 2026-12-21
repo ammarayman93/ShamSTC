@@ -1409,8 +1409,101 @@ namespace ISPSystem.Services
 
         // ========== فصل الجلسة (إغلاق محاسبي + Reject) ==========
         /// <summary>
-        /// إغلاق كل حلقة محاسبية مفتوحة للمستخدم، بعدد الأسطر المغلقة. العدد مطلوب
-        /// للوحة الجلسات: «فصلتُ» عن مستخدمٍ لا جلسة له ليست نجاحاً.
+        /// إغلاق حلقةٍ محاسبيةٍ واحدةٍ بعمرٍ يكفي: المفتاحُ هو الهدفُ لا اسمُ المستخدم،
+        /// وشرطُ «لم تُغلَقْ» وشرطُ «صمتَتِ المحاسبةُ» داخلَ العبارةِ لا خارجَها.
+        ///
+        /// لماذا لا يكفي `WHERE username = …`؟ لأنَّهُ يُغلقُ كلَّ أسطرِ الاسمِ — منهُا خطٌّ
+        /// على برجٍ آخرَ لم يُسأَلْ، ومنهُا جلسةٌ بدأتْ بعدَ لقطةِ الراوترِ بثوانٍ. البندُ 2.6
+        /// كلُّهُ قائمٌ على أنَّ الإغلاقَ فرديٌّ ومُثبَتٌ: لا سطرَ يُقفلُ بغيرِ مفتاحِهِ، ولا
+        /// سطرَ لم يصمتْ مهلتَهُ بساعةِ القاعدةِ نفسِها لا بساعةِ الحاويةِ. المقياسُ
+        /// `acctupdatetime` (وإلا البدايةُ): هو آخرُ ما سمعَهُ المحاسبُ من الجلسةِ، والمحاسبةُ
+        /// عندَنا دوريةٌ بالوقتِ (Acct-Interim-Interval=60 في Access-Accept)، فصمتٌ طويلٌ
+        /// علامةُ انقطاعٍ فعليةٍ — لا دليلٌ عليهِ، لأنَّ نفقاً ساقطاً يَصِمُ أسطرَ أبراجٍ
+        /// كاملةٍ وجلساتُها حيّةٌ على الهواءِ.
+        ///
+        /// لا تُختلَعُ هنا دقائقُ الجلسةِ ولا بايتاتُها: Stop الحقيقيُّ يحملُ عدّادَ الراوترِ،
+        /// ومن يكتبُ مدةً عندَ الإغلاقِ يُحاسبُ مشتركاً على وقتٍ لم يُمضِه. رجوعُ صفرٍ يعني
+        /// أنَّ الشبكةَ سبقتْنا بسطرِ Stop أو أنَّ السطرَ لم يصمتْ بعدُ — «لم يُغلَقْ منّا»
+        /// لا «فشلتِ الكتابةُ».
+        /// </summary>
+        public async Task<int> CloseGhostSessionAsync(
+            long radAcctId, int quietMinutes, string terminateCause = StaleSessionPolicy.DefaultTerminateCause)
+        {
+            if (!HasDatabase || radAcctId <= 0) return 0;
+            var quiet = StaleSessionPolicy.ClampStaleMinutes(quietMinutes);
+            var cause = StaleSessionPolicy.NormalizeCause(terminateCause);
+            await using var conn = new MySqlConnection(_connectionString);
+            await conn.OpenAsync();
+            await using var cmd = new MySqlCommand(
+                @"UPDATE radacct SET acctstoptime = NOW(),
+                  acctterminatecause = @cause
+                  WHERE radacctid = @id AND acctstoptime IS NULL
+                    AND acctstarttime IS NOT NULL
+                    AND COALESCE(acctupdatetime, acctstarttime) <= NOW() - INTERVAL @quiet MINUTE", conn);
+            cmd.Parameters.AddWithValue("@id", radAcctId);
+            cmd.Parameters.AddWithValue("@quiet", quiet);
+            cmd.Parameters.AddWithValue("@cause", cause);
+            return await cmd.ExecuteNonQueryAsync();
+        }
+
+        /// <summary>
+        /// الأسطرُ المفتوحةُ في radacct بمفاتيحِها: المُغلِقُ لا يعملُ بالاسمِ، و«كم سطرٌ
+        /// بلا إغلاقٍ» سؤالٌ يُجابُ عنهُ بعدٍّ لا بسردِ دفترٍ في الاستجابةِ.
+        /// </summary>
+        public async Task<List<OpenRadacctRow>> GetOpenRadacctRowsAsync(int take)
+        {
+            var rows = new List<OpenRadacctRow>();
+            if (!HasDatabase || take <= 0) return rows;
+            try
+            {
+                await using var conn = new MySqlConnection(_connectionString);
+                await conn.OpenAsync();
+                await using var cmd = new MySqlCommand(
+                    @"SELECT radacctid, username, nasipaddress, framedipaddress,
+                             acctstarttime, acctupdatetime, acctsessiontime
+                      FROM radacct
+                      WHERE acctstoptime IS NULL
+                      ORDER BY acctstarttime ASC, radacctid ASC
+                      LIMIT @take", conn);
+                cmd.Parameters.AddWithValue("@take", take);
+                await using var r = await cmd.ExecuteReaderAsync();
+                while (await r.ReadAsync())
+                {
+                    rows.Add(new OpenRadacctRow
+                    {
+                        Id = r.IsDBNull(0) ? 0 : Convert.ToInt64(r.GetValue(0)),
+                        Username = r.IsDBNull(1) ? null : r.GetString(1),
+                        NasIp = r.IsDBNull(2) ? null : r.GetString(2),
+                        Ip = r.IsDBNull(3) ? null : r.GetString(3),
+                        StartedAt = r.IsDBNull(4) ? null : r.GetDateTime(4),
+                        LastUpdate = r.IsDBNull(5) ? null : r.GetDateTime(5),
+                        SessionSeconds = r.IsDBNull(6) ? null : Convert.ToInt64(r.GetValue(6))
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "GetOpenRadacctRowsAsync failed");
+            }
+            return rows;
+        }
+
+        /// <summary>سطرٌ مفتوحٌ في radacct، بالأسئلةِ التي تُطلَبُ قبلَ أيِّ إغلاقٍ فقط.</summary>
+        public class OpenRadacctRow
+        {
+            public long Id { get; set; }
+            public string Username { get; set; }
+            public string NasIp { get; set; }
+            public string Ip { get; set; }
+            public DateTime? StartedAt { get; set; }
+            public DateTime? LastUpdate { get; set; }
+            public long? SessionSeconds { get; set; }
+        }
+
+        /// <summary>
+        /// إغلاق محاسبي لجلسات الاسم كلِّها بـ Admin-Reset. بقيَ للوحةِ الجلساتِ حيثُ
+        /// يريدُ الموظفُ قطعَ اسمٍ بعينِهِ، وهو ليس مُغلِقَ البائتةِ: هذا يُغلِقُ ما لم
+        /// يُثبَتَ غيابُهُ من الراوترِ، وذاك يُغلِقُ بقرارِ موظفٍ على الاسمِ كلِّهِ.
         /// </summary>
         public async Task<int> CloseOpenSessions(string username)
         {
