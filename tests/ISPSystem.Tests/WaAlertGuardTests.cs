@@ -11,8 +11,9 @@ namespace ISPSystem.Tests
     /// عقدُ قناةِ الإنذارِ التشغيليِّ: <c>wa-bridge/bridge.py</c> و
     /// <c>wa-bridge/notify_cli.py</c> و<c>wa-bridge/Dockerfile</c> و
     /// <c>Scripts/notify-wa.sh</c> و<c>Scripts/cert-expiry-check.sh</c> و
-    /// <c>Scripts/disk-check.sh</c> و<b>docker-compose.yml</b>.
-    /// البابُ يمسُّ عالَمَينِ لا واحدَ (رقمُ مشغّلٍ في واتسابٍ، وشهادةٌ وقرصٌ على
+    /// <c>Scripts/disk-check.sh</c> و<c>Scripts/check-radius-rejects.sh</c> و
+    /// <b>docker-compose.yml</b> ودليلُ الجدولةِ.
+    /// البابُ يمسُّ عالَمَينِ لا واحدَ (رقمُ مشغّلٍ في واتسابٍ، وشهادةٌ وقرصٌ ورفضٌ على
     /// المضيفِ)، ولا اختبارَ وحدةٍ آخرَ يراهُ: إذا اتَّسَعت قائمةُ مَن يُنذِر، أو صارَ
     /// القرارُ على ترويسةٍ بدلَ عنوانِ الاتصالِ، أو تُرِكَ جسمُ الطلبِ في الشبكةِ قبلَ
     /// الردِّ، أو سرَبَ رقمُ المشغّلِ في مخرَجٍ — فالنظامُ يبقى أخضرَ والإنذاراتُ
@@ -240,6 +241,102 @@ namespace ISPSystem.Tests
             Assert.True(hits.Count == 0,
                 "فحصُ القرصِ لامستْ يَدُهُ شيئاً (" + string.Join("، ", hits) + "): هو عينٌ لا يدٌ — " +
                 "ما يُحذَفُ يُختارُ في docs/runbooks/backup-restore.md لا من cron يجرى بلا شاهدٍ.");
+        }
+
+        // ── أ.10: مَن يرفُضُ، وبأيِّ صنفٍ يُنبَّهُ ───────────────────────────
+
+        [Fact]
+        public void RejectProbeGatesOnClassesNotOnTheRawTotal()
+        {
+            // عتبةُ المالكِ الحرفيةُ (ألفُ رفضٍ/ساعةٍ) تُتجاوَزُ كلَّ ساعةٍ اليومَ: قيسَ
+            // 2026-12-21 **2,478 رفضاً في 60 دقيقةً**، جُلُّها اشتراكٌ منتهٍ يُعيدُ الطلبَ.
+            // فمن جعلَ المجموعَ بوّابةً أكلَ رصيدَ الإنذاراتِ اليوميَّ (200) وسكِتَ عن
+            // العطلِ الحقيقيِّ — وهو ثمانيةُ رفضاتٍ لحساباتٍ ساريةِ التاريخِ.
+            var script = RepoFile("Scripts", "check-radius-rejects.sh");
+            foreach (var key in new[]
+                     {
+                         "WINDOW_MINUTES", "REJECT_WARN", "REJECT_CRIT", "VALID_REJECT_WARN",
+                         "VALID_REJECT_CRIT", "UNKNOWN_NAME_WARN", "UNKNOWN_NAME_CRIT", "WA_NOTIFY"
+                     })
+            {
+                Assert.Contains(key, script, StringComparison.Ordinal);
+            }
+
+            // المصدرُ جدولٌ لا سجلٌّ يدورُ أو يمتلئُ قرصَهُ: عدٌّ من `radpostauth` بنافذةٍ.
+            Assert.Contains("from radpostauth", script, StringComparison.Ordinal);
+            Assert.Contains("now() - interval ${window} minute", script, StringComparison.Ordinal);
+
+            // الأصنافُ الأربعةُ في تمريرةٍ واحدةٍ: بطاقةٌ ترفضُ صراحةً، ومنتهٍ، ومجهولٌ، وسارٍ.
+            Assert.Contains("substring_index(username,'@',1)", script, StringComparison.Ordinal);
+            Assert.Contains("value='Reject'", script, StringComparison.Ordinal);
+            // `Expiration` نصٌّ («01 Aug 2026 00:00:00»): المقارنةُ الحرفيةُ تُقلِبُ السارِيَ منتهٍ.
+            Assert.Contains("str_to_date(value,'%d %b %Y %H:%i:%s')", script, StringComparison.Ordinal);
+            Assert.Contains("\"$valid\" -ge \"$valid_crit\"", script, StringComparison.Ordinal);
+            Assert.Contains("\"$unknown_names\" -ge \"$name_crit\"", script, StringComparison.Ordinal);
+
+            // المجموعُ لا يحكمُ إلا باستدعاءٍ صريحٍ من مشغّلٍ يقظٍ.
+            Assert.Contains("--total-gate", script, StringComparison.Ordinal);
+            var totals = script.Replace("\r\n", "\n").Split('\n')
+                .Where(l => l.Contains("\"$rejects\" -ge")).ToList();
+            Assert.True(totals.Count > 0,
+                "لم يعُدِ المجموعُ مذكوراً في السُّلَّمِ — اختلَّ العقدُ الذي يُقرَأُ عليهِ هذا الحارسُ.");
+            Assert.True(totals.All(l => l.Contains("total_gate")),
+                "المجموعُ يحكمُ بغيرِ --total-gate: الفحصُ يوقظُ المشغّلَ كلَّ ساعةٍ على رقمٍ هو خطُّ " +
+                "الأساسِ، فلا يبقى رصيدٌ للإنذارِ في الساعةِ التي يسقطُ فيها شيءٌ حقّاً.");
+
+            // «لم نقرأْ» ليستْ «لا رفضَ»: خروجٌ 3 معَ إنذارٍ، لا صمتٌ أخضرُ.
+            Assert.True(Regex.IsMatch(script, @"تعذّرَ قراءةُ[\s\S]{0,320}exit 3"),
+                "سقوطُ القاعدةِ لم يعُدْ يُرىَ مفشولاً: فحصٌ يرجعُ ناجحاً حين لا يقرأُ يطمئنُ " +
+                "المشغّلَ إلى الشيءِ الذي يجبُ أن يُقلِقَهُ.");
+            // الإنذارُ يحملُ المستوىَ الذي قرّرَهُ السُّلَّمُ، لا «info» ثابتةً تُطفِئُ الفجواتِ.
+            Assert.Contains("\"$HERE/notify-wa.sh\" \"$level\"", script, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void RejectProbeIsAnEyeAndCarriesNoSecretOnTheCommandLine()
+        {
+            var script = RepoFile("Scripts", "check-radius-rejects.sh");
+            var writes = new[]
+            {
+                @"(?i)\bupdate\b", @"(?i)\binsert\b", @"(?i)\bdelete\b", @"(?i)\balter\b",
+                @"(?i)\bdrop\b", @"(?i)\btruncate\b", @"^\s*rm\s", "docker run", "radclient", "systemctl"
+            };
+            var hits = writes.Where(p => Regex.IsMatch(script, p, RegexOptions.Multiline)).ToList();
+            Assert.True(hits.Count == 0,
+                "فحصُ الرفضِ لامستْ يَدُهُ شيئاً (" + string.Join("، ", hits) + "): هو عينٌ — قرارُ " +
+                "الإغلاقِ في radius-down.md §٦ وقرارُ من يُبلَّغُ في notify-wa.sh، لا في سكربتِ العدِّ.");
+
+            // كلمةُ المرورِ تُقرَأُ من بيئةِ الحاويةِ نفسِها. كلّ `$MYSQL_ROOT_PASSWORD` لا بدَّ أن
+            // يسبقَهُ `\`: بلاهُ يتمدّدُ على المضيفِ — حيثُ لا قيمةَ لهُ — فيصيرُ الدخولُ بلا سرٍّ.
+            Assert.Contains("MYSQL_ROOT_PASSWORD", script, StringComparison.Ordinal);
+            Assert.Empty(Regex.Matches(script, @"(?<!\\)\$MYSQL_ROOT_PASSWORD"));
+            Assert.DoesNotContain("mysql -p", script, StringComparison.Ordinal);
+
+            // اسما القاعدةِ والحاويةِ يدخلانِ صدفَ الحاويةِ، فهما اليومَ حرفٌ ورقمٌ و_ و. و- فقط.
+            Assert.Contains("*[!A-Za-z0-9_-]*", script, StringComparison.Ordinal);
+            Assert.Contains("*[!A-Za-z0-9_.-]*", script, StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public void RejectProbeIsScheduledAndTheDeviationWrittenDown()
+        {
+            // التوثيقُ هنا جزءٌ من العقدِ: بوّابةٌ لا سطرَ cron لها عينٌ لا تراهَا، وانحرافٌ عن
+            // نصِّ التكليفِ لا يُكتَبُ سببُهُ يتحوّلُ «خطأً» في أولِ مراجعةٍ بعدَ سنةٍ.
+            var alerts = RepoFile("docs", "runbooks", "monitoring-alerts.md");
+            var cron = Regex.Matches(alerts, @"(?m)^\d[^\n]*check-radius-rejects\.sh[^\n]*$").Cast<Match>().ToList();
+            Assert.True(cron.Count == 1,
+                "فحصُ الرافضينَ غيرُ مجدولٍ جدولةً واحدةً في §٣ — بلا cron لا إنذارَ، وبسطرينِ " +
+                "يتضاربُ القياسُ معَ النافذةِ.");
+            Assert.Contains("--window 60", cron[0].Value, StringComparison.Ordinal);
+            Assert.True(Regex.IsMatch(alerts, @"\|\s*`check-radius-rejects\.sh`\s*\|"),
+                "رموزُ خروجِ الفحصِ ليس لها صفٌّ في §٤: المشغّلُ يقرّرُ من الجدولِ لا من السجلِّ.");
+            Assert.Contains("radpostauth_authdate_idx", alerts, StringComparison.Ordinal);
+
+            var runbook = RepoFile("docs", "runbooks", "radius-down.md");
+            Assert.Contains("Scripts/check-radius-rejects.sh", runbook, StringComparison.Ordinal);
+            Assert.Contains("--total-gate", runbook, StringComparison.Ordinal);
+            // الرقمُ الذي يشرحُ لماذا لا تُقسُ صنفَ «السارِيَ» على يومٍ كاملٍ.
+            Assert.Contains("63,429", runbook, StringComparison.Ordinal);
         }
 
         private static string ServiceBlock(string compose, string serviceName)

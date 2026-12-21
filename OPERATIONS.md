@@ -197,12 +197,13 @@ bash qa/run-tests.sh all        # الخلفيّةُ ثم الواجهةُ
 | `Scripts/notify-wa.sh` | بلا حاويةٍ عاملةٍ يخرجُ 1 بصوتٍ عالٍ — الفحصُ الذي لا يصلُ يجبُ أن يُرى مفشولاً لا ناجحاً |
 | `Scripts/cert-expiry-check.sh` | يسألُ الطرفَ الحيَّ (`openssl s_client`) لا ملفاتِ Caddy: ملفٌ جديدٌ لم يُحمَّلْ شهادةٌ ميتةٌ عندَ البابِ |
 | `Scripts/disk-check.sh` | `df -P` و`df -Pi` معاً: مساحةٌ حرةٌ كافيةٌ وعقدَ inodes ممتلئٌ يمنعُ الكتابةَ مثلَها، ولا يحذفُ شيئاً أبداً |
+| `Scripts/check-radius-rejects.sh` | يعدُّ من `radpostauth` بنافذةٍ زمنيةٍ ثمَّ يُصنِّفُ الرفضَ أربعةَ أصنافٍ، ولا يحكمُ بالمجموعِ إلا معَ `--total-gate`: 2,478 رفضاً في الساعةِ خطُّ أساسٍ مقيسٌ، والعطلُ هو الرفضُ لحسابٍ سارٍ (8 في الساعةِ) — `SELECT` واحدٌ لا كتابةَ في `radcheck`، ولا حكمَ حين تسقطُ القاعدةُ (خروجٌ 3) |
 
-الحارسُ `WaAlertGuardTests` (تسعةُ فحوصٍ) يقرأُ الملفاتَ المصدريّةَ نفسها، لأنَّ الخطأَ في
+الحارسُ `WaAlertGuardTests` (أحدَ عشرَ فحصاً) يقرأُ الملفاتَ المصدريّةَ نفسها، لأنَّ الخطأَ في
 هذهِ القناةِ صامتٌ: لا اختبارَ وحدةٍ آخرَ يلمسُ رقمَ مشغّلٍ ولا قرصَ مضيفٍ. وسلوكُ البابِ
 نفسِهِ مقيسٌ في `wa-bridge/test_notify.py` — 29 اختباراً خارجَ بوابةِ dotnet (تُجرى وحدها:
 `cd wa-bridge && python -X utf8 test_notify.py`).
 
 ما لا يفعَلُهُ النظامُ: لا ينشرُ منفذاً للجسرِ على المضيفِ، ولا يوسّعُ `WA_NOTIFY_NETS`
 (حلقةُ الوصولِ فقط)، ولا يحذفُ ملفاً ليُفرِّغَ قرصاً، ولا يجدّدُ شهادةً. التركيبُ وجدولةُ
-الفحصينِ ورموزُ الخروجِ في [docs/runbooks/monitoring-alerts.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/monitoring-alerts.md).
+الفحوصِ ورموزُ الخروجِ في [docs/runbooks/monitoring-alerts.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/monitoring-alerts.md).
