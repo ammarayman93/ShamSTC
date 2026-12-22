@@ -43,6 +43,32 @@ namespace ISPSystem.Controllers
             return Ok(ApiResponse<object>.Ok(Shape(link)));
         }
 
+        /// <summary>
+        /// بطاقاتُ الراديو التي هي أطرافُ PTP فعلاً — تُعرضُ قبلَ أن يدخلَ أحدٌ اسمَها، ولا
+        /// تُنشِئُ وصلةً: الاقترانُ بين بطاقتينِ قرارُ مشغّلٍ لا استنتاجُ سيرفرٍ.
+        /// </summary>
+        [HttpGet("discover")]
+        [HasPermission("ptp.view")]
+        public async Task<IActionResult> Discover([FromQuery] int? towerId, [FromQuery] string search,
+            [FromQuery] bool onlyUnlinked = false)
+        {
+            var devices = await _service.DiscoverAsync(towerId, search, onlyUnlinked);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                devices,
+                generatedAt = DateTime.Now,
+                staleMinutes = PtpLinkService.StaleMinutes,
+                summary = new
+                {
+                    total = devices.Count,
+                    unlinked = devices.Count(d => !d.IsLinked),
+                    linked = devices.Count(d => d.IsLinked),
+                    stale = devices.Count(d => d.IsStale),
+                    readFromBox = devices.Count(d => d.PtpRead)
+                }
+            }));
+        }
+
         [HttpPost]
         [HasPermission("ptp.manage")]
         public async Task<IActionResult> CreateLink([FromBody] PtpLinkRequest req)

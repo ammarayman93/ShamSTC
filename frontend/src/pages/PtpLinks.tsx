@@ -21,6 +21,16 @@ const STATUS_LABEL: Record<string, string> = {
   Online: 'حيّ', Offline: 'منقطع', Degraded: 'متدهور', Unknown: 'لم تُقرأ',
 };
 
+// بطاقةُ الراديو تجيبُ بأسماءِ حالتِها لا بأسماءِ الوصلة: «Unreachable» غيرُ «Offline»،
+// فالأولى انقطاعُ قراءةٍ والثانية انقطاعُ هواءٍ — تمزيقُهُما كذبةٌ على الشاشةِ.
+const DEVICE_LABEL: Record<string, string> = {
+  Online: 'حيّ', Unreachable: 'لا يُجاب', Rejected: 'مرفوض', NeedsConfig: 'بلا إعداد', Unknown: 'لم تُقرأ',
+};
+
+const DEVICE_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
+  Online: 'success', Unreachable: 'error', Rejected: 'warning', NeedsConfig: 'warning', Unknown: 'info',
+};
+
 const ROLES = [
   { value: 'Unknown', label: 'لم يُحدّد' },
   { value: 'Backbone', label: 'عمود فقري — بين الأبراج' },
@@ -59,6 +69,10 @@ export default function PtpLinks() {
   const [form, setForm] = useState<any>(emptyForm);
   const [clear, setClear] = useState<any>({});
   const [saving, setSaving] = useState(false);
+  const [candidates, setCandidates] = useState<any[]>([]);
+  const [candSummary, setCandSummary] = useState<any>(null);
+  const [candLoading, setCandLoading] = useState(false);
+  const [onlyUnlinked, setOnlyUnlinked] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -97,8 +111,36 @@ export default function PtpLinks() {
     }
   };
 
+  // الاكتشافُ قراءةٌ فقط: السيرفرُ يَعرض ما في البطاقةِ وما أجابت به العلبةُ، ولا يَصنعُ
+  // وصلةً ولا يقرنُ بطاقتينِ — الاقترانُ قرارُ مشغّلٍ لأنَّ اسمَي طرفٍ متقاربينِ لا يبرهنانِ
+  // أنَّهما موجّهانِ أحدهما نحو الآخر.
+  const loadCandidates = async () => {
+    setCandLoading(true);
+    try {
+      const res = await api.get('/network/ptp-links/discover', {
+        params: {
+          towerId: towerFilter || undefined,
+          search: search || undefined,
+          onlyUnlinked: onlyUnlinked || undefined,
+        },
+      });
+      const d = res.data?.data;
+      setCandidates(Array.isArray(d?.devices) ? d.devices : []);
+      setCandSummary(d?.summary ?? null);
+    } catch (e: any) {
+      setCandidates([]);
+      setCandSummary(null);
+      setError(e.response?.data?.message || 'فشل اكتشاف أجهزة PTP');
+    } finally {
+      setCandLoading(false);
+    }
+  };
+
   useEffect(() => { load(); }, [towerFilter, status]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { loadCandidates(); }, [towerFilter, onlyUnlinked]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { loadTowers(); loadRadioOptions(); }, []);
+
+  const reload = () => { load(); loadCandidates(); };
 
   const counts = useMemo(() => links.reduce((a: any, l) => {
     a[l.status] = (a[l.status] || 0) + 1;
@@ -126,6 +168,21 @@ export default function PtpLinks() {
       fromPassword: false, toPassword: false, fromUnlockKey: false, toUnlockKey: false,
     });
     setEditing(l);
+  };
+
+  // من المرشّحِ إلى النموذجِ: نُعبّئُ الطرفَ الأولَ بما تعرفه البطاقةُ فقط، ويظلُّ الطرفُ
+  // الثاني والسعةُ والمسافةُ كتابةَ مشغّلٍ — لا يستنتجُ السيرفرُ وصلةً لم يرها.
+  const startFromCandidate = (c: any) => {
+    openCreate();
+    setForm((f: any) => ({
+      ...f,
+      name: f.name || `${c.name} ← `,
+      fromDeviceId: c.deviceId ?? '',
+      fromTowerSiteId: c.towerSiteId ?? '',
+      fromModel: c.model ?? '',
+      fromIp: c.managementIp ?? '',
+    }));
+    setSuccess('');
   };
 
   const secretField = (key: string, label: string, saved: boolean) => (
@@ -172,7 +229,7 @@ export default function PtpLinks() {
       else await api.post('/network/ptp-links', payload);
       setSuccess(editing.id ? 'تم تحديث الوصلة' : 'تمت إضافة الوصلة');
       setEditing(null);
-      load();
+      reload();
     } catch (e: any) {
       setError(e.response?.data?.message || 'فشل الحفظ');
     } finally {
@@ -185,7 +242,7 @@ export default function PtpLinks() {
     try {
       await api.delete(`/network/ptp-links/${id}`);
       setSuccess('تم حذف الوصلة');
-      load();
+      reload();
     } catch (e: any) {
       setError(e.response?.data?.message || 'فشل الحذف');
     }
@@ -283,8 +340,8 @@ export default function PtpLinks() {
           </TextField>
           <TextField size="small" placeholder="بحث بالاسم أو IP أو الرقم التسلسلي" value={search}
             onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && load()} />
-          <IconButton onClick={load}><RefreshIcon /></IconButton>
+            onKeyDown={(e) => e.key === 'Enter' && reload()} />
+          <IconButton onClick={reload}><RefreshIcon /></IconButton>
           <Button variant="contained" startIcon={<AddIcon />} onClick={openCreate}>وصلة جديدة</Button>
         </Box>
       </Box>
@@ -300,6 +357,84 @@ export default function PtpLinks() {
             variant={status === s ? 'filled' : 'outlined'} onClick={() => setStatus(s)} />
         ))}
       </Box>
+
+      <Paper sx={{ borderRadius: 3, mb: 2 }}>
+        <Box display="flex" justifyContent="space-between" alignItems="center" px={2} pt={1.5} flexWrap="wrap" gap={1}>
+          <Box>
+            <Typography variant="subtitle1" fontWeight={700}>أجهزة PTP المكتشَفة</Typography>
+            <Typography variant="caption" color="text.secondary">
+              {candSummary
+                ? `${candSummary.total} بطاقةٌ تصلح طرفاً لوصلة — منها ${candSummary.unlinked} بلا وصلة، `
+                  + `و${candSummary.readFromBox} أجابتِ العلبةُ نفسُها بوضع PTP، و${candSummary.stale} بلا قراءةٍ حديثة`
+                : 'لم تُقرأ البطاقاتُ بعد'}
+            </Typography>
+          </Box>
+          <Box display="flex" gap={1} alignItems="center">
+            <Chip size="small" color="info" label="بلا وصلة فقط"
+              variant={onlyUnlinked ? 'filled' : 'outlined'} onClick={() => setOnlyUnlinked(!onlyUnlinked)} />
+            <Button size="small" startIcon={<RefreshIcon />} onClick={loadCandidates}>إعادة الاكتشاف</Button>
+          </Box>
+        </Box>
+        {candLoading ? <Box p={2}><LinearProgress /></Box> : (
+          <Table size="small">
+            <TableHead>
+              <TableRow>
+                <TableCell>الجهاز</TableCell>
+                <TableCell>البرج</TableCell>
+                <TableCell>الوضع من العلبة</TableCell>
+                <TableCell>الحالة</TableCell>
+                <TableCell>آخر قراءة</TableCell>
+                <TableCell>الوصلات المسجَّلة</TableCell>
+                <TableCell>لماذا يظهر</TableCell>
+                <TableCell align="center">إجراء</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {candidates.length === 0 ? (
+                <TableRow><TableCell colSpan={8} align="center">
+                  {candLoading ? 'جارٍ القراءة…' : 'لا بطاقاتُ تُصلح أطرافاً لوصلة PTP'}
+                </TableCell></TableRow>
+              ) : candidates.map((c) => (
+                <TableRow key={c.deviceId} hover>
+                  <TableCell>
+                    <Typography variant="body2" fontWeight={600}>{c.name}</Typography>
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      {[c.vendor, c.model, c.managementIp].filter(Boolean).join(' · ') || '—'}
+                    </Typography>
+                    {c.parentDeviceId && (
+                      <Typography variant="caption" color="text.secondary" display="block">
+                        يتبع {c.parentDeviceName || '—'}{c.parentTowerName ? ` على ${c.parentTowerName}` : ''}
+                      </Typography>
+                    )}
+                  </TableCell>
+                  <TableCell>{c.towerName || <Chip size="small" color="warning" label="بلا برج" />}</TableCell>
+                  <TableCell>{c.mode || '—'}</TableCell>
+                  <TableCell><Chip size="small" color={DEVICE_COLOR[c.status] || 'default'} label={DEVICE_LABEL[c.status] || c.status} /></TableCell>
+                  <TableCell>
+                    <Typography variant="caption">{shortDate(c.lastReadAt)}</Typography>
+                    {c.isStale && (
+                      <Typography variant="caption" color="text.secondary" display="block">قديمة — تُقرأ العلبةُ من جديد</Typography>
+                    )}
+                  </TableCell>
+                  <TableCell>
+                    {c.links?.length ? c.links.map((k: any) => (
+                      <Box key={k.linkId} display="flex" gap={0.5} alignItems="center">
+                        <Typography variant="caption">{k.side === 'From' ? '→' : '←'} {k.peerName || k.linkName}</Typography>
+                        <Chip size="small" variant="outlined" color={STATUS_COLOR[k.status] || 'default'}
+                          label={STATUS_LABEL[k.status] || k.status} />
+                      </Box>
+                    )) : <Typography variant="caption" color="text.secondary">لا شيء</Typography>}
+                  </TableCell>
+                  <TableCell><Typography variant="caption">{c.reason}</Typography></TableCell>
+                  <TableCell align="center">
+                    <Button size="small" onClick={() => startFromCandidate(c)}>ابدأ وصلةً منه</Button>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Paper>
 
       <Paper sx={{ borderRadius: 3 }}>
         {loading ? <Box p={4}><LinearProgress /></Box> : (
