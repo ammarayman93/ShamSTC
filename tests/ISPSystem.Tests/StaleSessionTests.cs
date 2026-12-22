@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using ISPSystem.Services;
+using Microsoft.Extensions.Logging;
 using Xunit;
 
 namespace ISPSystem.Tests
@@ -107,9 +108,10 @@ namespace ISPSystem.Tests
             int staleMinutes = Quiet,
             int alertAt = StaleSessionPolicy.DefaultAlertAt,
             string cause = null,
-            bool mikroTikEnabled = true)
+            bool mikroTikEnabled = true,
+            ILogger logger = null)
             => StaleSessionService.RunAsync(rows, answers, apply, close, 300, maxCloses,
-                staleMinutes, Now, CancellationToken.None, null, mikroTikEnabled, alertAt, cause);
+                staleMinutes, Now, CancellationToken.None, logger, mikroTikEnabled, alertAt, cause);
 
         // ── الحكمُ: الصمتُ مرشَّحٌ، والراوترُ هو الدليلُ ──────────────────────
 
@@ -312,6 +314,67 @@ namespace ISPSystem.Tests
             Assert.Equal(0, calls);
             Assert.True(r.Apply == false);
             Assert.Contains("جردٌ لا إغلاقٌ", r.Note, StringComparison.Ordinal);
+        }
+
+        // ── #279: الجردُ لا يسكتُ ──────────────────────────────────────────────
+
+        [Fact]
+        public async Task CensusCycleWritesItsLineNamedWithTheMode()
+        {
+            // العلةُ المقيسةُ: في وضعِ الجردِ كانتِ الرسالةُ تُرسَلُ إلى اللوحةِ والمشغّلِ ولا
+            // تُكتَبُ في السجلِّ، فمن قلّبَ `docker logs` بعدَ ليلةٍ يسألُ «دارتِ الدورةُ؟» لا
+            // يجدُ أثراً، ويقرأُ غيابَ السطرِ أماناً وهوَ انعدامُ شهادةٍ — وهوَ خطأُ القراءةِ
+            // نفسُهُ الذي صُحِّحَ في رسالةِ الجامعِ (#267).
+            var log = new RecordingLogger();
+            var r = await Cycle(
+                new List<RadiusService.OpenRadacctRow> { Row(1), Row(2) },
+                Answers(Answer("10.200.0.3")),
+                apply: false,
+                logger: log);
+
+            Assert.Equal(0, r.Closed);
+            var line = Assert.Single(log.Texts(LogLevel.Information));
+            Assert.Contains("جلساتٌ بائتةٌ [جردٌ فقط]", line, StringComparison.Ordinal);
+            Assert.Contains("2 شبحاً", line, StringComparison.Ordinal);
+            Assert.Contains("2 سطراً مفتوحاً", line, StringComparison.Ordinal);
+            Assert.Empty(log.Texts(LogLevel.Warning));
+        }
+
+        [Fact]
+        public async Task ApplyCycleWritesOneLineAndTheAlertAsItsOwn()
+        {
+            // الوضعُ في السطرِ لا في الاستنتاجِ: «صفرٌ أُغلِقَ» في دورةِ إغلاقٍ غيرُ «صفرٍ»
+            // في جردٍ، والسطرُ يُقرَأُ بعدَ شهرٍ بلا سياقٍ. والفورةُ تُكرَّرُ كتحذيرٍ مستقلٍّ
+            // لأنَّ مَن يبحثُ عن التحذيرِ لا يقرأُ أسطرَ المعلوماتِ.
+            var log = new RecordingLogger();
+            var r = await Cycle(
+                new List<RadiusService.OpenRadacctRow> { Row(1) },
+                Answers(Answer("10.200.0.3")),
+                apply: true,
+                close: id => Task.FromResult(1),
+                alertAt: 1,
+                logger: log);
+
+            Assert.Equal(1, r.Closed);
+            Assert.NotNull(r.Alert);
+            Assert.Contains("جلساتٌ بائتةٌ [إغلاقٌ]", Assert.Single(log.Texts(LogLevel.Information)), StringComparison.Ordinal);
+            Assert.Contains(r.Alert, Assert.Single(log.Texts(LogLevel.Warning)), StringComparison.Ordinal);
+        }
+
+        [Fact]
+        public async Task AQuietCensusStillProvesItRan()
+        {
+            // «لا شبحَ» يجبُ أن تُرىَ في السجلِّ لا أن تُستنتَجَ من صفرٍ في اللوحةِ: الدورةُ
+            // التي لا أسطرَ لَها هي الدورةُ التي لم تَدُرْ، ولا سبيلَ للفرقِ بينَهما بلا سطرٍ.
+            var log = new RecordingLogger();
+            var r = await Cycle(
+                new List<RadiusService.OpenRadacctRow> { Row(1, started: Now.AddMinutes(-3), updated: Now.AddMinutes(-1)) },
+                Answers(Answer("10.200.0.3")),
+                apply: false,
+                logger: log);
+
+            Assert.Equal(0, r.Ghosts);
+            Assert.Contains("جلساتٌ بائتةٌ [جردٌ فقط]", Assert.Single(log.Texts(LogLevel.Information)), StringComparison.Ordinal);
         }
 
         [Fact]
@@ -729,6 +792,20 @@ namespace ISPSystem.Tests
             var logPrefix = "الجلساتُ البائتةُ";
             Assert.Contains(logPrefix, worker, StringComparison.Ordinal);
             Assert.Contains(logPrefix, doc, StringComparison.Ordinal);
+
+            // اسمُ الحاويةِ جزءٌ من العقدِ: `isp_app` لا حاويةَ لهُ على السيرفرِ، فالفحصُ
+            // عليهِ يرجعُ فارغاً دائماً — ووثيقةٌ تأمرُ بهِ تُنتِجُ «لم تَدُرِ الدورةُ»
+            // قراءةً كاذبةً لخطأِ كتابةِ الأمرِ.
+            Assert.Contains("docker logs isp_backend", doc, StringComparison.Ordinal);
+            Assert.DoesNotContain("docker logs isp_app", doc, StringComparison.Ordinal);
+
+            // #279: السطرُ يُكتَبُ في الوضعينِ، واسمُ الوضعِ داخلُهُ لا في الاستنتاجِ —
+            // فوثيقةٌ تشرحُ الصيغةَ بلا الوضعِ تصيرُ نصفَ دليلٍ لمن يقرؤُها.
+            var service = RepoFile("Services", "StaleSessionService.cs");
+            Assert.Contains("\"جردٌ فقط\"", service, StringComparison.Ordinal);
+            Assert.Contains("\"إغلاقٌ\"", service, StringComparison.Ordinal);
+            Assert.Contains("جلساتٌ بائتةٌ [", doc, StringComparison.Ordinal);
+            Assert.Contains("جردٌ فقط", doc, StringComparison.Ordinal);
         }
 
         // ── أدواتُ القراءةِ ───────────────────────────────────────────────────
@@ -812,6 +889,27 @@ namespace ISPSystem.Tests
                     return json.Substring(open, i - open + 1);
             }
             throw new InvalidOperationException($"قوسٌ غيرُ مغلقٍ بعدَ {key}");
+        }
+
+        /// <summary>
+        /// سجلٌّ يلتقطُ النصَّ المصوغَ لا الكائنَ: ما يقرؤُهُ المشغّلُ على السيرفرِ هو
+        /// الرسالةُ بعدَ ملءِ الفتحاتِ، فلو غابَ اسمُ الوضعِ عنِ السطرِ بقيَ الاختبارُ
+        /// أخضرَ وقرأَ إنسانٌ «صفرٌ أُغلِقَ» وظنَّ أنَّ أحداً لم يسألْ.
+        /// </summary>
+        private sealed class RecordingLogger : ILogger
+        {
+            private readonly List<(LogLevel Level, string Text)> _lines = new();
+
+            public IReadOnlyList<string> Texts(LogLevel level) =>
+                _lines.Where(l => l.Level == level).Select(l => l.Text).ToList();
+
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+                Func<TState, Exception?, string> formatter) =>
+                _lines.Add((logLevel, formatter(state, exception)));
         }
     }
 

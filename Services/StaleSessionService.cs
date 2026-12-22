@@ -298,11 +298,25 @@ namespace ISPSystem.Services
             report.Findings = findings;
             report.RouterSummaries = SummarizeRouters(answers, rows.Count);
 
+            // سطرُ الدورةِ واحدٌ في الوضعينِ، ومعهُ اسمُ الوضعِ: الجردُ وحدهُ كانَ صامتاً،
+            // فلا يرى أحدٌ في السجلِّ أنَّ الدورةَ جرتْ أصلاً — ومن لا يرى الدورةَ لا يرى
+            // أنَّها لم تُغلقْ، ولا أنَّ بها أشباحاً تنتظرُ يداً.
+            void LogCycle()
+            {
+                logger?.LogInformation(
+                    "جلساتٌ بائتةٌ [{Mode}]: {Open} سطراً مفتوحاً | {Live} حياً | {Ghosts} شبحاً | {Closed} أُغلِقَ | {Silent} صامتاً بلا إثباتٍ | {Unknown} NASٌ غيرُ مسجَّلٍ | {Unproven} بلا جوابٍ",
+                    apply ? "إغلاقٌ" : "جردٌ فقط",
+                    report.OpenRows, Count(findings, StaleSessionPolicy.Live), report.Ghosts, report.Closed,
+                    report.SilentUnproven, Count(findings, StaleSessionPolicy.UnknownNas), Count(findings, StaleSessionPolicy.Unproven));
+                if (report.Alert != null) logger?.LogWarning("{Alert}", report.Alert);
+            }
+
             if (!apply)
             {
                 report.Note = ghosts.Count == 0
                     ? "لا شبحَ مُثبَتاً في هذه الدورةِ — كلُّ سطرٍ مفتوحٍ حيٌّ عندَ راوترِهِ أو بلا إثباتٍ"
                     : $"جردٌ لا إغلاقٌ: {ghosts.Count} جلسةٌ مُثبَتةُ الغيابِ تنتظرُ يداً، وسقفُ الدورةِ {maxCloses}";
+                LogCycle();
                 return report;
             }
 
@@ -348,11 +362,7 @@ namespace ISPSystem.Services
                     ? "لا شيءَ ليُغلَقَ هذه الدورةَ"
                     : $"لم يُغلَقْ شيءٌ رغمَ {ghosts.Count} شبحاً — سقفُ الدورةِ {maxCloses}؟";
 
-            logger?.LogInformation(
-                "جلساتٌ بائتةٌ: {Open} سطراً مفتوحاً | {Live} حياً | {Ghosts} شبحاً | {Closed} أُغلِقَ | {Silent} صامتاً بلا إثباتٍ | {Unknown} NASٌ غيرُ مسجَّلٍ | {Unproven} بلا جوابٍ",
-                report.OpenRows, Count(findings, StaleSessionPolicy.Live), report.Ghosts, report.Closed,
-                report.SilentUnproven, Count(findings, StaleSessionPolicy.UnknownNas), Count(findings, StaleSessionPolicy.Unproven));
-            if (report.Alert != null) logger?.LogWarning("{Alert}", report.Alert);
+            LogCycle();
 
             return report;
         }
