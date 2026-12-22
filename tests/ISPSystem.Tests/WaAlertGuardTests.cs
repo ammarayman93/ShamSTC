@@ -310,6 +310,33 @@ namespace ISPSystem.Tests
         }
 
         [Fact]
+        public void RejectLadderKeepsItsMiddleBandForRunningAccounts()
+        {
+            // الرفعُ إلى 200 وحدهُ كانَ يُبطلُ التصنيفَ: السكربتُ يقيسُ الحرجَ أولاً،
+            // فجعلُ الدرجتَينِ 200 يعني أنَّ كلَّ إنذارٍ لهذهِ الفئةِ حرجٌ أو لا شيءَ،
+            // ولا مجالَ «تحذيرٌ» يُقرأُ بينَهما. الرقمُ الحرجُ 600 فوقَ أسوأِ ما قيسَ حقّاً
+            // (عاصفةُ 2026-12-20: 79,746 سارياً في يومٍ، وليلةُ النافذةِ أربعةٌ وعشرون).
+            var script = RepoFile("Scripts", "check-radius-rejects.sh");
+            Assert.Contains("VALID_REJECT_WARN:-200", script, StringComparison.Ordinal);
+            Assert.Contains("VALID_REJECT_CRIT:-600", script, StringComparison.Ordinal);
+            Assert.Contains("UNKNOWN_NAME_WARN:-200", script, StringComparison.Ordinal);
+            Assert.Contains("UNKNOWN_NAME_CRIT:-600", script, StringComparison.Ordinal);
+
+            // الترتيبُ هو الدرجةُ الوسطى: `-ge crit` ثمَّ `elif -ge warn`. لو انقلبَ،
+            // صارَ كلُّ ما فوقَ 200 حرجاً، وعادَ العطلُ الذي صُحِّحَ بالتزامٍ مستقلٍّ.
+            var critAt = script.IndexOf("\"$valid\" -ge \"$valid_crit\"", StringComparison.Ordinal);
+            var warnAt = script.IndexOf("\"$valid\" -ge \"$valid_warn\"", StringComparison.Ordinal);
+            Assert.True(critAt >= 0, "لم يعدِ الحرجُ في «السارِيَ» يُقاسَ: السُّلَّمُ فقدَ درجةً.");
+            Assert.True(warnAt > critAt,
+                "التحذيرُ لا يأتي بعدَ الحرجِ لـ«السارِيَ»، فلا درجةَ وسطى بينَ 200 و599 — " +
+                "إنذارٌ واحدٌ مضخَّمٌ أو صمتٌ، لا تصنيفٌ.");
+
+            var doc = RepoFile("docs", "runbooks", "monitoring-alerts.md");
+            Assert.Contains("`VALID_REJECT_WARN` (200", doc, StringComparison.Ordinal);
+            Assert.Contains("`VALID_REJECT_CRIT` (600", doc, StringComparison.Ordinal);
+        }
+
+        [Fact]
         public void RejectProbeIsAnEyeAndCarriesNoSecretOnTheCommandLine()
         {
             var script = RepoFile("Scripts", "check-radius-rejects.sh");
