@@ -18,4 +18,15 @@ namespace ISPSystem.Models
         public bool Truncated { get; set; }
         public string Error { get; set; }
     }
+
+    /// <summary>
+    /// سطرٌ من «/ip/pool» كما أجابَ الراوترُ: «ranges» نصُّ الراوتر لا مدىً محلولاً، فالتفسيرُ
+    /// عملُ IPAM ويُسجَّلُ فشلُهُ على الشاشةِ بدلَ أن يُختَرَعَ ردٌّ صامتٌ.
+    /// </summary>
+    public class RouterIpPool
+    {
+        public string Name { get; set; }
+        public string Ranges { get; set; }
+        public string Comment { get; set; }
+    }
 }

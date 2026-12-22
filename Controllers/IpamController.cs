@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
@@ -7,6 +8,7 @@ using ISPSystem.Models;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace ISPSystem.Controllers
 {
@@ -21,11 +23,13 @@ namespace ISPSystem.Controllers
     {
         private readonly IpamService _service;
         private readonly AuditService _audit;
+        private readonly ILogger<IpamController> _logger;
 
-        public IpamController(IpamService service, AuditService audit)
+        public IpamController(IpamService service, AuditService audit, ILogger<IpamController> logger)
         {
             _service = service;
             _audit = audit;
+            _logger = logger;
         }
 
         private int? CurrentUserId
@@ -96,6 +100,96 @@ namespace ISPSystem.Controllers
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
             }
+        }
+
+        // ---- الاستيرادُ من MikroTik ----
+
+        /// <summary>
+        /// معاينةُ حِزَمِ راوترٍ: العلبةُ تُسألُ، والخطةُ تُعرَضُ، ولا سطرَ يلمسُ IpPools قبلَ أن
+        /// يسمّيَ المشغّلُ ما يريدُهُ منها — كما في كلِّ استيرادٍ في النظامِ، القراءةُ منفصلةٌ.
+        /// </summary>
+        [HttpGet("mikrotik/pools")]
+        [HasPermission("ipam.view")]
+        public async Task<IActionResult> RouterPools([FromQuery] int? deviceId,
+            [FromServices] MikroTikService mikroTik)
+        {
+            Response.Headers["Cache-Control"] = "no-store";
+            List<RouterIpPool> routerPools;
+            try
+            {
+                routerPools = await mikroTik.GetIpPoolsAsync(deviceId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "قراءة /ip/pool من الراوتر {DeviceId} فشلت", deviceId);
+                return StatusCode(502, ApiResponse<string>.Fail(
+                    "تعذّرت قراءة حِزَمِ العناوينِ من الراوتر — تحقّق من اتصال السيرفر وصلاحية القراءة"));
+            }
+
+            var plan = await _service.PlanAsync(routerPools);
+            var ready = plan.Count(p => p.Status == IpamService.PlanNew);
+            return Ok(ApiResponse<object>.Ok(new
+            {
+                deviceId,
+                pools = routerPools,
+                plan,
+                ready,
+                blocked = plan.Count - ready
+            }, $"قرأنا {routerPools.Count} حزمةً من الراوتر — لم تُكتَبْ أيُّ بيانات."));
+        }
+
+        /// <summary>
+        /// استيرادٌ بما سمّاه المشغّلُ أسماءً فقط: المدى يُعادُ قراءتُهُ من العلبةِ الآنَ، فلا
+        /// يجعلُ طلبٌ معدَّلٌ من مجمّعٍ شبكَتانِ في سطرٍ واحدٍ.
+        /// </summary>
+        [HttpPost("mikrotik/import")]
+        [HasPermission("ipam.manage")]
+        public async Task<IActionResult> ImportRouterPools([FromBody] ImportRouterPoolsRequest req,
+            [FromServices] MikroTikService mikroTik)
+        {
+            var wanted = new HashSet<string>(
+                (req?.Names ?? new List<string>()).Select(n => n?.Trim()).Where(n => !string.IsNullOrEmpty(n)),
+                StringComparer.OrdinalIgnoreCase);
+            if (wanted.Count == 0)
+                return BadRequest(ApiResponse<string>.Fail("لم تُحدَّد أيُّ حزمةٍ للاستيراد"));
+
+            List<RouterIpPool> chosen;
+            try
+            {
+                chosen = await mikroTik.GetIpPoolsAsync(req.DeviceId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "قراءة /ip/pool للاستيراد من الراوتر {DeviceId} فشلت", req.DeviceId);
+                return StatusCode(502, ApiResponse<string>.Fail(
+                    "تعذّرت قراءة حِزَمِ العناوينِ من الراوتر — لم يُكتَبْ أيُّ مجمّع"));
+            }
+
+            // اسمٌ لم تعدِ العلبةُ تعرفُهُ = الحزمةُ حُذِفَت بعدَ المعاينةِ، لا عنوانٌ يُختَرَعُ لهُ.
+            var rows = chosen.Where(r => wanted.Contains(r.Name?.Trim() ?? "")).ToList();
+            if (rows.Count == 0)
+                return BadRequest(ApiResponse<string>.Fail(
+                    "لم يبقَ على هذا الراوترِ شيءٌ ممّا حدَّدتَه — أعدِ المعاينةَ قبلَ الاستيراد"));
+
+            IpPoolImportResult result;
+            try
+            {
+                result = await _service.ImportAsync(rows, req.DeviceId, req.TowerSiteId, req.PoolType);
+            }
+            catch (Exception ex)
+            {
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+
+            foreach (var imported in result.Imported)
+                await _audit.Log("IpPoolImport", "IpPool", imported.PoolId,
+                    $"استيرادُ مجمّع «{imported.Name}» ({imported.Subnet} · {imported.RangeStart}–{imported.RangeEnd}) من الراوتر {(req.DeviceId?.ToString() ?? "الافتراضي")}");
+
+            var message = result.Imported.Count == 0
+                ? $"لم يُنشَأْ أيُّ مجمّع — {result.Skipped.Count} حزمةٌ تجُنِّبَتْ لأسبابِها."
+                : $"أُنشئَ {result.Imported.Count} مجمّعاً"
+                  + (result.Skipped.Count > 0 ? $"، وجُنِّبَ {result.Skipped.Count}." : ".");
+            return Ok(ApiResponse<IpPoolImportResult>.Ok(result, message));
         }
 
         // ---- التخصيص ----
@@ -184,6 +278,18 @@ namespace ISPSystem.Controllers
         public string Address { get; set; }
         public string MacAddress { get; set; }
         public string Purpose { get; set; }
+    }
+
+    /// <summary>
+    /// أسماءٌ فقط: ما عداها يُقرأُ من الراوترِ من جديدٍ، فمتصفّحٌ لا يملي على اللوحةِ عنوانَ
+    /// جارٍ ولا شبكةً لم يقلْها أحدٌ.
+    /// </summary>
+    public class ImportRouterPoolsRequest
+    {
+        public int? DeviceId { get; set; }
+        public List<string> Names { get; set; }
+        public int? TowerSiteId { get; set; }
+        public string PoolType { get; set; }
     }
 
     public static class IpAssignmentResponse

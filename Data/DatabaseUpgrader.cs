@@ -645,6 +645,10 @@ namespace ISPSystem.Data
                         VlanId INT NULL,
                         PoolType VARCHAR(20) NOT NULL,
                         TowerSiteId INT NULL,
+                        RangeStart VARCHAR(45) NULL,
+                        RangeEnd VARCHAR(45) NULL,
+                        SourceRouterId INT NULL,
+                        SyncedAt datetime(6) NULL,
                         Notes VARCHAR(300) NULL,
                         IsActive TINYINT(1) NOT NULL,
                         CreatedAt datetime(6) NOT NULL,
@@ -653,6 +657,19 @@ namespace ISPSystem.Data
                             REFERENCES TowerSites (Id) ON DELETE SET NULL
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 }
+
+                // نافذةُ التخصيصِ كما هي في الراوترِ: المجمّعُ المستوردُ من «/ip/pool» يحملُ
+                // مدىً (10.200.1.2-10.200.1.100) لا شبكةً، ومن يتركُ المدى خارجَ السطرِ يُعطي
+                // عنواناً داخلَ الـ CIDR لا يقبلُهُ الراوترُ. NULL = مجموعةٌ كُتبتْ يدويّاً،
+                // فسلوكُها القديمُ محفوظٌ ولا تُختَرعُ لها حدودٌ.
+                if (TableExists("IpPools") && !ColumnExists("IpPools", "RangeStart"))
+                    Exec("ALTER TABLE IpPools ADD COLUMN RangeStart VARCHAR(45) NULL");
+                if (TableExists("IpPools") && !ColumnExists("IpPools", "RangeEnd"))
+                    Exec("ALTER TABLE IpPools ADD COLUMN RangeEnd VARCHAR(45) NULL");
+                if (TableExists("IpPools") && !ColumnExists("IpPools", "SourceRouterId"))
+                    Exec("ALTER TABLE IpPools ADD COLUMN SourceRouterId INT NULL");
+                if (TableExists("IpPools") && !ColumnExists("IpPools", "SyncedAt"))
+                    Exec("ALTER TABLE IpPools ADD COLUMN SyncedAt datetime(6) NULL");
 
                 if (!TableExists("StaticIpAssignments"))
                 {

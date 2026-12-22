@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-    Alert, Autocomplete, Box, Button, Card, CardContent, Chip, Dialog, DialogActions,
+    Alert, Autocomplete, Box, Button, Card, CardContent, Checkbox, Chip, Dialog, DialogActions,
     DialogContent, DialogTitle, Divider, Grid, IconButton, InputAdornment, LinearProgress,
     MenuItem, Paper, Table, TableBody, TableCell, TableHead, TableRow,
     TextField, Tooltip, Typography,
 } from '@mui/material';
 import {
     Add as AddIcon, Close as CloseIcon, Delete as DeleteIcon, Lan as LanIcon,
-    Refresh as RefreshIcon, Search as SearchIcon,
+    Refresh as RefreshIcon, Search as SearchIcon, CloudDownload as ImportIcon,
 } from '@mui/icons-material';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
@@ -18,6 +18,15 @@ import { useAuth } from '../context/AuthContext';
 const POOL_TYPES = ['PPPoE', 'Static', 'Hotspot', 'Management', 'Other'];
 
 const barColor = (pct: number) => (pct >= 90 ? 'error' : pct >= 70 ? 'warning' : 'success');
+
+// أربعُ حالاتٍ يردُّها التخطيطُ، ولا تُقرَأُ واحدةٌ منها «خطأً» يُلغي البقية: الحزمةُ
+// المرفوضةُ سببُها مكتوبٌ، والفرقُ بين «مكرّرة» و«متقاطعة» يقرّرُ هل يغيّرُ المشغّلُ الاسمَ أم المدى.
+const PLAN_STATES: Record<string, { label: string; color: 'success' | 'warning' | 'error' | 'default' }> = {
+    new: { label: 'جاهزةٌ للاستيراد', color: 'success' },
+    duplicate: { label: 'موجودةٌ باسمٍ مثيلٍ', color: 'warning' },
+    overlap: { label: 'متقاطعةٌ مع مجمّعٍ مسجَّل', color: 'warning' },
+    invalid: { label: 'لا تُقرأُ من الراوتر', color: 'error' },
+};
 
 export default function IpPools() {
     const ask = useConfirm();
@@ -38,6 +47,15 @@ export default function IpPools() {
     const [search, setSearch] = useState('');
     const [poolForm, setPoolForm] = useState<any>(null);
     const [assignForm, setAssignForm] = useState<any>(null);
+    const [importOpen, setImportOpen] = useState(false);
+    const [importBusy, setImportBusy] = useState(false);
+    const [importPlan, setImportPlan] = useState<any[] | null>(null);
+    const [importMsg, setImportMsg] = useState('');
+    const [importError, setImportError] = useState('');
+    const [importChosen, setImportChosen] = useState<string[]>([]);
+    const [importOpts, setImportOpts] = useState({ deviceId: '', towerSiteId: '', poolType: 'PPPoE' });
+    const [routers, setRouters] = useState<any[]>([]);
+    const [towers, setTowers] = useState<any[]>([]);
 
     const loadPools = useCallback(async () => {
         if (!canView) {
@@ -180,6 +198,88 @@ export default function IpPools() {
             setError(e?.response?.data?.message || 'فشل التحرير');
         }
     };
+    // القائمةُ تُحمَلُ عندَ فتحِ الحوارِ لا عندَ فتحِ الشاشةِ: لا معنى لرحلةِ راوتراتٍ
+    // لكلِّ من يريدُ فقط أن يرى كم عنواناً بقي.
+    useEffect(() => {
+        if (!importOpen) return;
+        api.get('/mikrotik-devices')
+            .then((res) => {
+                const body = res?.data;
+                const list = Array.isArray(body) ? body : body?.data ?? [];
+                setRouters(Array.isArray(list) ? list.filter((d: any) => d?.id) : []);
+                noteRead('الراوترات');
+            })
+            .catch((err) => { noteUnread('الراوترات', err); setRouters([]); });
+        api.get('/network/towers')
+            .then((res) => { setTowers(res?.data?.data ?? []); noteRead('الأبراج'); })
+            .catch((err) => { noteUnread('الأبراج', err); setTowers([]); });
+    }, [importOpen]);
+
+    const closeImport = () => {
+        setImportOpen(false);
+        setImportPlan(null);
+        setImportChosen([]);
+        setImportMsg('');
+        setImportError('');
+    };
+
+    const readRouterPools = async () => {
+        setImportBusy(true);
+        setImportError('');
+        setImportMsg('');
+        try {
+            const res = await api.get('/ipam/mikrotik/pools', {
+                params: importOpts.deviceId ? { deviceId: Number(importOpts.deviceId) } : {},
+                timeout: 60000,
+            });
+            const body = res?.data ?? {};
+            const plan: any[] = body?.data?.plan ?? [];
+            setImportPlan(plan);
+            // الافتتاحيةُ كلُّ الصالحِ: الحزمُ المرفوضةُ لا تُختارُ أصلاً، فلا يُرسَلُ اسمٌ
+            // يعرفُ المشغّلُ أنَّ العلبةَ لن تمنحَ مجمّعاً لهُ.
+            setImportChosen(plan.filter((r) => r.status === 'new').map((r) => r.name));
+            setImportMsg(body?.message || 'قرأنا الحِزَمَ — لم تُكتَبْ أيُّ بيانات.');
+        } catch (e: any) {
+            setImportPlan(null);
+            setImportChosen([]);
+            setImportError(e?.response?.data?.message || 'تعذّرت قراءة حِزَمِ العناوينِ من الراوتر');
+        } finally {
+            setImportBusy(false);
+        }
+    };
+
+    const runImport = async () => {
+        setImportBusy(true);
+        setImportError('');
+        try {
+            const res = await api.post('/ipam/mikrotik/import', {
+                deviceId: importOpts.deviceId ? Number(importOpts.deviceId) : null,
+                names: importChosen,
+                towerSiteId: importOpts.towerSiteId ? Number(importOpts.towerSiteId) : null,
+                poolType: importOpts.poolType,
+            }, { timeout: 60000 });
+            const body = res?.data ?? {};
+            const imported: any[] = body?.data?.imported ?? [];
+            const skipped: any[] = body?.data?.skipped ?? [];
+            const warnings = imported.filter((p) => p.warning).map((p) => `${p.name}: ${p.warning}`);
+            const summary = body?.message || 'انتهى الاستيراد';
+            setImportOpen(false);
+            setImportPlan(null);
+            setImportChosen([]);
+            await loadPools();
+            // التحذيرُ يبقى على الشاشةِ حتى يُغلقَهُ صاحبُهُ: «مقطعانِ متفرّقانِ» لا يُقرَأانِ
+            // في ثلاثِ ثوانٍ، وصاحبُها يحتاجُها ليذهبَ إلى الراوترِ ويُوحّدَ المدى.
+            if (warnings.length || skipped.length) {
+                setError([summary, ...warnings].filter(Boolean).join(' — '));
+            } else {
+                setNotice(summary);
+            }
+        } catch (e: any) {
+            setImportError(e?.response?.data?.message || 'فشل استيراد حِزَمِ العناوينِ');
+        } finally {
+            setImportBusy(false);
+        }
+    };
 
     if (!canView) {
         return (
@@ -209,6 +309,15 @@ export default function IpPools() {
                         onChange={(e) => setSearch(e.target.value)}
                         InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon fontSize="small" /></InputAdornment> }} />
                     <IconButton onClick={() => { loadPools(); loadDetail(); }}><RefreshIcon /></IconButton>
+                    {canManage && (
+                        <Tooltip title="قراءةُ حِزَمِ «/ip/pool» من الراوترِ قبلَ كتابتِها مجمّعاتٍ">
+                            <span>
+                                <Button startIcon={<ImportIcon />} onClick={() => setImportOpen(true)}>
+                                    استيرادٌ من الراوتر
+                                </Button>
+                            </span>
+                        </Tooltip>
+                    )}
                     {canManage && (
                         <Button variant="contained" startIcon={<AddIcon />} onClick={() => setPoolForm({ poolType: 'PPPoE' })}>
                             مجمّع جديد
@@ -247,6 +356,7 @@ export default function IpPools() {
                                                 <Typography variant="body2" fontWeight={700}>{p.name}</Typography>
                                                 <Typography variant="caption" color="text.secondary" sx={{ direction: 'ltr', display: 'block', textAlign: 'start' }}>
                                                     {p.subnet}{p.gateway ? ` · ${p.gateway}` : ''}
+                                                    {p.rangeStart && p.rangeEnd ? ` · ${p.rangeStart}–${p.rangeEnd}` : ''}
                                                 </Typography>
                                             </Box>
                                         </Box>
@@ -282,8 +392,22 @@ export default function IpPools() {
                                         {pool.subnet} · بوابة {pool.gateway || '—'} · DNS {[pool.dns1, pool.dns2].filter(Boolean).join(' / ') || '—'}
                                         {pool.vlanId ? ` · VLAN ${pool.vlanId}` : ''}
                                     </Typography>
+                                    {pool.rangeStart && pool.rangeEnd && (
+                                        <Typography variant="caption" color="text.secondary"
+                                            sx={{ direction: 'ltr', textAlign: 'start', display: 'block' }}>
+                                            {`${pool.rangeStart}–${pool.rangeEnd}`}
+                                        </Typography>
+                                    )}
                                     <Box display="flex" gap={0.5} mt={0.5} flexWrap="wrap">
                                         <Chip size="small" label={pool.poolType || 'PPPoE'} />
+                                        {pool.sourceRouterId && (
+                                            <Tooltip title={pool.syncedAt
+                                                ? `آخرُ قراءةٍ من الراوترِ: ${new Date(pool.syncedAt).toLocaleString('ar-SY')}`
+                                                : 'حِزمةٌ كتبَها الراوترُ'}>
+                                                <Chip size="small" color="info" variant="outlined" label={`من الراوتر #${pool.sourceRouterId}`}
+                                                    onClick={() => navigate('/mikrotik-devices')} />
+                                            </Tooltip>
+                                        )}
                                         {pool.towerName && <Chip size="small" color="info" label={pool.towerName} onClick={() => navigate('/towers')} />}
                                         {pool.notes && <Chip size="small" variant="outlined" label={pool.notes} />}
                                     </Box>
@@ -393,6 +517,24 @@ export default function IpPools() {
             {/* إنشاء مجمّع */}
             <PoolDialog open={!!poolForm} form={poolForm} setForm={setPoolForm}
                 busy={busyRow} onClose={() => setPoolForm(null)} onSave={createPool} />
+
+            {/* استيرادٌ من الراوتر */}
+            <ImportDialog
+                open={importOpen}
+                opts={importOpts}
+                setOpts={setImportOpts}
+                routers={routers}
+                towers={towers}
+                busy={importBusy}
+                plan={importPlan}
+                chosen={importChosen}
+                setChosen={setImportChosen}
+                message={importMsg}
+                error={importError}
+                onClose={closeImport}
+                onRead={readRouterPools}
+                onImport={runImport}
+            />
 
             {/* تخصيص عنوان */}
             {assignForm && (
@@ -507,6 +649,150 @@ function AssignDialog({ open, form, setForm, clients, pool, busy, onClose, onSav
                 </Grid>
             </Grid>
         </DialogHost>
+    );
+}
+
+function ImportDialog({ open, opts, setOpts, routers, towers, busy, plan, chosen, setChosen,
+    message, error, onClose, onRead, onImport }: any) {
+    if (!open) return null;
+
+    const rows: any[] = plan ?? [];
+    const selectable = rows.filter((r) => r.status === 'new').map((r) => r.name);
+    const blocked = rows.length - selectable.length;
+    const toggle = (name: string) => setChosen(
+        chosen.includes(name) ? chosen.filter((n: string) => n !== name) : [...chosen, name]);
+    const stateOf = (s: string) => PLAN_STATES[s] ?? { label: s, color: 'default' as const };
+
+    return (
+        <Dialog open={open} onClose={busy ? undefined : onClose} maxWidth="md" fullWidth>
+            <DialogTitle>استيرادُ حِزَمِ العناوينِ من الراوتر</DialogTitle>
+            <DialogContent>
+                <Grid container spacing={2} sx={{ mb: 1.5 }}>
+                    <Grid item xs={12} md={4}>
+                        <TextField select fullWidth size="small" label="الراوتر" value={opts.deviceId}
+                            onChange={(e) => setOpts({ ...opts, deviceId: e.target.value })}
+                            helperText="«الافتراضي» هي العلبةُ المعتمدةُ في اللوحة">
+                            <MenuItem value="">الافتراضي</MenuItem>
+                            {routers.map((d: any) => (
+                                <MenuItem key={d.id} value={String(d.id)}>{d.name || `#${d.id}`}</MenuItem>
+                            ))}
+                        </TextField>
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                        <TextField select fullWidth size="small" label="النوع" value={opts.poolType}
+                            onChange={(e) => setOpts({ ...opts, poolType: e.target.value })}>
+                            {POOL_TYPES.map((t) => <MenuItem key={t} value={t}>{t}</MenuItem>)}
+                        </TextField>
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                        <TextField select fullWidth size="small" label="البرج" value={opts.towerSiteId}
+                            onChange={(e) => setOpts({ ...opts, towerSiteId: e.target.value })}
+                            helperText="اختياري — يُنسَبُ المجمّعُ إليهِ">
+                            <MenuItem value="">بلا برجٍ</MenuItem>
+                            {towers.map((t: any) => (
+                                <MenuItem key={t.id} value={String(t.id)}>{t.name || `#${t.id}`}</MenuItem>
+                            ))}
+                        </TextField>
+                    </Grid>
+                </Grid>
+
+                <Box display="flex" gap={1.5} alignItems="center" mb={1.5} flexWrap="wrap">
+                    <Button variant="outlined" size="small" onClick={onRead} disabled={busy}>
+                        {busy && rows.length === 0 ? 'جارٍ القراءة…' : 'قراءةُ الحِزَمِ'}
+                    </Button>
+                    {rows.length > 0 && (
+                        <Typography variant="caption" color="text.secondary">
+                            {`${rows.length} حزمةٌ عندَ الراوترِ · ${selectable.length} جاهزةٌ · ${blocked} مجنّبةٌ`}
+                        </Typography>
+                    )}
+                </Box>
+
+                {error && <Alert severity="error" sx={{ mb: 1.5 }}>{error}</Alert>}
+                {busy && rows.length === 0 && <LinearProgress sx={{ mb: 1.5 }} />}
+                {!busy && rows.length === 0 && !error ? (
+                    <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
+                        «قراءةُ الحِزَمِ» تعرضُ ما في «/ip/pool» وماذا ستفعلُ اللوحةُ بكلِّ حزمةٍ —
+                        لا تُكتَبُ أيُّ بياناتٍ قبلَ أن تختارَ أنتَ.
+                    </Typography>
+                ) : rows.length === 0 ? null : (
+                    <>
+                        <Table size="small">
+                            <TableHead>
+                                <TableRow>
+                                    <TableCell width={44} align="center" />
+                                    <TableCell>الحزمةُ</TableCell>
+                                    <TableCell>المدى كما كتبَهُ الراوترُ</TableCell>
+                                    <TableCell>الشبكةُ المقترحةُ</TableCell>
+                                    <TableCell align="center">السعةُ</TableCell>
+                                    <TableCell>الحالةُ</TableCell>
+                                </TableRow>
+                            </TableHead>
+                            <TableBody>
+                                {rows.map((r) => {
+                                    const st = stateOf(r.status);
+                                    const can = r.status === 'new';
+                                    return (
+                                        <TableRow key={r.name} hover>
+                                            <TableCell align="center">
+                                                {can ? (
+                                                    <Checkbox size="small" checked={chosen.includes(r.name)}
+                                                        onChange={() => toggle(r.name)}
+                                                        inputProps={{ 'aria-label': `اختيارُ ${r.name}` }} />
+                                                ) : <Checkbox size="small" disabled inputProps={{ 'aria-label': `${r.name} غيرُ قابلةٍ للاستيراد` }} />}
+                                            </TableCell>
+                                            <TableCell>
+                                                <Typography variant="body2" fontWeight={700}>{r.name}</Typography>
+                                                {r.comment && <Typography variant="caption" color="text.secondary">{r.comment}</Typography>}
+                                            </TableCell>
+                                            <TableCell sx={{ direction: 'ltr', textAlign: 'start', fontFamily: 'monospace' }}>
+                                                <Typography variant="caption">{r.ranges || '—'}</Typography>
+                                                {r.spanCount > 1 && (
+                                                    <Tooltip title="مقاطعُ متفرّقةٌ في سطرٍ واحدٍ: السعةُ تجمعُها، والفراغاتُ بينَها لا يعبّرُ عنها نموذجُ اللوحةِ">
+                                                        <Chip size="small" color="warning" variant="outlined" label={`${r.spanCount} مقاطعَ`}
+                                                            sx={{ mr: 0.5 }} />
+                                                    </Tooltip>
+                                                )}
+                                            </TableCell>
+                                            <TableCell sx={{ direction: 'ltr', textAlign: 'start', fontFamily: 'monospace' }}>
+                                                <Typography variant="caption">
+                                                    {r.subnet ? `${r.subnet}${r.rangeStart ? ` · ${r.rangeStart}–${r.rangeEnd}` : ''}` : '—'}
+                                                </Typography>
+                                            </TableCell>
+                                            <TableCell align="center">
+                                                <Typography variant="body2">{r.capacity ?? '—'}</Typography>
+                                            </TableCell>
+                                            <TableCell>
+                                                <Chip size="small" color={st.color} label={st.label} />
+                                                {r.reason && (
+                                                    <Typography variant="caption" display="block" color="text.secondary" sx={{ mt: 0.25 }}>
+                                                        {r.reason}
+                                                    </Typography>
+                                                )}
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
+                            </TableBody>
+                        </Table>
+                        {message && (
+                            <Alert severity="info" sx={{ mt: 1.5 }}>{message}</Alert>
+                        )}
+                        {blocked > 0 && (
+                            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
+                                المجنّبةُ لا تُلغى من الراوترِ ولا تُكتبُ مجمّعاً ثانياً: سببُها مكتوبٌ عندَ كلِّ واحدةٍ.
+                            </Typography>
+                        )}
+                    </>
+                )}
+            </DialogContent>
+            <DialogActions>
+                <Button onClick={onClose} disabled={busy}>إلغاء</Button>
+                <Button variant="contained" onClick={onImport}
+                    disabled={busy || rows.length === 0 || chosen.length === 0}>
+                    {busy ? 'جارٍ الاستيراد…' : `استيرادُ ${chosen.length} مجمّعاً`}
+                </Button>
+            </DialogActions>
+        </Dialog>
     );
 }
 

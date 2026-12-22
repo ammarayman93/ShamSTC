@@ -55,7 +55,7 @@ namespace ISPSystem.Services
 
             return pools.Select(p =>
             {
-                var (capacity, fault) = CapacityOf(p.Subnet);
+                var (capacity, fault) = CapacityOf(p);
                 byPool.TryGetValue(p.Id, out var c);
                 var assigned = c?.Assigned ?? 0;
                 var reserved = c?.Reserved ?? 0;
@@ -72,6 +72,10 @@ namespace ISPSystem.Services
                     poolType = p.PoolType,
                     towerSiteId = p.TowerSiteId,
                     towerName = p.TowerSite?.Name,
+                    rangeStart = p.RangeStart,
+                    rangeEnd = p.RangeEnd,
+                    sourceRouterId = p.SourceRouterId,
+                    syncedAt = p.SyncedAt,
                     notes = p.Notes,
                     isActive = p.IsActive,
                     createdAt = p.CreatedAt,
@@ -88,22 +92,95 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// عدد العناوين القابلة للتخصيص (بلا عنوان الشبكة والـ broadcast).
-        /// قناعٌ أعرض من /30 تركه قاعدةً قديمة: السعة صفرٌ وسببٌ يُعرض، لا رقمٌ
-        /// منقلبٌ من حسابٍ بلا إشارة.
+        /// عددُ العناوينِ التي يملكُ المجمّعُ أن يُعطيَها فعلاً. بلا مدىً مكتوبٍ هي الشبكةُ
+        /// بـCIDR مطروحاً منها عنوانُ الشبكةِ والبثُّ؛ ومع مدىً من الراوترِ هو ذلكَ المدى —
+        /// لأنَّ العنوانَ داخلَ الـ CIDR لا يقبلُهُ الراوترُ بالضرورة، فيبقى مشتركٌ «مخصَّصٌ»
+        /// في اللوحةِ ولا يرفعُ جلسةً. قناعٌ أعرضُ من /30 تركُهُ قاعدةً قديمةٌ: السعةُ صفرٌ
+        /// وسببٌ يُعرَضُ، لا رقمٌ منقلبٌ من حسابٍ بلا إشارةٍ.
         /// </summary>
-        private static (int? total, string fault) CapacityOf(string subnet)
+        private static (int? total, string fault) CapacityOf(IpPool pool)
         {
+            var (first, last, fault, message) = WindowOf(pool);
+            if (fault != WindowFault.None)
+                return (fault == WindowFault.NoRoom ? (int?)0 : null, message);
+            return ((int)(last.Value - first.Value + 1), null);
+        }
+
+        internal enum WindowFault
+        {
+            /// <summary>نافذةٌ صالحةٌ.</summary>
+            None = 0,
+            /// <summary>النصُّ المخزَّنُ لا يُقرأُ شبكةً ولا مدىً — لا رقمَ يُعرضُ معَهُ.</summary>
+            BadSubnet = 1,
+            /// <summary>الشبكةُ والمدى مقروءانِ لكنْ لا يبقى عنوانٌ يُمنحُ — السعةُ صفرٌ.</summary>
+            NoRoom = 2
+        }
+
+        /// <summary>
+        /// نافذةُ العناوينِ التي يجوزُ للمجمّعِ أن يُخصِّصَ منها، بأرقامٍ host-order. المدى
+        /// المُعلَنُ يُقصُّ على الشبكةِ التي ينتمي إليها: عنوانُ الشبكةِ والبثُّ لا يُمنحانِ ولو
+        /// كتبَهما الراوترُ، ومنحُهما يقطعُ المشتركينَ كلَّهم لا واحداً.
+        /// </summary>
+        internal static (uint? first, uint? last, WindowFault fault, string message) WindowOf(IpPool pool)
+        {
+            uint network;
+            int prefix;
             try
             {
-                var (_, prefix) = ParseSubnet(subnet);
-                if (prefix > 30) return (0, $"قناع /{prefix} لا يترك عناوين قابلة للتخصيص");
-                return ((int)((1u << (32 - prefix)) - 2), null);
+                var parsed = ParseSubnet(pool?.Subnet);
+                network = parsed.network;
+                prefix = parsed.prefix;
             }
             catch (Exception ex)
             {
-                return (null, ex.Message);
+                return (null, null, WindowFault.BadSubnet, ex.Message);
             }
+
+            uint size = 1u << (32 - prefix);
+            if (size < 3)
+                return (null, null, WindowFault.NoRoom,
+                    $"قناع /{prefix} لا يترك عناوين قابلة للتخصيص");
+            uint broadcast = network + size - 1;
+            uint hostFirst = network + 1;
+            uint hostLast = broadcast - 1;
+
+            var hasRange = !string.IsNullOrWhiteSpace(pool.RangeStart)
+                           || !string.IsNullOrWhiteSpace(pool.RangeEnd);
+            if (!hasRange) return (hostFirst, hostLast, WindowFault.None, null);
+
+            if (!TryIpv4(pool.RangeStart, out var start) || !TryIpv4(pool.RangeEnd, out var end)
+                || start > end)
+                return (null, null, WindowFault.BadSubnet,
+                    $"مدى المجمّع «{pool.RangeStart}-{pool.RangeEnd}» ليس زوجَ IPv4 مرتَّبينِ");
+
+            if (start < network || end > broadcast)
+                return (null, null, WindowFault.BadSubnet,
+                    $"مدى المجمّع {pool.RangeStart}-{pool.RangeEnd} خارج الشبكة {pool.Subnet}");
+
+            uint first = Math.Max(start, hostFirst);
+            uint last = Math.Min(end, hostLast);
+            if (first > last)
+                return (null, null, WindowFault.NoRoom,
+                    $"مدى المجمّع {pool.RangeStart}-{pool.RangeEnd} لا يبقى منه عنوانٌ صالحٌ");
+
+            return (first, last, WindowFault.None, null);
+        }
+
+        /// <summary>
+        /// أربعةُ أرباعٍ ونطاقُ IPv4. «TryParse» وحدَها تقبلُ نصّاً ناقصاً («10.200») فتقلبه
+        /// عنواناً لا يشبهُ ما كتبَهُ الراوترُ، ومن يقرأُ مدىً مقلوباً بهذا يفتحُ مجمّعاً
+        /// بعنوانينِ لا معنى لهما.
+        /// </summary>
+        internal static bool TryIpv4(string text, out uint ip)
+        {
+            ip = 0;
+            if (string.IsNullOrWhiteSpace(text)) return false;
+            var trimmed = text.Trim();
+            if (trimmed.Split('.').Length != 4) return false;
+            if (!IPAddress.TryParse(trimmed, out var addr)
+                || addr.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) return false;
+            ip = ToUint(addr);
+            return true;
         }
 
         public async Task<IpPool> GetPool(int id)
@@ -160,14 +237,25 @@ namespace ISPSystem.Services
             return true;
         }
 
-        /// <summary>إحصاءة استخدام النطاق: إجمالي، مخصص، حر</summary>
+        /// <summary>
+        /// إحصاءة استخدام النطاق: إجمالي، مخصص، حر. الإجمالي هو نافذةُ التخصيصِ لا الـ CIDR:
+        /// مجمّعٌ مستوردٌ من الراوتر بمدًى أضيقَ من شبكتهِ يبيعُ في اللوحةِ عناوينَ لا يمنحُها
+        /// الراوترُ، والرقمُ الأكبرُ من الحقيقةِ أسوأُ من الرقمِ الأصغرِ لأنَّهُ يؤجّلُ الشراء.
+        /// </summary>
         public async Task<object> GetPoolUsage(int poolId)
         {
             var pool = await _context.IpPools.FindAsync(poolId);
             if (pool == null) throw new Exception("النطاق غير موجود");
 
-            var (network, prefix) = ParseSubnet(pool.Subnet);
-            uint total = (1u << (32 - prefix)) - 2; // بدون عنوان الشبكة والـ Broadcast
+            var (first, last, fault, message) = WindowOf(pool);
+            // صفرٌ يعني «لا شيءَ يُمنَحُ»، ولا شيءَ يعني «لا نعلمُ»: مجمّعٌ مدى الراوترِ فيهِ
+            // خارجَ شبكتِهِ لا يُعرَضُ بصفرٍ فيُشترَى فوقَهُ ما لا يُحتملُ.
+            uint? total = fault switch
+            {
+                WindowFault.None => last.Value - first.Value + 1,
+                WindowFault.NoRoom => 0,
+                _ => null
+            };
 
             var used = await _context.StaticIpAssignments
                 .CountAsync(a => a.IpPoolId == poolId && a.ClientId != null);
@@ -179,49 +267,42 @@ namespace ISPSystem.Services
                 PoolId = pool.Id,
                 PoolName = pool.Name,
                 Subnet = pool.Subnet,
+                RangeStart = pool.RangeStart,
+                RangeEnd = pool.RangeEnd,
                 Total = total,
                 Assigned = used,
                 Reserved = reserved,
-                Free = total - used - reserved
+                Free = total.HasValue ? Math.Max(0, (long)total.Value - used - reserved) : (long?)null,
+                capacityFault = fault == WindowFault.None ? null : message
             };
         }
 
         /// <summary>
-        /// أول عنوان حرّ داخل النطاق (network+1 حتى broadcast-1)، مع تجاوز البوابة:
-        /// المجمّع يُعرَّف ببوابته، ومن خصّصها لمشترك أسقط كل من خلفه في النطاق.
+        /// أول عنوان حرّ داخل نافذة التخصيص، مع تجاوز البوابة: المجمّع يُعرَّف ببوابته،
+        /// ومن خصّصها لمشترك أسقط كل من خلفه في النطاق.
         /// </summary>
         public async Task<string> NextFreeAddress(int poolId)
         {
             var pool = await _context.IpPools.FindAsync(poolId);
             if (pool == null) throw new Exception("النطاق غير موجود");
 
-            var (network, prefix) = ParseSubnet(pool.Subnet);
-            uint first = network + 1;
-            uint last = network + (1u << (32 - prefix)) - 2;
-            if (first > last) throw new Exception("النطاق لا يحتوي عناوين قابلة للتخصيص");
+            var (first, last, fault, message) = WindowOf(pool);
+            if (fault != WindowFault.None) throw new Exception(message);
 
             var taken = await _context.StaticIpAssignments
                 .Where(a => a.IpPoolId == poolId)
                 .Select(a => a.Address)
                 .ToListAsync();
             var takenSet = taken.Select(a => ToUint(IPAddress.Parse(a))).ToHashSet();
-            if (IsUsableHost(pool.Gateway, network, last))
-                takenSet.Add(ToUint(IPAddress.Parse(pool.Gateway.Trim())));
+            if (TryIpv4(pool.Gateway, out var gateway)
+                && gateway >= first.Value && gateway <= last.Value)
+                takenSet.Add(gateway);
 
-            for (uint ip = first; ip <= last; ip++)
+            for (uint ip = first.Value; ip <= last.Value; ip++)
                 if (!takenSet.Contains(ip))
                     return FormatIp(ip);
 
             throw new Exception("لا توجد عناوين حرة في النطاق");
-        }
-
-        /// <summary>عنوانٌ صالح داخل النطاق (لا شبكةً ولا broadcast ولا نصّاً خارجياً).</summary>
-        private static bool IsUsableHost(string candidate, uint network, uint last)
-        {
-            if (string.IsNullOrWhiteSpace(candidate) || !IPAddress.TryParse(candidate.Trim(), out var addr))
-                return false;
-            var ip = ToUint(addr);
-            return ip > network && ip <= last;
         }
 
         /// <summary>تخصيص أول عنوان حر لمشترك (أو حجز يدوي بدون مشترك)</summary>
@@ -244,14 +325,15 @@ namespace ISPSystem.Services
             if (!string.IsNullOrWhiteSpace(specificAddress))
             {
                 address = specificAddress.Trim();
-                var (network, prefix) = ParseSubnet(pool.Subnet);
-                if (!IPAddress.TryParse(address, out var picked))
+                var (first, last, fault, message) = WindowOf(pool);
+                if (fault != WindowFault.None) throw new Exception(message);
+                if (!TryIpv4(address, out var ip))
                     throw new Exception($"صيغة العنوان «{address}» ليست IPv4 صحيحة");
-                uint ip = ToUint(picked);
-                if (ip <= network || ip >= network + (1u << (32 - prefix)))
-                    throw new Exception($"العنوان {address} خارج نطاق {pool.Subnet}");
-                if (IsUsableHost(pool.Gateway, network, network + (1u << (32 - prefix)) - 2)
-                    && ip == ToUint(IPAddress.Parse(pool.Gateway.Trim())))
+                if (ip < first.Value || ip > last.Value)
+                    throw new Exception(
+                        $"العنوان {address} خارج ما يمنحهُ الراوترُ في {pool.Name} ({FormatIp(first.Value)}–{FormatIp(last.Value)})");
+                if (TryIpv4(pool.Gateway, out var gateway) && ip == gateway
+                    && gateway >= first.Value && gateway <= last.Value)
                     throw new Exception($"العنوان {address} هو بوابة النطاق — لا يُخصَّص لمشترك");
             }
             else
@@ -331,6 +413,315 @@ namespace ISPSystem.Services
                 .Where(a => a.ClientId == clientId)
                 .OrderBy(a => a.Address)
                 .ToListAsync();
+        }
+
+        // ---- استيرادُ حِزَمِ العناوينِ من MikroTik ----
+
+        public const string PlanNew = "new";
+        public const string PlanDuplicate = "duplicate";
+        public const string PlanOverlap = "overlap";
+        public const string PlanInvalid = "invalid";
+
+        /// <summary>أنواعُ المجمّعات المقبولةُ في اللوحةِ — جسمُ الطلبِ لا يضيفُ نوعاً جديداً.</summary>
+        public static readonly string[] PoolTypes = { "PPPoE", "Static", "Hotspot", "Management", "Other" };
+
+        /// <summary>مقطعٌ [First,Last] بأرقامِ host-order، كما كتبَ الراوترُ لا كما وسّعتهُ شبكةٌ.</summary>
+        internal readonly struct RouterSpan
+        {
+            public RouterSpan(uint first, uint last) { First = first; Last = last; }
+            public uint First { get; }
+            public uint Last { get; }
+        }
+
+        /// <summary>
+        /// نصُّ «ranges» ← مقاطعُ مرتَّبةٌ غيرُ متداخلةٍ. يُقبلُ «a» و«a-b» و«a/n» وقوائمُها
+        /// بفاصلةٍ، وتُرفضُ القائمةُ كلُّها دونَ تصحيحٍ أيِّ مقطعٍ: مدىً معكوسٌ يُقرأُ على أنَّهُ
+        /// وسيعٌ يسجّلُ مجمّعاً لا يُصدّقُهُ أحدٌ عندَ أولِ انقطاعٍ، والرفضُ يسمَعُهُ المشغّلُ
+        /// فيُصلِحُ الراوترَ، والتصحيحُ الصامتُ يُخبّئُ الخطأَ في قاعدةِ البياناتِ.
+        /// </summary>
+        internal static (List<RouterSpan> spans, string error) ParseRouterRanges(string text)
+        {
+            var spans = new List<RouterSpan>();
+            if (string.IsNullOrWhiteSpace(text))
+                return (null, "لا مدى مكتوباً في الحزمة");
+
+            foreach (var rawToken in text.Split(','))
+            {
+                // أقواسُ بعضِ الإصداراتِ «<…» و«…>» تعني حدوداً مفتوحةً — تُقرأُ كما لو لم تكن.
+                var token = rawToken.Trim().Trim('<', '>').Trim();
+                if (token.Length == 0) continue;
+
+                uint first, last;
+                if (token.Contains('/'))
+                {
+                    if (token.Contains('-'))
+                        return (null, $"«{token}» مزيجٌ من CIDR ومدىً في مقطعٍ واحدٍ");
+                    var parts = token.Split('/');
+                    if (parts.Length != 2 || !int.TryParse(parts[1], out int prefix)
+                        || prefix < 8 || prefix > 32)
+                        return (null, $"«{token}» ليس CIDR بقناعٍ بين /8 و/32");
+                    if (!TryIpv4(parts[0], out var network))
+                        return (null, $"«{parts[0]}» ليس عنوانَ IPv4 بأربعةِ أرباعٍ");
+                    uint mask = prefix == 0 ? 0 : 0xFFFFFFFFu << (32 - prefix);
+                    if ((network & mask) != network)
+                        return (null, $"«{token}» ليس بدايةَ شبكةٍ — البدايةُ {FormatIp(network & mask)}/{prefix}");
+                    uint size = prefix == 32 ? 1u : 1u << (32 - prefix);
+                    first = network;
+                    last = network + size - 1;
+                }
+                else if (token.Contains('-'))
+                {
+                    var parts = token.Split('-');
+                    if (parts.Length != 2 || !TryIpv4(parts[0], out first) || !TryIpv4(parts[1], out last))
+                        return (null, $"«{token}» ليس مدىً من عنوانينِ صحيحينِ");
+                    if (first > last)
+                        return (null, $"«{token}» مدىً معكوسٌ — أوّلُهُ أكبرُ من آخرِهِ");
+                }
+                else
+                {
+                    if (!TryIpv4(token, out first))
+                        return (null, $"«{token}» ليس عنوانَ IPv4 بأربعةِ أرباعٍ");
+                    last = first;
+                }
+                spans.Add(new RouterSpan(first, last));
+            }
+
+            if (spans.Count == 0) return (null, "لا مدى مكتوباً في الحزمة");
+
+            spans.Sort((a, b) => a.First.CompareTo(b.First));
+            var merged = new List<RouterSpan> { spans[0] };
+            for (int i = 1; i < spans.Count; i++)
+            {
+                var prev = merged[merged.Count - 1];
+                var cur = spans[i];
+                bool touches = prev.Last == uint.MaxValue || cur.First <= prev.Last + 1;
+                if (touches)
+                    merged[^1] = new RouterSpan(prev.First, Math.Max(prev.Last, cur.Last));
+                else
+                    merged.Add(cur);
+            }
+            return (merged, null);
+        }
+
+        /// <summary>
+        /// أضيقُ شبكةٍ تحوي المقطعَ كلَّهُ: القناعُ هو عددُ البتاتِ العليا المشتركةِ بينَ أوّلِ
+        /// عنوانٍ وآخرِهِ. ومن يحسبُ القناعَ من أوّلِ عنوانٍ وحدَهُ شبكةٌ لا تسعُ المدى، فيُرفَضُ
+        /// المدى عندَ أولِ تخصيصٍ لأنَّهُ «خارجَ الشبكةِ».
+        /// </summary>
+        internal static (uint network, int prefix) SmallestBlock(uint first, uint last)
+        {
+            uint diff = first ^ last;
+            int bits = 0;
+            while (diff != 0)
+            {
+                bits++;
+                diff >>= 1;
+            }
+            uint mask = bits == 0 ? uint.MaxValue : 0xFFFFFFFFu << bits;
+            return (first & mask, 32 - bits);
+        }
+
+        /// <summary>
+        /// خطةُ الاستيرادِ — دالّةٌ خالصةٌ تُجرَّبُ بلا راوترٍ ولا قاعدةٍ: كلُّ سطرٍ من
+        /// «/ip/pool» يُفسَّرُ ثم يُقارَنُ بالمجمّعاتِ المسجَّلةِ وبما سبقَهُ من السطورِ في
+        /// القائمةِ نفسِها، فالحزمةُ الثانيةُ المتقاطعةُ مع الأولى تُعلَّمُ ولا تُستورَدُ مرَّتَينِ.
+        /// النوافذُ كلُّها نافذةُ التخصيصِ لا الـ CIDR: التقاطعُ عنواناً واحداً مشتركاً يكفي.
+        /// </summary>
+        internal static List<RouterPoolPlan> PlanPools(IEnumerable<RouterIpPool> routerPools, IReadOnlyList<IpPool> existingPools)
+        {
+            var byName = new Dictionary<string, IpPool>(StringComparer.OrdinalIgnoreCase);
+            var windows = new List<(string Name, uint First, uint Last)>();
+            foreach (var p in existingPools ?? new List<IpPool>())
+            {
+                var existingName = p?.Name?.Trim();
+                if (string.IsNullOrEmpty(existingName)) continue;
+                byName[existingName] = p;
+                var (wFirst, wLast, fault, _) = WindowOf(p);
+                if (fault == WindowFault.None) windows.Add((existingName, wFirst.Value, wLast.Value));
+            }
+
+            var plans = new List<RouterPoolPlan>();
+            foreach (var row in routerPools ?? new List<RouterIpPool>())
+            {
+                var name = row?.Name?.Trim() ?? "";
+                var plan = new RouterPoolPlan
+                {
+                    Name = name,
+                    Ranges = row?.Ranges?.Trim() ?? "",
+                    Comment = row?.Comment?.Trim() ?? ""
+                };
+                plans.Add(plan);
+
+                if (name.Length == 0)
+                {
+                    plan.Status = PlanInvalid;
+                    plan.Reason = "حزمةٌ بلا اسمٍ على الراوترِ";
+                    continue;
+                }
+
+                var (spans, parseError) = ParseRouterRanges(plan.Ranges);
+                if (parseError != null)
+                {
+                    plan.Status = PlanInvalid;
+                    plan.Reason = parseError;
+                    continue;
+                }
+                plan.SpanCount = spans.Count;
+
+                var (block, prefix) = SmallestBlock(spans[0].First, spans[^1].Last);
+                if (prefix < 8)
+                {
+                    plan.Status = PlanInvalid;
+                    plan.Reason = $"مدىً أعرضُ من /8 ({FormatIp(spans[0].First)}–{FormatIp(spans[^1].Last)}) لا تسعُهُ شبكةٌ في اللوحةِ";
+                    continue;
+                }
+                plan.Subnet = $"{FormatIp(block)}/{prefix}";
+                plan.RangeStart = FormatIp(spans[0].First);
+                plan.RangeEnd = FormatIp(spans[^1].Last);
+
+                var (wFirst, wLast, windowFault, windowMessage) = WindowOf(new IpPool
+                {
+                    Subnet = plan.Subnet,
+                    RangeStart = plan.RangeStart,
+                    RangeEnd = plan.RangeEnd
+                });
+                if (windowFault != WindowFault.None)
+                {
+                    plan.Status = PlanInvalid;
+                    plan.Reason = windowMessage;
+                    continue;
+                }
+                plan.Capacity = (int)(wLast.Value - wFirst.Value + 1);
+
+                if (byName.TryGetValue(name, out var twin))
+                {
+                    plan.Status = PlanDuplicate;
+                    plan.ExistingPoolId = twin.Id;
+                    var unchanged = string.Equals(twin.Subnet?.Trim(), plan.Subnet, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(twin.RangeStart?.Trim(), plan.RangeStart, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(twin.RangeEnd?.Trim(), plan.RangeEnd, StringComparison.OrdinalIgnoreCase);
+                    plan.Reason = unchanged
+                        ? $"مستوردٌ من قبلُ بالأرقامِ نفسِها في المجمّعِ #{twin.Id} — لا كتابةَ"
+                        : $"الاسمُ محجوزٌ لمجمّعٍ بأرقامٍ أخرى ({twin.Subnet} · {twin.RangeStart}-{twin.RangeEnd}) — سمِّ الحزمةَ غيرَهُ أو حرّرِ المجمّعَ";
+                    continue;
+                }
+
+                var clash = windows.FirstOrDefault(w => w.First <= wLast.Value && wFirst.Value <= w.Last);
+                if (clash.Name != null)
+                {
+                    plan.Status = PlanOverlap;
+                    plan.Reason = $"يتقاطعُ مع «{clash.Name}» ({FormatIp(clash.First)}–{FormatIp(clash.Last)}) — مجمّعانِ يتنازعانِ العنوانَ نفسَهُ لا يُخصَّصُ منهما أحدٌ";
+                    continue;
+                }
+
+                plan.Status = PlanNew;
+                windows.Add((name, wFirst.Value, wLast.Value));
+            }
+
+            return plans;
+        }
+
+        /// <summary>
+        /// معاينةُ ما في يدِ المتحكّمِ من حِزَمِ الراوترِ. لا قراءةَ للشبكةِ هنا: النصُّ الخامُ
+        /// يأتي من علبةٍ سُئِلَتْ للتوّ، فتُحمَلُ الخطةُ على المجمّعاتِ المسجَّلةِ وحدها.
+        /// </summary>
+        public async Task<List<RouterPoolPlan>> PlanAsync(IEnumerable<RouterIpPool> routerPools)
+            => PlanPools(routerPools, await GetAllPools());
+
+        /// <summary>
+        /// كتابةُ المجمّعاتِ: كلُّ حزمةٍ تُخطَّطُ ثم تُكتَبُ وتُضافُ إلى ما قارَنَتهُ، فالحزمةُ
+        /// التاليةُ ترى السابقةَ مباشرةً ولا يفتحُ الاستيرادُ تقاطعاً في الرحلةِ نفسِها.
+        /// حزمةٌ تفشلُ لا تُبطِلُ ما قبلَها — والنتيجةُ تسمّي كلَّ واحدةٍ بحالِها، لأنَّ
+        /// «فشلتَ جميعاً» تُعيدُ المشغّلَ إلى قائمةٍ لا يعرفُ أيَّ سطرٍ منها كَتَبَ الراوترُ.
+        /// </summary>
+        public async Task<IpPoolImportResult> ImportAsync(IEnumerable<RouterIpPool> chosen,
+            int? deviceId, int? towerSiteId, string poolType)
+        {
+            var rows = (chosen ?? Enumerable.Empty<RouterIpPool>())
+                .Where(r => r != null && !string.IsNullOrWhiteSpace(r.Name))
+                .ToList();
+            if (rows.Count == 0) throw new Exception("لم تُحدَّد أيُّ حزمةٍ من الراوتر");
+
+            var type = string.IsNullOrWhiteSpace(poolType) ? "PPPoE" : poolType.Trim();
+            if (!PoolTypes.Contains(type, StringComparer.OrdinalIgnoreCase))
+                throw new Exception($"نوعُ المجمّع «{type}» غيرُ معروفٍ — المقبولُ: {string.Join("، ", PoolTypes)}");
+            type = PoolTypes.First(t => string.Equals(t, type, StringComparison.OrdinalIgnoreCase));
+
+            if (towerSiteId != null && !await _context.TowerSites.AnyAsync(t => t.Id == towerSiteId))
+                throw new Exception("البرج المحدَّد غير موجود");
+
+            var existing = await GetAllPools();
+            var result = new IpPoolImportResult();
+
+            // ترتيبٌ أبجديٌّ ثابتٌ: اختيارُ الحزمِ نفسِها يجبُ أن يُنتجَ المجمّعاتِ نفسَها،
+            // والرابحُ في تقاطعٍ بينَ حزمتَينِ يُحدَّدُ بالاسمِ لا بوقتِ إجابةِ الراوترِ.
+            foreach (var row in rows.OrderBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                var named = new RouterIpPool
+                {
+                    // الاسمُ عمودٌ بطولِ 100 وحزَمُ الراوترِ قد تحملُ ألقاباً أطولَ: القصُّ
+                    // قبلَ التخطيطِ لا بعدَهُ، وإلّا صارَ الاسمُ المكرَّرُ استثناءَ قاعدةٍ.
+                    Name = row.Name.Trim().Length > 100 ? row.Name.Trim().Substring(0, 100) : row.Name.Trim(),
+                    Ranges = row.Ranges,
+                    Comment = row.Comment
+                };
+                var plan = PlanPools(new[] { named }, existing).Single();
+                if (plan.Status != PlanNew)
+                {
+                    result.Skipped.Add(new SkippedIpPool
+                    {
+                        Name = plan.Name,
+                        Status = plan.Status,
+                        Reason = plan.Reason
+                    });
+                    continue;
+                }
+
+                var pool = new IpPool
+                {
+                    Name = plan.Name,
+                    Subnet = plan.Subnet,
+                    RangeStart = plan.RangeStart,
+                    RangeEnd = plan.RangeEnd,
+                    PoolType = type,
+                    TowerSiteId = towerSiteId,
+                    SourceRouterId = deviceId,
+                    SyncedAt = DateTime.Now,
+                    Notes = ImportNote(named),
+                    IsActive = true,
+                    CreatedAt = DateTime.Now
+                };
+                _context.IpPools.Add(pool);
+                await _context.SaveChangesAsync();
+                existing.Add(pool);
+
+                result.Imported.Add(new ImportedIpPool
+                {
+                    PoolId = pool.Id,
+                    Name = pool.Name,
+                    Subnet = pool.Subnet,
+                    RangeStart = pool.RangeStart,
+                    RangeEnd = pool.RangeEnd,
+                    Capacity = plan.Capacity ?? 0,
+                    Warning = plan.SpanCount > 1
+                        ? $"مدى الراوتر متقطّعٌ في {plan.SpanCount} مقاطعَ — المجمّعُ يسعُها كلَّها، والفراغاتُ بينَها لا يعبّرُ عنها نموذجُ اللوحةِ"
+                        : null
+                });
+            }
+
+            return result;
+        }
+
+        /// <summary>
+        /// النصُّ الخامُ يبقى في الملاحظاتِ: حين يختلفُ الراوترُ عن اللوحةِ بعدَ شهرٍ، السطرُ
+        /// الذي كَتَبَهُ الراوترُ هو الدليلُ، لا رقمٌ احتُسِبَ منهُ.
+        /// </summary>
+        private static string ImportNote(RouterIpPool row)
+        {
+            var note = $"مستوردٌ من «/ip/pool» — المدى كما كتبَهُ الراوترُ: {row.Ranges}";
+            var comment = row.Comment?.Trim();
+            if (!string.IsNullOrEmpty(comment)) note += $" · تعليقُ الراوترِ: {comment}";
+            return note.Length > 300 ? note.Substring(0, 300) : note;
         }
 
         // ---- حسابات IPv4 ----

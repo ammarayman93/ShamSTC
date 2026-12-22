@@ -1030,6 +1030,30 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// مجمّعات العناوين كما هي مكتوبةٌ في الراوتر (/ip/pool). القراءةُ وحدها: الاسمُ والمدى
+        /// وسطرُ التعليقِ — ولا تُنشِئُ بطاقةً في اللوحةِ ولا تمسُّ شيئاً على الجهازِ.
+        /// </summary>
+        public async Task<List<RouterIpPool>> GetIpPoolsAsync(int? deviceId)
+        {
+            var rows = GetDataRows(await ExecuteOnDeviceIdAsync(deviceId,
+                "/ip/pool/print", "=.proplist=name,ranges,comment"));
+
+            var pools = new List<RouterIpPool>(rows.Count);
+            foreach (var row in rows)
+            {
+                var name = GetValue(row, "name");
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                pools.Add(new RouterIpPool
+                {
+                    Name = name.Trim(),
+                    Ranges = (GetValue(row, "ranges") ?? "").Trim(),
+                    Comment = (GetValue(row, "comment") ?? "").Trim()
+                });
+            }
+            return pools;
+        }
+
+        /// <summary>
         /// يجلب جلسات PPP الفعلية من كل الأجهزة المفعّلة بالتوازي.
         /// لا تُعامل نتيجة RADIUS كمصدر نهائي عندما استجاب الراوتر المرتبط،
         /// لأن سجل radacct قد يبقى مفتوحاً بعد انقطاع مفاجئ للعميل.
