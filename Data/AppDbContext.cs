@@ -136,6 +136,11 @@ namespace ISPSystem.Data
         public DbSet<ActivationLink> ActivationLinks { get; set; }
         public DbSet<AuthLockout> AuthLockouts { get; set; }
 
+        // التوثيق الخطويّ للموظفين (opt-in): بطاقة السرّ + رموز الاسترجاع + ورقة طلبِ رمز
+        public DbSet<UserTwoFactor> UserTwoFactors { get; set; }
+        public DbSet<TwoFactorRecoveryCode> TwoFactorRecoveryCodes { get; set; }
+        public DbSet<TwoFactorChallenge> TwoFactorChallenges { get; set; }
+
         // اكتشاف المايكروتيك: سجلُ مَن ظهر حديثاً (بلا أسرار) + قوالب أوامر الضبط
         public DbSet<MikroTikDiscoveredDevice> MikroTikDiscoveredDevices { get; set; }
         public DbSet<MikroTikProvisionProfile> MikroTikProvisionProfiles { get; set; }
@@ -277,6 +282,40 @@ namespace ISPSystem.Data
             modelBuilder.Entity<AuthLockout>().Property(l => l.LastIp).HasMaxLength(45);
             modelBuilder.Entity<AuthLockout>().Property(l => l.LastFailureAt).HasColumnType("datetime(6)");
             modelBuilder.Entity<AuthLockout>().Property(l => l.LockedUntil).HasColumnType("datetime(6)");
+
+            // التوثيق الخطويّ: بطاقةٌ واحدةٌ لكلِّ موظفٍ (opt-in)، ورموزُ الاسترجاعِ
+            // مفاتيحُ لا شواهدُ فتموتُ مع صاحبِها بالنزْعِ المتسلسل. ورقةُ طلبِ الرمزِ
+            // استثناءٌ واضح: بلا مفتاحٍ أجنبيٍّ كما روابطُ التفعيلِ قبلَها، لأنَّ سؤالَ
+            // «مَن طلبَ رمزاً، ومتى، ومن أيِّ عنوان» يبقى مطلوباً بعدَ حذفِ الحسابِ نفسِه.
+            modelBuilder.Entity<UserTwoFactor>().HasIndex(t => t.UserId).IsUnique();
+            modelBuilder.Entity<UserTwoFactor>()
+                .HasOne<User>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<UserTwoFactor>().Property(t => t.SecretCipher).HasMaxLength(500).IsRequired();
+            modelBuilder.Entity<UserTwoFactor>().Property(t => t.CreatedAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<UserTwoFactor>().Property(t => t.UpdatedAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<UserTwoFactor>().Property(t => t.EnabledAt).HasColumnType("datetime(6)");
+
+            modelBuilder.Entity<TwoFactorRecoveryCode>()
+                .HasIndex(c => new { c.UserId, c.CodeHash }).IsUnique().HasDatabaseName("IX_TwoFactorRecovery_UserId_CodeHash");
+            modelBuilder.Entity<TwoFactorRecoveryCode>()
+                .HasIndex(c => new { c.UserId, c.UsedAt }).HasDatabaseName("IX_TwoFactorRecovery_UserId_UsedAt");
+            modelBuilder.Entity<TwoFactorRecoveryCode>()
+                .HasOne<User>().WithMany().HasForeignKey(c => c.UserId).OnDelete(DeleteBehavior.Cascade);
+            modelBuilder.Entity<TwoFactorRecoveryCode>().Property(c => c.CodeHash).HasMaxLength(64).IsRequired();
+            modelBuilder.Entity<TwoFactorRecoveryCode>().Property(c => c.UsedIp).HasMaxLength(45);
+            modelBuilder.Entity<TwoFactorRecoveryCode>().Property(c => c.CreatedAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<TwoFactorRecoveryCode>().Property(c => c.UsedAt).HasColumnType("datetime(6)");
+
+            modelBuilder.Entity<TwoFactorChallenge>().HasIndex(c => c.TokenHash).IsUnique();
+            modelBuilder.Entity<TwoFactorChallenge>().HasIndex(c => new { c.UserId, c.ExpiresAt })
+                .HasDatabaseName("IX_TwoFactorChallenges_UserId_ExpiresAt");
+            modelBuilder.Entity<TwoFactorChallenge>().HasIndex(c => c.ExpiresAt);
+            modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.TokenHash).HasMaxLength(64).IsRequired();
+            modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.Username).HasMaxLength(100);
+            modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.UsedIp).HasMaxLength(45);
+            modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.CreatedAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.ExpiresAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.UsedAt).HasColumnType("datetime(6)");
 
             // الاكتشاف: البطاقة تُعرَف بعنوانها ومنفذها وماكها، والتصفيةُ دائماً
             // (الحال + آخر رؤية) — نفس المفاتيح التي يبنيها DatabaseUpgrader.

@@ -11,6 +11,7 @@ using System.Collections.Generic;
 using ISPSystem.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using System.Security.Claims;
 
     namespace ISPSystem.Controllers
     {
@@ -24,11 +25,12 @@ using Microsoft.AspNetCore.Http;
             private readonly PermissionService _permissions;
             private readonly AuditService _audit;
             private readonly AuthSecurityService _guard;
+            private readonly TwoFactorService _twoFactor;
             private readonly ILogger<AuthController> _logger;
 
             public AuthController(AppDbContext context, JwtService jwt, PasswordService password,
                 PermissionService permissions, AuditService audit, AuthSecurityService guard,
-                ILogger<AuthController> logger)
+                TwoFactorService twoFactor, ILogger<AuthController> logger)
             {
                 _context = context;
                 _jwt = jwt;
@@ -36,6 +38,7 @@ using Microsoft.AspNetCore.Http;
                 _permissions = permissions;
                 _audit = audit;
                 _guard = guard;
+                _twoFactor = twoFactor;
                 _logger = logger;
             }
 
@@ -89,13 +92,50 @@ using Microsoft.AspNetCore.Http;
                     return Unauthorized(ApiResponse<string>.Fail("الحساب موقوف — راجع الإدارة"));
                 }
 
+                // كلمةُ السرِّ صحّتْ: يُصفَّرُ عدّادُ التخمينِ هنا لا بعدَ الرمز، لأنَّ البابَ
+                // الثاني يُحاسَبُ على عدّادٍ مستقلٍّ باسمِ الحسابِ («totp») — وإلا صارَ خطأٌ في
+                // الجوالِ سبباً في قفلِ بابِ كلمةِ السرّ.
+                await _guard.NoteSuccessAsync("user", user.Username);
+
+                // البابُ الثاني اختياريٌّ لكلِّ حسابٍ (البند 4.5): لا ورقةَ رمزٍ لحسابٍ لم يطلبْهُ.
+                if (await _twoFactor.IsEnabledAsync(user.Id))
+                    return await RequireSecondFactorAsync(user);
+
+                return await IssueStaffSessionAsync(user, "كلمةِ السرِّ وحدَها");
+            }
+
+            /// <summary>
+            /// كلمةُ السرِّ خلفَنا والبابُ الثاني أمامَنا: ورقةُ طلبِ رمزٍ لا جلسة. لا «آخرُ
+            /// دخولٍ» يُحدَّثُ ولا توكنُ يُصدَرُ حتى يُقرأَ الرمزُ — من هنا لا يبقى نصفُ
+            /// مصادَقةٍ يتجوّلُ في النظامِ منتظراً من يسألُ «هل اكتملَ الدخول؟».
+            /// </summary>
+            private async Task<IActionResult> RequireSecondFactorAsync(User user)
+            {
+                var challenge = await _twoFactor.IssueChallengeAsync(user,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    twoFactorRequired = true,
+                    method = "totp",
+                    challenge = challenge.Token,
+                    expiresInSeconds = challenge.ExpiresInSeconds,
+                    message = "أدخلْ رمزَ التوثيقِ من تطبيقِ الجوال، أو رمزَ استرجاعٍ من عُهدتِك."
+                }));
+            }
+
+            /// <summary>
+            /// ختمُ الدخولِ للموظفين: مسارٌ واحدٌ يخرجُ من «كلمةُ سرٍّ فقط» ومن «كلمةُ سرٍّ
+            /// ورمزٌ حيّ» معاً، لأنَّ جوابَينِ مختلفَينِ لرحلةٍ واحدةٍ يعني شاشةً تعرفُ أحدَهما.
+            /// </summary>
+            private async Task<IActionResult> IssueStaffSessionAsync(User user, string via)
+            {
                 // تحديث آخر تسجيل دخول
                 user.LastLogin = DateTime.Now;
                 await _context.SaveChangesAsync();
-                await _guard.NoteSuccessAsync("user", user.Username);
 
                 await _audit.LogSecurity("Login", "Success",
-                    $"دخول موظف: {user.Username} (الدور: {user.Role ?? "Employee"})",
+                    $"دخول موظف: {user.Username} (الدور: {user.Role ?? "Employee"}) — بالبابِ {via}",
                     "Auth", 0, asUsername: user.Username);
 
                 var token = _jwt.GenerateToken(user);
@@ -132,6 +172,7 @@ using Microsoft.AspNetCore.Http;
                 return Ok(ApiResponse<object>.Ok(new
                 {
                     token,
+                    twoFactorRequired = false,
                     user = new
                     {
                         id = user.Id,
@@ -215,6 +256,144 @@ using Microsoft.AspNetCore.Http;
                         type = "client"
                     }
                 }));
+            }
+
+            // البابُ الثاني للموظفين (البند 4.5): اختياريٌّ لكلِّ حسابٍ، لا فرضَ ولا شاشةَ
+            // إجبار. رمزٌ من تطبيقِ الجوالِ وعشرةُ رموزِ استرجاعٍ تُرى مرةً واحدة.
+
+            /// <summary>
+            /// إتمامُ دخولٍ توقّفَ عندَ الرمز: ورقةُ الطلبِ هي وحدها البرهانُ على أنَّ كلمةَ
+            /// السرِّ صحّتْ، فهي لا توكنُ جلسةٍ ولا تُقبَلُ على أيِّ منفذٍ آخر. AllowAnonymous
+            /// عمدًا: الجلسةُ لم تُصدَرْ بعد، ومنعُ المجهولِ هنا يعني منعَ الدخولِ نفسِه.
+            /// </summary>
+            [HttpPost("2fa/verify")]
+            [AllowAnonymous]
+            public async Task<IActionResult> VerifyTwoFactor([FromBody] TwoFactorVerifyDto dto)
+            {
+                if (dto == null || string.IsNullOrWhiteSpace(dto.Challenge))
+                    return Unauthorized(ApiResponse<string>.Fail("ورقةُ طلبِ الرمزِ غيرُ صالحة — أعدِ تسجيلَ الدخول."));
+
+                var result = await _twoFactor.VerifyAsync(dto.Challenge, dto.Code,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+
+                if (!result.Accepted)
+                    return Unauthorized(ApiResponse<string>.Fail(result.Message));
+
+                // الصفُّ متتبَّعٌ من نفسِ AppDbContext المرفوعِ لكلِّ طلب، فتحديثُ «آخرِ
+                // دخولٍ» داخل IssueStaffSessionAsync يكتبُ على النسخةِ الحيّةِ لا على نسخةٍ ميتة.
+                return await IssueStaffSessionAsync(result.User,
+                    result.Method == "recovery" ? "السرِّ ورمزِ استرجاع" : "السرِّ ورمزِ توثيق");
+            }
+
+            [HttpGet("2fa/status")]
+            [Authorize]
+            public async Task<IActionResult> TwoFactorStatus()
+            {
+                var user = await StaffUserAsync();
+                if (user == null) return Unauthorized(ApiResponse<string>.Fail(StaffSessionUnread));
+
+                var status = await _twoFactor.StatusAsync(user.Id);
+                return Ok(ApiResponse<TwoFactorService.Status>.Ok(status));
+            }
+
+            /// <summary>
+            /// خطوةٌ أولى: سرٌّ معلَّقٌ لا يفتحُ باباً. QRُ الرابطُ ونصُّهُ يظهرانِ هنا مرةً
+            /// واحدةً فقط، ولا يُخزَّنانِ في سجلٍّ — ومن أضاعَ الشاشةَ يبدأُ من جديد.
+            /// </summary>
+            [HttpPost("2fa/setup")]
+            [Authorize]
+            public async Task<IActionResult> StartTwoFactorSetup()
+            {
+                var user = await StaffUserAsync();
+                if (user == null) return Unauthorized(ApiResponse<string>.Fail(StaffSessionUnread));
+
+                var result = await _twoFactor.StartSetupAsync(user,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+                if (!result.Ok) return BadRequest(ApiResponse<string>.Fail(result.Message));
+
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    secret = result.Secret,
+                    uri = result.Uri,
+                    issuer = _twoFactor.Issuer,
+                    message = "امسحْ الرمزَ بتطبيقِ المصادقةِ ثم أكّدْ برمزٍ حيّ: لا يُفعَّلُ البابُ الثاني قبلَ أن يُبرهِنَ صاحبُهُ أنهُ يستطيعُ فتحَهُ."
+                }));
+            }
+
+            [HttpPost("2fa/setup/confirm")]
+            [Authorize]
+            public async Task<IActionResult> ConfirmTwoFactorSetup([FromBody] TwoFactorCodeDto dto)
+            {
+                var user = await StaffUserAsync();
+                if (user == null) return Unauthorized(ApiResponse<string>.Fail(StaffSessionUnread));
+
+                var result = await _twoFactor.ConfirmSetupAsync(user, dto?.Code,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+                if (!result.Ok) return BadRequest(ApiResponse<string>.Fail(result.Message));
+
+                // هذه هي الشاشةُ الوحيدةُ التي ترى فيها الرموزَ نصّاً: تُخبَّأُ بصماتُها
+                // كما تُخبَّأُ كلماتُ السر، فلا سبيلَ إلى استخراجِها من القاعدةِ لاحقاً.
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    codes = result.Codes,
+                    recoveryRemaining = result.RecoveryRemaining,
+                    message = result.Message
+                }));
+            }
+
+            /// <summary>
+            /// نزعُ البابِ الثاني يحتاجُ برهاناً من الجوالِ أو رمزَ استرجاع: توكنٌ مسروقٌ
+            /// وحدَهُ لا يهدمُ باباً ثانياً.
+            /// </summary>
+            [HttpPost("2fa/disable")]
+            [Authorize]
+            public async Task<IActionResult> DisableTwoFactor([FromBody] TwoFactorCodeDto dto)
+            {
+                var user = await StaffUserAsync();
+                if (user == null) return Unauthorized(ApiResponse<string>.Fail(StaffSessionUnread));
+
+                var result = await _twoFactor.DisableAsync(user, dto?.Code,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+                return result.Ok
+                    ? Ok(ApiResponse<string>.Ok(result.Message))
+                    : BadRequest(ApiResponse<string>.Fail(result.Message));
+            }
+
+            [HttpPost("2fa/recovery/reset")]
+            [Authorize]
+            public async Task<IActionResult> ResetTwoFactorRecovery([FromBody] TwoFactorCodeDto dto)
+            {
+                var user = await StaffUserAsync();
+                if (user == null) return Unauthorized(ApiResponse<string>.Fail(StaffSessionUnread));
+
+                var result = await _twoFactor.RegenerateRecoveryAsync(user, dto?.Code,
+                    HttpContext.Connection.RemoteIpAddress?.ToString());
+                if (!result.Ok) return BadRequest(ApiResponse<string>.Fail(result.Message));
+
+                return Ok(ApiResponse<object>.Ok(new
+                {
+                    codes = result.Codes,
+                    recoveryRemaining = result.RecoveryRemaining,
+                    message = result.Message
+                }));
+            }
+
+            private const string StaffSessionUnread =
+                "لم تُقرأْ هويّةُ صاحبِ الجلسةِ — أعدِ تسجيلَ الدخولِ ثم حاول.";
+
+            /// <summary>
+            /// صاحبُ الجلسةِ الحاليّ من الموظفين: لا منفذَ هنا يقبلُ مُعرِّفاً من الجسم، وإلا
+            /// صارَ على كلِّ شاشةِ تفعيلٍ أن تسألَ «أوَهذا حسابي؟». فحصُ «Type» ليسَ زينة:
+            /// توكنُ بوابةِ العميلِ يحملُ NameIdentifier هو الآخر، ومفتاحُ «employee» يمنعُ
+            /// أن يثبّتَ عميلٌ باباً ثانياً على حسابِ موظفٍ برقمِهِ.
+            /// </summary>
+            private async Task<User> StaffUserAsync()
+            {
+                var raw = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                if (!int.TryParse(raw, out var id) || id <= 0) return null;
+                if (!string.Equals(User.FindFirstValue("Type"), "employee", StringComparison.OrdinalIgnoreCase))
+                    return null;
+                return await _context.Users.FirstOrDefaultAsync(u => u.Id == id);
             }
 
         [HttpPost("register")]

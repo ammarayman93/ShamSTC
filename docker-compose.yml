@@ -248,6 +248,11 @@ services:
       Jwt__Key: ${JWT_KEY:?Set JWT_KEY in .env}
       Jwt__Issuer: ${JWT_ISSUER:-ISPSystem}
       Jwt__Audience: ${JWT_AUDIENCE:-ISPClients}
+      # الاسمُ الذي تكتبُهُ اللوحةُ فوقَ الرمزِ في تطبيقِ المصادقةِ (رابطُ otpauth:// لحظةَ
+      # التصديرِ). زينةٌ لا أكثر: سرُّ الرمزِ في القاعدةِ لا في هذا السطرِ، فتبديلُهُ لا
+      # يُسقطُ باباً فُعِّلَ ولا يُبطِلُ جلسةً — لكنَّهُ يجعلُ البطاقةَ القديمةَ في جوالِ
+      # الموظفِ تحملُ اسماً والصادرةُ بعدَهُ اسماً آخر، فلا تُبدَّلُ إلا عندَ إعادةِ تجهيزٍ.
+      TwoFactor__Issuer: ${TWOFACTOR_ISSUER:-ShamSTC}
       DataProtection__KeyPath: /root/.aspnet/DataProtection-Keys
       # اختيارية: تشفير ملفات حلقة المفاتيح نفسها على القرص بـ X509 (.pfx فيه المفتاح الخاص)
       DataProtection__Certificate__Path: ${DP_CERT_PATH:-}

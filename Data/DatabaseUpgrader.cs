@@ -1675,6 +1675,66 @@ namespace ISPSystem.Data
                     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
                 }
 
+                // ===== التوثيق الخطويّ للموظفين (البند 4.5) =====
+                // ثلاثُ جداولَ لا عموداً على Users: التفعيلُ قرارُ صاحبِ الحسابِ لا قرارُ
+                // الإدارة، ولا حقَّ لسطرٍ في جدولِ الموظفينِ أن يحملَ مفتاحَ بابٍ مشفّراً
+                // يقرؤُهُ كلُّ من له SELECT على الجدول. البطاقةُ والرموزُ مفاتيحُ فتموتُ
+                // بالنزْعِ المتسلسلِ مع صاحبِها؛ وورقةُ طلبِ الرمزِ شاهدٌ بلا مفتاحٍ
+                // أجنبيٍّ كما روابطُ التفعيلِ قبلَها.
+                if (TableExists("Users"))
+                {
+                    if (!TableExists("UserTwoFactors"))
+                    {
+                        Exec(@"CREATE TABLE UserTwoFactors (
+                            Id INT AUTO_INCREMENT PRIMARY KEY,
+                            UserId INT NOT NULL,
+                            SecretCipher VARCHAR(500) NOT NULL,
+                            IsEnabled TINYINT(1) NOT NULL DEFAULT 0,
+                            EnabledAt datetime(6) NULL,
+                            CreatedAt datetime(6) NOT NULL,
+                            UpdatedAt datetime(6) NOT NULL,
+                            LastUsedStep BIGINT NULL,
+                            UNIQUE KEY IX_UserTwoFactors_UserId (UserId),
+                            CONSTRAINT FK_UserTwoFactors_Users FOREIGN KEY (UserId)
+                                REFERENCES Users (Id) ON DELETE CASCADE
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                    }
+
+                    if (!TableExists("TwoFactorRecoveryCodes"))
+                    {
+                        Exec(@"CREATE TABLE TwoFactorRecoveryCodes (
+                            Id INT AUTO_INCREMENT PRIMARY KEY,
+                            UserId INT NOT NULL,
+                            CodeHash VARCHAR(64) NOT NULL,
+                            CreatedAt datetime(6) NOT NULL,
+                            UsedAt datetime(6) NULL,
+                            UsedIp VARCHAR(45) NULL,
+                            UNIQUE KEY IX_TwoFactorRecovery_UserId_CodeHash (UserId, CodeHash),
+                            KEY IX_TwoFactorRecovery_UserId_UsedAt (UserId, UsedAt),
+                            CONSTRAINT FK_TwoFactorRecoveryCodes_Users FOREIGN KEY (UserId)
+                                REFERENCES Users (Id) ON DELETE CASCADE
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                    }
+
+                    if (!TableExists("TwoFactorChallenges"))
+                    {
+                        Exec(@"CREATE TABLE TwoFactorChallenges (
+                            Id INT AUTO_INCREMENT PRIMARY KEY,
+                            TokenHash VARCHAR(64) NOT NULL,
+                            UserId INT NOT NULL,
+                            Username VARCHAR(100) NOT NULL,
+                            CreatedAt datetime(6) NOT NULL,
+                            ExpiresAt datetime(6) NOT NULL,
+                            UsedAt datetime(6) NULL,
+                            UsedIp VARCHAR(45) NULL,
+                            Attempts INT NOT NULL DEFAULT 0,
+                            UNIQUE KEY IX_TwoFactorChallenges_TokenHash (TokenHash),
+                            KEY IX_TwoFactorChallenges_UserId_ExpiresAt (UserId, ExpiresAt),
+                            KEY IX_TwoFactorChallenges_ExpiresAt (ExpiresAt)
+                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                    }
+                }
+
                 // ===== المراكز كنطاق بيانات (كل شيء لمركز، والمالك يرى الكل) =====
                 // حتى هنا كان الفرع وصفاً جغرافياً: عميلٌ له branchId وشاشةُ فروع، لكن
                 // لا نقطة API تسأل عنه. الترقية كلها إضافيّة (أعمدة NULL + جداول جديدة)

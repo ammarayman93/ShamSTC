@@ -292,6 +292,9 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             // القفل + روابط التفعيل + إعادة تعيين كلمة الزبون بمسار واحد
             services.AddScoped<AuthSecurityService>();
 
+            // البابُ الثاني اختيارُ كلِّ موظفٍ وحدَه (البند 4.5): سرٌّ مشفَّرٌ وعشرةُ رموزِ استرجاع
+            services.AddScoped<TwoFactorService>();
+
             // بوابة العميل: طلبات شراء وتركيب (تُقرأ من كيان مستقل لا من فاتورة)
             services.AddScoped<ClientOrderService>();
             services.AddScoped<InstallationRequestService>();
