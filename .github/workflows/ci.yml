@@ -1,0 +1,107 @@
+# البندُ 3.1 — بوابةُ الجودةِ على GitHub Actions، لا نافذةَ نشرٍ.
+# وظيفتانِ: بناءٌ خلفيٌّ مع طبقتيِ الاختبارِ (وحدةٌ بلا قاعدةٍ، وقاعدةٌ على حاويةِ خدمةٍ)
+# ثم الواجهةُ (بناءٌ + vitest). لا `docker compose up` هنا ولا ssh ولا نشرَ:
+# النشرُ قرارُ صاحبِ المستودعِ بخطواتِهِ الموثّقةِ في DEPLOY-AR.md، لا أثرٌ جانبيٌّ لـpush.
+# النسخُ كلُّها node24 مقيسةً من action.yml نفسه على GitHub (checkout@v4 = node20،
+# @v6 = node24؛ وكذلك setup-dotnet@v6 وsetup-python@v7 وsetup-node@v7 وupload-artifact@v7):
+# README المكتبةِ يُعلنُ سحبَ Node 20 من المُشغِّلاتِ المستضافةِ في 2026-09-16، فلا تُختَرْ
+# نسخةٌ تحملُهُ وإلا وُلِدَتِ البوابةُ ميتةً.
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+      - "dev/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend · dotnet test (unit + db)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    services:
+      # بيئةُ الاختبارِ المعزولةُ نفسها لكنْ على حاويةٍ: الأعلامُ منقولةٌ من
+      # qa/isolated_mysql.py:68-74 لأنَّ قياسَ تلكَ الآلةِ أثبتَ أنَّ السقوفَ
+      # الافتراضيةَ تُجوّعُ redo فتتحوّلُ الدوراتُ الثقيلةُ إلى فشلِ مهلةٍ لا إلى خطأِ كودٍ.
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=20
+          --innodb-redo-log-capacity=1G
+          --innodb-buffer-pool-size=1G
+          --innodb-flush-log-at-trx-commit=0
+          --innodb-flush-method=unbuffered
+          --skip-log-bin
+          --max-connections=400
+          --table-definition-cache=4096
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "8.0.x"
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+
+      - name: build (no incremental; the backend project ships at zero warnings)
+        run: dotnet build ISPSystem.csproj -c Release --no-incremental -p:TreatWarningsAsErrors=true
+
+      - name: unit tier — no database touched
+        run: bash qa/run-tests.sh unit
+
+      - name: db tier — against the service container
+        env:
+          QA_MYSQL_EXTERNAL: "Server=127.0.0.1;Port=3306;Uid=root;Pwd=;Connect Timeout=60"
+        run: bash qa/run-tests.sh db
+
+      - name: test logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-logs
+          path: qa/logs
+          if-no-files-found: ignore
+          retention-days: 7
+
+  frontend:
+    name: frontend · build + vitest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: install from the lockfile
+        run: npm ci
+
+      - name: tsc + vite build
+        run: npm run build
+
+      - name: vitest
+        run: npm test

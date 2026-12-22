@@ -19,6 +19,21 @@ tier="${1:-all}"
 ts="$(date +%Y%m%d-%H%M%S)"
 
 start_isolated() {
+  # بوابةُ CI (البندُ 3.1): qa/isolated_mysql.py يقيمُ «mysqld.exe» بمسارٍ ويندوزيٍّ، فلا
+  # شيءَ يُقامُ هنا إن أعطى المشغّلُ خادِمًا حلقيّاً جاهزًا. الفارقُ عن المسارِ العاديِّ
+  # سطرُ التصديرِ وحدَهُ: بقيةُ العهدِ واحدٌ — نفسُ المتغيّرينِ ونفسُ لقطةِ الترقيةِ.
+  if [ -n "${QA_MYSQL_EXTERNAL:-}" ]; then
+    export SHAMSTC_TEST_MYSQL="$QA_MYSQL_EXTERNAL"
+    # ميناءُ اللقطةِ القديمةِ يُقرأُ من السلسلةِ لا من 3316: prepare_legacy_copy تبني
+    # «SHAMSTC_LEGACY_UPGRADE_MYSQL» من $PORT، فلو بقيَ 3316 على مُشغِّلٍ خادِمُهُ 3306
+    # لفشلَ بناءُ اللقطةِ وتخطّى اختبارُ الترقيةِ — وتخطٍّ بلا سببٍ بوابةٌ لم تُقَسْ.
+    local ext_port
+    ext_port="$(printf '%s' "$QA_MYSQL_EXTERNAL" | sed -n 's/.*[Pp][Oo][Rr][Tt]=\([0-9]\{1,5\}\).*/\1/p')"
+    PORT="${ext_port:-3306}"
+    echo "QA_MYSQL_EXTERNAL=used (no local mysqld) -> $SHAMSTC_TEST_MYSQL (legacy snapshot port $PORT)"
+    prepare_legacy_copy
+    return
+  fi
   if python "$QA/isolated_mysql.py" status 2>/dev/null | grep -q '"reachable": true'; then
     echo "isolated mysql already reachable on $PORT"
   else
