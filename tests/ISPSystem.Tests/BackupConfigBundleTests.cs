@@ -113,6 +113,34 @@ public sealed class BackupConfigBundleTests
     }
 
     /// <summary>
+    /// شهادةُ الحلقةِ جزءٌ من إعدادِ المضيفِ لا بندٌ نسيَتهُ القائمةُ: ملفاتُ المفاتيحِ
+    /// المحميّةُ لا تُفَكُّ إلا بـ.pfx، فنسخةٌ خارجيّةٌ تُفتَحُ ولا تُستعمَلُ. أمَّا كلمةُ السرِّ
+    /// فداخلَ الحزمةِ نفسِها قرانُ القُفلِ بمفتاحِهِ — فالنمطُ يلتقطُ .pfx وحدَهُ، ويُرادُ
+    /// للاسترجاعِ بعدَها عامِلانِ مستقلّانِ: الحزمةُ من Drive ومديرُ كلماتِ السرِّ.
+    /// </summary>
+    [Fact]
+    public void CertificateRingIsInsideTheBundleButItsPasswordIsNot()
+    {
+        var root = MakeTree(out _);
+        try
+        {
+            var dp = Path.Combine(root, "secrets/dp");
+            Directory.CreateDirectory(dp);
+            File.WriteAllText(Path.Combine(dp, "dp-ring-2026.pfx"), "0x3082stub");
+            File.WriteAllText(Path.Combine(dp, "dp-ring-2031.pfx"), "0x3082next");
+            File.WriteAllText(Path.Combine(dp, ".cert_password"), "cG9zdC1zZWNyZXQK");
+
+            var names = EncryptedBackupService.PickConfigFiles(root).Select(f => f.Relative).ToList();
+
+            Has("secrets/dp/dp-ring-2026.pfx", names);
+            // النمطُ لا الاسمُ مكتوبٌ في القائمةِ: شهادةُ التبديلِ القادمةُ تدخلُ بلا تعديلِ شيفرةٍ.
+            Has("secrets/dp/dp-ring-2031.pfx", names);
+            Assert.DoesNotContain(names, n => n.Contains("cert_password", StringComparison.Ordinal));
+        }
+        finally { TryDelete(root); }
+    }
+
+    /// <summary>
     /// العقدُ ثابتٌ على النصِّ لا على السلوكِ: لا يُختبَرُ هنا مسارُ التشفيرِ كلُّهُ (يتطلبُ
     /// passphrase ومجلدَ أرشفةٍ وحَاكِياً)، لكنَّ ما يُفقِدُ النسخةَ قيمتَها هو وسيطٌ مكشوفٌ
     /// بجوارَها أو اسمٌ لا تلتقطُهُ كنسةُ الاحتفاظِ فتُطيلُ عمرَ الأسرارِ بلا حدٍّ.
