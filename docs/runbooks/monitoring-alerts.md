@@ -87,7 +87,7 @@ cd /root/ShamSTC && bash Scripts/notify-wa.sh info "اختبارُ قناةِ ا
 |---|---|---|---|---|
 | `cert-expiry-check.sh` | العمرُ فوقَ السقفينِ | تحتَ `CERT_WARN_DAYS` (14) | تحتَ `CERT_CRIT_DAYS` (3) أو منتهيةٌ | لم تُقرأِ الشهادةُ (منفذٌ لا يجيبُ) |
 | `disk-check.sh` | تحتَ `DISK_WARN_PERCENT` (80%) | تحتَ `DISK_CRIT_PERCENT` (90%) | فوقَها، أو inodes ≥ 95% | لم يُجِبْ `df` عن المسارِ |
-| `check-radius-rejects.sh` | لا صنفَ فوقَ سقفِهِ | رفضٌ لحسابٍ سارٍ ≥ `VALID_REJECT_WARN` (50)، أو أسماءُ بلا بطاقةٍ ≥ `UNKNOWN_NAME_WARN` (200)، أو — معَ `--total-gate` فقط — المجموعُ ≥ `TOTAL_REJECT_WARN` (6,000) | السارِيَ ≥ 200 أو الأسماءُ ≥ 600 (المجموعُ لا يُرجِعُ 2 أبداً) | لم تُقرَأْ `radpostauth` |
+| `check-radius-rejects.sh` | لا صنفَ فوقَ سقفِهِ | رفضٌ لحسابٍ سارٍ ≥ `VALID_REJECT_WARN` (200 — رُفِعَتْ من 50 في 2026-12-22 بأمرِ المالكِ بعدَ قياسِ إعادةِ طلبِ العلبةِ على «جلسةٌ واحدةٌ»: 375 رفضاً على أربعةِ أسماءٍ وصفرُ شبحٍ من 324 مفتوحةً)، أو أسماءُ بلا بطاقةٍ ≥ `UNKNOWN_NAME_WARN` (200)، أو — معَ `--total-gate` فقط — المجموعُ ≥ `TOTAL_REJECT_WARN` (6,000) | السارِيَ ≥ 200 (فهي تُطابقُ التحذيرَ هنا، فلا درجَةَ وسطى للفئةِ نفسِها حتى يُرفَعَ `_CRIT`) أو الأسماءُ ≥ 600 (المجموعُ لا يُرجِعُ 2 أبداً) | لم تُقرَأْ `radpostauth` |
 | `audit-weekly-review.sh` | ملخّصٌ بمعلوماتٍ: لا بنداً فوقَ سقفِهِ | سطرٌ يدويٌّ بلا اسمٍ ≥ `UNATTR_WARN` (1)، أو `Denied`+`Unauthenticated` ≥ `DENIED_WARN` (40)، أو دخولٌ فاشلٌ ≥ `LOGIN_FAIL_WARN` (25)، أو أيامٌ صامتةٌ ≥ `SILENT_DAYS_WARN` (1)، أو قيمةُ `Outcome` خارجَ العقدِ | قيمةُ سرٍّ مكشوفةٌ في `Details` ≥ `LEAK_CRIT` (1)، أو كشفُ/تغييرُ سرٍّ بلا اسمٍ ≥ `SENSITIVE_BLANK_CRIT` (1) | لم تُقرَأْ `AuditLogs` |
 
 الفحوصُ تُرسِلُ بنفسِها عبرَ `notify-wa.sh` إلا مع `--no-notify` أو `WA_NOTIFY=0` (قياسٌ

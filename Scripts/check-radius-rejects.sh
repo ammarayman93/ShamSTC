@@ -50,7 +50,11 @@ mysql_container="${MYSQL_CONTAINER:-isp_mysql}"
 database="${RADIUS_DB:-isp_system}"
 window="${WINDOW_MINUTES:-60}"
 total_warn="${TOTAL_REJECT_WARN:-6000}"
-valid_warn="${VALID_REJECT_WARN:-50}"
+# 2026-12-22: رُفِعَ «السارِيَ» من 50 إلى 200 بأمرِ المالكِ بعدَ قياسِ نافذةِ 14:00–15:00 UTC:
+# 375 رفضاً على أربعةِ أسماءٍ (239 لاسمٍ واحدٍ)، لكلِّ اسمٍ جلسةٌ مفتوحةٌ الآنَ، وصفرُ شبحٍ من
+# 324 سطراً مفتوحاً، وصفرٌ في الساعةِ الحيّةِ — أي علبةٌ تُعيدُ الطلبَ على «جلسةٌ واحدةٌ»، لا عطلُ مصادقةٍ.
+# ملاحظةٌ: بما أنَّ `VALID_REJECT_CRIT` هو الآخرَ 200، فقد انطبقتِ الدرجتانِ لهذهِ الفئةِ.
+valid_warn="${VALID_REJECT_WARN:-200}"
 valid_crit="${VALID_REJECT_CRIT:-200}"
 name_warn="${UNKNOWN_NAME_WARN:-200}"
 name_crit="${UNKNOWN_NAME_CRIT:-600}"
