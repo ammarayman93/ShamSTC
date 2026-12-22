@@ -1,0 +1,44 @@
+# البندُ 4.11 — بوابةُ أسرارٍ بلا إعادةِ كتابةِ تاريخٍ.
+# لا نشرَ هنا ولا تطهيرَ بعدَ الفحصِ: الماسحُ يصرخُ فقط. يُقرأُ التاريخُ كلُّهُ (fetch-depth: 0) لأنَّ
+# السرَّ إن كانَ دخلَ commitٍ قديماً فما زالَ حيّاً في المستودعِ رغمَ حذفِهِ من الشجرةِ.
+# النسخُ node24 عمداً: READMEُ المكتبةِ يُعلنُ سحبَ Node 20 من المُشغِّلاتِ المستضافةِ في
+# 2026-09-16، و@v2 مبنِيٌّ عليهِ بالمقيسِ من action.yml — فالبديلُ @v3 بلا تغييرِ سلوكٍ.
+name: gitleaks
+
+on:
+  push:
+    branches:
+      - main
+      - "dev/**"
+  pull_request:
+  workflow_dispatch:
+  # النصُّ الرسميُّ للمكتبةِ يضيفُ جدولاً إلى جوارِ push: الفحصُ على دفعةٍ يقرأُ ما دخلَ
+  # فيها، أمّا ما دُفِنَ قبلَ إعدادِ البوابةِ فلا يمرُّ على عينِها إلا بدورةٍ منتظمةٍ.
+  schedule:
+    - cron: "0 4 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: gitleaks · full history
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: checkout with every commit
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          # لا تاريخَ ناقصاً: القفلةُ الناقصةُ تعني أنَّ ما تحتَ العمقِ لا يراهُ أحدٌ.
+          persist-credentials: false
+
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # الرخصةُ واجبةٌ على حساباتِ المنظماتِ فقط، وصاحبُ هذا المستودعِ حسابٌ شخصيٌّ
+          # (api.github.com/users/ammarayman93 يجيبُ type: User) — فلا GITLEAKS_LICENSE.
+          # المكتبةُ تلتقطُ تلقائيّاً ملفاً اسمه gitleaks.toml بلا نقطةٍ أماميّةٍ، وقواعدُنا
+          # في `.gitleaks.toml` بالنقطةِ، فلا يُترَكُ الاكتشافُ يقرّرُ بل يُسمّى المسارُ.
+          GITLEAKS_CONFIG: .gitleaks.toml
