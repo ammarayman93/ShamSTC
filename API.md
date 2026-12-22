@@ -78,8 +78,8 @@ curl -s http://localhost:5000/swagger/v1/swagger.json -o qa/logs/swagger-browser
 
 ```
 BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddleware → UseRouting
-  → UseCors("AllowFrontend") → ThrottleAuditMiddleware → UseIpRateLimiting → UseAuthentication
-  → UseAuthorization → SecurityAuditMiddleware → endpoints
+  → UseCors("AllowFrontend") → ThrottleAuditMiddleware → UseAuthentication
+  → UseRateLimiter → UseAuthorization → SecurityAuditMiddleware → endpoints
     ( /health · /health/backup · MapControllers · /hubs/notifications )
 ```
 
@@ -89,7 +89,14 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   وشبكاتِها الخاصّةِ فقط.
 - `ThrottleAuditMiddleware` **قبلَ** المقيِّدِ: الطلبُ المقصوصُ لا ينزلُ لأسفلَ، فأيُّ سجلٍّ بعدَهُ لا
   يُستدعى — وكانَ طوفانُ ٤٢٩ يمرُّ بلا أثرٍ.
-- `UseIpRateLimiting` **بعدَ** CORS: حتى تصلَ ٤٢٩ إلى الواجهةِ كرمزٍ مفهومٍ لا كـ«شبكةٍ غيرِ معروفةٍ».
+- `UseRateLimiter` **بعدَ** CORS و**بعدَ** المصادقةِ و**قبلَ** الإذنِ، وكلٌّ لسببٍ: بعدَ CORS حتى
+  تصلَ ٤٢٩ إلى الواجهةِ كرمزٍ مفهومٍ لا كـ«شبكةٍ غيرِ معروفةٍ»؛ بعدَ `UseAuthentication` لأنَّ
+  سلةَ المستخدمِ تُبنى من `ClaimTypes.NameIdentifier` و`context.User` قبلَهُ فارغٌ دائماً، فتعودُ
+  كلُّ هويّةٍ إلى سلةِ العنوانِ المشتركِ ولا يبقى من الترحيلِ غيرُ حذفِ الحزمةِ؛ قبلَ
+  `UseAuthorization` لئلا يدفعَ المرفوضُ ثمنَ قرارِ الإذنِ ويُسطَرَ في سجلِّ التدقيقِ ٤٠٣ وهوَ
+  لم يصلْ. الثمنُ المقبولُ عمداً: كلُّ طلبٍ يدفعُ تحقّقَ التوقيعِ (حسابٌ محليٌّ بلا سؤالِ جدولٍ)
+  قبلَ أن يُقطَعَ، وسؤالُ الجدولِ في `StaffSessionAuthority` لا يقعُ إلا لتوكنٍ موقّعٍ فعلاً.
+  الموضعُ محروسٌ نصّاً في `ApiRateLimitingTests.StartupWiresTheInBoxLimiterAfterAuthentication`.
 - `/health` و`/health/backup` مفتوحتانِ `AllowAnonymous` لأنَّ فحصَ الحاويةِ لا يحملُ توكناً؛
   إغلاقُهُما يجعلُ الحاويةَ «غيرَ صحيحةٍ» بلا عطلٍ حقيقيٍّ. أمّا `/health/backup` فمقيّدٌ بعدَ ذلكَ
   بـ`BackupHealthRestrictionMiddleware` ([Startup.cs:587](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L587)):
@@ -107,17 +114,40 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
 
 ## ٦) حدودُ المعدّلِ المطبَّقةُ
 
-| القاعدةُ | الحدُّ |
-|---|---|
-| كلُّ المساراتِ | ٦٠٠/دقيقة |
-| `api/auth/login` | ٥/دقيقة |
-| `api/auth/client/login` | ٥/دقيقة |
-| `api/client-portal/change-password` | ٥/خمسِ دقائقِ |
-| `api/client-portal/activation` و`activation/check` | ٢٠/خمسِ دقائقِ |
+العقدُ كلُّهُ في ملفٍ واحدٍ (`Services/ApiRateLimiting.cs`)، والأرقامُ فيه لا في إعدادٍ خارجيٍّ:
 
-شرطٌ كي تعملَ القواعدُ: `EnableEndpointRateLimiting = true`. بدونِهِ تتجاهلُ المكتبةُ كلَّ قاعدةٍ
-مرتبطةٍ بمسارٍ — قياساً أعطَتِ العشرونَ محاولةَ دخولٍ الخاطئةُ ٤٠١ عشراً **بلا ٤٢٩ واحدةٍ**.
-المخزنُ داخلَ العمليّةِ (`AddInMemoryRateLimiting`)، فنسختانِ من الحاويةِ حدّانِ مستقلّانِ.
+| السلةُ | مفتاحُها | الحدُّ | النافذةُ |
+|---|---|---|---|
+| هويّةٌ دخلَتْ (`Type`+`nameid` من التوكنِ) | `u\|موظف\|7` | ٣٠٠/دقيقة | ثابتةٌ |
+| عنوانٌ بلا توكنٍ (صحّةٌ، بوابةُ العميلَ قبلَ الدخولِ…) | `i\|203.0.113.9` | ٦٠٠/دقيقة | ثابتةٌ |
+| `api/auth/login` | `g\|0\|`+العنوانُ | ٥/دقيقة | منزلقةٌ (٤ أجزاءٍ) |
+| `api/auth/client/login` | `g\|1\|`+العنوانُ | ٥/دقيقة | منزلقةٌ |
+| `api/client-portal/change-password` | `g\|2\|`+العنوانُ | ٥/خمسِ دقائقِ | منزلقةٌ |
+| `api/client-portal/activation/check` | `g\|3\|`+العنوانُ | ٢٠/خمسِ دقائقِ | منزلقةٌ |
+| `api/client-portal/activation` | `g\|4\|`+العنوانُ | ٢٠/خمسِ دقائقِ | منزلقةٌ |
+
+- البواباتُ تُقادُ بالعنوانِ لا بالهويّةِ لأنَّ معناها ما قبلَ المصادقةِ: لا توكنَ ليُعَدَّ
+  عليهِ. أولُ مطابقةٍ من الأعلى تفوزُ، فالمساراتُ مرتّبةٌ من الأخصِّ إلى الأعمِّ، ومسارا
+  التفعيلِ سلتانِ مستقلّتانِ لأنَّهما نقطتانِ في الرحلةِ.
+- السقوفُ الثقيلةُ على الهويّةِ، لا على العنوانِ: خلفَ CGNAT يجلسُ مشتركونَ كثيرونَ على
+  عنوانٍ واحدٍ، فكانَ الحدُّ القديمُ (٦٠٠/دقيقةٍ لكلِ عنوانٍ، بلا استثناءٍ) يقصُّ اللوحةَ عن
+  جارٍ لا ذنبَ لهُ. لذا الموظفُ رقمَ ٧ والعميلُ رقمَ ٧ سلتانِ، وسلةُ الهويّةِ لا تنقصُ سلةَ المجهولِ.
+- «Retry-After» تُعلَنُ عندَ البواباتِ وحدَها (الرقمُ بقيّةُ النافذةِ إن ذكرَها الحدّاسُ، وإلا
+  طولُها كلُّهُ حدّاً أعلى صادقاً)؛ سقوفُ المرورِ تسكتُ وتقولُ «انتظر لحظةً». الترويسةُ
+  معرَّضةٌ في CORS لأنَّ الواجهةَ تقرأُها في `api.ts`.
+- لا Redis (قرارُ المالكِ): فارغٌ، فأيُّ سياسةِ إحلالٍ فيه كانت ستُطيحُ بالعدّاداتِ تحتَ
+  الطوفانِ أي عندَ الحاجةِ إليها. المخزنُ داخلَ العمليّةِ، فنسختانِ من الحاويةِ حدّانِ
+  مستقلّانِ وإعادةُ تشغيلٍ عدٌّ من الصفرِ — سلّةُ العدِّ حالةُ مرورٍ لا دليلٌ أمنيٌّ، والدليلُ (قفلُ ثمانيِ محاولاتٍ في
+  `AuthSecurityService`، وسجلُّ التدقيقِ، والقفلُ التصاعديُّ بالاسمِ) كلُّهُ في القاعدةِ.
+- تحفّظٌ معروفٌ ومقبولٌ: العنوانُ يُقرأُ بعدَ `UseForwardedHeaders()`، فتزييفُ
+  `X-Forwarded-For` من جارٍ في `KnownNetworks` يمنحُ سلةً مجهولةً جديدةً. هذهِ ثغرةُ #٢٥٠
+  نفسُها وأقدمُ من هذا الحدّاسِ، وأثرُها هنا أخفُّ لأنَّ الدفاعَ الحقيقيَّ صارَ بالمعرّفِ لا
+  بالعنوانِ.
+- كلُّ بندٍ محروسٌ في `ApiRateLimitingTests` (١٤/١٤): سلّتانِ لمستخدمَينِ لا تتقاطعانِ،
+  وسلةُ المجهولِ لا تجوعُ أمامَ الهويّةِ، والأرقامُ نفسها مسمَّرةٌ، والرسالةُ تُفكَّ من JSON.
+  أمّا القياسُ القديمُ على الحزمةِ المحذوفةِ فيبقى شاهداً على شرطٍ كانَ يُنسى: بلا
+  `EnableEndpointRateLimiting = true` كانتِ العشرونَ محاولةَ دخولٍ الخاطئةُ تُعيدُ ٤٠١ عشراً
+  **بلا ٤٢٩ واحدةٍ**.
 
 ## ٧) الإشعارُ اللحظيُّ
 

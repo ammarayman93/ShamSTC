@@ -20,7 +20,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ISPSystem.Helpers;
 using Microsoft.IdentityModel.Tokens;
-using AspNetCoreRateLimit;
 using ISPSystem.Repositories;
 using ISPSystem.Middleware;
 using ISPSystem.Hubs;
@@ -393,6 +392,9 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                         builder.WithOrigins(corsOrigins)
                             .AllowAnyHeader()
                             .AllowAnyMethod()
+                            // الواجهةُ تقرأُ «Retry-After» من 429 لتقولَ كم تنتظرُ؛ بلاهُ
+                            // يبقى الرمزُ ظاهراً والترويسةُ مقروءةً للمتصفّحِ فقط لا للكودِ.
+                            .WithExposedHeaders("Retry-After")
                             .AllowCredentials();
                     }
                 });
@@ -462,7 +464,9 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                     .Build();
             });
 
-            // Rate Limiting
+            // ذاكرةٌ داخليةٌ للخدماتِ التي تُخزّنُ نطاقَ الفرعِ والصلاحياتِ والإعداداتِ — لا
+            // للحدّاسِ: سلالُ حدودِ الطلباتِ في Services/ApiRateLimiting.cs تُبنى من نوعِ
+            // السلةِ نفسِها ولا تسألُ هذا المخزنَ.
             services.AddMemoryCache();
 
             // واجهة nginx أمامية تمرر X-Forwarded-For (frontend/nginx.conf). بدون قبولها
@@ -484,35 +488,11 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
                 }
             });
 
-            services.Configure<IpRateLimitOptions>(options =>
-            {
-                // الواجهة تستهلك أكثر من 100 طلب/دقيقة في تصفّح عادي (كل صفحة تجلب
-                // عدّة نقاط API)، فالحد السابق كان يقصّ المستخدم الشرعي بالخطأ 429.
-                // حدّ تسجيل الدخول يبقى ضيقاً لأنه الحاجز ضد تجربة الكلمات السرية.
-                // بدون هذا المفتاح تتجاهل المكتبة أي قاعدة مرتبطة بمسار معيّن:
-                // قياساً، 20 محاولة دخول خاطئة أعطت 401 عشراً من دون 429. مع تفعيله
-                // تُطبق قاعدة الـ 5/دقيقة ويبقى حدّ الـ 600 عاماً على كل المسارات.
-                options.EnableEndpointRateLimiting = true;
-                options.GeneralRules = new List<RateLimitRule>
-                {
-                    new RateLimitRule { Endpoint = "*", Limit = 600, Period = "1m" },
-                    new RateLimitRule { Endpoint = "*/api/auth/login", Limit = 5, Period = "1m" },
-                    // دخول بوابة العميل بوابة تخمين ثانية، وبلا قاعدته الخاصة يخضع
-                    // للحد العام 600/دقيقة فقط فيُقاس الفرق بعشرين محاولة لا واحدة.
-                    new RateLimitRule { Endpoint = "*/api/auth/client/login", Limit = 5, Period = "1m" },
-                    // توكن مسروق + بلا حدّ = تخمين كلمة المرور الحالية على مهل، والنجاح
-                    // هنا يبدّل Cleartext-Password في RADIUS أي كلمة الإنترنت نفسها.
-                    new RateLimitRule { Endpoint = "*/api/client-portal/change-password", Limit = 5, Period = "5m" },
-                    // رابط التفعيل مفتوح بلا دخول: توكنه 48 حرفاً عشوائياً فلا يُخمَن،
-                    // والحدّ بهذا السقف لا يُبطئ صاحب الرابط وهو يخطئ في كلمة مروره.
-                    new RateLimitRule { Endpoint = "*/api/client-portal/activation", Limit = 20, Period = "5m" },
-                    // فحصُ الرابط صار POSTً في مسارٍ فرعي، وقاعدةُ المسارِ Above لا تشمل
-                    // ما تحتَه: بلا هذه القاعدة يرجع الفحصُ إلى الحدّ العام 600/دقيقة.
-                    new RateLimitRule { Endpoint = "*/api/client-portal/activation/check", Limit = 20, Period = "5m" }
-                };
-            });
-            services.AddInMemoryRateLimiting();
-            services.AddSingleton<IRateLimitConfiguration, RateLimitConfiguration>();
+            // حدودُ الطلباتِ: سلةٌ لكلِ هويّةٍ (300/دقيقةٍ) وسلةٌ لكلِ عنوانٍ بلا توكنٍ
+            // (600/دقيقةٍ) وبواباتٌ ضيّقةٌ بالعنوانِ لما قبلَ المصادقةِ. الأرقامُ وحدُها في
+            // Services/ApiRateLimiting.cs، والوسيطُ مركّبٌ بعدَ UseAuthentication() لأنَّ
+            // معرّفَ التوكنِ لا يوجدُ قبلَهُ.
+            services.AddRateLimiter(ApiRateLimiting.Configure);
 
             // Health Checks: /health = حياة (قاعدة البيانات)، /health/backup = النسخ
             services.AddHealthChecks()
@@ -626,9 +606,14 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             // قبل الوسيط المقيِّد لا بعده: حين يقطع الحدّ الطلبَ لا ينزل لأسفل، فأي
             // سجلٍّ موصولٍ بعده لا يُستدعى — وكان الطوفان يمرّ بلا أثر.
             app.UseMiddleware<ThrottleAuditMiddleware>();
-            // بعد CORS حتى تصل أخطاء 429 إلى الواجهة كرمز مفهوم بدل "شبكة غير معروفة".
-            app.UseIpRateLimiting();
             app.UseAuthentication();
+            // الحدُّ بعدَ المصادقةِ لا قبلَها: سلةُ المستخدمِ تُبنى من معرّفِ التوكنِ، و
+            // context.User لا يوجدُ إلا بعدَ UseAuthentication(). ما بقيَ بعدَ CORS حتى
+            // تصلَ 429 إلى الواجهةِ رمزاً مفهوماً بدلَ «شبكةٍ غيرِ معروفةٍ»، وما بقيَ بعدَ
+            // ThrottleAuditMiddleware لأنَّ الطلبَ المقصوصَ لا ينزلُ لأسفلَ. والثمنُ الذي
+            // قُبِلَ عمداً: كلُّ طلبٍ يدفعُ تحقّقَ التوقيعِ قبلَ القطعِ — وهو HMAC رخيصٌ،
+            // وسؤالُ الجدولِ في الحارسِ لا يقعُ إلا لتوكنٍ موقّعٍ فعلاً فلا يتضخّمُ بالهجومِ.
+            app.UseRateLimiter();
             app.UseAuthorization();
             // يسجّل 401/403 في سجل التدقيق بعد أن تقرر الإذن/التوكن، وقبل أن يقرأها أحد
             app.UseMiddleware<SecurityAuditMiddleware>();
