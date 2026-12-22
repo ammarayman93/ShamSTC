@@ -117,9 +117,12 @@ RCLONE_CONFIG_DRIVE_TOKEN=<ما يُطبعه «rclone authorize "drive"» على
 إلى مجلده — الطبقةُ تركّبه للقراءة. وبـ Google Service Account بلا متصفح:
 `RCLONE_CONFIG_DRIVE_SERVICE_ACCOUNT_FILE=/root/gdrive-sa.json` مع سطرِ تركيبٍ له.
 
-الرفع `rclone copyto` ثم `rclone lsjson --files-only` للتأكد أن الملف ظهر وأن حجمه
-البعيد يساوي الحجم المحلي — بدون تطابق الحجم تُعدّ الخطوة فاشلة ويُسجَّل الخطأ، ولا
-يُحذف أي شيء. التنظيفُ البعديّ `rclone lsf` ثم `deletefile` على أسماء `backup_*` و
+الرفع `rclone copyto` ثم `rclone lsjson --files-only --hash` للتأكد أن الملف ظهر وأن حجمه
+البعيد يساوي الحجم المحلي وبصمته MD5 تطابق المحلية — البصمة تُقرأ من `Hashes.md5` (أو `Md5`
+في الإصدارات القديمة). بدون التطابقين تُعدّ الخطوة فاشلة ويُسجَّل الخطأ، ولا يُحذف أي شيء.
+الراية `--hash` لا `--md5`: المثبَّت في الحاوية rclone 1.76.1 لا يعرف الثانية أصلاً (rc=2
+`unknown flag`)، ومن يكتبها لا يفشل بل يسقط إلى سؤال بلا بصمة، فتُعلَّم كل نسخة سليمة
+«غير موثَّقة» ويحمرّ `/health/backup`. التنظيفُ البعديّ `rclone lsf` ثم `deletefile` على أسماء `backup_*` و
 `keyring_*` وحدها، فلا يمسّ مجلداً ولا ملفاً غيرَها.
 
 ## 4) حلقة مفاتيح Data Protection — لا تهملها

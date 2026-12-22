@@ -584,10 +584,10 @@ namespace ISPSystem.Services
                     return new BackupFileResult(name, new FileInfo(localPath).Length, false,
                         $"rclone copyto فشل ({copy.ExitCode}): {Clean(copy.Stderr)}");
 
-                var ls = await RunToolAsync(tool, ct, "lsjson", "--files-only", "--md5", target);
+                var ls = await RunToolAsync(tool, ct, "lsjson", "--files-only", "--hash", target);
                 if (ls.ExitCode != 0)
                 {
-                    // أٌقدمُ من --md5؟ يُعادُ السؤالُ بلا الرايةِ، فإنْ رُئيَ الملفُ بلا بصمةٍ
+                    // إصدارٌ لا يعرفُ --hash؟ يُعادُ السؤالُ بلا الرايةِ، فإنْ رُئيَ الملفُ بلا بصمةٍ
                     // فالحكمُ «غيرُ موثَّقٍ» لا «ناجحٌ»: الحجمُ وحدهُ يقولُ إنَّ هنا ملفاً
                     // بطولٍ ما، لا أنَّ فيهِ نسختَك.
                     ls = await RunToolAsync(tool, ct, "lsjson", "--files-only", target);
@@ -636,18 +636,51 @@ namespace ISPSystem.Services
                 if (remoteSize != localSize)
                     return (false, $"حجم الوجهة {remoteSize} لا يساوي الحجم المحلي {localSize}.");
 
-                if (!first.TryGetProperty("Md5", out var md5El) ||
-                    md5El.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(md5El.GetString()))
+                var remoteMd5 = RemoteMd5(first);
+                if (string.IsNullOrWhiteSpace(remoteMd5))
                     return (false,
                         "الملفُ في الوجهةِ بلا بصمةٍ تُقرأ، فالحجمُ وحدَهُ لا يُثبتُ المحتوى: لا تُعلَّم النسخةُ مرفوعةً موثَّقة.");
 
-                var remoteMd5 = md5El.GetString()!;
                 if (!string.Equals(localMd5, remoteMd5, StringComparison.OrdinalIgnoreCase))
                     return (false,
                         $"بصمةُ الوجهة {remoteMd5} لا تطابقُ البصمةَ المحلية {localMd5}: الرفعُ ناقصٌ أو مُعدَّل.");
 
                 return (true, null);
             }
+        }
+
+        /// <summary>
+        /// بصمةُ MD5 كما تُخرِجُها rclone: `--hash` يضعُها في `Hashes.md5`، والإصداراتُ
+        /// القديمةُ تعطيها في `Md5` العاريةِ. الحقلانِ يُقرَآنِ لأنَّ شكلَ الجوابِ ليس قرارَنا
+        /// — أمّا أن يُعلَّمَ الرفعُ موثَّقاً ببصمةٍ لم تُقرَأْ فليس اختلافاً في الشكلِ بل
+        /// كذبةٌ في الحكمِ، لذا يبقى الغيابُ فيهما «غيرَ موثَّقٍ».
+        /// </summary>
+        private static string? RemoteMd5(JsonElement entry)
+        {
+            if (entry.ValueKind != JsonValueKind.Object)
+                return null;
+            if (entry.TryGetProperty("Hashes", out var hashes) && hashes.ValueKind == JsonValueKind.Object)
+            {
+                var fromHashes = StringProperty(hashes, "md5");
+                if (fromHashes is not null)
+                    return fromHashes;
+            }
+            return StringProperty(entry, "Md5");
+        }
+
+        private static string? StringProperty(JsonElement obj, string name)
+        {
+            foreach (var property in obj.EnumerateObject())
+            {
+                if (!string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase) ||
+                    property.Value.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+                var value = property.Value.GetString();
+                return string.IsNullOrWhiteSpace(value) ? null : value;
+            }
+            return null;
         }
 
         private async Task<int> PruneOffsiteAsync(DriveTarget drive, CancellationToken ct)

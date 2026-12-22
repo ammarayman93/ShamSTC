@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using ISPSystem.Services;
 using Xunit;
 
@@ -99,5 +100,87 @@ public sealed class BackupOffsiteProofTests
     {
         var json = $@"[{{""Name"":""x"",""Size"":1,""Md5"":""{LocalMd5}""}}]";
         Assert.False(EncryptedBackupService.OffsiteVerdict(json, LocalSize, LocalMd5).Ok);
+    }
+
+    // ── #278: الشكلُ الذي تخرجُ بهِ rclone حقّاً ──────────────────────────────
+
+    /// <summary>
+    /// `--hash` يضعُ البصمةَ في `Hashes.md5`، لا في `Md5`. ما قيسَ على الإنتاجِ أنَّ الرايةَ
+    /// القديمةَ (`--md5`) مرفوضةٌ أصلاً في rclone 1.76.1، فكلُّ نسخةٍ كانتْ تُعلَّمُ
+    /// «غيرَ موثَّقةٍ» وإنْ كانتْ سليمةً — والحارسُ هنا يقرأُ JSON حرفيّاً لا وصفاً له.
+    /// </summary>
+    [Fact]
+    public void HashesObjectMd5_IsTheLiveShapeAndPasses()
+    {
+        var json = $@"[{{""Name"":""x"",""Size"":{LocalSize},""MimeType"":""application/octet-stream"",""Hashes"":{{""md5"":""{LocalMd5}""}}}}]";
+        var (ok, error) = EncryptedBackupService.OffsiteVerdict(json, LocalSize, LocalMd5);
+
+        Assert.True(ok);
+        Assert.Null(error);
+    }
+
+    /// <summary>
+    /// وجهةٌ أو إصدارٌ لا يعرِضُ md5 داخلَ Hashes لكنْ لهُ الحقلُ القديمُ: الفالباكُ يُبقي
+    /// نسخةً موثَّقةً خضراءَ، فالحكمُ على البصمةِ لا على مكانِ كتابتِها.
+    /// </summary>
+    [Fact]
+    public void HashesWithoutMd5_FallsBackToTheLegacyField()
+    {
+        var json = $@"[{{""Name"":""x"",""Size"":{LocalSize},""Hashes"":{{""quickXorHash"":""AAAAAAAAAAAAAAAAAAAAAAAAAAA""}},""Md5"":""{LocalMd5}""}}]";
+        Assert.True(EncryptedBackupService.OffsiteVerdict(json, LocalSize, LocalMd5).Ok);
+    }
+
+    /// <summary>
+    /// الفالباكُ لا يخترعُ بصمةً: Hashes موجودٌ و md5 فارغٌ، والحقلُ القديمُ غائبٌ —
+    /// الحجمُ المطابقُ وحدهُ لا يُعلَّمُ الرفعَ موثَّقاً.
+    /// </summary>
+    [Theory]
+    [InlineData(@"[{""Name"":""x"",""Size"":4096,""Hashes"":{""md5"":""""}}]")]
+    [InlineData(@"[{""Name"":""x"",""Size"":4096,""Hashes"":{""md5"":""   ""}}]")]
+    [InlineData(@"[{""Name"":""x"",""Size"":4096,""Hashes"":{}}]")]
+    [InlineData(@"[{""Name"":""x"",""Size"":4096,""Hashes"":null}]")]
+    public void HashesFieldPresentButUnreadable_IsStillNotProof(string json)
+    {
+        var (ok, error) = EncryptedBackupService.OffsiteVerdict(json, LocalSize, LocalMd5);
+
+        Assert.False(ok);
+        OrdinalText.Has("بلا بصمةٍ تُقرأ", error, "العلة مسمّاة");
+    }
+
+    /// <summary>
+    /// الحقلانِ معاً مختلفانِ: `Hashes.md5` هو ما طلبَتهُ الرايةُ فهو المرجعُ، والحكمُ
+    /// يُسمّيهِ. لو قُرِئَ القديمُ أولاً لكانَ رفعٌ ناقصٌ أخضرَ بسطرِ ترويسةٍ ميّت.
+    /// </summary>
+    [Fact]
+    public void BothFieldsPresent_HashesWinsAndMismatchIsNamed()
+    {
+        var json = $@"[{{""Name"":""x"",""Size"":{LocalSize},""Hashes"":{{""md5"":""00000000000000000000000000000000""}},""Md5"":""{LocalMd5}""}}]";
+        var (ok, error) = EncryptedBackupService.OffsiteVerdict(json, LocalSize, LocalMd5);
+
+        Assert.False(ok);
+        OrdinalText.Has("00000000000000000000000000000000", error, "بصمة Hashes هي المقروءة");
+    }
+
+    /// <summary>
+    /// الرايةُ نفسها جزءٌ من العقدِ: البصمةُ التي لا تُطلَبُ لا تُعطى، وسطرٌ واحدٌ في
+    /// الشيفرةِ هو الفارقُ بينَ «نسخةٌ موثَّقةٌ» و«503 كلَّ يومٍ». الحارسُ يقرؤُهُ لأنَّ
+    /// لا اختبارَ وحدةٍ يرى ما ترفَعُهُ rclone على الوجهةِ الحيّةِ.
+    /// </summary>
+    [Fact]
+    public void OffsiteProofAsksForHashesNotForTheFlagRcloneDoesNotKnow()
+    {
+        var source = File.ReadAllText(Path.Combine(RepositoryRoot(), "Services", "EncryptedBackupService.cs"));
+        Assert.Contains(@"""lsjson"", ""--files-only"", ""--hash"", target", source, StringComparison.Ordinal);
+        Assert.Contains(@"""lsjson"", ""--files-only"", target", source, StringComparison.Ordinal);
+        Assert.DoesNotContain("--md5", source, StringComparison.Ordinal);
+    }
+
+    private static string RepositoryRoot()
+    {
+        var directory = new DirectoryInfo(AppContext.BaseDirectory);
+        while (directory is not null && !File.Exists(Path.Combine(directory.FullName, "Program.cs")))
+            directory = directory.Parent;
+        Assert.True(directory is not null, "جذرُ المستودعِ غيرُ موجودٍ بجانبِ الاختبار.");
+        return directory!.FullName;
     }
 }
