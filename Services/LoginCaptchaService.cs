@@ -39,7 +39,11 @@ namespace ISPSystem.Services
         /// <summary>عمرُ الورقةِ: قصيرةٌ لأنَّها تُرى على شاشةٍ ولا تُرسَلُ في رسالةٍ.</summary>
         public const int PaperMinutes = 5;
 
-        /// <summary>أجوبةٌ خاطئةٌ على الورقةِ وحدَها تموتُ بها، فلا تُخْمَنَ عليها مئةٌ.</summary>
+        /// <summary>أجوبةٌ خاطئةٌ على الورقةِ وحدَها تموتُ بها، فلا تُخْمَنَ عليها مئةٌ.
+        /// لكنَّ هذا السقفَ لا يُبلَّغُ من بابِ الدخولِ: الرفضُ هناك يمرُّ بـ<see cref="IssueAsync"/>
+        /// الذي يُهلِكُ كلَّ ورقةٍ حيّةٍ للاسمِ قبلَ أن يصنعَ بدلَها، فحيّاً تسقطُ الورقةُ بجوابٍ
+        /// واحدٍ مرفوضٍ؛ والعدُّ إلى الخمسةِ لا يظهرُ إلا في <c>LoginCaptchaTests</c> الذي ينادي
+        /// <see cref="VerifyAsync"/> وحدَهُ.</summary>
         public const int MaxAnswersPerPaper = 5;
 
         public const string OpPlus = "+";
