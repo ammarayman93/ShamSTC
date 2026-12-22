@@ -22,6 +22,7 @@
 | رسائلُ المشتركين تتراكمُ `Pending` ولا تصلُ | [outbox-stuck-messages.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/outbox-stuck-messages.md) |
 | بطاقاتٌ ميتةٌ أسطرُها تعملُ، أو حيٌّ مرفوضٌ بلا سببٍ | [radius-drift-reconcile.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/radius-drift-reconcile.md) |
 | أسطرُ محاسبةٍ مفتوحةٌ بلا نهايةٍ، أو رقمُ «المتصلين» يكذبُ | [stale-sessions.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/stale-sessions.md) |
+| أقرصُ شهادةِ Data Protection؟ انتهتْ؟ ضاعَ `secrets/dp/`؟ | [data-protection-certificate.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/data-protection-certificate.md) |
 
 ## ثلاثُ قواعدَ تسري على كلِّ الأدلةِ
 
