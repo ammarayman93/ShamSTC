@@ -474,8 +474,9 @@ namespace ISPSystem.Services
         // ==================== سندُ التفريغ من مرحلتين ====================
 
         /// <summary>
-        /// المرحلة الأولى: حاملُ العهدة يطلب تفريغ صندوقه. السندُ يُولد بحالة Pending
-        /// ولا تتحرّك ليرة: الرصيدُ الكتابيُّ يُلتقط للحفظ، والاعتمادُ وحده يفرّغ.
+        /// المرحلة الأولى: حاملُ العهدة يطلب تفريغ صندوقه — كلَّه أو مبلغاً يسمّيه. السندُ
+        /// يُولد بحالة Pending ولا تتحرّك ليرة: الرصيدُ الكتابيُّ يُلتقط للحفظ، والمطلوبُ
+        /// يُخزَن في Amount، والاعتمادُ وحده يفرّغ.
         /// </summary>
         public async Task<SettlementDto> RequestHandoverAsync(HandoverRequestDto dto, int? userId, bool actorIsSupervisor = false)
         {
@@ -494,6 +495,17 @@ namespace ISPSystem.Services
             var book = Math.Round(from.Balance, 2);
             if (book <= 0m)
                 throw Rejection.Conflict($"لا شيء في «{from.Name}» لتفريغه");
+
+            // التفريغُ الجزئيُّ يُخزَنُ في Amount لحظةَ الطلبِ: المحاسبُ يعدُّ أمامَهُ رقمَاً
+            // لا رأياً، و0 يعني «الكلُّ» كما كانَ السندُ قبلَ البندِ 13. الرصيدُ يتحرّكُ بينَ
+            // الطلبِ والاعتمادِ، لذلكَ لا يُخصمُ هذا الرقمُ هنا — الاعتمادُ هو اليدُ.
+            var requested = dto.Amount.HasValue ? Math.Round(dto.Amount.Value, 2) : 0m;
+            if (requested < 0m)
+                throw Rejection.BadRequest("مبلغُ التفريغِ لا يكونُ سالباً");
+            if (requested > book)
+                throw Rejection.BadRequest(
+                    $"التفريغُ المطلوبُ {requested:N2} أعلى من رصيدِ «{from.Name}» ({book:N2})");
+            if (requested == book) requested = 0m;
 
             var branchId = from.BranchId ?? await _branches.StaffBranchAsync(from.CustodianUserId);
             if (branchId == null)
@@ -524,7 +536,7 @@ namespace ISPSystem.Services
                 CustodianUserId = from.CustodianUserId,
                 FromCashBoxId = from.Id,
                 ToCashBoxId = to.Id,
-                Amount = 0m,
+                Amount = requested,
                 BalanceBefore = book,
                 BalanceAfter = book,
                 Status = "Pending",
@@ -541,8 +553,9 @@ namespace ISPSystem.Services
 
         /// <summary>
         /// المرحلة الثانية: المحاسب يعدّ النقد فعلاً ويعتمد الاستلام. المعاملةُ الذرّية
-        /// تُصفّر العهدة بالكتابي، تُدخل المعدودَ إلى الرئيسي، تُسجّل العجزَ ذمةً (1402)
-        /// أو الزيادةَ إيراداً (4202)، وتُكتب القيدُ في المعاملة نفسها قبل الالتزام.
+        /// تُخرج ما طلبَهُ الحاملُ — وكلَّ الكتابيِّ في السندِ الكاملِ — تستلم المعدودَ إلى
+        /// الرئيسي، تُسجّل العجزَ ذمةً (1402) أو الزيادةَ إيراداً (4202)، وتُكتب القيدُ في
+        /// المعاملة نفسها قبل الالتزام. ما بقيَ في العهدةِ يبقى لدورةٍ بعدها.
         /// </summary>
         public async Task<SettlementDto> ApproveHandoverAsync(int id, ApproveHandoverDto dto, int? userId, bool actorIsSupervisor)
         {
@@ -589,16 +602,20 @@ namespace ISPSystem.Services
                 var approvalNote = (dto.Notes ?? "").Trim();
 
                 var result = await _cash.HandoverPairAsync(from.Id, to.Id, counted, s.Id,
-                    $"سند {s.Number}", userId, actorIsSupervisor: true);
+                    $"سند {s.Number}", userId, actorIsSupervisor: true,
+                    handoverAmount: s.Amount > 0m ? s.Amount : (decimal?)null);
 
                 var book = result.BookAmount;
-                var shortage = book > counted ? Math.Round(book - counted, 2) : 0m;
-                var surplus = counted > book ? Math.Round(counted - book, 2) : 0m;
+                // الفرقُ يُقاسُ على ما خرجَ من العهدةِ فعلياً لا على الكتابيِّ كلِّهِ: ما بقيَ
+                // في الصندوقِ مالٌ لم يُنقَد بعدُ، فلا يُحمَلُ على المحاسبِ عجزاً ولا يُترَكُ زيادةً.
+                var outAmount = result.OutTrx.Amount;
+                var shortage = outAmount > counted ? Math.Round(outAmount - counted, 2) : 0m;
+                var surplus = counted > outAmount ? Math.Round(counted - outAmount, 2) : 0m;
                 var now = DateTime.Now;
 
                 s.Amount = counted;
                 s.BalanceBefore = book;
-                s.BalanceAfter = 0m;
+                s.BalanceAfter = Math.Round(book - outAmount, 2);
                 s.CountedAmount = counted;
                 s.ShortageAmount = shortage;
                 s.SurplusAmount = surplus;
@@ -702,7 +719,11 @@ namespace ISPSystem.Services
             try
             {
                 var counted = s.CountedAmount ?? s.Amount;
-                await _cash.ReverseHandoverAsync(from.Id, to.Id, s.BalanceBefore, counted,
+                // التراجعُ يردُّ ما خرجَ لا ما في الصندوقِ: الفرقُ بينَ ما كانَ وما بقيَ هو
+                // المُخرَجُ بعينِهِ، ويعودُ في السندِ الكاملِ الكتابيُّ كلُّهُ كما كانَ.
+                var handed = Math.Round(s.BalanceBefore - s.BalanceAfter, 2);
+                if (handed <= 0m) handed = s.BalanceBefore;
+                await _cash.ReverseHandoverAsync(from.Id, to.Id, handed, counted,
                     s.ShortageAmount, s.SurplusAmount, s.Id,
                     $"تراجع عن سند {s.Number}" + (why.Length == 0 ? "" : $": {why}"),
                     userId, actorIsSupervisor: true);

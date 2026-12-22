@@ -356,6 +356,182 @@ public sealed class CustodyHandoverTests : IAsyncLifetime
     }
 
     [MySqlFact]
+    public async Task Handover_Partial_MovesOnlyTheRequestedPartAndLeavesRestInCustody()
+    {
+        var branch = await SeedBranchAsync();
+        var owner = await SeedUserAsync("holder", branch);
+        var accountant = await SeedUserAsync("accountant", branch);
+        var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
+        var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 100m, owner, branch);
+        await SeedLedgerAccountsAsync();
+
+        var pending = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody, Amount = 60m, Notes = "توريد جزئي" },
+            owner, actorIsSupervisor: false);
+
+        Assert.Equal("Pending", pending.Status);
+        Assert.Equal(60m, pending.Amount);
+        Assert.Equal(100m, pending.BalanceBefore);
+        // الطلبُ لا يحرّك ليرةً ولا يُنقصُ شيئاً: الرقمُ وعدٌ لا حركة.
+        Assert.Equal(100m, await BalanceAsync(custody));
+        Assert.Equal(100m, await BalanceAsync(main));
+
+        var approved = await Settle().ApproveHandoverAsync(
+            pending.Id, new ApproveHandoverDto { CountedAmount = 60m, Method = "Cash" },
+            accountant, actorIsSupervisor: true);
+
+        Assert.Equal("Settled", approved.Status);
+        Assert.Equal(60m, approved.Amount);
+        Assert.Equal(60m, approved.CountedAmount);
+        Assert.Equal(0m, approved.ShortageAmount);
+        Assert.Equal(0m, approved.SurplusAmount);
+        Assert.Equal(100m, approved.BalanceBefore);
+        Assert.Equal(40m, approved.BalanceAfter);
+        Assert.Equal(40m, await BalanceAsync(custody));
+        Assert.Equal(160m, await BalanceAsync(main));
+
+        await using var db = NewContext();
+        var pair = await db.CashBoxTransactions.AsNoTracking()
+            .Where(t => t.ReferenceType == "Settlement" && t.ReferenceId == approved.Id)
+            .ToListAsync();
+        Assert.Equal(2, pair.Count);
+        Assert.Contains(pair, t => t.CashBoxId == custody && t.Direction == "Out" && t.Amount == 60m);
+        Assert.Contains(pair, t => t.CashBoxId == main && t.Direction == "In" && t.Amount == 60m);
+
+        var entry = await JournalAsync($"AUTO-STL-{approved.Id}");
+        Assert.Equal(60m, Debit(entry, "1101"));
+        Assert.Equal(60m, Credit(entry, "1101"));
+        Assert.Equal(0m, Debit(entry, "1402"));
+        Assert.Equal(0m, Credit(entry, "4202"));
+
+        // السندُ الجزئيُّ المعتمدُ لا يمنعُ طلباً جديداً على ما بقيَ في العهدةِ.
+        var second = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody }, owner, actorIsSupervisor: false);
+        Assert.Equal("Pending", second.Status);
+        Assert.Equal(0m, second.Amount);
+        Assert.Equal(40m, second.BalanceBefore);
+    }
+
+    [MySqlFact]
+    public async Task Handover_PartialShortage_BooksReceivableOnTheHandedPartOnly()
+    {
+        var branch = await SeedBranchAsync();
+        var owner = await SeedUserAsync("holder", branch);
+        var accountant = await SeedUserAsync("accountant", branch);
+        var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
+        var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 100m, owner, branch);
+        await SeedLedgerAccountsAsync();
+
+        var pending = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody, Amount = 60m }, owner, actorIsSupervisor: false);
+        var approved = await Settle().ApproveHandoverAsync(
+            pending.Id, new ApproveHandoverDto { CountedAmount = 55m, Method = "Cash" },
+            accountant, actorIsSupervisor: true);
+
+        // الباقي في العهدةِ مالٌ لم يُنقَد بعدُ، فلا يُحمَلُ على المحاسبِ عجزٌ بمقدارِهِ.
+        Assert.Equal(5m, approved.ShortageAmount);
+        Assert.Equal(0m, approved.SurplusAmount);
+        Assert.Equal(55m, approved.Amount);
+        Assert.Equal(40m, approved.BalanceAfter);
+        Assert.Equal(40m, await BalanceAsync(custody));
+        Assert.Equal(155m, await BalanceAsync(main));
+
+        var entry = await JournalAsync($"AUTO-STL-{approved.Id}");
+        Assert.Equal(55m, Debit(entry, "1101"));
+        Assert.Equal(5m, Debit(entry, "1402"));
+        Assert.Equal(60m, Credit(entry, "1101"));
+        Assert.Equal(entry.Lines.Sum(l => l.Debit), entry.Lines.Sum(l => l.Credit));
+        Assert.Equal(5m, await AccountBalanceAsync("1402"));
+    }
+
+    [MySqlFact]
+    public async Task Handover_Partial_IsValidatedAtRequestAndRecheckedAgainstTheLiveBalance()
+    {
+        var branch = await SeedBranchAsync();
+        var owner = await SeedUserAsync("holder", branch);
+        var accountant = await SeedUserAsync("accountant", branch);
+        var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
+        var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 100m, owner, branch);
+        await SeedLedgerAccountsAsync();
+
+        var over = await Assert.ThrowsAsync<Exception>(() => Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody, Amount = 150m }, owner, actorIsSupervisor: false));
+        Assert.Contains("أعلى من رصيدِ", over.Message);
+        Assert.Equal(100m, await BalanceAsync(custody));
+        Assert.Equal(100m, await BalanceAsync(main));
+        await using (var db = NewContext())
+            Assert.Equal(0, await db.BranchSettlements.CountAsync(s => s.Status == "Pending"));
+
+        // رقمٌ يساوي الرصيدَ كلَّهُ تفريغٌ كاملٌ لا جزئيٌّ: السندُ يبقى كما قبلَ البندِ 13.
+        var whole = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody, Amount = 100m }, owner, actorIsSupervisor: false);
+        Assert.Equal(0m, whole.Amount);
+        await Settle().RejectHandoverAsync(whole.Id, "تجربةٌ", accountant, "accountant", actorIsSupervisor: true);
+
+        var part = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody, Amount = 60m }, owner, actorIsSupervisor: false);
+        Assert.Equal(60m, part.Amount);
+
+        // في أثناءِ الانتظارِ صُرفَ من العهدةِ: اليدُ التي تخصمُ لا تُخصمُ من رقمٍ عفا عليهِ.
+        await ExecuteRawAsync($"UPDATE CashBoxes SET Balance = 40 WHERE Id = {custody}");
+        var stale = await Assert.ThrowsAsync<Exception>(() => Settle().ApproveHandoverAsync(
+            part.Id, new ApproveHandoverDto { CountedAmount = 60m }, accountant, actorIsSupervisor: true));
+        Assert.Contains("أعلى من رصيدِ", stale.Message);
+        Assert.Equal(40m, await BalanceAsync(custody));
+        Assert.Equal(100m, await BalanceAsync(main));
+        await using (var db = NewContext())
+        {
+            var status = await db.BranchSettlements.AsNoTracking()
+                .Where(s => s.Id == part.Id).Select(s => s.Status).SingleAsync();
+            Assert.Equal("Pending", status);
+        }
+
+        // بعدَ الرفضِ يطلبُ الحاملُ سنداً بالرقمِ الحاضرِ، فيُستلمُ كاملاً ويُفرَّغُ الصندوقُ.
+        await Settle().RejectHandoverAsync(part.Id, "الرصيدُ انخفضَ", accountant, "accountant",
+            actorIsSupervisor: true);
+        var fresh = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody }, owner, actorIsSupervisor: false);
+        var approved = await Settle().ApproveHandoverAsync(
+            fresh.Id, new ApproveHandoverDto { CountedAmount = 40m }, accountant, actorIsSupervisor: true);
+        Assert.Equal(0m, approved.BalanceAfter);
+        Assert.Equal(0m, await BalanceAsync(custody));
+        Assert.Equal(140m, await BalanceAsync(main));
+    }
+
+    [MySqlFact]
+    public async Task Handover_PartialUndo_ReturnsOnlyTheHandedPart()
+    {
+        var branch = await SeedBranchAsync();
+        var owner = await SeedUserAsync("holder", branch);
+        var accountant = await SeedUserAsync("accountant", branch);
+        var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
+        var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 100m, owner, branch);
+        await SeedLedgerAccountsAsync();
+
+        var pending = await Settle().RequestHandoverAsync(
+            new HandoverRequestDto { CashBoxId = custody, Amount = 60m }, owner, actorIsSupervisor: false);
+        var approved = await Settle().ApproveHandoverAsync(
+            pending.Id, new ApproveHandoverDto { CountedAmount = 55m }, accountant, actorIsSupervisor: true);
+        Assert.Equal(40m, await BalanceAsync(custody));
+        Assert.Equal(155m, await BalanceAsync(main));
+        Assert.Equal(5m, await AccountBalanceAsync("1402"));
+
+        var undone = await Settle().UndoAsync(approved.Id, "خطأٌ في العدّ", accountant, "accountant");
+
+        Assert.Equal("Reverted", undone.Status);
+        // ما بقيَ في العهدةِ لم يبرحْها، فلا يعودُ في التراجعِ ضعفُ ما خرجَ.
+        Assert.Equal(100m, await BalanceAsync(custody));
+        Assert.Equal(100m, await BalanceAsync(main));
+        Assert.Equal(0m, await AccountBalanceAsync("1402"));
+
+        var reversal = await JournalAsync($"AUTO-STL-REV-{approved.Id}");
+        Assert.Equal(60m, Debit(reversal, "1101"));
+        Assert.Equal(55m, Credit(reversal, "1101"));
+        Assert.Equal(5m, Credit(reversal, "1402"));
+        Assert.Equal(reversal.Lines.Sum(l => l.Debit), reversal.Lines.Sum(l => l.Credit));
+    }
+
+    [MySqlFact]
     public async Task Settle_BranchBox_StillSettlesDirectly()
     {
         var branch = await SeedBranchAsync();

@@ -138,7 +138,8 @@ namespace ISPSystem.Controllers
             {
                 var s = await _service.RequestHandoverAsync(dto, CurrentUserId, IsSupervisor);
                 await _audit.Log("RequestHandover", "BranchSettlement", s.Id,
-                    $"طلب تفريغ عهدة {s.Number}: {s.FromCashBoxName} — الرصيد الدفتري {s.BalanceBefore:N2}");
+                    $"طلب تفريغ عهدة {s.Number}: {s.FromCashBoxName} — الرصيد الدفتري {s.BalanceBefore:N2}" +
+                    (s.Amount > 0m ? $" — المطلوب {s.Amount:N2}" : " — كلُّ الرصيد"));
                 return Ok(ApiResponse<SettlementDto>.Ok(s,
                     "تم إرسال طلب تفريغ العهدة — بانتظار مراجعة المحاسب وعدّه واعتماده"));
             }
@@ -164,6 +165,7 @@ namespace ISPSystem.Controllers
                 if (s == null) return NotFound(ApiResponse<string>.Fail("سند التفريغ غير موجود"));
                 await _audit.Log("ApproveHandover", "BranchSettlement", s.Id,
                     $"اعتماد استلام عهدة {s.Number}: معدود {s.CountedAmount:N2} من كتابي {s.BalanceBefore:N2}" +
+                    (s.BalanceAfter > 0 ? $" — بقي في العهدة {s.BalanceAfter:N2}" : "") +
                     (s.ShortageAmount > 0 ? $" — عجز {s.ShortageAmount:N2} ذمة على الموظف" : "") +
                     (s.SurplusAmount > 0 ? $" — زيادة {s.SurplusAmount:N2}" : ""));
                 return Ok(ApiResponse<SettlementDto>.Ok(s, "تم اعتماد استلام العهدة وتفريغ الصندوق"));

@@ -177,6 +177,19 @@ public sealed class CustodyContractTests
         Assert.Contains("s.ApprovedByUserId = userId;", service, StringComparison.Ordinal);
         Assert.Contains("_cash.HandoverPairAsync(from.Id, to.Id, counted, s.Id,", service, StringComparison.Ordinal);
 
+        // الجزئيُّ يُخزَنُ لحظةَ الطلبِ ويُنفَّذُ لحظةَ الاعتمادِ، والفرقُ يُقاسُ على المُخرَجِ.
+        Assert.Contains("var requested = dto.Amount.HasValue ? Math.Round(dto.Amount.Value, 2) : 0m;",
+            service, StringComparison.Ordinal);
+        Assert.Contains("Amount = requested,", service, StringComparison.Ordinal);
+        Assert.Contains("handoverAmount: s.Amount > 0m ? s.Amount : (decimal?)null", service,
+            StringComparison.Ordinal);
+        Assert.Contains("var outAmount = result.OutTrx.Amount;", service, StringComparison.Ordinal);
+        Assert.Contains("s.BalanceAfter = Math.Round(book - outAmount, 2);", service, StringComparison.Ordinal);
+        Assert.Contains("var handed = Math.Round(s.BalanceBefore - s.BalanceAfter, 2);", service,
+            StringComparison.Ordinal);
+        Assert.Contains("await _cash.ReverseHandoverAsync(from.Id, to.Id, handed, counted,", service,
+            StringComparison.Ordinal);
+
         // عهدةُ الموظف لا تُفرَّغ بتصفيةٍ مباشرةٍ تتجاوز المرحلتين.
         Assert.Contains("تفريغ عهدة الموظف يمرّ بسندٍ من مرحلتين", service, StringComparison.Ordinal);
 
@@ -192,9 +205,16 @@ public sealed class CustodyContractTests
 
         Assert.Contains("public async Task<(CashBox From, CashBox To, decimal BookAmount, CashBoxTransaction OutTrx, CashBoxTransaction InTrx)> HandoverPairAsync(",
             cash, StringComparison.Ordinal);
+        Assert.Contains("bool actorIsSupervisor = true, decimal? handoverAmount = null)", cash,
+            StringComparison.Ordinal);
         Assert.Contains("var reference = $\"AUTO-STL-{referenceId}\";", cash, StringComparison.Ordinal);
         Assert.Contains("debits[\"1402\"] = Math.Round(bookBase - countedBase, 2);", cash, StringComparison.Ordinal);
         Assert.Contains("credits[\"4202\"] = Math.Round(countedBase - bookBase, 2);", cash, StringComparison.Ordinal);
+
+        // سقفُ الجزئيِّ بعدَ قفلِ الصفِّ: ما قرأَهُ الطالبُ عندَ الطلبِ رقمٌ قد يكونُ عفا عليهِ.
+        Assert.Contains("var outAmount = bookAmount;", cash, StringComparison.Ordinal);
+        Assert.Contains("if (outAmount > bookAmount)", cash, StringComparison.Ordinal);
+        Assert.Contains("أعلى من رصيدِ", cash, StringComparison.Ordinal);
 
         var handoverAt = cash.IndexOf("public async Task<(CashBox From, CashBox To, decimal BookAmount", StringComparison.Ordinal);
         Assert.True(handoverAt > 0);
@@ -202,8 +222,10 @@ public sealed class CustodyContractTests
         Assert.True(reverseAt > handoverAt, "تراجعُ التفريغ يجب أن يلي مسارَ التفريغ في الخدمة.");
         var handover = cash[handoverAt..reverseAt];
         Assert.Contains("PostJournalEntryAsync(", handover, StringComparison.Ordinal);
-        Assert.Contains("AddTransactionInternal(from, \"Out\", bookAmount", handover, StringComparison.Ordinal);
+        Assert.Contains("AddTransactionInternal(from, \"Out\", outAmount", handover, StringComparison.Ordinal);
         Assert.Contains("AddTransactionInternal(to, \"In\", countedAmount", handover, StringComparison.Ordinal);
+        Assert.Contains("if (outAmount > countedAmount)", handover, StringComparison.Ordinal);
+        Assert.Contains("else if (countedAmount > outAmount)", handover, StringComparison.Ordinal);
 
         Assert.Contains("var reference = $\"AUTO-STL-REV-{referenceId}\";", cash, StringComparison.Ordinal);
         var undoAt = cash.IndexOf("var reference = $\"AUTO-STL-REV-{referenceId}\";", StringComparison.Ordinal);
@@ -236,6 +258,14 @@ public sealed class CustodyContractTests
         Assert.Contains("ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
         Assert.Contains("RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName, IsSupervisor)", controller, StringComparison.Ordinal);
         Assert.Contains("RecordCustodyAdvanceAsync(dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
+
+        // الطلبُ يحملُ مبلغاً اختيارياً: بلا عمودٍ جديدٍ، وبلا تغييرِ شكلِ العقدِ القديمِ.
+        var dtos = Code("DTOs", "SettlementDtos.cs");
+        var requestAt2 = dtos.IndexOf("public class HandoverRequestDto", StringComparison.Ordinal);
+        Assert.True(requestAt2 > 0, "لم يُعثر على عقدِ طلبِ التفريغ.");
+        Assert.Contains("public decimal? Amount { get; set; }", dtos[requestAt2..(requestAt2 + 900)],
+            StringComparison.Ordinal);
+        Assert.Contains("— المطلوب {s.Amount:N2}", controller, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -270,6 +300,23 @@ public sealed class CustodyContractTests
         Assert.Contains("المبلغ المعدود فعلياً", page, StringComparison.Ordinal);
         Assert.Contains("عجزٌ في العهدة", page, StringComparison.Ordinal);
         Assert.Contains("زيادةٌ في العهدة", page, StringComparison.Ordinal);
+
+        // الجزئيُّ من الشاشةِ إلى الطلبِ: خانةُ المبلغِ، وقياسُ الفرقِ على المُخرَجِ لا على الكتابيِّ.
+        Assert.Contains("amount: requestAmountRaw === '' ? null : requestAmount,", page,
+            StringComparison.Ordinal);
+        Assert.Contains("مبلغ التصفية", page, StringComparison.Ordinal);
+        // كلُ مرةٍ يُعادُ فيها ضبطُ نموذجِ الطلبِ يجبُ أن تحملَ حقلَ المبلغِ: حينَ نسيناهُ
+        // في فاتِحِ الحوارِ صارَ «undefined»، فأحسَبَت الشاشةُ المبلغَ غيرَ صالحٍ وبقيَ
+        // زرُّ الإرسالِ رماديّاً بعدَ أن يختارَ الموظفُ صندوقَهُ.
+        var resets = page.Split('\n')
+            .Where(l => l.Contains("setRequestForm({ cashBoxId: ''", StringComparison.Ordinal))
+            .ToList();
+        Assert.NotEmpty(resets);
+        Assert.All(resets, l => Assert.Contains("amount: ''", l, StringComparison.Ordinal));
+        Assert.Contains("const approveOut = approveRequested > 0 ? Math.min(approveRequested, approveBook) : approveBook;",
+            page, StringComparison.Ordinal);
+        Assert.Contains("const approveShortage = approveOut > approveCounted ? approveOut - approveCounted : 0;",
+            page, StringComparison.Ordinal);
     }
 
     [Fact]

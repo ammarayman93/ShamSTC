@@ -49,6 +49,12 @@ namespace ISPSystem.DTOs
         [Required]
         public int CashBoxId { get; set; }
 
+        /// <summary>
+        /// فارغٌ أو صفرٌ = تفريغُ الصندوق كلِّه كما كان قبلَ البندِ 13. رقمٌ أكبرُ من
+        /// صفرٍ = تفريغٌ جزئيٌّ، وما بقيَ في العهدة يُترَكُ إلى الدورةِ القادمةِ.
+        /// </summary>
+        public decimal? Amount { get; set; }
+
         [StringLength(300)]
         public string Notes { get; set; }
     }

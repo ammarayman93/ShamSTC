@@ -410,14 +410,14 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// تفريغُ عهدةِ موظّفٍ بسندٍ من مرحلتين: الصندوقُ يُصفَّر من رصيده الكتابيّ كلِّه،
-        /// والصندوقُ الرئيسي يستلم المعدودَ فعلاً فقط، والفرقُ يُقيَّد ذمةً على الموظف
-        /// (1402 عجزاً) أو إيراداً مسجَّلاً (4202 زيادةً). الحركاتُ والقيدُ في معاملة
-        /// المستدعي نفسها: فشلُ القيد يُسقط الحركة ولا يترك نقداً بلا قيد.
+        /// تفريغُ عهدةِ موظّفٍ بسندٍ من مرحلتين: يُخصَمُ من العهدة ما طُلبَ تفريغُه — وكلُّ
+        /// الكتابيِّ حين لا يُسمَّى رقمٌ — والصندوقُ الرئيسي يستلم المعدودَ فعلاً فقط، والفرقُ
+        /// يُقيَّد ذمةً على الموظف (1402 عجزاً) أو إيراداً مسجَّلاً (4202 زيادةً). الحركاتُ
+        /// والقيدُ في معاملة المستدعي نفسها: فشلُ القيد يُسقط الحركة ولا يترك نقداً بلا قيد.
         /// </summary>
         public async Task<(CashBox From, CashBox To, decimal BookAmount, CashBoxTransaction OutTrx, CashBoxTransaction InTrx)> HandoverPairAsync(
             int fromId, int toId, decimal countedAmount, int referenceId,
-            string notes, int? userId, bool actorIsSupervisor = true)
+            string notes, int? userId, bool actorIsSupervisor = true, decimal? handoverAmount = null)
         {
             if (fromId == toId)
                 throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
@@ -443,19 +443,33 @@ namespace ISPSystem.Services
             if (bookAmount <= 0m)
                 throw Rejection.Conflict($"لا رصيد في «{from.Name}» لتفريغه");
 
+            // الجزئيُّ يُقاسُ على الرصيدِ بعدَ قفلِ الصفِّ لا على ما قرأَهُ الطالبُ عندَ
+            // الطلبِ: في أثناءِ الانتظارِ يُحصَّلُ أكثرُ أو يُنفَقُ، واليدُ التي تخصمُ
+            // لا تُخصمُ من رقمٍ قديمٍ بل مما في الصندوقِ الآنَ.
+            var outAmount = bookAmount;
+            if (handoverAmount.HasValue)
+            {
+                outAmount = Math.Round(handoverAmount.Value, 2);
+                if (outAmount <= 0m)
+                    throw Rejection.BadRequest("مبلغُ التفريغِ الجزئيِّ يجبُ أن يكونَ أكبرَ من صفرٍ");
+                if (outAmount > bookAmount)
+                    throw Rejection.Conflict(
+                        $"المطلوبُ تفريغُهُ {outAmount:N2} أعلى من رصيدِ «{from.Name}» الآنَ ({bookAmount:N2}) — أعِدِ الطلبَ بالرقمِ الحاضرِ");
+            }
+
             var reference = $"AUTO-STL-{referenceId}";
             if (await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == reference))
                 throw Rejection.Conflict($"قيد السند «{reference}» مرحَّل من قبل — السند لا يُعتمد مرتين");
 
             var note = (notes ?? "").Trim();
-            var outTrx = await AddTransactionInternal(from, "Out", bookAmount, null, "Settlement",
+            var outTrx = await AddTransactionInternal(from, "Out", outAmount, null, "Settlement",
                 referenceId, $"تفريغ عهدة — {note}".Trim(), userId);
             CashBoxTransaction inTrx = null;
             if (countedAmount > 0m)
                 inTrx = await AddTransactionInternal(to, "In", countedAmount, null, "Settlement",
                     referenceId, $"استلام عهدة — {note}".Trim(), userId);
 
-            var bookBase = outTrx.BaseAmount != 0m ? outTrx.BaseAmount : bookAmount;
+            var bookBase = outTrx.BaseAmount != 0m ? outTrx.BaseAmount : outAmount;
             var countedBase = inTrx != null
                 ? (inTrx.BaseAmount != 0m ? inTrx.BaseAmount : countedAmount)
                 : 0m;
@@ -467,16 +481,16 @@ namespace ISPSystem.Services
 
             var debits = new Dictionary<string, decimal>();
             var credits = new Dictionary<string, decimal>();
-            if (bookAmount > countedAmount)
+            if (outAmount > countedAmount)
             {
-                // عجز: المدينُ الصندوقُ الرئيسي بالمعدود + ذممُ الموظفين بالفرق، والدائنُ العهدةُ بالكتابي.
+                // عجز: المدينُ الصندوقُ الرئيسيُّ بالمعدودِ + ذممُ الموظفينَ بالفرقِ، والدائنُ ما خرجَ من العهدةِ.
                 if (countedBase > 0m) debits[toCode] = countedBase;
                 debits["1402"] = Math.Round(bookBase - countedBase, 2);
                 credits[fromCode] = bookBase;
             }
-            else if (countedAmount > bookAmount)
+            else if (countedAmount > outAmount)
             {
-                // زيادة: المدينُ الرئيسيُّ بالمعدود، والدائنُ العهدةُ بالكتابي + إيرادُ زيادة الصندوق بالفرق.
+                // زيادة: المدينُ الرئيسيُّ بالمعدودِ، والدائنُ ما خرجَ من العهدةِ + إيرادُ زيادةِ الصندوقِ بالفرقِ.
                 debits[toCode] = countedBase;
                 credits[fromCode] = bookBase;
                 credits["4202"] = Math.Round(countedBase - bookBase, 2);
@@ -488,7 +502,7 @@ namespace ISPSystem.Services
             }
 
             await _accounting.PostJournalEntryAsync(
-                $"تفريغ عهدة: {from.Name} ← {to.Name} — كتابي {bookAmount:N2} / معدود {countedAmount:N2}" +
+                $"تفريغ عهدة: {from.Name} ← {to.Name} — مُخرَج {outAmount:N2} من كتابي {bookAmount:N2} / معدود {countedAmount:N2}" +
                 (note.Length == 0 ? "" : $" — {note}"),
                 debits, credits, DateTime.Now, "auto:cashbox", reference);
 
@@ -496,9 +510,9 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// تراجعٌ عن تفريغ عهدةٍ بمرحلتين: يعيد الكتابيَّ كاملاً إلى العهدة، ويستردّ
-        /// المعدودَ من الصندوق الرئيسي، ويعكس ذمةَ العجز (1402) أو إيرادَ الزيادة (4202)
-        /// في القيد نفسه، كلُّه داخل معاملة المستدعي.
+        /// تراجعٌ عن تفريغ عهدةٍ بمرحلتين: يعيدُ إلى العهدةِ ما خرجَ منهُ فعلياً — وكلُّ
+        /// الكتابيِّ في السندِ الكاملِ — ويستردّ المعدودَ من الصندوق الرئيسي، ويعكس ذمةَ
+        /// العجز (1402) أو إيرادَ الزيادة (4202) في القيد نفسه، كلُّه داخل معاملة المستدعي.
         /// </summary>
         public async Task ReverseHandoverAsync(
             int fromId, int toId, decimal bookAmount, decimal countedAmount,

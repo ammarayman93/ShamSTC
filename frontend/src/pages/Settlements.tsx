@@ -147,7 +147,7 @@ export default function Settlements() {
   const [undoReason, setUndoReason] = useState('');
 
   const [requestOpen, setRequestOpen] = useState(false);
-  const [requestForm, setRequestForm] = useState({ cashBoxId: '', notes: '' });
+  const [requestForm, setRequestForm] = useState({ cashBoxId: '', amount: '', notes: '' });
   const [approveRow, setApproveRow] = useState<Row | null>(null);
   const [approveForm, setApproveForm] = useState({ countedAmount: '', method: 'Cash', notes: '' });
   const [rejectRow, setRejectRow] = useState<Row | null>(null);
@@ -233,15 +233,31 @@ export default function Settlements() {
   const custodyBoxes = (options?.boxes ?? []).filter((b) => b.kind === 'Custodian');
   const requestBox = options?.boxes.find((b) => String(b.id) === String(requestForm.cashBoxId));
   const requestCurrencyClash = !!requestBox && !!mainCurrency && boxCurrency(requestBox) !== mainCurrency;
+  const requestBook = Number(requestBox?.balance ?? 0);
+  const requestAmountRaw = String(requestForm.amount ?? '');
+  const requestAmount = Number(requestAmountRaw || 0);
+  const requestKeeps = Math.max(Math.round((requestBook - requestAmount) * 100) / 100, 0);
+  const requestAmountBad = requestAmountRaw !== '' &&
+    (Number.isNaN(requestAmount) || requestAmount <= 0 || requestAmount > requestBook);
   const advanceBox = options?.boxes.find((b) => String(b.id) === String(advanceForm.cashBoxId));
   const approveBook = Number(approveRow?.balanceBefore ?? 0);
+  // سندُ التفريغ الجزئيِّ يحملُ المطلوبَ في amount وهو معلّقٌ، والمُخرَجُ هو المطلوبُ لا
+  // الكتابيُّ كلُّهُ: العجزُ والزيادةُ يُقاسانِ عليهِ حتى لا يُحمَلَ الباقي في العهدةِ فرقاً.
+  const approveRequested = Number(approveRow?.amount ?? 0);
+  const approveOut = approveRequested > 0 ? Math.min(approveRequested, approveBook) : approveBook;
   const approveCounted = Number(approveForm.countedAmount || 0);
-  const approveShortage = approveBook > approveCounted ? approveBook - approveCounted : 0;
-  const approveSurplus = approveCounted > approveBook ? approveCounted - approveBook : 0;
+  const approveShortage = approveOut > approveCounted ? approveOut - approveCounted : 0;
+  const approveSurplus = approveCounted > approveOut ? approveCounted - approveOut : 0;
 
   const openApprove = (r: Row) => {
     setApproveRow(r);
-    setApproveForm({ countedAmount: String(r.balanceBefore ?? 0), method: 'Cash', notes: '' });
+    const requested = Number(r.amount ?? 0);
+    const book = Number(r.balanceBefore ?? 0);
+    setApproveForm({
+      countedAmount: String(requested > 0 ? Math.min(requested, book) : book),
+      method: 'Cash',
+      notes: '',
+    });
   };
 
   const submitSettle = async () => {
@@ -280,15 +296,16 @@ export default function Settlements() {
   };
 
   const submitRequest = async () => {
-    if (!requestBox) return;
+    if (!requestBox || requestAmountBad) return;
     try {
       const res = await api.post('/settlements/request', {
         cashBoxId: requestBox.id,
+        amount: requestAmountRaw === '' ? null : requestAmount,
         notes: requestForm.notes || null,
       });
       setSuccess(res.data?.message || 'تم إرسال طلب تفريغ العهدة');
       setRequestOpen(false);
-      setRequestForm({ cashBoxId: '', notes: '' });
+      setRequestForm({ cashBoxId: '', amount: '', notes: '' });
       await Promise.all([loadOptions(), loadRows()]);
     } catch (e: any) {
       setError(e.response?.data?.message || 'فشل إرسال طلب التفريغ');
@@ -373,7 +390,7 @@ export default function Settlements() {
             disabled={!canSettle || !options?.canSettle || custodyBoxes.length === 0}
             onClick={() => {
               setRequestOpen(true);
-              setRequestForm({ cashBoxId: '', notes: '' });
+              setRequestForm({ cashBoxId: '', amount: '', notes: '' });
             }}>
             طلب تفريغ عهدة
           </Button>
@@ -499,10 +516,21 @@ export default function Settlements() {
                         `الرصيد قبل: ${priced(r.balanceBefore ?? 0, r.currency)} ← بعد: ${priced(r.balanceAfter ?? 0, r.currency)}` +
                         (r.countedAmount != null ? ` · المعدود: ${priced(r.countedAmount, r.currency)}` : '')
                       }>
-                        <span>{r.status === 'Pending' ? priced(r.balanceBefore ?? 0, r.currency) : priced(r.amount, r.currency)}</span>
+                        <span>{r.status === 'Pending' && !(Number(r.amount || 0) > 0)
+                          ? priced(r.balanceBefore ?? 0, r.currency)
+                          : priced(r.amount, r.currency)}</span>
                       </Tooltip>
                       {r.status === 'Pending' && (
-                        <Typography variant="caption" color="text.secondary" display="block">الرصيد الدفتري عند الطلب</Typography>
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          {Number(r.amount || 0) > 0
+                            ? `جزئيٌّ من رصيدٍ دفتريٍّ ${priced(r.balanceBefore ?? 0, r.currency)}`
+                            : 'الرصيد الدفتري عند الطلب'}
+                        </Typography>
+                      )}
+                      {r.status === 'Settled' && Number(r.balanceAfter || 0) > 0 && (
+                        <Typography variant="caption" color="text.secondary" display="block">
+                          بقيَ في العهدة: {priced(r.balanceAfter || 0, r.currency)}
+                        </Typography>
                       )}
                       {Number(r.shortageAmount || 0) > 0 && (
                         <Typography variant="caption" color="error.main" display="block">
@@ -730,13 +758,30 @@ export default function Settlements() {
               </Grid>
             )}
             {requestBox && (
+              <Grid item xs={12} sm={6}>
+                <TextField fullWidth size="small" type="number"
+                  label={`مبلغ التصفية (${currencySymbol(boxCurrency(requestBox))})`}
+                  inputProps={{ min: 0, step: boxCurrency(requestBox) !== 'SYP' ? 1 : 100 }}
+                  value={requestForm.amount}
+                  onChange={(e) => setRequestForm({ ...requestForm, amount: e.target.value })}
+                  error={requestAmountBad}
+                  helperText="اتركهُ فارغاً لتفريغِ الصندوق كلِّهِ؛ ورقمٌ أصغرُ يتركُ الباقي في عهدتك للدورةِ القادمةِ" />
+              </Grid>
+            )}
+            {requestBox && (
               <Grid item xs={12}>
-                <Alert severity={requestCurrencyClash ? 'error' : requestBox.settlable ? 'info' : 'warning'}>
+                <Alert severity={requestCurrencyClash || requestAmountBad ? 'error' : requestBox.settlable ? 'info' : 'warning'}>
                   {requestCurrencyClash
                     ? `لا تُصفّى عملةٌ في صندوقٍ بعملةٍ غيرها: هذا ${currencyLabel(boxCurrency(requestBox))} والوجهةُ ${currencyLabel(mainCurrency || 'SYP')}.`
-                    : requestBox.settlable
-                      ? `الرصيدُ الدفتري الآن ${priced(requestBox.balance, requestBox.currency)}؛ يُعتمد المبلغُ المعدودُ فعلياً عند الاستلام، والفارقُ يُسجَّل عجزاً على الموظف أو زيادةً مسجَّلة.`
-                      : requestBox.settlableReason || 'لا يمكن تفريغُ هذا الصندوق الآن.'}
+                    : requestAmountBad
+                      ? (requestAmount > requestBook
+                        ? `مبلغُ التفريغِ ${priced(requestAmount, requestBox.currency)} أعلى من رصيدِ «${requestBox.name}» (${priced(requestBook, requestBox.currency)}) — اتركهُ فارغاً لتفريغِ كلِّ ما في العهدةِ.`
+                        : 'مبلغُ التفريغِ إن ذُكرَ يجبُ أن يكونَ أكبرَ من صفرٍ — اتركهُ فارغاً لتفريغِ كلِّ ما في العهدةِ.')
+                      : requestBox.settlable
+                        ? (requestAmount > 0
+                          ? `يُطلبُ تفريغُ ${priced(requestAmount, requestBox.currency)} ويبقى ${priced(requestKeeps, requestBox.currency)} في العهدةِ للدورةِ القادمةِ؛ يعتمدُ المحاسبُ ما يُعَدُّ فعلياً، والفارقُ على المُخرَجِ وحدَهُ يُسجَّل عجزاً أو زيادةً.`
+                          : `الرصيدُ الدفتري الآن ${priced(requestBox.balance, requestBox.currency)}؛ يُعتمد المبلغُ المعدودُ فعلياً عند الاستلام، والفارقُ يُسجَّل عجزاً على الموظف أو زيادةً مسجَّلة.`)
+                        : requestBox.settlableReason || 'لا يمكن تفريغُ هذا الصندوق الآن.'}
                 </Alert>
               </Grid>
             )}
@@ -750,8 +795,10 @@ export default function Settlements() {
         <DialogActions>
           <Button onClick={() => setRequestOpen(false)}>إلغاء</Button>
           <Button variant="contained" startIcon={<RequestIcon />} onClick={submitRequest}
-            disabled={!requestBox || !requestBox.settlable || requestCurrencyClash}>
-            إرسال الطلب
+            disabled={!requestBox || !requestBox.settlable || requestCurrencyClash || requestAmountBad}>
+            {requestAmount > 0 && !requestAmountBad
+              ? `طلب تفريغ ${priced(requestAmount, requestBox?.currency)}`
+              : 'إرسال الطلب'}
           </Button>
         </DialogActions>
       </Dialog>
@@ -763,6 +810,8 @@ export default function Settlements() {
             {approveRow?.custodianName ? `${approveRow.custodianName} · ` : ''}
             {approveRow?.fromCashBoxName || 'صندوق العهدة'} ← {approveRow?.toCashBoxName || 'الصندوق الرئيسي'}
             {' · '}الرصيدُ الدفتري {priced(approveBook, approveRow?.currency)}
+            {approveRequested > 0 &&
+              ` · المطلوبُ تفريغُهُ ${priced(approveOut, approveRow?.currency)}، ويبقى في العهدةِ ${priced(Math.max(approveBook - approveOut, 0), approveRow?.currency)}`}
           </Typography>
           <Grid container spacing={2} sx={{ mt: 0.25 }}>
             <Grid item xs={12} sm={6}>
@@ -771,7 +820,9 @@ export default function Settlements() {
                 inputProps={{ min: 0, step: approveRow?.currency && approveRow.currency !== 'SYP' ? 1 : 100 }}
                 value={approveForm.countedAmount}
                 onChange={(e) => setApproveForm({ ...approveForm, countedAmount: e.target.value })}
-                helperText="أدخل ما عُدَّ نقداً بيد المحاسب، لا الرصيد الدفتري" />
+                helperText={approveRequested > 0
+                  ? 'عُدَّ ما خرجَ من العهدةِ في هذا السندِ وحدَهُ، لا رصيدَ الصندوقِ كلَّهُ'
+                  : 'أدخل ما عُدَّ نقداً بيد المحاسب، لا الرصيد الدفتري'} />
             </Grid>
             <Grid item xs={12} sm={6}>
               <TextField fullWidth select size="small" label="الوسيلة" value={approveForm.method}
@@ -785,7 +836,9 @@ export default function Settlements() {
               <Grid item xs={12}>
                 <Alert severity="error">
                   عجزٌ في العهدة: {priced(approveShortage, approveRow?.currency)} — يُقيَّد ذمةً على الموظف (حساب ذمم الموظفين / عجز الصندوق)
-                  ويُفرَّغ الصندوق بكامل رصيده الدفتري.
+                  {approveRequested > 0
+                    ? `، ويُخرَجُ من العهدةِ ${priced(approveOut, approveRow?.currency)} فقط.`
+                    : ' ويُفرَّغ الصندوق بكامل رصيده الدفتري.'}
                 </Alert>
               </Grid>
             )}
@@ -794,6 +847,14 @@ export default function Settlements() {
                 <Alert severity="warning">
                   زيادةٌ في العهدة: {priced(approveSurplus, approveRow?.currency)} — تُسجَّل في حساب زيادة الصندوق (فروقات نقدية)
                   ويُضاف المعدودُ كاملاً إلى الصندوق الرئيسي.
+                </Alert>
+              </Grid>
+            )}
+            {approveRequested > 0 && approveShortage === 0 && (
+              <Grid item xs={12}>
+                <Alert severity="info">
+                  سندٌ جزئيٌّ: يُخصَمُ {priced(approveOut, approveRow?.currency)} من «{approveRow?.fromCashBoxName}»
+                  ويبقى {priced(Math.max(approveBook - approveOut, 0), approveRow?.currency)} عهدَةً للدورةِ القادمةِ.
                 </Alert>
               </Grid>
             )}
@@ -888,7 +949,10 @@ export default function Settlements() {
         <DialogContent>
           <Typography variant="body2" color="text.secondary" gutterBottom>
             {undoRow?.countedAmount != null
-              ? `يعود ${priced(undoRow?.balanceBefore ?? 0, undoRow?.currency)} إلى «${undoRow?.fromCashBoxName}»، ويُخصم ${priced(undoRow?.countedAmount ?? 0, undoRow?.currency)} من الوجهة، ويُعكس قيد العجز/الزيادة.`
+              ? `يعود ${priced(Math.max(Number(undoRow?.balanceBefore ?? 0) - Number(undoRow?.balanceAfter ?? 0), 0), undoRow?.currency)} إلى «${undoRow?.fromCashBoxName}»، ويُخصم ${priced(undoRow?.countedAmount ?? 0, undoRow?.currency)} من الوجهة، ويُعكس قيد العجز/الزيادة.` +
+                (Number(undoRow?.balanceAfter ?? 0) > 0
+                  ? ` ويبقى ${priced(undoRow?.balanceAfter ?? 0, undoRow?.currency)} في العهدةِ لأنَّ السندَ كانَ تفريغاً جزئياً.`
+                  : '')
               : `يعود ${priced(undoRow?.amount ?? 0, undoRow?.currency)} إلى «${undoRow?.fromCashBoxName}» ويُبطل القيد.`}
             {' '}السببُ يُخزَن لأن الوصلَ الملغى يبقى شاهداً.
           </Typography>
