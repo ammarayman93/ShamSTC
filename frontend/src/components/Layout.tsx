@@ -719,6 +719,19 @@ export default function Layout() {
                     </Box>
                 </MenuItem>
                 <Divider />
+                {/* البابُ الثاني لكلِّ موظفٍ في حسابِه، فلا انتظارَ صلاحيةٍ ولا دورٍ:
+                    المنفذُ يقرأُ صاحبَ الجلسةِ من التوكنِ وحدَه. */}
+                <MenuItem
+                    onClick={() => {
+                        navigate('/security/2fa');
+                        handleMenuClose();
+                    }}
+                >
+                    <ListItemIcon>
+                        <FingerprintIcon fontSize="small" />
+                    </ListItemIcon>
+                    التوثيقُ الخطويّ
+                </MenuItem>
                 <MenuItem
                     onClick={() => {
                         navigate('/settings');

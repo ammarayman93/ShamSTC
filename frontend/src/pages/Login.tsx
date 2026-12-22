@@ -24,7 +24,7 @@ import {
   DarkMode,
   LightMode,
 } from '@mui/icons-material';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, LoginChallengeError } from '../context/AuthContext';
 import { useTheme as useAppTheme } from '../context/ThemeContext';
 import { useNavigate } from 'react-router-dom';
 import { alpha, keyframes, useTheme } from '@mui/material/styles';
@@ -55,6 +55,30 @@ const fieldSx: SxProps<Theme> = {
   },
   '& .MuiInputLabel-root': { color: (t: Theme) => (t.palette.mode === 'dark' ? 'rgba(255,255,255,0.56)' : t.palette.text.secondary) },
   '& .MuiInputLabel-root.Mui-focused': { color: (t: Theme) => t.palette.primary.main },
+};
+
+// زرُّ الختمِ واحدٌ في الحالاتِ الثلاثِ (دخولٌ، ورقةُ سُلَّمٍ، رمزُ توثيقٍ): من تكرّرَ
+// تنسيقُهُ في الشيفرةِ تباعَدَ عندَ أولِ تعديلٍ، وصارَ لكلِّ خطوةٍ زرٌّ بلونٍ مختلف.
+const submitSx: SxProps<Theme> = {
+  mt: 3.5,
+  mb: 1,
+  py: 1.35,
+  borderRadius: '999px',
+  borderWidth: 1.6,
+  borderColor: 'primary.main',
+  // الفاتحُ يلبسُ درجةَ العلامةِ الداكنةَ ليقرأَ فوقَ الأبيض، والداكنُ يلبسُ الفاتحة:
+  // كلاهما من اللوحةِ نفسها، فمسارُ accentText المشتركُ في theme.ts هو المتَّبَع هنا.
+  color: (t) => (t.palette.mode === 'dark' ? t.palette.primary.light : t.palette.primary.dark),
+  fontWeight: 800,
+  fontSize: '.98rem',
+  letterSpacing: 0,
+  transition: 'background-color .2s ease, box-shadow .2s ease',
+  '&:hover': {
+    borderWidth: 1.6,
+    bgcolor: 'primary.main',
+    color: 'primary.contrastText',
+    boxShadow: (t) => `0 16px 34px -16px ${alpha(t.palette.primary.main, 0.85)}`,
+  },
 };
 
 const highlights = [
@@ -117,7 +141,7 @@ function EdgeArcs() {
 }
 
 export default function Login() {
-  const { login, clientLogin } = useAuth();
+  const { login, clientLogin, verifyTwoFactor } = useAuth();
   const { isDarkMode, toggleTheme } = useAppTheme();
   const navigate = useNavigate();
   const [portal, setPortal] = useState(false);
@@ -126,26 +150,68 @@ export default function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  // ورقةُ السُلَّمِ (البندُ 4.6): رقمُها وصورتُها ومرحلتُها. لا تُحفَظُ في حالةٍ عامةٍ
+  // لأنَّ الورقةَ تُلزَمُ باسمٍ وعنوانٍ، وتبديلُ الاسمِ يجعلُ الجوابَ عنها لا عنها.
+  const [captcha, setCaptcha] = useState<{ id: string; svg: string; stage?: string } | null>(null);
+  const [answer, setAnswer] = useState('');
+  // ورقةُ البابِ الثاني: كلمةُ السرِّ صحّتْ والجلسةُ لم تُصدَرْ، فهذهِ الورقةُ هي البرهانُ.
+  const [twoFa, setTwoFa] = useState<{ challenge: string; expiresInSeconds?: number } | null>(null);
+  const [code, setCode] = useState('');
+
+  const goHome = () => navigate(portal ? '/portal' : '/dashboard');
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      if (portal) {
-        await clientLogin(username, password);
-        navigate('/portal');
-      } else {
-        await login(username, password);
-        navigate('/dashboard');
-      }
+      const captchaAnswer = captcha ? { captchaId: captcha.id, answer } : undefined;
+      if (portal) await clientLogin(username, password, captchaAnswer);
+      else await login(username, password, captchaAnswer);
+      goHome();
     } catch (err: any) {
-      // رسالة الخادم عربية، ورسالة axios إنكليزية تقنية لا يفهمها العميل
-      setError(err?.response?.data?.message || err?.message || 'فشل تسجيل الدخول');
+      if (err instanceof LoginChallengeError) {
+        const c = err.challenge;
+        if (c.captchaRequired && c.captchaId && c.captcha) {
+          setCaptcha({ id: c.captchaId, svg: c.captcha, stage: c.stage });
+          setAnswer('');
+        } else if (c.twoFactorRequired && c.challenge) {
+          setCaptcha(null);
+          setTwoFa({ challenge: c.challenge, expiresInSeconds: c.expiresInSeconds });
+          setCode('');
+        } else {
+          setError(err.message || 'فشل تسجيل الدخول');
+        }
+      } else {
+        // رسالة الخادم عربية، ورسالة axios إنكليزية تقنية لا يفهمها العميل
+        setError(err?.response?.data?.message || err?.message || 'فشل تسجيل الدخول');
+      }
     } finally {
       setLoading(false);
     }
   };
+
+  const submitCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!twoFa) return;
+    setError('');
+    setLoading(true);
+    try {
+      await verifyTwoFactor(twoFa.challenge, code);
+      goHome();
+    } catch (err: any) {
+      const message = err?.response?.data?.message || err?.message || 'لم يُقبَلْ الرمزُ';
+      setError(message);
+      // الورقةُ مستهلَكةٌ أو بائتةٌ: لا معنى لأن تبقى الشاشةُ تطلبُ رمزاً على طلبٍ مات.
+      if (err?.response?.status === 401) setTwoFa(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const svgDataUri = captcha
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(captcha.svg)}`
+    : '';
 
   return (
     <Box
@@ -292,7 +358,7 @@ export default function Login() {
                 مرور الموظف تُجرَّب على حسابات العملاء والعكس، ويحرق حدّ المحاولات. */}
             <Tabs
               value={portal ? 1 : 0}
-              onChange={(_, v) => { setPortal(v === 1); setError(''); }}
+              onChange={(_, v) => { setPortal(v === 1); setError(''); setCaptcha(null); setTwoFa(null); }}
               variant="fullWidth"
               sx={{ mb: 2, '& .MuiTab-root': { minHeight: 44, fontSize: '.88rem' } }}
             >
@@ -308,81 +374,167 @@ export default function Login() {
 
             {/* الحقولُ خطٌّ سفليٌّ لا صناديق: هذا ما يجعل البطاقةَ تتنفّس. الخطُّ يذوبُ في
                 الخلفيةِ حتى اللمس، لأنّ خطًّا رماديًّا كاملًا على داكنٍ يجعلُ الحقلَ يبدو معطّلًا. */}
-            <Box component="form" onSubmit={handleSubmit} sx={{ flex: 1 }}>
-              <TextField
-                required
-                fullWidth
-                variant="standard"
-                margin="normal"
-                label="اسم المستخدم"
-                autoComplete="username"
-                autoFocus
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                sx={fieldSx}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <Person fontSize="small" sx={{ color: 'primary.main' }} />
-                    </InputAdornment>
-                  ),
-                }}
-              />
-              <TextField
-                required
-                fullWidth
-                variant="standard"
-                margin="normal"
-                label="كلمة المرور"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                sx={fieldSx}
-                InputProps={{
-                  startAdornment: (
-                    <InputAdornment position="start">
-                      <Lock fontSize="small" sx={{ color: 'primary.main' }} />
-                    </InputAdornment>
-                  ),
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton onClick={() => setShowPassword(!showPassword)} edge="end" aria-label="إظهار كلمة المرور">
-                        {showPassword ? <VisibilityOff /> : <Visibility />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                }}
-              />
+            {/* الحالاتُ الثلاثُ في نموذجٍ واحدٍ لا ثلاثةٌ: من انفصلتِ الورقةُ عن حقولِ
+                الاسمِ والكلمةِ ضاعَ السياقُ الذي فُتِحَتْ لأجلِهِ، صارَ على المستخدمِ أن
+                يُعيدَ كتابةَ ما كتَبَ، ومن ضاعَ السياقُ في البابِ الثاني عادَ لقائمةِ الدخولِ. */}
+            <Box component="form" onSubmit={twoFa ? submitCode : handleSubmit} sx={{ flex: 1 }}>
+              {twoFa ? (
+                <Box key={twoFa.challenge}>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    كلمةُ المرورِ صحيحة، لكنَّ هذا الحسابَ مُفعَّلٌ بالتوثيقِ الثنائيِّ —
+                    أدخلْ رمزَ التطبيقِ المؤلَّفَ من ستّةِ أرقامٍ، أو رمزَ استرجاعٍ من عُهدتِكَ إن ضاعَ الجوال.
+                  </Typography>
+                  <TextField
+                    required
+                    fullWidth
+                    variant="standard"
+                    margin="normal"
+                    label="رمز التطبيق أو الاسترجاع"
+                    inputMode="text"
+                    autoComplete="one-time-code"
+                    autoFocus
+                    value={code}
+                    onChange={(e) => setCode(e.target.value)}
+                    sx={fieldSx}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Lock fontSize="small" sx={{ color: 'primary.main' }} />
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+                  {twoFa.expiresInSeconds ? (
+                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                      ينتهي هذا الطلبُ بعدَ {Math.ceil(twoFa.expiresInSeconds / 60)} دقيقة؛
+                      إن مضتْ فأعِدِ الدخولَ من البداية.
+                    </Typography>
+                  ) : null}
+                </Box>
+              ) : (
+                <Box>
+                  <TextField
+                    required
+                    fullWidth
+                    variant="standard"
+                    margin="normal"
+                    label="اسم المستخدم"
+                    autoComplete="username"
+                    autoFocus
+                    value={username}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      // الورقةُ سُئِلَتْ لهذا الاسمِ عندَ هذه العثرةِ: من بدّلَ الاسمَ بقيَتْ
+                      // أمامَهُ صورةٌ لا يسألُ عنها البابُ الجديدُ، فأجابَ وجوابُهُ لا عن سؤالٍ.
+                      if (captcha) { setCaptcha(null); setAnswer(''); }
+                    }}
+                    sx={fieldSx}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Person fontSize="small" sx={{ color: 'primary.main' }} />
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+                  <TextField
+                    required
+                    fullWidth
+                    variant="standard"
+                    margin="normal"
+                    label="كلمة المرور"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    sx={fieldSx}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <Lock fontSize="small" sx={{ color: 'primary.main' }} />
+                        </InputAdornment>
+                      ),
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <IconButton onClick={() => setShowPassword(!showPassword)} edge="end" aria-label="إظهار كلمة المرور">
+                            {showPassword ? <VisibilityOff /> : <Visibility />}
+                          </IconButton>
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+
+                  {/* الورقةُ صورةٌ لا نصّاً، فمن قرأَ السؤالَ من DOMِ آلةً قرأَهُ من هنا.
+                      direction:ltr لأنَّ الرسمَ مكتوبٌ بإحداثيَّاتٍ فيزيائيَّةٍ على كلِّ حال. */}
+                  {captcha ? (
+                    <Box
+                      sx={{
+                        mt: 1,
+                        p: 2,
+                        borderRadius: 3,
+                        border: (t) => `1px dashed ${alpha(t.palette.primary.main, 0.45)}`,
+                        bgcolor: (t) => alpha(t.palette.primary.main, 0.05),
+                      }}
+                    >
+                      <Typography variant="caption" sx={{ display: 'block', mb: 1.5, color: 'text.secondary' }}>
+                        {captcha.stage === 'retry'
+                          ? 'لم يُقبَلْ الجوابُ السابق — هذهِ ورقةٌ جديدةٌ، اكتبْ ناتجَها.'
+                          : 'تكرّرتِ المحاولاتُ الخاطئة على هذا الاسم، فاكتبْ ناتجَ السؤالِ في الصورة.'}
+                      </Typography>
+                      <Box
+                        component="img"
+                        src={svgDataUri}
+                        alt="سؤال التحقق: اكتب ناتج العملية الظاهرة"
+                        sx={{
+                          display: 'block',
+                          direction: 'ltr',
+                          width: 230,
+                          maxWidth: '100%',
+                          height: 'auto',
+                          mb: 1.5,
+                          borderRadius: 1.5,
+                        }}
+                      />
+                      <TextField
+                        required
+                        fullWidth
+                        variant="standard"
+                        margin="none"
+                        label="ناتج السؤال"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={answer}
+                        onChange={(e) => setAnswer(e.target.value)}
+                        sx={{ ...fieldSx, mb: 0 }}
+                      />
+                    </Box>
+                  ) : null}
+                </Box>
+              )}
+
               <Button
                 type="submit"
                 fullWidth
                 variant="outlined"
-                sx={{
-                  mt: 3.5,
-                  mb: 1,
-                  py: 1.35,
-                  borderRadius: '999px',
-                  borderWidth: 1.6,
-                  borderColor: 'primary.main',
-                  // الفاتحُ يلبسُ درجةَ العلامةِ الداكنةَ ليقرأَ فوقَ الأبيض، والداكنُ يلبسُ الفاتحة:
-                  // كلاهما من اللوحةِ نفسها، فمسارُ accentText المشتركُ في theme.ts هو المتَّبَع هنا.
-                  color: (t) => (t.palette.mode === 'dark' ? t.palette.primary.light : t.palette.primary.dark),
-                  fontWeight: 800,
-                  fontSize: '.98rem',
-                  letterSpacing: 0,
-                  transition: 'background-color .2s ease, box-shadow .2s ease',
-                  '&:hover': {
-                    borderWidth: 1.6,
-                    bgcolor: 'primary.main',
-                    color: 'primary.contrastText',
-                    boxShadow: (t) => `0 16px 34px -16px ${alpha(t.palette.primary.main, 0.85)}`,
-                  },
-                }}
+                sx={submitSx}
                 disabled={loading}
               >
-                {loading ? <CircularProgress size={22} color="inherit" /> : 'تسجيل الدخول'}
+                {loading
+                  ? <CircularProgress size={22} color="inherit" />
+                  : twoFa ? 'تحقّق من الرمز' : captcha ? 'إتمام الدخول' : 'تسجيل الدخول'}
               </Button>
+
+              {twoFa ? (
+                <Button
+                  type="button"
+                  fullWidth
+                  size="small"
+                  onClick={() => { setTwoFa(null); setCode(''); setPassword(''); setError(''); }}
+                  sx={{ color: 'text.secondary', fontWeight: 600 }}
+                >
+                  رجوعٌ إلى بدايةِ الدخول
+                </Button>
+              ) : null}
             </Box>
 
             <Box

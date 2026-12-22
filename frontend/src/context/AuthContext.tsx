@@ -23,6 +23,40 @@ interface RegisterData {
   phoneNumber?: string;
 }
 
+/** ورقةٌ من سلَّمِ الدخولِ (البندُ 4.6): رقمُها وجوابُها، لا شيءَ غيرَهما. */
+export interface CaptchaAnswer {
+  captchaId: string;
+  answer: string;
+}
+
+/**
+ * ما تحمِلُهُ حالةُ «لا تدخلْ بعدُ»: سلَّمُ السؤالِ الحسابيِّ (400) والبابُ الثاني
+ * (200 بلا توكنٍ). الحقولُ الأربعةُ للسؤالِ تبقى نصّاً كما أرسلَتْها الخلفيةُ لأنَّ
+ * الشاشةَ ترسمُ الورقةَ وتعيدُ إرسالَ رقمِها؛ و`stage` هو الفارقُ بينَ «سؤالٌ أولٌ»
+ * و«جوابٌ مرفوضٌ» فلا تُخبَرُ صاحبَ الحسابِ بردٍّ عامٍّ وهو يظنُّ كلمتَهُ صحيحة.
+ */
+export interface LoginChallenge {
+  captchaRequired?: boolean;
+  captcha?: string;
+  captchaId?: string;
+  expiresInSeconds?: number;
+  stage?: string;
+  twoFactorRequired?: boolean;
+  method?: string;
+  challenge?: string;
+  message?: string;
+}
+
+export class LoginChallengeError extends Error {
+  readonly challenge: LoginChallenge;
+
+  constructor(message: string, challenge: LoginChallenge) {
+    super(message);
+    this.name = 'LoginChallengeError';
+    this.challenge = challenge;
+  }
+}
+
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
@@ -33,8 +67,9 @@ interface AuthContextType {
   isClient: boolean;
   hasPermission: (code: string) => boolean;
   hasAnyPermission: (...codes: string[]) => boolean;
-  login: (username: string, password: string) => Promise<void>;
-  clientLogin: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, captcha?: CaptchaAnswer) => Promise<void>;
+  clientLogin: (username: string, password: string, captcha?: CaptchaAnswer) => Promise<void>;
+  verifyTwoFactor: (challenge: string, code: string) => Promise<void>;
   register: (data: RegisterData) => Promise<void>;
   logout: () => void;
   refreshPermissions: () => Promise<void>;
@@ -86,18 +121,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     [isAdmin, hasPermission]
   );
 
-  const signInAt = async (path: string, username: string, password: string) => {
-    const response = await api.post(path, { username, password });
-    const body = response.data;
-    // يدعم ApiResponse والشكل القديم
-    const payload = body?.data ?? body?.Data ?? body;
-    const token = payload?.token ?? body?.token;
-    const rawUser = payload?.user ?? body?.user;
-
-    if (!token || !rawUser) {
-      throw new Error(body?.message || body?.Message || 'فشل تسجيل الدخول');
-    }
-
+  const persistSession = (rawUser: any, token: string) => {
     const normalized: User = {
       id: rawUser.id ?? rawUser.Id,
       username: rawUser.username ?? rawUser.Username,
@@ -116,10 +140,71 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     setUser(normalized);
   };
 
+  const readSession = (body: any) => {
+    const payload = body?.data ?? body?.Data ?? body;
+    const token = payload?.token ?? body?.token;
+    const rawUser = payload?.user ?? body?.user;
+    return { payload, token, rawUser };
+  };
+
+  const signInAt = async (path: string, username: string, password: string, captcha?: CaptchaAnswer) => {
+    let body: any;
+    try {
+      const response = await api.post(path, {
+        username,
+        password,
+        captchaId: captcha?.captchaId,
+        captchaAnswer: captcha?.answer,
+      });
+      body = response.data;
+    } catch (err: any) {
+      // أربعٌ هنا ليست «فشَلَ الدخولُ» بل ورقةٌ من السُلَّمِ: إن flattُنَت إلى رسالةٍ
+      // عامةٍ فقدتِ الشاشةُ رقمَ الورقةِ وصورتَها، فلم يعدْ بيدِ صاحبِ الحسابِ ما يُجيبُ به.
+      const data = err?.response?.status === 400
+        ? (err?.response?.data?.data ?? err?.response?.data)
+        : null;
+      if (data?.captchaRequired) {
+        throw new LoginChallengeError(
+          err?.response?.data?.message ?? 'أجبْ عن السؤالِ الظاهرِ أمامَكَ ثم أعدِ المحاولة.',
+          data
+        );
+      }
+      throw err;
+    }
+
+    const { payload, token, rawUser } = readSession(body);
+
+    // البابُ الثاني جوابٌ ناجحٌ (200) بلا توكنٍ: كلمةُ السرِّ صحتْ والجلسةُ لم تُصدَرْ بعد،
+    // فمن رُمِّتْ هذهِ الحالةُ مع «لا توكنَ» عادَ إلى مربعِ الاسمِ والكلمةِ بلا ورقةِ رمزٍ.
+    if (payload?.twoFactorRequired) {
+      throw new LoginChallengeError(
+        payload?.message ?? 'أدخلْ رمزَ التوثيقِ من تطبيقِ الجوال.',
+        payload
+      );
+    }
+
+    if (!token || !rawUser) {
+      throw new Error(body?.message || body?.Message || 'فشل تسجيل الدخول');
+    }
+
+    persistSession(rawUser, token);
+  };
+
   // مساران منفصلان عن قصد: إرسال اسم موظف إلى نقطة العملاء (أو العكس) يحرق
   // حدّ المحاولات الخمس بالدقيقة نيابةً عن صاحب الحساب الحقيقي.
-  const login = (username: string, password: string) => signInAt('/auth/login', username, password);
-  const clientLogin = (username: string, password: string) => signInAt('/auth/client/login', username, password);
+  const login = (username: string, password: string, captcha?: CaptchaAnswer) =>
+    signInAt('/auth/login', username, password, captcha);
+  const clientLogin = (username: string, password: string, captcha?: CaptchaAnswer) =>
+    signInAt('/auth/client/login', username, password, captcha);
+
+  const verifyTwoFactor = async (challenge: string, code: string) => {
+    const response = await api.post('/auth/2fa/verify', { challenge, code });
+    const { payload, token, rawUser } = readSession(response.data);
+    if (!token || !rawUser) {
+      throw new Error(response.data?.message || response.data?.Message || 'فشل التحقق من الرمز');
+    }
+    persistSession(rawUser, token);
+  };
 
   const refreshPermissions = async () => {
     try {
@@ -184,6 +269,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         hasAnyPermission,
         login,
         clientLogin,
+        verifyTwoFactor,
         register,
         logout,
         refreshPermissions,

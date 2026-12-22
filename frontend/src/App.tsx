@@ -29,6 +29,7 @@ const Activate = lazy(() => import('./pages/Activate'));
 const Reports = lazy(() => import('./pages/Reports'));
 const Analytics = lazy(() => import('./pages/Analytics'));
 const Settings = lazy(() => import('./pages/Settings'));
+const TwoFactorSetup = lazy(() => import('./pages/TwoFactorSetup'));
 const MikroTikDevices = lazy(() => import('./pages/MikroTikDevices'));
 const RadiusNas = lazy(() => import('./pages/RadiusNas'));
 const Secrets = lazy(() => import('./pages/Secrets'));
@@ -163,6 +164,9 @@ function App() {
                                 <Route path="client-requests" element={<Suspense fallback={<LoadingFallback />}><Requests /></Suspense>} />
                                 <Route path="reports" element={<Suspense fallback={<LoadingFallback />}><Reports /></Suspense>} />
                                 <Route path="settings" element={<Suspense fallback={<LoadingFallback />}><Settings /></Suspense>} />
+                                {/* البابُ الثاني يخصُّ صاحبَ الجلسةِ وحدَه، فلا صلاحيةَ فيه تُسأل:
+                                    كلُّ منفذٍ يقرأُ المستخدمَ من التوكنِ، فأيُّ موظفٍ يفتحُ حسابَه. */}
+                                <Route path="security/2fa" element={<Suspense fallback={<LoadingFallback />}><TwoFactorSetup /></Suspense>} />
                                 <Route path="mikrotik-devices" element={<Suspense fallback={<LoadingFallback />}><MikroTikDevices /></Suspense>} />
                                 <Route path="radius-nas" element={<Suspense fallback={<LoadingFallback />}><RadiusNas /></Suspense>} />
                                 <Route path="secrets" element={<Suspense fallback={<LoadingFallback />}><Secrets /></Suspense>} />
