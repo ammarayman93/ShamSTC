@@ -26,5 +26,21 @@ namespace ISPSystem.Helpers
                 Data = default!
             };
         }
+
+        /// <summary>
+        /// رفضٌ يحملُ ما يلزمُ الشاشةَ لتُكمل: كلمةُ السرِّ المرفوضةُ تقولُ «لا»، أمّا
+        /// البابُ الذي يطلبُ جوابَ سؤالٍ قبلَ أن ينظرَ في الكلمةِ فيحتاجُ أن يردَّ
+        /// بالسؤالِ مع الرفضِ، وإلا انتقلتِ الرحلةُ إلى منفذٍ آخرَ يسألُ عن الاسمِ
+        /// علناً. لا شيءَ هنا يُسرُّ: الجوابُ لا يخرجُ أبداً.
+        /// </summary>
+        public static ApiResponse<T> Fail(string message, T data)
+        {
+            return new ApiResponse<T>
+            {
+                Success = false,
+                Message = message,
+                Data = data
+            };
+        }
     }
 }

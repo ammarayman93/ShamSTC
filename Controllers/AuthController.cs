@@ -26,11 +26,12 @@ using System.Security.Claims;
             private readonly AuditService _audit;
             private readonly AuthSecurityService _guard;
             private readonly TwoFactorService _twoFactor;
+            private readonly LoginCaptchaService _captcha;
             private readonly ILogger<AuthController> _logger;
 
             public AuthController(AppDbContext context, JwtService jwt, PasswordService password,
                 PermissionService permissions, AuditService audit, AuthSecurityService guard,
-                TwoFactorService twoFactor, ILogger<AuthController> logger)
+                TwoFactorService twoFactor, LoginCaptchaService captcha, ILogger<AuthController> logger)
             {
                 _context = context;
                 _jwt = jwt;
@@ -39,6 +40,7 @@ using System.Security.Claims;
                 _audit = audit;
                 _guard = guard;
                 _twoFactor = twoFactor;
+                _captcha = captcha;
                 _logger = logger;
             }
 
@@ -64,6 +66,12 @@ using System.Security.Claims;
                         $"الحساب مقفل مؤقتاً بعد محاولات خاطئة متكررة — أعد المحاولة بعد " +
                         $"{gate.MinutesLeft} دقيقة أو راجع الإدارة"));
                 }
+
+                // الحدُّ التصاعديُّ بالاسمِ (البندُ 4.6): من تعثّرَ ثلاثَ مرّاتٍ يُسألُ سؤالاً
+                // حسابيًّا قبلَ أن تُقرَأَ كلمتُهُ، فالاسمُ المبحوثُ عنهُ لا العنوانُ هو
+                // المعنيُّ — والجارُ على نفسِ IPٍ لا يُسألُ ولا يُقفلُ.
+                var captchaGate = await CaptchaGateAsync("user", name, dto, gate);
+                if (captchaGate != null) return captchaGate;
 
                 // البحث في جدول Users (الموظفين)
                 var user = await _context.Users
@@ -102,6 +110,51 @@ using System.Security.Claims;
                     return await RequireSecondFactorAsync(user);
 
                 return await IssueStaffSessionAsync(user, "كلمةِ السرِّ وحدَها");
+            }
+
+            /// <summary>
+            /// بوابةُ السؤالِ الحسابيِّ قبلَ كلمةِ السرِّ (البندُ 4.6): لا تُطلَبُ إلا بعدَ
+            /// عثراتٍ على الاسمِ نفسِهِ، والجوابُ الخاطِئُ لا يُحتسبُ عثرةً في الكلمةِ ولا
+            /// يُقرِّبُ من قفلِ الثمانِ — خطأٌ في صورةٍ ليس تخميناً لسرٍّ. تُعيدُ null حين
+            /// يصحُّ النظرُ في الكلمةِ، وردّاً جاهزاً (400) مع ورقةٍ جديدةٍ حين يجبُ السؤالُ.
+            /// لا منفذَ «امنحْ ورقةً» وحدَهُ: الورقةُ تخرجُ من داخلِ رفضِ الدخولِ، فلا باباً
+            /// يسألُ علناً «هل هذا الاسمٌ موجودٌ؟» ولا لوحةَ نقاطِ زائدةٍ في Swagger.
+            /// </summary>
+            private async Task<IActionResult> CaptchaGateAsync(
+                string accountType, string name, LoginDto dto, AuthSecurityService.LockState gate)
+            {
+                if (!_captcha.IsRequired(gate)) return null;
+
+                var ip = HttpContext.Connection.RemoteIpAddress?.ToString();
+                var answered = !string.IsNullOrWhiteSpace(dto.CaptchaAnswer);
+
+                if (answered && await _captcha.VerifyAsync(
+                        dto.CaptchaId, dto.CaptchaAnswer, accountType, name, ip))
+                    return null;
+
+                var paper = await _captcha.IssueAsync(accountType, name, ip);
+
+                // لا سؤالَ بلا ورقةٍ: عطبُ الكتابةِ لا يُغلقُ البابَ في وجهِ صاحبِهِ، وحدُّ
+                // الثمانيِ عثراتٍ البائدُ وحدَهُ يبقى حاجزاً خلفَ الحارسِ الساقطِ.
+                if (paper == null) return null;
+
+                var tag = accountType == "client" ? "ClientLoginCaptcha" : "LoginCaptcha";
+                await _audit.LogSecurity(answered ? tag + "Failed" : tag + "Required", "Denied",
+                    answered
+                        ? $"جوابٌ مرفوضٌ على تحديِ الدخولِ ({name}): الورقةُ مستهلَكةٌ أو بائتةٌ أو لا تُطابقُ الاسمَ — وعدّادُ كلمةِ السرِّ لم يزِدْ"
+                        : $"تحديُّ الدخولِ مطلوبٌ لـ«{name}» بعدَ {gate.Attempts} عثرةً على هذا الاسمِ وحدَهُ",
+                    "Auth", 0, asUsername: name);
+
+                return BadRequest(ApiResponse<object>.Fail(
+                    "أجبْ عن السؤالِ الظاهرِ أمامَكَ ثم أعدِ المحاولةَ.",
+                    new
+                    {
+                        captchaRequired = true,
+                        captchaId = paper.Id,
+                        captcha = paper.Svg,
+                        expiresInSeconds = paper.ExpiresInSeconds,
+                        stage = answered ? "retry" : "asked"
+                    }));
             }
 
             /// <summary>
@@ -208,6 +261,11 @@ using System.Security.Claims;
                         $"الحساب مقفل مؤقتاً بعد محاولات خاطئة متكررة — أعد المحاولة بعد " +
                         $"{gate.MinutesLeft} دقيقة أو راجع الإدارة"));
                 }
+
+                // وبوابةُ العميلِ نفسُ الحدِّ بنفسِ القاعدةِ: الاسمُ مفتاحٌ، والعنوانُ لا
+                // يُعاقِبُ جاراً، وعدّادُ «client» مستقلٌّ عن عدّادِ الموظفينِ.
+                var captchaGate = await CaptchaGateAsync("client", name, dto, gate);
+                if (captchaGate != null) return captchaGate;
 
                 var client = await _context.Clients
                     .FirstOrDefaultAsync(x => x.Username == dto.Username);

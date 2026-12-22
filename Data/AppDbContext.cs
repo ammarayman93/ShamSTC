@@ -141,6 +141,9 @@ namespace ISPSystem.Data
         public DbSet<TwoFactorRecoveryCode> TwoFactorRecoveryCodes { get; set; }
         public DbSet<TwoFactorChallenge> TwoFactorChallenges { get; set; }
 
+        // الحدُّ التصاعديُّ على الدخول (opt-in بالاسم): ورقةُ سؤالٍ حسابيٍّ قصيرةُ العمرِ
+        public DbSet<LoginCaptcha> LoginCaptchas { get; set; }
+
         // اكتشاف المايكروتيك: سجلُ مَن ظهر حديثاً (بلا أسرار) + قوالب أوامر الضبط
         public DbSet<MikroTikDiscoveredDevice> MikroTikDiscoveredDevices { get; set; }
         public DbSet<MikroTikProvisionProfile> MikroTikProvisionProfiles { get; set; }
@@ -316,6 +319,21 @@ namespace ISPSystem.Data
             modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.CreatedAt).HasColumnType("datetime(6)");
             modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.ExpiresAt).HasColumnType("datetime(6)");
             modelBuilder.Entity<TwoFactorChallenge>().Property(c => c.UsedAt).HasColumnType("datetime(6)");
+
+            // الحدُّ التصاعديُّ بالاسم: الورقةُ تُعرَفُ ببصمتِها وحدها، والسؤالُ دائماً
+            // «هل على هذا الاسمِ ورقةٌ حيّةٌ؟» — فلا مفاتيحَ أجنبيةَ ولا سرَّ محفوظاً.
+            modelBuilder.Entity<LoginCaptcha>().HasIndex(c => c.TokenHash).IsUnique();
+            modelBuilder.Entity<LoginCaptcha>().HasIndex(c => new { c.AccountType, c.Username, c.UsedAt })
+                .HasDatabaseName("IX_LoginCaptchas_Account_User_Used");
+            modelBuilder.Entity<LoginCaptcha>().HasIndex(c => c.ExpiresAt);
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.TokenHash).HasMaxLength(64).IsRequired();
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.AccountType).HasMaxLength(16).IsRequired();
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.Username).HasMaxLength(100).IsRequired();
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.Op).HasMaxLength(4).IsRequired();
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.UsedIp).HasMaxLength(45);
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.CreatedAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.ExpiresAt).HasColumnType("datetime(6)");
+            modelBuilder.Entity<LoginCaptcha>().Property(c => c.UsedAt).HasColumnType("datetime(6)");
 
             // الاكتشاف: البطاقة تُعرَف بعنوانها ومنفذها وماكها، والتصفيةُ دائماً
             // (الحال + آخر رؤية) — نفس المفاتيح التي يبنيها DatabaseUpgrader.

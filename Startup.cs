@@ -295,6 +295,10 @@ services.Configure<RadacctMaintenanceOptions>(Configuration.GetSection("Radacct"
             // البابُ الثاني اختيارُ كلِّ موظفٍ وحدَه (البند 4.5): سرٌّ مشفَّرٌ وعشرةُ رموزِ استرجاع
             services.AddScoped<TwoFactorService>();
 
+            // الحدُّ التصاعديُّ على الدخول بالاسم (البند 4.6): سؤالٌ حسابيٌّ محليٌّ بعد ثلاثِ
+            // عثراتٍ، لا reCAPTCHA ولا طرفٌ ثالثٌ — والجيرانُ على IPٍ واحدٍ لا يُعاقَبونَ.
+            services.AddScoped<LoginCaptchaService>();
+
             // بوابة العميل: طلبات شراء وتركيب (تُقرأ من كيان مستقل لا من فاتورة)
             services.AddScoped<ClientOrderService>();
             services.AddScoped<InstallationRequestService>();

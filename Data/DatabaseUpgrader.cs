@@ -1735,6 +1735,32 @@ namespace ISPSystem.Data
                     }
                 }
 
+                // ===== الحدُّ التصاعديُّ على الدخول بالاسم (البند 4.6) =====
+                // جدولٌ واحدٌ بلا مفتاحٍ أجنبيٍّ: السطرُ شاهدٌ على أنَّ باباً سُئِلَ عن
+                // سؤالٍ حسابيٍّ لاسمٍ معيّنٍ من عنوانٍ معيّن، وحذفُ الموظفِ لا يُمحى به
+                // الأثرُ ولا تُعلَّقُ الترقيةُ على أسماءَ معلّقة. الجوابُ لا يُخزَّنُ أبداً
+                // — operands الثلاثةُ تكفي، فيُحسَبُ عندَ الفحصِ.
+                if (!TableExists("LoginCaptchas"))
+                {
+                    Exec(@"CREATE TABLE LoginCaptchas (
+                        Id INT AUTO_INCREMENT PRIMARY KEY,
+                        TokenHash VARCHAR(64) NOT NULL,
+                        AccountType VARCHAR(16) NOT NULL,
+                        Username VARCHAR(100) NOT NULL,
+                        OperandLeft INT NOT NULL,
+                        OperandRight INT NOT NULL,
+                        Op VARCHAR(4) NOT NULL,
+                        CreatedAt datetime(6) NOT NULL,
+                        ExpiresAt datetime(6) NOT NULL,
+                        UsedAt datetime(6) NULL,
+                        UsedIp VARCHAR(45) NULL,
+                        Attempts INT NOT NULL DEFAULT 0,
+                        UNIQUE KEY IX_LoginCaptchas_TokenHash (TokenHash),
+                        KEY IX_LoginCaptchas_Account_User_Used (AccountType, Username, UsedAt),
+                        KEY IX_LoginCaptchas_ExpiresAt (ExpiresAt)
+                    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+                }
+
                 // ===== المراكز كنطاق بيانات (كل شيء لمركز، والمالك يرى الكل) =====
                 // حتى هنا كان الفرع وصفاً جغرافياً: عميلٌ له branchId وشاشةُ فروع، لكن
                 // لا نقطة API تسأل عنه. الترقية كلها إضافيّة (أعمدة NULL + جداول جديدة)

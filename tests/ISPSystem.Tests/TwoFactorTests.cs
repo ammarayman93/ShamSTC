@@ -84,7 +84,11 @@ public sealed class TwoFactorTests : IAsyncLifetime
             {
                 ["ConnectionStrings:DefaultConnection"] = _connectionString,
                 ["Jwt:Key"] = "two-factor-test-signing-key-0123456789abcd",
-                ["TwoFactor:Issuer"] = "ShamSTC-TEST"
+                ["TwoFactor:Issuer"] = "ShamSTC-TEST",
+                // الحدُّ التصاعديُّ بالاسمِ بابٌ آخرُ (البندُ 4.6) يقيسُهُ LoginCaptchaTests:
+                // هنا السؤالُ عن الرمزِ لا عن الكلمةِ، فلا يُترَكُ ورقةُ سؤالٍ تعبرُ بين
+                // اختبارٍ وآخرَ وتغيّرَ جوابَ البابِ من 401 إلى 400 لغيرِ سببٍ يُختبَرُ.
+                ["LoginGuard:CaptchaAtFailures"] = "0"
             }).Build();
 
         await using var desk = Desk();
@@ -673,15 +677,18 @@ public sealed class TwoFactorTests : IAsyncLifetime
                 new RadiusService(config, NullLogger<RadiusService>.Instance), Audit);
             TwoFactor = new TwoFactorService(Context, secrets, guard, Audit, config,
                 NullLogger<TwoFactorService>.Instance);
+            Captcha = new LoginCaptchaService(Context, Audit, config,
+                NullLogger<LoginCaptchaService>.Instance);
             Auth = new AuthController(Context, new JwtService(config), Passwords,
                 new PermissionService(Context, new MemoryCache(new MemoryCacheOptions())),
-                Audit, guard, TwoFactor, NullLogger<AuthController>.Instance)
+                Audit, guard, TwoFactor, Captcha, NullLogger<AuthController>.Instance)
             {
                 ControllerContext = new ControllerContext { HttpContext = new DefaultHttpContext() }
             };
         }
 
         public AppDbContext Context { get; }
+        public LoginCaptchaService Captcha { get; }
         public PasswordService Passwords { get; }
         public AuditService Audit { get; }
         public TwoFactorService TwoFactor { get; }
