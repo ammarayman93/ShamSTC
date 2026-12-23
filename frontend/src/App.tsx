@@ -51,6 +51,7 @@ const RadioAlerts = lazy(() => import('./pages/RadioAlerts'));
 const RadioFirmware = lazy(() => import('./pages/RadioFirmware'));
 const RadioImpact = lazy(() => import('./pages/RadioImpact'));
 const NetworkTraffic = lazy(() => import('./pages/NetworkTraffic'));
+const TowerMap = lazy(() => import('./pages/TowerMap'));
 const RadiusSessions = lazy(() => import('./pages/RadiusSessions'));
 const IpPools = lazy(() => import('./pages/IpPools'));
 const OpsBoard = lazy(() => import('./pages/OpsBoard'));
@@ -145,6 +146,7 @@ function App() {
                                 <Route path="radios/firmware" element={<RadioReadRoute><RadioFirmware /></RadioReadRoute>} />
                                 <Route path="radios/impact" element={<RadioReadRoute><RadioImpact /></RadioReadRoute>} />
                                 <Route path="network-traffic" element={<Suspense fallback={<LoadingFallback />}><NetworkTraffic /></Suspense>} />
+                                <Route path="tower-map" element={<Suspense fallback={<LoadingFallback />}><TowerMap /></Suspense>} />
                                 <Route path="analytics" element={<Suspense fallback={<LoadingFallback />}><Analytics /></Suspense>} />
                                 <Route path="radius-sessions" element={<Suspense fallback={<LoadingFallback />}><RadiusSessions /></Suspense>} />
                                 <Route path="ip-pools" element={<Suspense fallback={<LoadingFallback />}><IpPools /></Suspense>} />

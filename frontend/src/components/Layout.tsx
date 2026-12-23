@@ -217,7 +217,10 @@ const menuStructure: MenuEntry[] = [
                 { path: '/radios/alerts', label: 'تنبيهات الراديو وقواعدها', icon: <RadioIcon />, permissions: ['radio.view'] },
                 { path: '/radios/firmware', label: 'النسخ والقدرات', icon: <RadioIcon />, permissions: ['radio.view'] },
                 { path: '/radios/impact', label: 'محاكي تأثير الأعطال', icon: <HubIcon />, permissions: ['radio.view'] },
-                { path: '/network-traffic', label: 'لوحة المرور والخريطة', icon: <TrafficIcon />, permissions: ['network.monitor'] },
+                { path: '/network-traffic', label: 'لوحة المرور', icon: <TrafficIcon />, permissions: ['network.monitor'] },
+                // الخريطةُ صفحةٌ قائمةُ نفسِها لا تبويبٌ: تُفتحُ مباشرةً وقتَ العطلِ، والقائمةُ من دقيقتينِ
+                // ثلاثٌ فلا تُثقَلُ بدخولٍ ثالثٍ في مجموعةِ الشبكةِ.
+                { path: '/tower-map', label: 'خريطة الأبراج', icon: <TowerIcon />, permissions: ['network.monitor'] },
                 // التحليلاتُ قراءةٌ من تلخيصٍ لا من الهواء: لا تفصلُ أحداً ولا تلمسُ راوتراً،
                 // لذلكَ حقُّها واحدٌ ولا تُجمَعُ معَ لوحةِ المرورِ في ورقةٍ واحدةٍ.
                 { path: '/analytics', label: 'لوحاتُ التحليلِ', icon: <AnalyticsIcon />, permissions: ['analytics.view'] },
