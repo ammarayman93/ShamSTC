@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     Alert, Box, Button, Chip, CircularProgress, Collapse, Dialog, DialogActions,
-    DialogContent, DialogTitle, Divider, Grid, IconButton, Paper, Stack, Table,
-    TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Tooltip,
-    Typography, alpha, useTheme,
+    DialogContent, DialogTitle, Divider, FormControl, Grid, IconButton, InputLabel,
+    MenuItem, Paper, Select, Stack, Table, TableBody, TableCell, TableContainer,
+    TableHead, TableRow, TextField, Tooltip, Typography, alpha, useTheme,
 } from '@mui/material';
 import {
     CloudUpload as UploadIcon, Download as DownloadIcon,
@@ -90,11 +90,31 @@ interface ImportBatch {
     undoneBy?: string | null;
 }
 
-type Busy = '' | 'preview' | 'apply' | 'undo' | 'template';
+type Busy = '' | 'preview' | 'apply' | 'undo' | 'template' | 'export';
 type ResultAction = 'apply' | 'undo';
+type TemplateFormat = 'json' | 'csv' | 'xlsx';
+type ExportFormat = 'csv' | 'xlsx';
 
 const ISSUE_LIMIT = 50;
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+// الامتداداتُ المقبولُ هنا هي امتداداتُ الخادمِ في AllowedExtensions، لا أكثر:
+// قبولُ صيغةٍ لا يقرؤُها الباكندُ يرفعُ ملفاً إلى رسالةِ خطأٍ غامضةٍ بعدَ انتظارِ الرفع.
+const ACCEPTED_EXTENSIONS = ['.json', '.csv', '.tsv', '.txt', '.xlsx'];
+const extensionOf = (name: string) => {
+    const lower = (name || '').toLowerCase();
+    const dot = lower.lastIndexOf('.');
+    return dot < 0 ? '' : lower.slice(dot);
+};
+const ACCEPT_LABEL = ACCEPTED_EXTENSIONS.join(' أو ');
+
+const EXPORT_STATUS_OPTIONS: Array<{ value: string; label: string }> = [
+    { value: 'all', label: 'كل الحالات' },
+    { value: 'Active', label: 'نشط' },
+    { value: 'Suspended', label: 'موقوف' },
+    { value: 'Expired', label: 'منتهي' },
+    { value: 'Archived', label: 'مؤرشف' },
+];
 
 const STATUS_LABELS: Record<string, string> = {
     Active: 'نشط',
@@ -108,6 +128,14 @@ const STATUS_LABELS: Record<string, string> = {
 const defaultBatch = () => {
     const now = new Date();
     return `legacy-${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+};
+
+// وسْمٌ محليٌّ على وزنِ اسمِ ملفِ الخادمِ (yyyyMMdd-HHmm): لا يُستعملُ إلا إذا غابت
+// ترويسةُ التنزيلِ، فيبقى الملفُّ النازلُ قابلاً للتمييزِ بالعينِ لا بالوقتِ فقط.
+const stampNow = () => {
+    const now = new Date();
+    const two = (value: number) => String(value).padStart(2, '0');
+    return `${now.getFullYear()}${two(now.getMonth() + 1)}${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
 };
 
 const numberLabel = (value: unknown) => Number(value ?? 0).toLocaleString('en-US', {
@@ -153,6 +181,32 @@ const errorMessage = async (error: unknown, fallback: string) => {
     return fallback;
 };
 
+const dispositionOf = (headers: unknown) =>
+    isRecord(headers) && typeof headers['content-disposition'] === 'string'
+        ? headers['content-disposition']
+        : '';
+
+// اسمُ الملفِ من ترويسةِ الخادمِ إن وصلَ: التصديرُ يحملُ في اسمِهِ وسْمَ الوقتِ
+// فلا يُخلَطُ ملفٌ مُصدَّرٌ اليومَ بملفِ الأسبوعِ الماضي. الاسمُ المحليُّ احتياطٌ فقط.
+const fileNameOf = (disposition: string, fallback: string) => {
+    const named = /filename="?([^";]+)"?/i.exec(disposition)?.[1]?.trim();
+    return named && named.length ? named : fallback;
+};
+
+const saveBlob = (blob: Blob, fallbackName: string, disposition: string) => {
+    const url = URL.createObjectURL(blob);
+    try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = fileNameOf(disposition, fallbackName);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+};
+
 export default function SubscriberImport() {
     const { user, isAdmin } = useAuth();
     const admin = isAdmin || (user?.role || '').toLowerCase() === 'admin';
@@ -172,6 +226,10 @@ export default function SubscriberImport() {
     const [batchesError, setBatchesError] = useState('');
     const [undoBatch, setUndoBatch] = useState('');
     const [confirmUndo, setConfirmUndo] = useState(false);
+    const [templateFormat, setTemplateFormat] = useState<TemplateFormat>('json');
+    const [exportFormat, setExportFormat] = useState<ExportFormat>('csv');
+    const [exportBatch, setExportBatch] = useState('');
+    const [exportStatus, setExportStatus] = useState('all');
 
     const loadBatches = useCallback(async () => {
         if (!admin) return;
@@ -211,7 +269,7 @@ export default function SubscriberImport() {
     }, []);
 
     const doPreview = async () => {
-        if (!file) { setError('اختر ملف JSON أولاً'); return; }
+        if (!file) { setError(`اختر ملف مشتركين أولاً (${ACCEPT_LABEL})`); return; }
         if (!batch.trim()) { setError('اكتب اسم الدفعة أولاً'); return; }
         clearStale();
         setBusy('preview');
@@ -292,20 +350,38 @@ export default function SubscriberImport() {
     const downloadTemplate = async () => {
         setBusy('template');
         setError('');
-        let url = '';
         try {
-            const res = await api.get<Blob>('/subscriber-import/template', { responseType: 'blob' });
-            url = URL.createObjectURL(res.data);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = 'subscriber-import-template.json';
-            document.body.appendChild(link);
-            link.click();
-            link.remove();
+            const res = await api.get<Blob>('/subscriber-import/template', {
+                params: { format: templateFormat },
+                responseType: 'blob',
+            });
+            saveBlob(res.data, `subscriber-import-template.${templateFormat}`, dispositionOf(res.headers));
         } catch (e: unknown) {
             setError(await errorMessage(e, 'تعذّر تنزيل النموذج'));
         } finally {
-            if (url) URL.revokeObjectURL(url);
+            setBusy('');
+        }
+    };
+
+    // التصديرُ قراءةٌ فقط من جهةِ القاعدةِ، لكنهُ كتابةٌ في سجلِّ التدقيقِ وحملٌ لبياناتِ
+    // عملاءَ على قرصٍ خارجِ النظامِ: فلا يُنزَّلُ إلا بطلبٍ صريحٍ من زرٍّ، ولا يُصفّى صامتاً.
+    const doExport = async () => {
+        setBusy('export');
+        setError('');
+        try {
+            const res = await api.get<Blob>('/subscriber-import/export', {
+                params: {
+                    format: exportFormat,
+                    batch: exportBatch.trim() || undefined,
+                    status: exportStatus || undefined,
+                },
+                responseType: 'blob',
+                timeout: 600000,
+            });
+            saveBlob(res.data, `subscribers-${stampNow()}.${exportFormat}`, dispositionOf(res.headers));
+        } catch (e: unknown) {
+            setError(await errorMessage(e, 'تعذّر بناء ملف التصدير'));
+        } finally {
             setBusy('');
         }
     };
@@ -324,7 +400,7 @@ export default function SubscriberImport() {
                 ref={fileInput}
                 type="file"
                 hidden
-                accept=".json,application/json"
+                accept={ACCEPTED_EXTENSIONS.join(',')}
                 disabled={busy !== ''}
                 onChange={(event) => {
                     const input = event.currentTarget;
@@ -333,8 +409,8 @@ export default function SubscriberImport() {
                     clearStale();
                     setFile(null);
                     if (!selected) return;
-                    if (!selected.name.toLowerCase().endsWith('.json')) {
-                        setError('صيغة الاستيراد المقبولة هي JSON فقط.');
+                    if (!ACCEPTED_EXTENSIONS.includes(extensionOf(selected.name))) {
+                        setError(`صيغةُ الملفِ غيرُ مقبولةٍ: أرسِلُ ${ACCEPT_LABEL} — نزِّلِ القالبَ من الزرِّ أعلاه إن كنتَ تهيّئُ جدولاً.`);
                         return;
                     }
                     if (selected.size > MAX_FILE_BYTES) {
@@ -349,6 +425,20 @@ export default function SubscriberImport() {
                 <Typography variant="h4" sx={{ fontWeight: 700 }}>استيراد المشتركين</Typography>
                 <Chip size="small" color="warning" variant="outlined" label="لمدير النظام فقط" />
                 <Box sx={{ flexGrow: 1 }} />
+                <FormControl size="small" sx={{ minWidth: 128 }}>
+                    <InputLabel id="template-format-label">صيغة النموذج</InputLabel>
+                    <Select
+                        labelId="template-format-label"
+                        label="صيغة النموذج"
+                        value={templateFormat}
+                        disabled={busy !== ''}
+                        onChange={(event) => setTemplateFormat(event.target.value as TemplateFormat)}
+                    >
+                        <MenuItem value="json">JSON</MenuItem>
+                        <MenuItem value="csv">CSV</MenuItem>
+                        <MenuItem value="xlsx">XLSX</MenuItem>
+                    </Select>
+                </FormControl>
                 <Button
                     size="small"
                     startIcon={busy === 'template' ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />}
@@ -362,8 +452,9 @@ export default function SubscriberImport() {
             <Alert severity="warning" sx={{ mb: 1.5 }}>
                 <Typography variant="body2" fontWeight={800} sx={{ mb: 0.5 }}>تنبيه: الملف يحتوي على بيانات اعتماد</Typography>
                 <Typography variant="body2">
-                    ملف JSON يحتوي على أسماء المستخدمين وكلمات المرور. يبقى محلياً على جهازك ولا يُرفع إلى خدمات خارجية؛
+                    ملف الاستيراد — بأيِّ صيغةٍ — يحملُ أسماء المستخدمين وكلمات المرور. يبقى محلياً على جهازك ولا يُرفع إلى خدمات خارجية؛
                     يُرسل فقط إلى خادم النظام عند المعاينة أو التطبيق. هذه الصفحة لا تعرض كلمات المرور ولا تسجّل محتوى الملف.
+                    أما ملف التصدير فلا يحتوي كلمات مرورٍ إطلاقاً: اللوحةُ تخزُنُ بصمةً مشفّرةً لا النصَّ.
                 </Typography>
             </Alert>
             <Alert severity="info" sx={{ mb: 2 }}>
@@ -383,7 +474,8 @@ export default function SubscriberImport() {
                             onClear={() => { setFile(null); clearStale(); }}
                         />
                         <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 1 }}>
-                            الصيغة المقبولة: JSON فقط — حتى 20 ميغابايت. تغيير الملف أو الدفعة يمسح المعاينة السابقة.
+                            الصيغ المقبولة: {ACCEPT_LABEL} — حتى 20 ميغابايت. القالبُ الجاهزُ من زرِّ «تنزيل النموذج» فوق.
+                            تغيير الملف أو الدفعة يمسح المعاينة السابقة.
                         </Typography>
                     </Paper>
                 </Grid>
@@ -571,6 +663,62 @@ export default function SubscriberImport() {
                     </Stack>
                 </Alert>
             )}
+
+            <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
+                <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>تصدير حالة المشتركين</Typography>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
+                    يُبنى ملفٌ يقرؤهُ مستوردُ هذه الصفحةِ نفسِها (استيرادٌ لاحقٌ أو مقارنةٌ). الاستحقاقُ من الفواتيرِ غيرِ المدفوعةِ،
+                    والرصيدُ من آخرِ استيرادٍ لهذا العميلِ، ولا كلمةَ مرورٍ في الملفِ: اللوحةُ تخزُنُ بصمةً مشفّرةً لا النصَّ.
+                    إن تجاوزتِ اللوحةُ سقفَ الدفعةِ يرفضُ الخادمُ ويطلبُ تصفيةً أضيقَ — لا يُقطَعُ الملفُ صامتاً.
+                </Typography>
+                <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+                    <TextField
+                        size="small"
+                        label="دفعة التصفية (اختياري)"
+                        value={exportBatch}
+                        disabled={busy !== ''}
+                        onChange={(event) => setExportBatch(event.target.value)}
+                        inputProps={{ maxLength: 16, dir: 'ltr' }}
+                        helperText="اتركهُ فارغاً لكلِ اللوحةِ، أو اكتبِ اسماً من قائمةِ الدفعاتِ أدناه."
+                        sx={{ minWidth: 230 }}
+                    />
+                    <FormControl size="small" sx={{ minWidth: 150 }}>
+                        <InputLabel id="export-status-label">الحالة</InputLabel>
+                        <Select
+                            labelId="export-status-label"
+                            label="الحالة"
+                            value={exportStatus}
+                            disabled={busy !== ''}
+                            onChange={(event) => setExportStatus(event.target.value)}
+                        >
+                            {EXPORT_STATUS_OPTIONS.map((option) => (
+                                <MenuItem key={option.value} value={option.value}>{option.label}</MenuItem>
+                            ))}
+                        </Select>
+                    </FormControl>
+                    <FormControl size="small" sx={{ minWidth: 130 }}>
+                        <InputLabel id="export-format-label">الصيغة</InputLabel>
+                        <Select
+                            labelId="export-format-label"
+                            label="الصيغة"
+                            value={exportFormat}
+                            disabled={busy !== ''}
+                            onChange={(event) => setExportFormat(event.target.value as ExportFormat)}
+                        >
+                            <MenuItem value="csv">CSV</MenuItem>
+                            <MenuItem value="xlsx">XLSX</MenuItem>
+                        </Select>
+                    </FormControl>
+                    <Button
+                        variant="outlined"
+                        startIcon={busy === 'export' ? <CircularProgress size={16} color="inherit" /> : <DownloadIcon />}
+                        onClick={doExport}
+                        disabled={busy !== ''}
+                    >
+                        {busy === 'export' ? 'جارٍ البناء…' : 'تنزيل ملف التصدير'}
+                    </Button>
+                </Stack>
+            </Paper>
 
             <Paper variant="outlined" sx={{ p: 1.5 }}>
                 <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1 }}>
@@ -776,7 +924,7 @@ function FilePicker({ file, disabled, onPick, onClear }: {
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <Button variant={file ? 'outlined' : 'contained'} size="small" onClick={onPick} disabled={disabled}
                 startIcon={<UploadIcon />}>
-                {file ? 'تبديل الملف' : 'اختيار ملف JSON'}
+                {file ? 'تبديل الملف' : 'اختيار ملف مشتركين'}
             </Button>
             <Box sx={{ minWidth: 0, flexGrow: 1 }}>
                 {file ? (
