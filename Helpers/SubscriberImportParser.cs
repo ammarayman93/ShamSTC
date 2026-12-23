@@ -16,6 +16,12 @@ namespace ISPSystem.Helpers
         public int RowCount { get; set; }
         public List<SubscriberImportRow> Clients { get; set; } = new();
         [JsonIgnore] public string SourceHash { get; set; }
+
+        // بلوكُ الصيغَ الجدوليةِ (csv/xlsx) لا يُرجِعُ مستنداً فقط: يُرجِعُ معهُ ما تعذّرَ
+        // فهمهُ في الخليةِ وما استُنتجَ غيابهُ. القائمةُ تُقرأُ في التحليلِ لا في القاعدةِ،
+        // لذلك `[JsonIgnore]` — ملفُ JSONِ المُصدَّرُ لا يتغيّرُ شكلهُ.
+        [JsonIgnore] public List<string> FormatErrors { get; } = new();
+        [JsonIgnore] public List<string> DefaultsApplied { get; } = new();
     }
 
     public class SubscriberImportRow

@@ -214,6 +214,19 @@ namespace ISPSystem.Services
                 Issue(plan, 0, null, "source", "اسم النظام المصدر مطلوب وبحد أقصى 40 محرفاً.");
             if (string.IsNullOrWhiteSpace(document.SourceHash))
                 Issue(plan, 0, null, "source_hash", "تعذّر حساب بصمة الملف.");
+
+            // ما رآهُ قارئُ الجدولِ في الخلايا: خطأُ صيغةٍ يوقفُ (رقمٌ لا يُقرأُ يعني محفظةً
+            // بكذبٍ)، وما استُنتجَ من غيابِ عمودٍ يُعلَنُ تحذيراً لا يُخبَّأُ في الملف.
+            foreach (var error in document.FormatErrors.Take(25))
+                Issue(plan, 0, null, "file_format", error);
+            if (document.FormatErrors.Count > 25)
+                Issue(plan, 0, null, "file_format",
+                    $"و{document.FormatErrors.Count - 25} عيبَ صيغةٍ آخرَ لم يُعرَض؛ صحّح ما ظهرَ ثم أعدِ المعاينة.");
+            foreach (var note in document.DefaultsApplied.Take(25))
+                Issue(plan, 0, null, "derived_value", note, "Warning");
+            if (document.DefaultsApplied.Count > 25)
+                Issue(plan, 0, null, "derived_value",
+                    $"و{document.DefaultsApplied.Count - 25} ملاحظةَ اشتقاقٍ أخرى لم تُعرَض.", "Warning");
             var radiusSharesDatabase = _radius.SharesDatabase(_context.Database.GetConnectionString());
             if (!radiusSharesDatabase)
                 Issue(plan, 0, null, "radius_database_mismatch",
@@ -929,6 +942,116 @@ namespace ISPSystem.Services
                     UndoneAt = x.UndoneAt,
                     UndoneBy = x.UndoneBy
                 }).ToListAsync();
+        }
+
+        /// <summary>اللوحةُ أحاديةُ العملةِ: لا خانةَ عملةٍ في الفاتورةِ ولا في الإعدادات.</summary>
+        private const string PanelCurrency = "SYP";
+
+        /// <summary>
+        /// قراءةُ حالةِ اللوحةِ بصيغةِ صفوفِ الاستيرادِ نفسِها — لا عميلٌ يُلمَسُ ولا سطرٌ
+        /// يُكتَب: المُخرِجُ يبني من هذه الصفوفِ csv أو xlsx، والملفُ الخارجُ يقرؤهُ
+        /// <c>SubscriberImportTabularParser</c> بلا طبقةِ ترجمةٍ وسيطة.
+        ///
+        /// ثلاثُ قراراتٍ تحكمُ الأعمدة:
+        /// 1. **لا كلمةَ مرورَ في التصديرِ.** اللوحةُ تخزُنُ bcrypt لا النصَّ، فعمودُ المرورِ
+        ///    يبقى فارغاً: لا يُرسَلُ hashٌ لا يُنفِّذُ دخولاً ويُظَنُّ أنَّه السرّ، ولا يُقرَأُ
+        ///    نصُّ RADIUSِ ليحملَهُ بريدٌ خارجيٌّ أو قرصٌ مُشترَك.
+        /// 2. **المالُ من واقعِ الفواتيرِ لا من الذاكرة.** الاستحقاقُ مجموعُ الفواتيرِ
+        ///    غيرِ المدفوعةِ — تعريفُ تقريرِ الأبراجِ نفسِه، فلا رقمينِ للدينِ في النظامِ.
+        ///    والرصيدُ ما حملَهُ آخرُ استيرادٍ لهذا العميلِ، فإن لم يُستورَدُ قطُّ فصفراً
+        ///    حقيقيّاً لا قيمةً مختلَعة.
+        /// 3. **سقفُ الملفِ سقفُ دفعةٍ.** ملفٌّ لا يدخلُ كلُّهُ في دفعةٍ واحدةٍ نصفُ عملٍ،
+        ///    فيُرفَضُ قبلَ البناءِ وتُطلَبُ تصفيةٌ أضيق، لا يُقطَعُ صامتاً ويُسلَّمُ على أنهُ كامل.
+        /// </summary>
+        public async Task<List<SubscriberImportRow>> ExportRowsAsync(string batch, string status)
+        {
+            var batchName = (batch ?? "").Trim();
+            var wanted = (status ?? "").Trim();
+
+            var clients = _context.Clients.AsNoTracking().Where(c => c.MergedIntoId == null);
+            if (!string.IsNullOrEmpty(batchName))
+            {
+                var imported = await _context.SubscriberImportRecords.AsNoTracking()
+                    .Where(r => r.Batch.Batch == batchName && r.ClientId != null)
+                    .Select(r => r.ClientId.Value).Distinct().ToListAsync();
+                clients = clients.Where(c => imported.Contains(c.Id));
+            }
+            if (!string.IsNullOrEmpty(wanted) && !wanted.Equals("all", StringComparison.OrdinalIgnoreCase))
+                clients = clients.Where(c => c.Status == wanted);
+
+            var total = await clients.CountAsync();
+            if (total == 0)
+                throw new SubscriberImportException("لا عملاء مطابقون للتصفية؛ لم يُبنَ ملف.");
+            if (total > MaxRows)
+                throw new SubscriberImportException(
+                    $"التصديرُ يطابق {total} صفاً والسقف {MaxRows}: الملفُّ دفعةٌ واحدةٌ، فصفِّ بالحالة أو بالدفعة.");
+
+            var live = await clients.OrderBy(c => c.Id).Take(MaxRows).Select(c => new
+            {
+                c.Id, c.Username, c.FullName, c.Phone, c.NationalId, c.Address, c.Status, c.ClientType, c.FreeSpeed,
+                sub = c.Subscriptions.OrderByDescending(s => s.EndDate)
+                    .Select(s => new { s.EndDate, s.IsActive, Speed = s.Plan.Speed }).FirstOrDefault(),
+                due = c.Invoices.Where(i => !i.IsPaid).Sum(i => (decimal?)i.Total) ?? 0m
+            }).ToListAsync();
+
+            var wallet = await LegacyWalletsAsync(live.Select(x => x.Id).ToList());
+
+            var now = DateTime.Now;
+            var rows = new List<SubscriberImportRow>(live.Count);
+            for (var i = 0; i < live.Count; i++)
+            {
+                var c = live[i];
+                var mapped = SubscriberImportTabularParser.MapStatus(c.Status);
+                wallet.TryGetValue(c.Id, out var legacy);
+                rows.Add(new SubscriberImportRow
+                {
+                    PortalId = c.Id.ToString(CultureInfo.InvariantCulture),
+                    Username = c.Username,
+                    Name = c.FullName,
+                    Phone = c.Phone,
+                    Password = "",
+                    Rate = c.sub?.Speed ?? c.FreeSpeed,
+                    ExpireDate = c.sub == null ? null : c.sub.EndDate.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    Status = mapped,
+                    SourceActive = mapped == "Active" && c.sub?.IsActive == true,
+                    SourceStopped = mapped == "Suspended",
+                    SourceExpired = mapped == "Expired" || c.sub != null && c.sub.EndDate < now,
+                    AccessAllowed = c.sub?.IsActive ?? false,
+                    Balance = legacy.balance,
+                    DueAmount = c.due,
+                    Currency = PanelCurrency,
+                    NationalIdRaw = c.NationalId,
+                    AddressRaw = c.Address,
+                    Category = c.ClientType,
+                    ArchivedAt = legacy.archivedAt?.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
+                    MatchMethod = "panel-export",
+                    SourceRow = i + 2
+                });
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// آخرُ ما استوردَهُ النظامُ عن كلِّ عميلٍ: الرصيدُ القديمُ وتاريخُ الأرشفةِ لا يُختَرَعانِ
+        /// إن لم يكونا في الملفِ المصدر، والصفُّ الأحدثُ (Id الأكبر) هو المرجعُ لا أولُ سطرٍ يُصادَف.
+        /// </summary>
+        private async Task<Dictionary<int, (decimal balance, DateTime? archivedAt)>> LegacyWalletsAsync(List<int> clientIds)
+        {
+            var found = new Dictionary<int, (decimal, DateTime?)>();
+            foreach (var chunk in Chunk(clientIds, 500))
+            {
+                var records = await _context.SubscriberImportRecords.AsNoTracking()
+                    .Where(r => r.ClientId != null && chunk.Contains(r.ClientId.Value))
+                    .OrderByDescending(r => r.Id)
+                    .Select(r => new { r.ClientId, r.LegacyBalance, r.ArchivedAt })
+                    .ToListAsync();
+                foreach (var record in records)
+                {
+                    if (record.ClientId == null || found.ContainsKey(record.ClientId.Value)) continue;
+                    found[record.ClientId.Value] = (record.LegacyBalance, record.ArchivedAt);
+                }
+            }
+            return found;
         }
 
         private async Task AuditAfterCommitAsync(string action, int entityId, string details)
