@@ -313,6 +313,61 @@ Data Protection (`Models/MikroTikDevice.cs:50` ← `Services/SecretProtector.cs:
 (`SELECT COUNT(*) FROM radacct WHERE nasipaddress='10.200.0.4' AND acctstoptime IS NULL`)
 — الرقمُ يبقى في مدارِهِ، والفرقُ يظهرُ في `acctterminatecause` بعدَ يومٍ لا في الشاشةِ.
 
+### ٧-ب) توقيعاتُ الرفضِ لا تحملُ سبباً — وعاملُ القطعِ مؤجَّلٌ لهذا (قيسَ 2026-12-23 / #323)
+
+طلبَ المالكُ تحقيقاً بقراءةٍ فقط قبلَ أيِّ كودٍ يقطعُ جلسةً. النتيجةُ أنَّ الفرضيةَ التي
+يبني عليها العاملُ نفسُها لا تُقاسُ بهذهِ القاعدةِ، وهذهِ قياساتُ هذهِ الجلسةِ (ساعةُ
+الحاويةِ +03؛ النافذةُ كما رأتها القاعدةُ 10:19 ← 16:19):
+
+```sql
+SELECT NOW(), COUNT(*), COUNT(DISTINCT username) FROM radpostauth
+ WHERE reply='Access-Reject' AND authdate >= NOW() - INTERVAL 6 HOUR;
+-- 25,569 رفضاً من 240 اسماً
+SELECT COUNT(DISTINCT ra.username) FROM radpostauth pa JOIN radacct ra
+  ON ra.username = pa.username AND ra.acctstoptime IS NULL
+ WHERE pa.reply='Access-Reject' AND pa.authdate >= NOW() - INTERVAL 6 HOUR;
+-- 24 اسماً (25 بعدَ أربعِ دقائقَ) — القائمةُ تتحرّكُ مع فتحِ الجلساتِ وإغلاقِها
+```
+
+- **لا سببَ في `radpostauth`**: أعمدتُهُ `id, username, pass, reply, authdate` فقط، و`pass`
+  قيمةٌ ثابتةَ الطولِ (11) بلا معنى، و`reply` في النافذةِ = 25,534 `Access-Reject` و838
+  `Access-Accept` وصفرَ `Access-Challenge`. واختبارُ الدلالةِ:
+  `SUM(pass LIKE '%imultaneous%')=0` و`SUM(reply LIKE '%imultaneous%')=0`. فرفضُ
+  `Simultaneous-Use` لا يتميّزُ عن رفضِ كلمةِ مرورٍ خاطئةٍ أو بطاقةٍ منتهيةٍ — والعاملُ
+  المبنيُّ على «رفضٌ مع سطرٍ مفتوحٍ» سيُدرَّبُ على الـ240 اسماً لا على المتزامنينَ فقط.
+- **الشبحُ منفيٌّ بالقياسِ**: أكبرُ صمتٍ للـinterim بينَ الأسماءِ الأحدِ والعشرينَ
+  الخمسةِ كانَ 59 ثانيةً (وسطرٌ سالبٌ لانحرافِ الساعةِ)، أيْ أنَّ كلَّها أرسلَ
+  `Accounting-Request` حيّاً — والحيُّ دليلُ الراوترِ نفسِهِ على أنَّ الجلسةَ قائمةٌ.
+  و`open_rows = 1` لكلِّ اسمٍ، فلا تعارضَ جلستَينِ داخلَ `radacct`.
+- **مصدرُ عدِّ التزامنِ ليسَ هذا الجدولَ**: الوحداتُ المُفعَّلةُ في الحاويةِ
+  `radutmp` و`sradutmp`، ومراجعُ `Simultaneous-Use` في `sites-enabled/default` (السطرانِ
+  793 و845) مُعلَّقةٌ. فأيُّ «تحقَّقْ ثمَّ اقطعْ» يجبُ أن يُقارنَ `radutmp` بـ`/ppp/active`،
+  لا أن يستنتجَ من `acctstoptime IS NULL`.
+- **الأشدُّ ليسَ المثالَ المختارَ**: `90010023385_erbein` = 1,365 رفضاً و`03330068781_erbein`
+  = 1,009 في الستِّ ساعاتِ، مقابلَ 492 لـ`03090002776-1@sham.net` (متوسطُ الفجوةِ
+  43.9 ث = 21600/492). وذلكَ الاسمُ وحدَهُ على `10.200.0.5` و`calledstationid=INternet`
+  (الباقيَ على `10.200.0.3`/`erbein`)، وسطرُهُ المفتوحُ على MAC واحدٍ `DC:8E:8D:0F:C5:2A`.
+  أمّا «جهازٌ واحدٌ أم عدةٌ» فلا تجيبُ عنه هذهِ القاعدةُ: `radpostauth` لا يحملُ MAC ولا
+  NAS ولا IP — الحسمُ لكتلةِ القراءةِ عندَ المالكِ أدناه.
+- **تصحيحٌ يوفّرُ ساعةً على مَن بعدَنا**: `clients` لا يحملُ عمودَ `EndDate`; النهايةُ في
+  `subscriptions` عبرَ `clients.Id`، و`clients.Username` هو مفتاحُ الربطِ.
+
+```routeros
+# قراءةٌ فقط — على 10.200.0.5 للاسمِ الأولِ و10.200.0.3 للبقيةِ
+/ppp active print detail where name="03090002776-1@sham.net"
+/ppp secret print detail where name="03090002776-1@sham.net"
+:put ([/ppp active print count-only where name="03090002776-1@sham.net"])
+/log print where topics~"ppp" and message~"03090002776-1@sham.net"
+/ip arp print detail where address=80.20.30.91
+```
+
+لا `remove` ولا `restart` ولا `forget-password` فيها. والبابُ المتبقّي للعاملِ: سببٌ قابلٌ
+للقياسِ (مقارنةُ `radutmp` بـ`/ppp/active`، أو ربطُ الرفضِ بصفِّ `radcheck` من طرازِ
+`Auth-Type=Reject`/`Expiration`) — فإن ثبتَ، تُناقَشُ الحواجزُ الثلاثةُ. لم تُقَسْ في هذهِ
+الجلسةِ: حالةُ الاشتراكِ وتاريخُ الانتهاءِ للأسماءِ، وتفصيلُ آخرِ ثلاثينَ سطراً لكلِّ اسمٍ،
+وفوارقُ التتابعِ بينَ الرفضاتِ (استعلاماتُها رُفِضَتْ من صنّافِ الصلاحياتِ، ولا نتيجةَ قبلَ
+إعادتها على بيئةٍ مرخّصةٍ).
+
 ## ٨) ما لا يفعلُهُ هذا الدليلُ
 
 - لا يُشرِّعُ اليدَ بضربةِ نشرٍ: البابانِ `false` في المستودعِ دائماً — في `appsettings.json`
