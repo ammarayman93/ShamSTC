@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
+using ISPSystem.DTOs;
 using ISPSystem.Helpers;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
@@ -40,6 +41,10 @@ namespace ISPSystem.Controllers
         {
             var scope = await _branches.CurrentAsync();
             await _branches.EnsureClientVisible(scope, clientId, "ملخص المشترك");
+
+            // ساعةٌ واحدةٌ للوجهِ كلِّهِ: لو اختلف الوقتُ بينَ سطرٍ وسطرٍ لانقلبتْ
+            // قراءةٌ حيّةٌ بائتةً داخلَ الرحلةِ نفسِها.
+            var now = DateTime.Now;
 
             var client = await _context.Clients.AsNoTracking()
                 .FirstOrDefaultAsync(c => c.Id == clientId);
@@ -97,9 +102,44 @@ namespace ISPSystem.Controllers
                 .Select(c => new
                 {
                     c.Id, c.Model, c.SerialNumber, c.MacAddress,
-                    c.ManagementIp, c.Status, c.SignalLevel, c.LastSeenAt
+                    c.ManagementIp, c.Status, c.SignalLevel, c.LastSeenAt,
+                    AccessPointName = c.AccessPoint.Name,
+                    // المفتاحُ غيرُ قابلٍ للفراغِ لكنَّ العلاوةَ قابلةٌ: بلا صريحِ null
+                    // يصبحُ الجهازُ غيرُ المربوطِ برجاً رقمُهُ صفرٌ فيردُّ القياسَ على لا برجٍ.
+                    TowerId = c.AccessPoint == null ? (int?)null : c.AccessPoint.TowerSiteId,
+                    TowerName = c.AccessPoint.TowerSite.Name
                 })
                 .ToListAsync();
+
+            // الإشارةُ بلا صاحبِها نصفُ خبرٍ: −78 dBm عندَ برجٍ قياسُهُ من أمسِ غيرُها
+            // عندَ برجٍ أُجيبَ عنهُ قبلَ دقيقةٍ. الشاشةُ التي تعرضُ الرقمَ وحدَهُ
+            // تُقنعُ القارئَ أنَّ الرقمَ الآنَ، وهو وقتُ آخرِ جولةٍ مرّتْ على العمودِ.
+            var towerIds = cpes.Where(c => c.TowerId != null).Select(c => c.TowerId.Value).Distinct().ToList();
+            var towerRows = new List<SubscriberTowerDto>();
+            if (towerIds.Count > 0)
+            {
+                var readings = await _context.NasRouters.AsNoTracking()
+                    .Where(r => r.TowerSiteId != null && towerIds.Contains(r.TowerSiteId.Value))
+                    .Select(r => new
+                    {
+                        r.TowerSiteId, TowerName = r.TowerSite.Name, r.Status, r.LastSeenAt,
+                        HasMetrics = r.CpuLoadPercent != null && r.MemoryUsedPercent != null && r.UptimeSeconds != null,
+                        DeviceOnline = r.MikroTikDevice != null ? (bool?)r.MikroTikDevice.IsOnline : null,
+                        DeviceLastCheckedAt = r.MikroTikDevice != null ? r.MikroTikDevice.LastCheckedAt : null,
+                        DeviceEnabled = r.MikroTikDevice != null ? (bool?)r.MikroTikDevice.IsEnabled : null
+                    })
+                    .ToListAsync();
+
+                foreach (var group in readings.GroupBy(r => r.TowerSiteId.Value).OrderBy(g => g.Key))
+                    towerRows.Add(new SubscriberTowerDto
+                    {
+                        Id = group.Key,
+                        Name = group.Select(r => r.TowerName).FirstOrDefault(n => !string.IsNullOrWhiteSpace(n)),
+                        Telemetry = TowerTelemetry.Resolve(group.Select(r => TowerRouterStatus.Resolve(
+                            r.Status, r.LastSeenAt, r.DeviceOnline, r.DeviceLastCheckedAt,
+                            r.DeviceEnabled, now, r.HasMetrics)), now)
+                    });
+            }
 
             var addresses = await _context.StaticIpAssignments.AsNoTracking()
                 .Where(a => a.ClientId == clientId)
@@ -135,6 +175,7 @@ namespace ISPSystem.Controllers
                 payments,
                 tickets,
                 cpes,
+                towers = towerRows,
                 addresses
             }));
         }

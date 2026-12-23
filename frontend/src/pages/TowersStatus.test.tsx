@@ -21,6 +21,7 @@ function boardRow(over: Record<string, unknown> = {}) {
         routerCount: 1, routersOnline: 0, apCount: 0, apsOnline: 0, radioCount: 0, radiosOnline: 0,
         cpeCount: 0, cpeOnline: 0, weakSignals: 0, linkCount: 0, linksDown: 0, activeSessions: 0,
         ipAssigned: 0, openTickets: 0, hasCoords: false, staleTelemetry: true, telemetryEverRead: false,
+        telemetryAt: null, telemetryAgeMinutes: null, telemetryState: 'Unknown', telemetrySource: 'None',
         status: 'Unknown',
         ...over,
     };
@@ -67,11 +68,40 @@ describe('Towers — اللوحةُ لا تختلقُ انقطاعاً', () => {
     });
 
     it('يفصل نجاح API عن قدم مقاييس SNMP', async () => {
-        mount([boardRow({ status: 'Online', telemetryEverRead: true, staleTelemetry: true, routersOnline: 1 })]);
+        mount([boardRow({
+            status: 'Online', telemetryEverRead: true, staleTelemetry: true, routersOnline: 1,
+            telemetryAgeMinutes: 26, telemetryState: 'Online', telemetrySource: 'API',
+        })]);
 
         expect(await screen.findByText('حيّ')).toBeInTheDocument();
-        expect(screen.getByText('تلمترية قديمة')).toBeInTheDocument();
+        // كلمةُ «قديمةٍ» اختفتْ: المكانُ صارَ لعمرِ القراءةِ نفسِهِ، وهو القرارُ لا الحكمُ.
+        expect(screen.getByText('آخرُ قراءةٍ قبلَ 26 دقيقة')).toBeInTheDocument();
+        expect(screen.queryByText('تلمترية قديمة')).toBeNull();
         expect(screen.queryByText('منقطع')).toBeNull();
+    });
+
+    // برجٌ قياسُهُ من أمسِ غيرُ برجٍ أُجيبَ عنهُ قبلَ دقيقتينِ، واللوحةُ التي
+    // تُساويهما بكلمةٍ واحدةٍ تُرسِلُ فنّيّاً أو تُعطّلُهُ بغيرِ سببٍ.
+    it('تفرّقُ اللوحةُ بينَ برجٍ أجابَ الآنَ وبرجٍ صمتَ أياماً', async () => {
+        mount([
+            boardRow({
+                tower: { id: 5, name: 'برجُ الحيينِ', code: 'TW-05', region: '', location: '', latitude: null, longitude: null, isActive: true },
+                status: 'Unreachable', telemetryEverRead: true, staleTelemetry: true,
+                telemetryAt: '2026-12-23T10:00:00', telemetryAgeMinutes: 2, telemetryState: 'Unreachable', telemetrySource: 'NAS',
+            }),
+            boardRow({
+                tower: { id: 6, name: 'برجُ الصامتِ', code: 'TW-06', region: '', location: '', latitude: null, longitude: null, isActive: true },
+                status: 'Unknown', telemetryEverRead: true, staleTelemetry: true,
+                telemetryAt: '2026-12-20T10:00:00', telemetryAgeMinutes: 4320, telemetryState: 'Unknown', telemetrySource: 'NAS',
+            }),
+        ]);
+
+        const live = await screen.findByText('برجُ الحيينِ');
+        const quiet = await screen.findByText('برجُ الصامتِ');
+        const cardOf = (name: HTMLElement) =>
+            within(name.closest('.MuiPaper-root') as HTMLElement);
+        expect(cardOf(live).getByText('آخرُ قراءةٍ قبلَ دقيقتين')).toBeInTheDocument();
+        expect(cardOf(quiet).getByText('آخرُ قراءةٍ قبلَ 3 أيام')).toBeInTheDocument();
     });
 
     it('يعرض غياب القياس الحديث بدلاً من إعادة حكم قديم', async () => {
@@ -118,6 +148,10 @@ describe('Towers — اللوحةُ لا تختلقُ انقطاعاً', () => {
                 outstanding: 0, overdueInvoices: 0,
             },
             cpeSummary: { total: 0, online: 0, offline: 0, unknown: 0, weak: 0 },
+            telemetry: {
+                state: 'Unreachable', lastReadingAt: '2026-12-10T11:55:00', ageMinutes: 5,
+                source: 'NAS', routerCount: 3, routersOnline: 0, liveMetricRouters: 0,
+            },
             routers: [
                 { id: 1, name: 'الأول', deviceName: 'فحص قديم', deviceOnline: null, deviceIsStale: true,
                     deviceLastCheckedAt: '2026-12-09T12:00:00', status: 'Unknown', isStale: true },
@@ -138,6 +172,11 @@ describe('Towers — اللوحةُ لا تختلقُ انقطاعاً', () => {
         expect(dialog.queryByText(/غير متصل/)).toBeNull();
         expect(dialog.getAllByText('مقاييس SNMP قديمة')).toHaveLength(3);
         expect(dialog.getByText('آخر وصول ناجح')).toBeInTheDocument();
+        // رأسُ التقريرِ كانَ يعرضُ لحظةَ رسمِ الصفحةِ تحتَ اسمِ «آخر تحديثٍ»،
+        // فكلُّ برجٍ يبدو حيّاً مهما بلغَ صمتُهُ. الساعةُ الآنَ آخرُ إجابةٍ فعليةٍ.
+        expect(dialog.getByText('منقطعٌ')).toBeInTheDocument();
+        expect(dialog.getByText('آخرُ قراءةٍ قبلَ 5 دقائق · الراوترُ')).toBeInTheDocument();
+        expect(dialog.queryByText(/آخر تحديث/)).toBeNull();
     });
 
     it('يبقي التقرير ونتيجة الاكتشاف ظاهرين بعد تحديث الجرد', async () => {
@@ -201,6 +240,11 @@ describe('Towers — اللوحةُ لا تختلقُ انقطاعاً', () => {
 
         const dialog = within(await screen.findByRole('dialog'));
         expect(await dialog.findByRole('heading', { name: row.tower.name })).toBeInTheDocument();
+        // برجٌ لم تُجِبْ راوتراتُهُ قطُّ: الحالةُ «لا أعرفُ» لا «متصلٌ» ولا «منقطعٌ»،
+        // والساعةُ تقولُ صراحةً أنَّ لا قراءةَ لتُعمَّرَ.
+        expect(dialog.getByText('لا أعرفُ')).toBeInTheDocument();
+        expect(dialog.getByText('لم تُقرَأْ قياساتُ هذا البرجِ بعدُ')).toBeInTheDocument();
+        expect(dialog.queryByText('متصلٌ')).toBeNull();
         expect(dialog.getByText('لا راوترات مسجّلة على هذا البرج')).toBeInTheDocument();
         expect(dialog.getByText('لا نقاط وصول على هذا البرج')).toBeInTheDocument();
         expect(dialog.getByText('لا نطاقات IP منسوبة لهذا البرج')).toBeInTheDocument();

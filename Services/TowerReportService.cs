@@ -162,6 +162,14 @@ namespace ISPSystem.Services
                 row.StaleTelemetry = trs.Any(r => r.Reading.IsStale);
                 row.TelemetryEverRead = trs.Any(r => r.Reading.TelemetryEverRead);
 
+                // اللوحةُ كانت تقولُ «قديمةٌ» ولا تقولُ من كم: «قديمةٌ» بعدَ ستَّ
+                // عشرةَ دقيقةً غيرُ «قديمةٍ» بعدَ أربعةِ أيامٍ، والفارقُ بينهما قرارُ إرسالِ فنّيٍّ.
+                var tele = TowerTelemetry.Resolve(trs.Select(r => r.Reading), now);
+                row.TelemetryAt = tele.LastReadingAt;
+                row.TelemetryAgeMinutes = tele.AgeMinutes;
+                row.TelemetryState = tele.State;
+                row.TelemetrySource = tele.Source;
+
                 var tas = apStats.Where(a => a.TowerId == id).ToList();
                 row.ApCount = tas.Count;
                 row.ApsOnline = tas.Count(a => a.Online);
@@ -230,6 +238,9 @@ namespace ISPSystem.Services
                 })
                 .ToListAsync();
 
+            // الساعةُ الحيّةُ تُبنى من قرارِ كلِّ راوترٍ بعدَ أن يُقرَّرَ، لا من سطرِ
+            // القياساتِ نفسِهِ: حكمُ البرجِ وحكمُ الراوترِ من شاهدٍ واحدٍ فلا ينحرفانِ.
+            var readings = new List<TowerRouterStatus>();
             foreach (var router in routers)
             {
                 var reading = TowerRouterStatus.Resolve(router.Status, router.LastSeenAt, router.DeviceOnline,
@@ -242,6 +253,7 @@ namespace ISPSystem.Services
                 router.ReachabilityIsStale = reading.ReachabilityIsStale;
                 router.DeviceIsStale = reading.DeviceIsStale;
                 router.DeviceOnline = reading.DeviceOnline;
+                readings.Add(reading);
             }
 
             var accessPoints = await _context.AccessPoints.AsNoTracking()
@@ -480,6 +492,7 @@ namespace ISPSystem.Services
                 Tower = tower,
                 Summary = summary,
                 Health = health,
+                Telemetry = TowerTelemetry.Resolve(readings, now),
                 Routers = routers,
                 AccessPoints = accessPoints,
                 CpeSummary = cpeSummary,
@@ -626,6 +639,42 @@ namespace ISPSystem.Services
         }
     }
 
+    /// <summary>
+    /// ساعةُ البرجِ: البرجُ لا يُقاسُ بذاتِهِ، بل بأحدثِ ما قالَهُ أحدُ راوتراتِهِ.
+    /// ثلاثُ حالاتٍ لا رابعةَ لها — حيٌّ أجابَ حديثاً، منقطعٌ سُئِلَ فأُغلِقَ البابُ،
+    /// ولا أعرفَ لم يُسألْ أحدٌ أو لم يُجِبْ حديثاً بما يكفي ليُحكَمَ.
+    /// </summary>
+    internal static class TowerTelemetry
+    {
+        internal static TowerTelemetryDto Resolve(IEnumerable<TowerRouterStatus> readings, DateTime now)
+        {
+            var list = readings.ToList();
+            var tele = new TowerTelemetryDto
+            {
+                RouterCount = list.Count,
+                RoutersOnline = list.Count(r => r.Status == "Online"),
+                LiveMetricRouters = list.Count(r => !r.IsStale)
+            };
+            if (list.Count == 0) return tele;
+
+            // زمنُ المحاولةِ الفاشلةِ لا يملكُ هذا الخبرَ، فقد حُرِّسَ ذلكَ في القرارِ
+            // نفسِهِ: ما في LastSeenAt وقتٌ رُئيَ فيهِ الجهازُ فعلاً أو لا شيءَ.
+            var newest = list.Where(r => r.LastSeenAt != null)
+                .OrderByDescending(r => r.LastSeenAt!.Value)
+                .FirstOrDefault();
+            tele.LastReadingAt = newest?.LastSeenAt;
+            tele.Source = newest?.SeenSource ?? "None";
+            if (newest?.LastSeenAt != null)
+                tele.AgeMinutes = (int)Math.Max(0, Math.Round((now - newest.LastSeenAt!.Value).TotalMinutes));
+
+            tele.State = tele.RoutersOnline > 0 ? "Online"
+                : list.All(r => r.Status == "Disabled") ? "Disabled"
+                : list.Any(r => r.Status == "Unreachable" && !r.ReachabilityIsStale) ? "Unreachable"
+                : "Unknown";
+            return tele;
+        }
+    }
+
     internal sealed class TowerRouterStatus
     {
         // تمييز نجاح API والقراءة الجزئية داخل عمود الحالة يمنع تجديد المقاييس بلا سبر كامل.
@@ -636,6 +685,8 @@ namespace ISPSystem.Services
         public string Status { get; private set; }
         public string Source { get; private set; } = "None";
         public DateTime? LastSeenAt { get; private set; }
+        /// <summary>من أينَ جاءَ وقتُ آخرَ رؤيةٍ — لا من أينَ جاءَ الحكمُ: ساعةُ NASٍ لا تُنسَبُ لفحصِ APIٍ.</summary>
+        public string SeenSource { get; private set; } = "None";
         public bool IsStale { get; private set; }
         public bool ReachabilityIsStale { get; private set; }
         public bool DeviceIsStale { get; private set; }
@@ -656,6 +707,7 @@ namespace ISPSystem.Services
             {
                 Status = "Unknown",
                 LastSeenAt = nasSeen,
+                SeenSource = nasSeen != null ? "NAS" : "None",
                 IsStale = deviceEnabled == false || nasStatus != "Online" || !nasFresh || !hasMetrics,
                 DeviceIsStale = !apiFresh,
                 DeviceOnline = apiFresh ? apiOnline : null,
@@ -666,7 +718,10 @@ namespace ISPSystem.Services
             // وقت محاولة فاشلة ليس وقت رؤية الجهاز، ولو كان أحدث من كل القياسات.
             if (apiOnline == true && apiChecked.HasValue && apiChecked <= now
                 && (result.LastSeenAt == null || apiChecked > result.LastSeenAt))
+            {
                 result.LastSeenAt = apiChecked;
+                result.SeenSource = "API";
+            }
 
             if (deviceEnabled == false)
             {

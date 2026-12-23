@@ -15,6 +15,7 @@ import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import { lira } from '../services/money';
+import { readingAgeText, towerClockText, towerStateColors, towerStateLabels, towerStateOf } from '../services/liveState';
 import TowerRouterActions from '../components/TowerRouterActions';
 
 const STATUS_COLOR: Record<string, 'default' | 'success' | 'error' | 'warning' | 'info'> = {
@@ -145,7 +146,13 @@ function TowerReport({ id, onChanged }: { id: number; onChanged: () => void }) {
           <HealthBadge health={s.health} />
         </Box>
         <Box display="flex" gap={1} alignItems="center">
-          <Typography variant="caption" color="text.secondary">آخر تحديث {shortDate(report.generatedAt)}</Typography>
+          {/* «آخر تحديث» كانت تُقرأُ من لحظةِ رسمِ الصفحةِ، فتُحيّي أبراجاً قياسُها من
+              أمسٍ وتُقنعُ القارئَ أنَّ ما أمامَهُ الآنَ — الساعةُ الآنَ آخرُ إجابةٍ. */}
+          <Chip size="small" color={towerStateColors[towerStateOf(report.telemetry?.state)]}
+            label={towerStateLabels[towerStateOf(report.telemetry?.state)]} />
+          <Tooltip title={`رُسمَتِ الصفحةُ ${shortDate(report.generatedAt)}`}>
+            <Typography variant="caption" color="text.secondary">{towerClockText(report.telemetry)}</Typography>
+          </Tooltip>
           <Button size="small" startIcon={<RadioIcon />}
             onClick={() => navigate(`/radios?towerId=${report.tower.id}`)}>
             التحكم بالراديو
@@ -867,7 +874,17 @@ export default function Towers() {
                     {!!r.ipAssigned && <Chip size="small" variant="outlined" label={`IP ${r.ipAssigned}`} />}
                     {!!r.openTickets && <Chip size="small" color="info" label={`تذاكر ${r.openTickets}`} />}
                     {!r.hasCoords && <Chip size="small" label="بلا إحداثيات" />}
-                    {r.staleTelemetry && r.routerCount > 0 && <Chip size="small" color="warning" label="تلمترية قديمة" />}
+                    {/* رقمٌ واحدٌ يكفي: اللوحةُ كانت تقولُ «تلمتريةٌ قديمةٌ» ولا تقولُ
+                        من كم، والقديمُ بعدَ ستَّ عشرةَ دقيقةً غيرُ القديمِ بعدَ أربعةِ أيامٍ. */}
+                    {r.routerCount > 0 && (
+                      <Tooltip title={`${towerStateLabels[towerStateOf(r.telemetryState)]}${r.telemetrySource && r.telemetrySource !== 'None' ? ` · ${r.telemetrySource}` : ''}`}>
+                        <span>
+                          <Chip size="small" variant="outlined"
+                            color={towerStateColors[towerStateOf(r.telemetryState)]}
+                            label={`آخرُ قراءةٍ ${readingAgeText(r.telemetryAgeMinutes)}`} />
+                        </span>
+                      </Tooltip>
+                    )}
                     {r.routerCount > 0 && !r.telemetryEverRead && r.status !== 'Disabled' && (
                       <Chip size="small" color="info" label="لم يقيسها العاملُ بعدُ" />
                     )}

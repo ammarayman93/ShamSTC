@@ -312,6 +312,71 @@ public class TowerRadioReportTests
         await context.SaveChangesAsync();
     }
 
+    // «تلمتريةٌ قديمةٌ» بلا عمرٍ لا تحملُ قراراً: أربعةُ أيامٍ غيرُ ستَّ عشرةَ دقيقةً،
+    // والفارقُ بينهما يُرسِلُ فنّيّاً إلى برجٍ أو يُبقيهِ في مكانِه. اللوحةُ كانت
+    // تُعطيَ نعم/لا وتتركُ القارئَ يخمِنُ كم مضى على آخرِ إجابةٍ فعليةٍ.
+    [MySqlFact]
+    public async Task Board_SaysHowOldTheLastRealReadingIsAndStaysSilentWhenNobodyAnswered()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var quiet = await db.AddTowerAsync("برجٌ من قبلُ");
+        var seenAt = DateTime.Now.AddHours(-2);
+        await db.AddRouterAsync(quiet, "Online", seenAt);
+
+        var answering = await db.AddTowerAsync("برجٌ يُجيبُ الآنَ");
+        await db.AddRouterAsync(answering, "Online", DateTime.Now.AddMinutes(-1));
+
+        var unread = await db.AddTowerAsync("برجٌ لم يُسألْ");
+        await db.AddRouterAsync(unread, "Unknown", null);
+
+        var rows = await BoardAsync(db);
+
+        var old = Assert.Single(rows, r => r.Tower.Id == quiet);
+        Assert.True(old.StaleTelemetry);
+        Assert.NotNull(old.TelemetryAt);
+        Assert.InRange(old.TelemetryAt!.Value, seenAt.AddSeconds(-5), seenAt.AddSeconds(5));
+        Assert.InRange(old.TelemetryAgeMinutes!.Value, 119, 121);
+        Assert.Equal("NAS", old.TelemetrySource);
+        // قياسٌ بائتٌ لا يملكُ خبرَ الآنَ، فالحالةُ تبقى «لا أعرفَ» وإن وجدَ وقتٌ.
+        Assert.Equal("Unknown", old.TelemetryState);
+
+        var live = Assert.Single(rows, r => r.Tower.Id == answering);
+        Assert.Equal("Online", live.TelemetryState);
+        Assert.InRange(live.TelemetryAgeMinutes!.Value, 0, 1);
+
+        var silent = Assert.Single(rows, r => r.Tower.Id == unread);
+        Assert.Null(silent.TelemetryAt);
+        Assert.Null(silent.TelemetryAgeMinutes);
+        Assert.Equal("None", silent.TelemetrySource);
+        Assert.Equal("Unknown", silent.TelemetryState);
+    }
+
+    // البرجُ قد يملكُ قناتينِ تسألانِهِ: ساعةُ SNMPٍ وساعةُ APIٍ. القراءةُ التي
+    // يُعمرُها البرجُ هي الأحدثُ من إجابةٍ فعليةٍ — ومنسوبةً إلى قناةِ صاحبِها،
+    // لأنَّ وقتَ فحصِ APIٍ لا يصحُّ أن يظهرَ كأنَّ الراوترَ تكلَّمَ.
+    [MySqlFact]
+    public async Task Report_ClockIsTheNewestRealAnswerAndNamesTheChannelThatGaveIt()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var tower = await db.AddTowerAsync("برجٌ له قناتانِ");
+        await db.AddRouterAsync(tower, "Online", DateTime.Now.AddMinutes(-4));
+        var apiChecked = DateTime.Now.AddMinutes(-1);
+        await AddReadingAsync(db, tower, "Unreachable", DateTime.Now.AddHours(-3), true, apiChecked);
+
+        var tele = (await ReportAsync(db, tower)).Telemetry;
+
+        Assert.Equal(2, tele.RouterCount);
+        Assert.Equal(2, tele.RoutersOnline);
+        Assert.Equal("Online", tele.State);
+        Assert.Equal("API", tele.Source);
+        Assert.NotNull(tele.LastReadingAt);
+        Assert.InRange(tele.LastReadingAt!.Value, apiChecked.AddSeconds(-5), apiChecked.AddSeconds(5));
+        Assert.InRange(tele.AgeMinutes!.Value, 0, 2);
+        // القناتانِ أجابتا عن الوصولِ، ولا واحدةٍ منهما أعطتْ مقاييسَ حيّةً:
+        // الجمعُ بينَ الحكمينِ رقمٌ واحدٌ يختصرُ نصفَ الحقيقةِ إلى نصفٍ آخرَ.
+        Assert.Equal(0, tele.LiveMetricRouters);
+    }
+
     [MySqlFact]
     public async Task Report_CarriesNoDoorKeyFromTheRadioRegister()
     {

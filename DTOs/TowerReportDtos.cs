@@ -256,11 +256,31 @@ namespace ISPSystem.DTOs
         public TowerHealthDto Health { get; set; }
     }
 
+    /// <summary>
+    /// ساعةُ البرجِ وحكمُ قراءتِهِ: لا مقاييسَ هنا لأنَّ الأرقامَ تسكنُ جدولَ
+    /// راوتراتِ البرجِ سطرًا سطرًا، وجمعُها في رقمٍ واحدٍ اختراعٌ لا قياسٌ.
+    /// </summary>
+    public class TowerTelemetryDto
+    {
+        /// <summary>Online حيٌّ، Unreachable تعذّرت إجابَتُهُ، Disabled موقوفٌ، Unknown لم يُقرأْ.</summary>
+        public string State { get; set; } = "Unknown";
+        /// <summary>آخرُ وقتٍ رأى فيهِ أحدٌ الجهازَ فعلاً — لا آخرُ محاولةٍ فشلتْ.</summary>
+        public DateTime? LastReadingAt { get; set; }
+        public int? AgeMinutes { get; set; }
+        /// <summary>None / SNMP / API / NAS — من أينَ جاءَ الحكمُ، لا ماذا يقولُ.</summary>
+        public string Source { get; set; } = "None";
+        public int RouterCount { get; set; }
+        public int RoutersOnline { get; set; }
+        /// <summary>كم راوترًا بقياسِ SNMP كاملٍ حديثٍ — صفرٌ معناه أنَّ المقاييسَ المعروضةَ بقايا قراءةٍ.</summary>
+        public int LiveMetricRouters { get; set; }
+    }
+
     public class TowerReportDto
     {
         public TowerInfoDto Tower { get; set; }
         public TowerSummaryDto Summary { get; set; }
         public TowerHealthDto Health { get; set; }
+        public TowerTelemetryDto Telemetry { get; set; } = new TowerTelemetryDto();
         public List<TowerRouterDto> Routers { get; set; } = new List<TowerRouterDto>();
         public List<TowerApDto> AccessPoints { get; set; } = new List<TowerApDto>();
         public TowerCpeSummaryDto CpeSummary { get; set; }
@@ -271,6 +291,14 @@ namespace ISPSystem.DTOs
         public List<TowerPlanDto> PlanMix { get; set; } = new List<TowerPlanDto>();
         public List<TowerTicketDto> Tickets { get; set; } = new List<TowerTicketDto>();
         public DateTime GeneratedAt { get; set; }
+    }
+
+    /// <summary>سطرُ البرجِ في بطاقةِ المشتركِ: القياسُ منسوبٌ إلى صاحبِهِ لا رقمٌ طليقٌ.</summary>
+    public class SubscriberTowerDto
+    {
+        public int Id { get; set; }
+        public string Name { get; set; }
+        public TowerTelemetryDto Telemetry { get; set; } = new TowerTelemetryDto();
     }
 
     public class TowerBoardRowDto
@@ -294,6 +322,11 @@ namespace ISPSystem.DTOs
         public bool StaleTelemetry { get; set; }
         /// <summary>هل وُجد حكم سابق من NAS أو فحص API موثّق؟ لا يثبت حداثة القياس.</summary>
         public bool TelemetryEverRead { get; set; }
+        /// <summary>آخرُ قراءةٍ فعليةٍ لراوتراتِ البرجِ، وعمرُها بالدقائقِ، ومصدرُها — اللوحةُ تعدُ بلا تاريخٍ.</summary>
+        public DateTime? TelemetryAt { get; set; }
+        public int? TelemetryAgeMinutes { get; set; }
+        public string TelemetryState { get; set; } = "Unknown";
+        public string TelemetrySource { get; set; } = "None";
         public string Status { get; set; }
     }
 }

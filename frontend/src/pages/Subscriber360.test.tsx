@@ -166,3 +166,53 @@ describe('بوّابةُ التحكّمِ في بطاقةِ المشتركِ —
         )).toBeInTheDocument();
     });
 });
+
+// −78 dBm عندَ برجٍ أُجيبَ عنهُ قبلَ دقيقةٍ غيرُ −78 عندَ برجٍ قياسُهُ من ثلاثةِ
+// أيامٍ؛ البطاقةُ التي تعرضُ الإشارةَ وحدَها تُقنعُ القارئَ أنَّ الرقمَ الآنَ.
+describe('بطاقةُ المشتركِ — قياسُ البرجِ منسوبٌ إلى صاحبِهِ', () => {
+    beforeEach(() => {
+        auth.isAdmin = false;
+    });
+
+    it('يعرضُ حالةَ البرجِ وعمرَ آخرِ قراءةٍ فعليةٍ معَ أجهزةِ المشتركِ', async () => {
+        stubRequests(online, {
+            ...overview,
+            cpes: [{
+                id: 3, model: 'Rocket M', macAddress: 'AA:BB:CC:DD:EE:FF',
+                signalLevel: -78, lastSeenAt: '2026-12-23T09:50:00', towerName: 'برجُ المرجِ',
+            }],
+            towers: [{
+                id: 5, name: 'برجُ المرجِ',
+                telemetry: {
+                    state: 'Unreachable', lastReadingAt: '2026-12-21T09:00:00', ageMinutes: 3960,
+                    source: 'NAS', routerCount: 1, routersOnline: 0, liveMetricRouters: 0,
+                },
+            }],
+        });
+        const user = userEvent.setup();
+        mount();
+        await screen.findByRole('heading', { name: 'مشترك تجريبي' });
+
+        await user.click(screen.getByRole('tab', { name: /أجهزة وعناوين/ }));
+
+        expect(await screen.findByText('الأبراجُ التي تقيسُ هذا المشتركَ')).toBeInTheDocument();
+        expect(screen.getByText('منقطعٌ')).toBeInTheDocument();
+        expect(screen.getByText('آخرُ قراءةٍ قبلَ 3 أيام · الراوترُ')).toBeInTheDocument();
+        expect(screen.getByText('راوتراتٌ حيةٌ 0/1')).toBeInTheDocument();
+        expect(screen.getAllByText('برجُ المرجِ')).toHaveLength(2);
+    });
+
+    it('يقولُ لا برجَ مربوطاً بدلَ أن يدَّعيَ قياساً', async () => {
+        stubRequests(online);
+        const user = userEvent.setup();
+        mount();
+        await screen.findByRole('heading', { name: 'مشترك تجريبي' });
+
+        await user.click(screen.getByRole('tab', { name: /أجهزة وعناوين/ }));
+
+        expect(await screen.findByText('الأبراجُ التي تقيسُ هذا المشتركَ')).toBeInTheDocument();
+        expect(screen.getByText('لا برجَ مربوطاً بأجهزةِ هذا المشتركِ — الإشارةُ بلا مصدرٍ يُعرَفُ عمرُها.'))
+            .toBeInTheDocument();
+        expect(screen.queryByText('متصلٌ')).toBeNull();
+    });
+});

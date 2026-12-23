@@ -20,7 +20,7 @@ import { useConfirm } from '../components/Confirm';
 import { useAuth } from '../context/AuthContext';
 import SpeedBoostDialog from '../components/SpeedBoostDialog';
 import UndoRenewalDialog from '../components/UndoRenewalDialog';
-import { onlineColors, onlineLabels, onlineNote, onlineTone, usageText } from '../services/liveState';
+import { onlineColors, onlineLabels, onlineNote, onlineTone, towerClockText, towerStateColors, towerStateLabels, towerStateOf, usageText } from '../services/liveState';
 import { lira } from '../services/money';
 import InlineError from '../components/InlineError';
 
@@ -40,6 +40,8 @@ interface Overview {
     payments: any[];
     tickets: any[];
     cpes: any[];
+    // البرجُ صاحبُ الإشارةِ: −78 dBm بلا ساعةِ صاحبِها رقمٌ طليقٌ لا قياسٌ.
+    towers: { id: number; name?: string; telemetry?: any }[];
     addresses: any[];
 }
 
@@ -292,7 +294,7 @@ export default function Subscriber360() {
         );
     }
 
-    const { client, subscription, reseller, invoices, payments, tickets, cpes, addresses } = data;
+    const { client, subscription, reseller, invoices, payments, tickets, cpes, towers, addresses } = data;
     const canDevice = isAdmin;                                   // /api/device-control → Roles=Admin
     const canRenew = isAdmin || hasPermission('clients.renew');
     const canSuspend = isAdmin || hasPermission('clients.suspend') || hasPermission('clients.activate');
@@ -729,12 +731,41 @@ export default function Subscriber360() {
 
                     {tab === 3 && (
                         <Grid container spacing={2}>
+                            {/* القياسُ منسوبٌ إلى صاحبِهِ: شاشةُ المشتركِ كانت تعرضُ إشارةَ
+                                الجهازِ وحدها، فلا يعرفُ القارئُ إن كانَ الرقمُ من دقيقةٍ أو من أربعةِ أيامٍ. */}
+                            <Grid item xs={12}>
+                                <Typography variant="subtitle2" gutterBottom>الأبراجُ التي تقيسُ هذا المشتركَ</Typography>
+                                {(towers ?? []).length === 0 ? (
+                                    <Typography variant="body2" color="text.secondary">
+                                        لا برجَ مربوطاً بأجهزةِ هذا المشتركِ — الإشارةُ بلا مصدرٍ يُعرَفُ عمرُها.
+                                    </Typography>
+                                ) : (
+                                    <Stack spacing={0.75}>
+                                        {(towers ?? []).map((t) => (
+                                            <Paper key={t.id} variant="outlined" sx={{ px: 1.25, py: 0.75 }}>
+                                                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+                                                    <TowerIcon fontSize="small" color="action" />
+                                                    <Typography variant="body2" fontWeight={700}>{t.name || `برج #${t.id}`}</Typography>
+                                                    <Chip size="small"
+                                                        color={towerStateColors[towerStateOf(t.telemetry?.state)]}
+                                                        label={towerStateLabels[towerStateOf(t.telemetry?.state)]} />
+                                                    <Typography variant="caption" color="text.secondary">{towerClockText(t.telemetry)}</Typography>
+                                                    <Typography variant="caption" color="text.secondary">
+                                                        راوتراتٌ حيةٌ {t.telemetry?.routersOnline ?? 0}/{t.telemetry?.routerCount ?? 0}
+                                                    </Typography>
+                                                </Stack>
+                                            </Paper>
+                                        ))}
+                                    </Stack>
+                                )}
+                            </Grid>
                             <Grid item xs={12} md={6}>
                                 <Typography variant="subtitle2" gutterBottom>أجهزة CPE</Typography>
                                 <Table size="small">
                                     <TableHead>
                                         <TableRow>
                                             <TableCell>الطراز</TableCell>
+                                            <TableCell>البرج</TableCell>
                                             <TableCell>MAC / IP</TableCell>
                                             <TableCell align="center">الإشارة</TableCell>
                                             <TableCell align="center">آخر ظهور</TableCell>
@@ -742,7 +773,7 @@ export default function Subscriber360() {
                                     </TableHead>
                                     <TableBody>
                                         {(cpes ?? []).length === 0 && (
-                                            <TableRow><TableCell colSpan={4} align="center">لا أجهزة مسجّلة</TableCell></TableRow>
+                                            <TableRow><TableCell colSpan={5} align="center">لا أجهزة مسجّلة</TableCell></TableRow>
                                         )}
                                         {(cpes ?? []).map((c) => (
                                             <TableRow key={c.id} hover>
@@ -752,6 +783,7 @@ export default function Subscriber360() {
                                                         <Typography variant="body2">{c.model || `CPE#${c.id}`}</Typography>
                                                     </Stack>
                                                 </TableCell>
+                                                <TableCell>{c.towerName || '—'}</TableCell>
                                                 <TableCell sx={{ direction: 'ltr', textAlign: 'right' }}>
                                                     <Typography variant="caption" display="block">{c.macAddress || '—'}</Typography>
                                                     <Typography variant="caption" display="block">{c.managementIp || '—'}</Typography>
