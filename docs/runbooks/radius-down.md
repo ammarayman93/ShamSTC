@@ -175,6 +175,27 @@ MACَ للقرانِ أصلاً، ومن يربطُ عنوانَ MACٍ بـpeer�
 بينَ محاولةٍ وراوترَ منها. (الإجراءُ الذي اتُّخِذَ على القرانِ 10.200.0.2 وتوثيقُهُ في
 docs/runbooks/ssh-access.md — أقرانُ wg0.)
 
+### انقطاعٌ بلا عطلٍ في الراديوسِ: `Lost-Carrier`
+
+ليست كلُّ شكوى «ينقطعُ ويعودُ» راديوسَ. قيسَ 2026-12-23 على الإنتاجِ: **20,596 إغلاقاً**
+بسببِ `acctterminatecause = Lost-Carrier` في سبعةِ أيّامٍ = 92.7% من كلِّ إغلاقاتِ
+`radacct` (371 مستخدماً على `10.200.0.3`/`.4`/`.5`)، وفي الليلةِ نفسِها **صفرُ جلسةٍ
+شبحيةٍ** و818 قبولاً أنتجتْ 818 جلسةً — فالخدمةُ تعملُ والراوترُ يُسقِطُ PPP لأنَّ LCP سَكَتَ،
+وهذا على جانبِ الهواءِ/العميلِ لا في `radius.conf`. التمييزُ بثلاثِ عباراتٍ:
+
+```sql
+SELECT acctterminatecause, COUNT(*) FROM radacct
+ WHERE acctstoptime > NOW() - INTERVAL 24 HOUR GROUP BY 1 ORDER BY 2 DESC;   -- Lost-Carrier غالبةٌ = ليس راديوسَ
+SELECT COUNT(*) FROM radpostauth WHERE authdate > NOW() - INTERVAL 1 HOUR
+   AND type = 'Access-Reject';                                               -- رفضٌ حقيقيٌ يظهرُ هنا
+SELECT COUNT(*) FROM radacct WHERE acctstoptime IS NULL;                     -- تراكمٌ مفتوحٌ = حلقةُ Stop
+```
+
+الخطواتُ والتفصيلُ في [stale-sessions.md §٧](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/docs/runbooks/stale-sessions.md)
+(قياسُ فجوةِ إعادةِ الاتصالِ، وتجمّعُ القطعِ على عناوينِ CPE بعينِها، واقتراحُ تسامحِ LCP
+الذي لم يُنفَّذْ). `AUTO_CLOSE` هنا وقائيٌّ لا علاجيٌّ: تُقصِّرُ عمرَ السطرِ البائتِ ولا
+تمنعُ الانقطاعَ.
+
 ## ٧) القطعُ عن بُعدٍ (CoA) — لا تعدْ بهِ الآن
 
 قيسَ 2026-12-18: **لا مستمعاً على UDP/3799**. أيْ أنَّ أوامرَ القطعِ لا تعملُ من هذهِ
