@@ -52,6 +52,10 @@ public class SubscriberImportExportDbTests
         Assert.Equal("8M/8M", live.Rate);
         Assert.Equal("SYP", live.Currency);
         Assert.Equal("panel-export", live.MatchMethod);
+        // لا بروفايلَ للمشترِكِ في اللوحةِ: العمودُ يخرجُ فارغاً، فملؤُهُ من اسمِ الباقةِ
+        // (تسميةٌ محاسبيةٌ فيها فراغٌ) أو من «RadiusUsers.Profile» (لا يقرؤهُ أحدٌ) ادعاءٌ.
+        Assert.True(string.IsNullOrEmpty(live.Profile));
+        Assert.True(string.IsNullOrEmpty(stopped.Profile));
         Assert.Equal(2, live.SourceRow);
         Assert.Equal(3, stopped.SourceRow);
 

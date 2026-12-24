@@ -36,6 +36,12 @@
    `Scheduling__DisconnectOnExpiry`، أوامرُ الراديو) لا يُشعَّلُ وقتَ الحادثِ لأنَّهُ «أسرعُ
    طريقٍ للسيطرةِ» — القطعُ الجماعيُّ أسوأُ من الحادثِ نفسِهِ.
 
+زرُّ «تنزيل ملف التصديرِ» في `/subscriber-import` تحتَ الطيّةِ: الصفحةُ أطولُ من منظرٍ
+بقياسِ 1280×720، والزرُّ يقعُ بعدَ لوحةِ المعاينةِ. أتمتةٌ بلا تمريرٍ لا تلمسُهُ —
+النقرُ بالإحداثيِّ على نقطةٍ خارجِ المنظرِ يفشلُ بصمتٍ، و`element.click()` أو
+`scrollIntoView()` ثمَّ النقرُ يمرّانِ. فشلُ النقرِ هنا ليسَ عيبَ زرٍّ؛ إن أرادَ أحدُها
+إثباتَ العطلِ فليقرأْ `getBoundingClientRect().top` مقابلَ `innerHeight` أولاً.
+
 الشقيقةُ: [OPERATIONS.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/OPERATIONS.md)
 للعمالِ والأعلامِ وطابورِ الحاوياتِ،
 و[DEPLOY-AR.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/DEPLOY-AR.md)

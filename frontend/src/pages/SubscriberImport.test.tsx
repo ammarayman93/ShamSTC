@@ -190,3 +190,47 @@ describe('تصديرُ حالةِ المشتركينَ', () => {
         expect(screen.getByRole('button', { name: /معاينة بلا كتابة/ })).toBeDisabled();
     });
 });
+
+// ملفُّ التصديرِ لا يُعادُ استيرادُهُ كما هو: كلمةُ المرورِ لا تخرجُ معَهُ والعملاءُ
+// موجودونَ أصلاً، فمعاينتُهُ تملا الموانعَ وتُبقي «يُضاف» عدداً كبيراً. إن لم يُعلَنْ
+// السببُ بصوتٍ عالٍ ظنَّ الموظّفُ أنَّ الصفوفَ الستةَ ستدخلُ فعلاً.
+describe('وضوحُ الموانعِ في نتيجةِ المعاينةِ', () => {
+    const blocked = {
+        ...planStub,
+        canApply: false,
+        issues: [
+            { row: 1, sourceId: '384', code: 'password', severity: 'Error', message: 'كلمة مرور RADIUS مطلوبة.' },
+            { row: 1, sourceId: '384', code: 'client_exists', severity: 'Error', message: 'اسم المستخدم موجود مسبقاً في ShamSTC؛ لم يُكتب فوقه.' },
+        ],
+    };
+
+    async function previewBlocked(user: ReturnType<typeof userEvent.setup>) {
+        api.post.mockResolvedValue({ data: { data: blocked } });
+        const input = mount();
+        fireEvent.change(input, { target: { files: [new File(['a'], 'subscribers.csv', { type: 'text/csv' })] } });
+        await user.click(screen.getByRole('button', { name: /معاينة بلا كتابة/ }));
+        await screen.findByText('نتيجة المعاينة');
+    }
+
+    it('يُعطِّلُ التطبيقَ ويُظهِرُ رقاقةً حمراءَ ويُبقي «يُضاف» كما هو', async () => {
+        const user = userEvent.setup();
+        await previewBlocked(user);
+
+        expect(screen.getByText('2 مانعاً — التطبيقُ معطَّلٌ')).toBeInTheDocument();
+        expect(screen.getByText('موانع: 2')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /تطبيق الدفعة/ })).toBeDisabled();
+        expect(screen.getByText('يُضاف: 2')).toBeInTheDocument();
+    });
+
+    it('لا يزعُمُ التعطيلَ حين تُرفَضُ المعاينةُ لغيرِ الموانعِ', async () => {
+        const user = userEvent.setup();
+        api.post.mockResolvedValue({ data: { data: { ...planStub, willCreate: 0, canApply: false } } });
+        const input = mount();
+        fireEvent.change(input, { target: { files: [new File(['a'], 'subscribers.csv', { type: 'text/csv' })] } });
+        await user.click(screen.getByRole('button', { name: /معاينة بلا كتابة/ }));
+        await screen.findByText('نتيجة المعاينة');
+
+        expect(screen.queryByText(/مانعاً — التطبيقُ معطَّلٌ/)).not.toBeInTheDocument();
+        expect(screen.getByRole('button', { name: /تطبيق الدفعة/ })).toBeDisabled();
+    });
+});

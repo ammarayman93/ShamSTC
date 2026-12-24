@@ -529,6 +529,9 @@ export default function SubscriberImport() {
                     <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 1.5 }}>
                         <Chip size="small" variant="outlined" label={`${plan.rowCount} صفاً`} />
                         <Chip size="small" color="success" variant="outlined" label={`يُضاف: ${plan.willCreate}`} />
+                        {!plan.canApply && errors.length > 0 && (
+                            <Chip size="small" color="error" label={`${errors.length} مانعاً — التطبيقُ معطَّلٌ`} />
+                        )}
                         <Chip size="small" color={plan.willSkip ? 'warning' : 'default'} variant="outlined"
                             label={`يُتخطّى: ${plan.willSkip}`} />
                         <Chip size="small" variant="outlined" label={`نشط: ${plan.activeCount}`} />
@@ -667,8 +670,10 @@ export default function SubscriberImport() {
             <Paper variant="outlined" sx={{ p: 1.5, mb: 2 }}>
                 <Typography variant="subtitle2" fontWeight={700} sx={{ mb: 0.5 }}>تصدير حالة المشتركين</Typography>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1.5 }}>
-                    يُبنى ملفٌ يقرؤهُ مستوردُ هذه الصفحةِ نفسِها (استيرادٌ لاحقٌ أو مقارنةٌ). الاستحقاقُ من الفواتيرِ غيرِ المدفوعةِ،
-                    والرصيدُ من آخرِ استيرادٍ لهذا العميلِ، ولا كلمةَ مرورٍ في الملفِ: اللوحةُ تخزُنُ بصمةً مشفّرةً لا النصَّ.
+                    ملفٌ للمقارنةِ أو للنقلِ إلى نظامٍ آخرَ: إعادةُ إدخالِهِ في هذه اللوحةِ لا تُطبَّقُ، لأنَّ كلمةَ المرورِ
+                    لا تخرجُ معَ التصديرِ وللعملاءِ الموجودينَ موانعُ استيرادٍ. لنقلٍ إلى نظامٍ جديدٍ أضفْ كلماتِ المرورِ
+                    يدوياً وأزِلِ المتعارضينَ قبلَ التطبيقِ. الاستحقاقُ من الفواتيرِ غيرِ المدفوعةِ، والرصيدُ من آخرِ
+                    استيرادٍ لهذا العميلِ، ولا كلمةَ مرورٍ في الملفِ: اللوحةُ تخزُنُ بصمةً مشفّرةً لا النصَّ.
                     إن تجاوزتِ اللوحةُ سقفَ الدفعةِ يرفضُ الخادمُ ويطلبُ تصفيةً أضيقَ — لا يُقطَعُ الملفُ صامتاً.
                 </Typography>
                 <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
