@@ -9,7 +9,8 @@ import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import BarcodeScanner from '../components/BarcodeScanner';
-import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, useLatestRate } from '../services/money';
+import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate } from '../services/money';
+import PriceMirror from '../components/PriceMirror';
 import { printHtml, receiptHtml } from '../services/printing';
 
 interface Line {
@@ -332,7 +333,7 @@ export default function SalesInvoices() {
                   <TableCell>{r.cashBoxName || '—'}</TableCell>
                   <TableCell>{r.itemsCount}</TableCell>
                   <TableCell align="center">
-                    <IconButton size="small" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
+                    <IconButton size="small" title="عرض الفاتورة" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
                     <IconButton size="small" color="error" onClick={() => remove(r.id)}><Delete fontSize="small" /></IconButton>
                   </TableCell>
                 </TableRow>
@@ -595,7 +596,7 @@ export default function SalesInvoices() {
             <Box>
               <Typography>العميل: {detail.clientName || '—'}</Typography>
               <Typography>التاريخ: {new Date(detail.date).toLocaleString('ar-EG')}</Typography>
-              <Typography>الإجمالي: {Number(detail.total).toLocaleString()} {currencySymbol(detail.currency)}</Typography>
+              <Typography>الإجمالي: {priced(detail.total, detail.currency)}</Typography>
               {isForeign(detail.currency) && (
                 <Typography color="text.secondary">
                   بالليرة: {lira(detail.totalBase)} (سعر {amount(detail.exchangeRate)})
@@ -620,12 +621,23 @@ export default function SalesInvoices() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
+                  {/* الليرةُ تحتَ السطرِ من لقطةِ السطرِ لا من سوقِ اليومِ: سطرٌ وُقِّعَ
+                      على سعرٍ يبقى على ما قُوِّمَ به، ولو تحرَّكَ السوقُ بعدَ عامٍ.
+                      بلا لقطةٍ تُسمِّي الشاشةُ الغيابَ ولا تخمِّنُ رقماً لفاتورةٍ قديمةٍ. */}
                   {(detail.items || []).map((it: any) => (
                     <TableRow key={it.id}>
                       <TableCell>{it.productCode ? `${it.productCode} — ` : ''}{it.productName}</TableCell>
                       <TableCell align="right">{it.quantity}</TableCell>
-                      <TableCell align="right">{Number(it.unitPrice).toLocaleString()}</TableCell>
-                      <TableCell align="right">{Number(it.lineTotal).toLocaleString()}</TableCell>
+                      <TableCell align="right">
+                        <PriceMirror
+                          price={it.unitPrice}
+                          currency={detail.currency}
+                          liraValue={it.priceSyp}
+                          exchangeRate={it.exchangeRate}
+                          missing={LINE_SNAPSHOT_MISSING}
+                        />
+                      </TableCell>
+                      <TableCell align="right">{priced(it.lineTotal, detail.currency)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

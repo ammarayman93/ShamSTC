@@ -71,6 +71,50 @@ export function dualValue(foreign: number, base: number, currency?: string): str
   return isForeign(currency) ? `${main}  (${amount(base)} ل.س)` : main;
 }
 
+// السطرُ الثاني تحتَ رقمٍ أجنبيٍّ: الليرةُ التي سُجِّلَت معهُ، لا ليرةُ اليومِ.
+// null هنا حالَتانِ يجبُ أن تُسمّيا لا أن تُسوّيا بصفرٍ — بطاقةٍ لا سعرَ صرفٍ لها،
+// وسطرٍ وُقِّعَ قبلَ اللقطةِ — والثانيةُ تاريخٌ لا يُخترَعُ، فالسطرُ القديمُ يبقى
+// رقمُهُ القديمُ ولا يُعادُ تقييمُهُ بسوقٍ متأخّرٍ.
+export function liraMirror(
+  value: number | string | null | undefined,
+  currency?: string | null,
+  missing = 'لا سعرَ صرفٍ مسجَّلاً',
+): string {
+  if (!isForeign(currency)) return '';
+  const n = Number(value);
+  if (value == null || !Number.isFinite(n) || n <= 0) return missing;
+  return `${amount(n, 0)} ل.س`;
+}
+
+// رقمانِ لا رقمٌ واحدٌ: البطاقةُ تُخبِرُ عن نفسِها بعملتِها، والسطرُ تحتَها يُخبِرُ
+// بالليرة. بطاقةٌ ليرِيَّةٌ لا تُقلَّدُ بنفسِها، فسطرُها الثاني فارغٌ لا «صفرٌ ل.س».
+// `mirrored` تفصِلُ «لا رقمَ بعدَ» عن «هذا هو الرقمُ»، لأنَّ الشاشةَ تلوَّنُ الغائبَ
+// ولا تُلوِّنُ الموجودَ — والحُكمُ على الغيابِ هنا ليسَ صفرَ العددِ.
+export function pricePair(
+  price: number | string | null | undefined,
+  currency?: string | null,
+  liraValue?: number | string | null,
+  missing = 'لا سعرَ صرفٍ مسجَّلاً',
+): { main: string; sub: string; mirrored: boolean } {
+  const sub = liraMirror(liraValue, currency, missing);
+  return { main: priced(price, currency), sub, mirrored: isForeign(currency) && sub !== missing };
+}
+
+// شارةُ اليدِ: رقمٌ كتبَهُ موظّفٌ ثم حُوِّلَ إلى دولارِ البطاقةِ، فهو يتحرَّكُ مع
+// السوقِ عندَ كلِّ قراءةٍ وإنْ لم يُمَسَّ رقمُ البطاقةِ. بلا الشارةِ يُقرأُ ذلكَ
+// التحرُّكُ خطأً في الحسابِ لا قراراً سابقاً، فيُصحَّحُ رقمٌ سليمٌ بالخطأِ.
+export const MANUAL_PRICE_LABEL = 'سعرٌ كُتِبَ بالليرةِ يدوياً';
+export const MANUAL_PRICE_HINT =
+  'ليرةُ هذه البطاقةِ كُتِبَت بيدِ موظفٍ ثم حُوِّلَت إلى دولارِها المخزَّنِ، '
+  + 'فلذلكَ يتغيَّرُ الرقمُ الليرِيُّ معَ السوقِ ولا يتغيَّرُ رقمُ البطاقةِ.';
+
+// السطرُ في الفاتورةِ يُخبِرُ بليرةِ يومِهِ لا بليرةِ اليومِ: لقطةٌ وُقِّعَت معَهُ.
+// غيابُها تاريخٌ (سطرٌ كُتِبَ قبلَ التحديثِ) لا صفرٌ، والشاشةُ تسمّّيهِ ولا تُعيدُ
+// تقييمَ السطرِ بسوقٍ متأخّرٍ — وذلكَ ما يمنعُ رقمَ فاتورةٍ قديمةٍ أن يتغيَّرَ.
+export const LINE_SNAPSHOT_MISSING = 'لا لقطةَ ليرِيَّةَ مُوقَّعةَ على هذا السطرِ';
+
+export const manualPrice = (override?: boolean | null) => override === true;
+
 // سعرُ آخر سجلٍّ لعملة؛ null يعني لا سجلّ — وعندها يحقّ للموظّف أن يُدخله يدوياً
 // ولا يحقّ للنظام أن يخمّن فيرحّل فاتورةً بتقييمٍ لم يرضَ هو به.
 // لكنَّ null هذهِ تغطِّي حالتينِ: سجلٌ غيرُ موجودٍ، ورحلةٌ لم تصلْ — والثانيةُ
