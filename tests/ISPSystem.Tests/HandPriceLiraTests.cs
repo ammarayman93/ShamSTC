@@ -76,7 +76,7 @@ public sealed class HandPriceLiraTests
     {
         await using var db = await RadioTestDb.CreateAsync();
         await SeedAsync(db);
-        await AddRateAsync(db, Rate, DateTime.Now);
+        await AddRateAsync(db, Rate, DateTime.Now.Date.AddHours(9));
         var id = await CardIdAsync(db, UsdCard);
 
         await using (var context = db.CreateContext())
@@ -100,9 +100,11 @@ public sealed class HandPriceLiraTests
         Assert.Equal("40.00", await StoredAsync(db, "CAST(CostPrice AS CHAR)"));
         Assert.Equal("1", await StoredAsync(db, "CAST(PriceManualOverride AS SIGNED)"));
 
-        // غداً يتغيَّرُ السوقُ: الليرةُ تتحرَّكُ والرقمُ المخزونُ لا يتحرَّكُ، لأنَّ اليدَ
-        // وقَّعَت دولارًا لا رقمًا على ورقةٍ فوقَ سعرِ أمسِ.
-        await AddRateAsync(db, 13_000m, DateTime.Now.AddHours(3));
+        // السوقُ يتغيَّرُ بسجلٍّ ثانٍ في اليومِ نفسِهِ: لا «الآنَ + ثلاثُ ساعاتٍ»، لأنَّ
+        // الرفَّ لا يقرأُ إلا ما EffectiveDate < نهايةِ اليومِ — فذلكَ السجلُّ يختفي عنهُ
+        // بعدَ التاسعةِ مساءً وتبقى الليرةُ على سعرِ الصباحِ. بوابةٌ تنجحُ ظهراً وتفشلُ
+        // ليلاً ليست بوابةً، بل ساعةُ حائطٍ تتنكَّرُ في عقدٍ.
+        await AddRateAsync(db, 13_000m, DateTime.Now.Date.AddHours(23));
         await using (var context = db.CreateContext())
         {
             var after = await Materials(context).GetById(id);

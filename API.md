@@ -366,3 +366,31 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   وصفرفُها صفراً يُرفَضُ بصوتٍ مسموعٍ لأنَّ صفرَ رصيدٍ لا يُباعُ.
 - البوابةُ: `BarcodeScan.test.tsx` (٣، شاشةٌ لكلِّ مسافةٍ — زرٌّ ظاهرٌ، ونقطةُ نهايةٍ
   صحيحةٌ، ونتيجةٌ تُرى) فوقَ `BarcodeScanner` مشتركٍ لا نسخةٍ لكلِّ شاشةٍ.
+
+## ١٣) عقدُ الليرةِ والدولارِ: رقمٌ مخزونٌ وليرةٌ مقروءةٌ — البندُ #12، 2026-12-25
+
+ثلاثةُ أبوابٍ تتفقُ على قاعدةٍ واحدةٍ: **ما يُخزَّنُ هو ما وقَّعَتْهُ اليدُ بعملةِ
+البطاقةِ، والليرةُ قراءةٌ لا كتابةٌ** — إلّا على سطرِ الفاتورةِ حيثُ الليرةُ توقيعٌ
+بحدِّ ذاتِهِ فيُجمَّدُ.
+
+| البابُ | الوسامُ | ما تغيَّرَ |
+|---|---|---|
+| `/api/materials/{id}` | `PUT` | يقبلُ `CostPriceSyp`/`SellPriceSyp` (nullable) بدلَ الدولاريَيْنِ لا معهما: طلبٌ يحملُ `SellPrice` و`SellPriceSyp` معاً ← 400 يسمّي الحقلَ. يُخزَّنُ دولارٌ (`PriceFromLira` بسعرِ اليومِ نفسِهِ الذي أرى الشاشةَ الرقمَ) ويرتفعُ `PriceManualOverride` |
+| `/api/materials`, `/api/materials/{id}` | `GET` | تُضيفُ البطاقةُ `CostPriceSyp`/`SellPriceSyp` محسوبتَينِ عندَ القراءةِ، و`null` حين لا سعرَ صرفٍ لبطاقةٍ دولاريّةٍ — لا صفرًا يُقرأُ ثمنَ راوترٍ |
+| `/api/accounting/exchange-rates` | `POST` | يُرفَضُ 400 برسالةٍ تسمّي مفتاحَ `goods_auto_update_on_rate_change` وتبويبَ «الأسعارُ والمخزونُ» إن كانَ مُشعَلاً، ولا سطرَ يُكتَبُ. المفتاحُ مُطفَأٌ بالأصلِ |
+| `/api/settings/catalog` | `GET` | مجموعةٌ جديدةٌ `goods` لها تبويبٌ في اللوحةِ، والمفتاحُ بولِيٌّ افتراضِيَّهُ `false` |
+| `/api/sales-invoices/{id}`, `/api/purchase-invoices/{id}` | `GET` | كلُّ سطرٍ يحملُ لقطةَ توقيعِهِ: `exchangeRate` و`priceSyp`، تبقى كما وُقِّعَت لو حُذِفَ سعرُ اليومِ أو تبدَّلَ |
+
+- **لا لقطةَ = تاريخٌ لا صفرٌ**: سطرٌ وُقِّعَ قبلَ التحديثِ يبقى `priceSyp: null`، والواجهةُ
+  تقولُ «لا لقطةَ ليرِيَّةَ مُوقَّعةَ على هذا السطرِ» ولا تُعيدُ تقييمَهُ بسوقٍ متأخِّرٍ.
+- **العملةُ تُقرأُ من الموادِّ لا من الطلبِ**: فاتورةٌ لا تُخلطُ الليرةَ بالدولارِ
+  (`GoodsPricing.ResolveDocumentCurrency`)، ومتوسطُ التكلفةِ المرجَّحُ بعملةِ البطاقةِ
+  الواحدةِ (ق٢ = أ) فلا يُضربُ رقمٌ ليرِيٌّ في سوقِ الدولارِ.
+- **العقدُ البصريُّ في مكانٍ واحدٍ**: `frontend/src/services/money.ts` وحدَهُ يكتبُ «ل.س»،
+  و`PriceMirror` وحدَهُ يرسمُ السطرَينِ؛ حارسُ `MoneyContractTests` يرفضُ حرفَ «ل.س» خارجَ
+  الملفَّينِ المسموحِ بهما ويرفضُ `priced()` بلا عملةٍ. البطاقةُ الليرِيَّةُ لا تُقلَّدُ
+  بنفسِها: سطرُها الثاني فارغٌ، والغيابُ يلوَّنُ لا الوجودُ.
+- البواباتُ: `CardLiraColumnGuardTests` (نموذجُ EF + `INFORMATION_SCHEMA` + موضعُ
+  الاستعمالِ الواحدُ)، `HandPriceLiraTests`، `ShelfPriceLiraReadTests`،
+  `AverageCostSingleCurrencyTests`، `RateRepricingSwitchGuardTests` (٥ نصِّيَّةٌ + ٣ سلوكيَّةٌ)،
+  و`PriceMirror.test.tsx` + `MaterialsLiraPrice.test.tsx` + `InvoiceLiraSnapshot.test.tsx` (١٣).
