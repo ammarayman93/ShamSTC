@@ -90,5 +90,20 @@ namespace ISPSystem.Helpers
             var inBase = IsUsd(source) ? price * rate : price;
             return InvoiceCurrency.Round(IsUsd(target) ? inBase / rate : inBase);
         }
+
+        /// <summary>
+        /// سعرُ الرفِّ بالليرة كما يُقرأُ اليومَ: البطاقةُ لا تخزنُ ليرتَها، لأنَّ الليرةَ
+        /// هنا نتيجةُ ضربٍ في سعرٍ يتغيَّرُ كلَّ صباحٍ، ومخزنُها يتركُ الرقمَ الذي وُقِّعَ
+        /// بالأمسِ كاذباً في كلِّ قراءةٍ بعدَهُ. بطاقةٌ ليريَّةٌ (قديمةٌ بلا عملةٍ أو SYP)
+        /// يمرُّ رقمُها كما هو: ضربُها في سعرِ اليومِ يُضاعِفُ ما هو ليرةٌ أصلاً.
+        /// null لا صفرٌ حين لا سعرَ محفوظاً لبطاقةٍ دولارِيَّةٍ: «لا رقمَ بعدَ» غيرُ
+        /// «البطاقةُ بلا ثمنٍ»، والعارضُ يفرِّقُ بينهما — فلا يُخترعُ واحدٌ ضرباً بواحدٍ.
+        /// </summary>
+        public static decimal? ShelfPriceLira(decimal price, string priceCurrency, decimal rate)
+        {
+            if (!IsUsd(priceCurrency)) return InvoiceCurrency.Round(price);
+            if (rate <= 0m) return null;
+            return InvoiceCurrency.Round(price * rate);
+        }
     }
 }

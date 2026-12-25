@@ -81,6 +81,10 @@ namespace ISPSystem.Services
                 .Select(p => MapExpr(p))
                 .ToListAsync();
 
+            // الليرةُ تُحسَبُ بعدَ قراءةِ الصفوفِ لا داخلَ الإسقاطِ: سؤالُ سعرِ اليومِ
+            // استعلامٌ، واستدعاءُ دالَّةٍ في الإسقاطِ يحمّلُ المادةَ كاملةً ولا يُترجَمُ إلى SQL.
+            ApplyShelfLira(data, await ShelfRateAsync());
+
             var ids = data.Select(d => d.Id).ToList();
             if (shelf != null && ids.Count > 0)
             {
@@ -105,7 +109,10 @@ namespace ISPSystem.Services
                 .Include(x => x.CostAccount)
                 .Include(x => x.RevenueAccount)
                 .FirstOrDefaultAsync(x => x.Id == id);
-            return p == null ? null : Map(p);
+            if (p == null) return null;
+            var card = Map(p);
+            ApplyShelfLira(card, await ShelfRateAsync());
+            return card;
         }
 
         /// <summary>
@@ -146,10 +153,13 @@ namespace ISPSystem.Services
             var key = (code ?? "").Trim();
             if (key.Length == 0) return null;
 
-            return await _context.Products
+            var shelfRate = await ShelfRateAsync();
+            var scanned = await _context.Products
                 .Where(p => p.Barcode == key || (p.Code != null && p.Code == key))
                 .Select(p => MapExpr(p))
                 .FirstOrDefaultAsync();
+            ApplyShelfLira(scanned, shelfRate);
+            return scanned;
         }
 
         private static MaterialBarcodeDto BarcodeResult(Product p, string barcode, bool generated) => new()
@@ -460,6 +470,7 @@ namespace ISPSystem.Services
                 .OrderBy(p => p.Quantity)
                 .Select(p => MapExpr(p))
                 .ToListAsync();
+            ApplyShelfLira(list, await ShelfRateAsync());
             return list;
         }
 
@@ -477,6 +488,38 @@ namespace ISPSystem.Services
         {
             var count = await _context.Products.CountAsync() + 1;
             return $"MAT-{count:D5}";
+        }
+
+        /// <summary>
+        /// سعرُ اليومِ الذي يُقرأُ بهِ الرفُّ: اليومُ كلُّهُ سعرٌ واحدٌ (يُخزَّنُ ظهراً،
+        /// فلو قورنَ باللحظةِ لَمَا وُجِدَ سعرٌ قبلَ الظهرِ). صفرٌ يعني لا سجلَّ بعدَ،
+        /// ولا يعني أبداً «قوِّمِ الوحدةَ بواحدٍ» — فذاكُ مسئوليةُ ShelfPriceLira.
+        /// </summary>
+        private async Task<decimal> ShelfRateAsync()
+        {
+            var endOfDay = DateTime.Now.Date.AddDays(1);
+            return await _context.ExchangeRates.AsNoTracking()
+                .Where(r => r.Currency == GoodsPricing.Default && r.EffectiveDate < endOfDay)
+                .OrderByDescending(r => r.EffectiveDate)
+                .Select(r => r.Rate)
+                .FirstOrDefaultAsync();
+        }
+
+        /// <summary>
+        /// الليرةُ تُضافُ بعدَ قراءةِ الصفوفِ لا داخلَ الإسقاطِ، فلا عمودَ على البطاقةِ
+        /// يختمرُ وحدَهُ حين يتغيَّرُ السوقُ. بطاقةٌ دولارِيَّةٌ بلا سعرٍ محفوظٍ تبقى null:
+        /// «لا رقمَ بعدَ» رقمٌ مختلفٌ عن «البطاقةُ بلا ثمنٍ»، والأخيرُ يُقرأُ صفراً.
+        /// </summary>
+        private static void ApplyShelfLira(MaterialDto card, decimal rate)
+        {
+            if (card == null) return;
+            card.CostPriceSyp = GoodsPricing.ShelfPriceLira(card.CostPrice, card.PriceCurrency, rate);
+            card.SellPriceSyp = GoodsPricing.ShelfPriceLira(card.SellPrice, card.PriceCurrency, rate);
+        }
+
+        private static void ApplyShelfLira(List<MaterialDto> cards, decimal rate)
+        {
+            foreach (var card in cards) ApplyShelfLira(card, rate);
         }
 
         private static MaterialDto Map(Product p) => new MaterialDto

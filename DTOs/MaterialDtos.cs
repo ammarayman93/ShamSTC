@@ -133,6 +133,16 @@ namespace ISPSystem.DTOs
 
         /// <summary>عملةُ السعرين كما تُقرأ البطاقة: null القديم = ليرة.</summary>
         public string PriceCurrency { get; set; }
+
+        /// <summary>تكلفةُ البطاقةِ بالليرة بسعرِ اليومِ المحفوظِ: محسوبةٌ عندَ القراءةِ
+        /// لا عمودٌ على البطاقةِ ينسى ويتغيَّرُ عليهِ سعرُ السوقِ. null = بطاقةٌ دولارِيَّةٌ
+        /// ولا سعرَ صرفٍ محفوظاً بعدُ — و«لا سعرَ» غيرُ «لا ثمنَ» عندَ العرضِ.</summary>
+        public decimal? CostPriceSyp { get; set; }
+
+        /// <summary>سعرُ البيعِ بالليرة كما تُقوَّمُهُ البطاقةُ الآنَ، وبلا عمودٍ مخزونٍ؛
+        /// null نفسُ حالةِ CostPriceSyp.</summary>
+        public decimal? SellPriceSyp { get; set; }
+
         public int Quantity { get; set; }
 
         /// <summary>
