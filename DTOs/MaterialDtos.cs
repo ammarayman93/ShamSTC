@@ -94,6 +94,16 @@ namespace ISPSystem.DTOs
         /// فلا يُضربا في سعر صرفٍ وهو لا يحتاجانِه.</summary>
         public bool? PricesRewritten { get; set; }
 
+        /// <summary>يدُ المُشغِّلِ تكتبُ الليرةَ. لا عمودَ ليرِيَّ على البطاقةِ (قرارُ ق١):
+        /// يُحسَبُ دولارٌ بسعرِ اليومِ الذي تُعرَضُ به الليرةُ، وتُرفَعُ يدُ البطاقةِ،
+        /// فلا يبقى رقمٌ ليرِيٌّ يتيمٌ فوقَ سعرِ صرفٍ تالٍ. لا يُقْبلُ مع CostPrice في
+        /// الطلبِ نفسِه: رقمَانِ لحقلٍ واحدٍ يعني بطاقةً تقرأُ نصفَ ما كُتِبَ فيها.</summary>
+        public decimal? CostPriceSyp { get; set; }
+
+        /// <summary>سعرُ البيعِ كما كتبَهُ المُشغِّلُ بالليرة، ويُخزَّنُ منه دولارٌ فقط.
+        /// البطاقةُ الليرِيَّةُ رقمُها هو رقمُها: لا تحويلَ ولا وسمَ على ما لا يُحسَبُ.</summary>
+        public decimal? SellPriceSyp { get; set; }
+
         public int? MinStockAlert { get; set; }
         public string Description { get; set; }
         public bool? IsActive { get; set; }
@@ -142,6 +152,11 @@ namespace ISPSystem.DTOs
         /// <summary>سعرُ البيعِ بالليرة كما تُقوَّمُهُ البطاقةُ الآنَ، وبلا عمودٍ مخزونٍ؛
         /// null نفسُ حالةِ CostPriceSyp.</summary>
         public decimal? SellPriceSyp { get; set; }
+
+        /// <summary>true = ليرةُ هذه البطاقةِ كُتِبَت بيدِ مُشغِّلٍ ثم حُوِّلَت إلى
+        /// دولارِها، فالعددُ المعروضُ يتحرَّكُ مع السوقِ وإنْ لم يتحرَّكْ رقمُ البطاقةِ.
+        /// false = آخرُ سعرٍ كُتِبَ دولارًا صريحًا. null = لم تلمسْهُ يدٌ من قبلُ.</summary>
+        public bool? PriceManualOverride { get; set; }
 
         public int Quantity { get; set; }
 

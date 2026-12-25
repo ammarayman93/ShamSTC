@@ -327,17 +327,30 @@ namespace ISPSystem.Services
             // الغائبُ لا يُمسُّ، والصريحُ الفراغُ هو وحدهُ طلبُ المسحِ.
             product.SerialNumber = dto.SerialNumber ?? product.SerialNumber;
             product.Barcode = dto.Barcode;
+
+            // رقمٌ واحدٌ للحقلِ في الطلبِ الواحدِ: يدٌ تكتبُ الدولارَ ويدٌ تكتبُ الليرةَ
+            // للحقلِ نفسِه لا يُختارُ بينهما في الخفاءِ، وإلا حفظتِ البطاقةُ غيرَ ما
+            // رآهُ المُشغِّلُ على الشاشةِ لحظةَ كتبَ.
+            if (dto.CostPrice.HasValue && dto.CostPriceSyp.HasValue)
+                throw new Exception(
+                    "التكلفةُ مُرسَلةٌ بعملةِ البطاقةِ وليرةً في طلبٍ واحدٍ — أرسلِ الرقمَ الذي كتبَتْهُ يدُكَ وحدَهُ");
+            if (dto.SellPrice.HasValue && dto.SellPriceSyp.HasValue)
+                throw new Exception(
+                    "سعرُ البيعِ مُرسَلٌ بعملةِ البطاقةِ وليرةً في طلبٍ واحدٍ — أرسلِ الرقمَ الذي كتبَتْهُ يدُكَ وحدَهُ");
+
             if (dto.CostPrice.HasValue) product.CostPrice = dto.CostPrice.Value;
             if (dto.SellPrice.HasValue) product.SellPrice = dto.SellPrice.Value;
 
             // تغييرُ العملة تحويلٌ لا إعادةُ قراءة. الحركاتُ والفواتير القديمة لا تُمسّ:
             // كلٌّ يحمل عملتَه التي قُوّم بها.
+            var currencyChanged = false;
             if (!string.IsNullOrWhiteSpace(dto.PriceCurrency))
             {
                 var asked = GoodsPricing.EnsurePricable(dto.PriceCurrency);
                 var current = GoodsPricing.Effective(product.PriceCurrency);
                 if (asked != current)
                 {
+                    currencyChanged = true;
                     // مُدخِلُ الشاشة يُعيد أسعارَ بطاقته كما يقرأها، فـ«أُرسلت أسعارٌ
                     // جديدة» لا تعني «كُتبت بالعملة الجديدة». بلا تصريحٍ صريحِ إعادةِ
                     // التسعير يبقى السعرُ القديمُ نفسه مُعاداً تفسيره: 130٬000 ليرةٍ
@@ -358,6 +371,26 @@ namespace ISPSystem.Services
                 }
                 product.PriceCurrency = asked;
             }
+
+            // يدُ الليرةِ تُطبَقُ بعدَ تغييرِ العملةِ لا قبلَهُ: التحويلُ شأنُ رقمٍ وُقِّعَ
+            // بالعملةِ القديمةِ، واليدُ الليريّةُ طلبٌ أن تُقرَأَ البطاقةُ بسعرِ اليومِ.
+            // لا يُختَزَنُ إلا الدولارُ، والوسمُ وحدهُ يخبرُ أنَّ خلفَ الرقمِ يدًا لا سوقًا.
+            var liraHand = dto.CostPriceSyp.HasValue || dto.SellPriceSyp.HasValue;
+            if (liraHand && currencyChanged)
+                throw new Exception(
+                    "لا تُغيَّرُ عملةُ البطاقةِ ويدُكَ تكتبُ فيها ليرةً في الطلبِ نفسِه — " +
+                    "حوِّلِ العملةَ أولاً ثم أعدِ التسعيرَ بالليرة");
+            if (liraHand)
+            {
+                var shelfRate = await ShelfRateAsync();
+                if (dto.CostPriceSyp.HasValue)
+                    product.CostPrice = GoodsPricing.PriceFromLira(dto.CostPriceSyp.Value, product.PriceCurrency, shelfRate);
+                if (dto.SellPriceSyp.HasValue)
+                    product.SellPrice = GoodsPricing.PriceFromLira(dto.SellPriceSyp.Value, product.PriceCurrency, shelfRate);
+                product.PriceManualOverride = GoodsPricing.IsUsd(product.PriceCurrency);
+            }
+            else if (currencyChanged || dto.CostPrice.HasValue || dto.SellPrice.HasValue)
+                product.PriceManualOverride = false;
 
             if (dto.MinStockAlert.HasValue) product.MinStockAlert = dto.MinStockAlert;
             product.Description = dto.Description;
@@ -491,19 +524,10 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// سعرُ اليومِ الذي يُقرأُ بهِ الرفُّ: اليومُ كلُّهُ سعرٌ واحدٌ (يُخزَّنُ ظهراً،
-        /// فلو قورنَ باللحظةِ لَمَا وُجِدَ سعرٌ قبلَ الظهرِ). صفرٌ يعني لا سجلَّ بعدَ،
-        /// ولا يعني أبداً «قوِّمِ الوحدةَ بواحدٍ» — فذاكُ مسئوليةُ ShelfPriceLira.
+        /// سعرُ اليومِ الذي يُقرأُ بهِ الرفُّ ويُكتبُ بهِ (انظر GoodsShelf): سؤالٌ واحدٌ
+        /// للقراءةِ واليدِ، فلا تُرى ليرةٌ بسعرٍ وتُدفَعُ ليرةٌ بسعرٍ آخرَ.
         /// </summary>
-        private async Task<decimal> ShelfRateAsync()
-        {
-            var endOfDay = DateTime.Now.Date.AddDays(1);
-            return await _context.ExchangeRates.AsNoTracking()
-                .Where(r => r.Currency == GoodsPricing.Default && r.EffectiveDate < endOfDay)
-                .OrderByDescending(r => r.EffectiveDate)
-                .Select(r => r.Rate)
-                .FirstOrDefaultAsync();
-        }
+        private Task<decimal> ShelfRateAsync() => GoodsShelf.RateAsync(_context);
 
         /// <summary>
         /// الليرةُ تُضافُ بعدَ قراءةِ الصفوفِ لا داخلَ الإسقاطِ، فلا عمودَ على البطاقةِ
@@ -535,6 +559,7 @@ namespace ISPSystem.Services
             CostPrice = p.CostPrice,
             SellPrice = p.SellPrice,
             PriceCurrency = GoodsPricing.Effective(p.PriceCurrency),
+            PriceManualOverride = p.PriceManualOverride,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
@@ -568,6 +593,7 @@ namespace ISPSystem.Services
             // لا عملةً محفوظة = سعرٌ قديم بالليرة. العبارةُ هنا تُرجم في SQL لأن
             // استدعاء دالةٍ في هذا الـ Select كان يحمّل المادة كاملةً بصورها.
             PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
+            PriceManualOverride = p.PriceManualOverride,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),

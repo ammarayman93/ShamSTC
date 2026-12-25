@@ -105,5 +105,20 @@ namespace ISPSystem.Helpers
             if (rate <= 0m) return null;
             return InvoiceCurrency.Round(price * rate);
         }
+
+        /// <summary>
+        /// عكسُ سعرِ الرفِّ: يدُ المُشغِّلِ تكتبُ الليرةَ، فلا يُخزَّنُ إلا دولارٌ يُحسبُ من
+        /// سعرِ اليومِ نفسِهِ الذي أرى المُشغِّلَ تلك الليرةَ. بطاقةٌ ليرِيَّةٌ رقمُها هو
+        /// رقمُها بعملةِها، فلا ضربةَ تحويلٍ على ما هو ليرةٌ أصلاً. الصفرُ هنا استثناءٌ
+        /// لا غيبةٌ: بلا سوقٍ محفوظٍ لا تُترجَمُ الليرةُ، والشاشةُ تسألُهُ لا البطاقةُ.
+        /// </summary>
+        public static decimal PriceFromLira(decimal lira, string priceCurrency, decimal rate)
+        {
+            if (!IsUsd(priceCurrency)) return InvoiceCurrency.Round(lira);
+            if (rate <= 0m)
+                throw new Exception(
+                    "لا سعرَ صرفٍ مستخدمٍ لهذا اليومِ، فلا تُكتبُ ليرةٌ على بطاقةٍ دولاريّةٍ بلا سوقٍ يترجمُها");
+            return ConvertPrice(lira, InvoiceCurrency.Base, Default, rate);
+        }
     }
 }
