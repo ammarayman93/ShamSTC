@@ -90,5 +90,35 @@ namespace ISPSystem.Helpers
             var inBase = IsUsd(source) ? price * rate : price;
             return InvoiceCurrency.Round(IsUsd(target) ? inBase / rate : inBase);
         }
+
+        /// <summary>
+        /// سعرُ الرفِّ بالليرة كما يُقرأُ اليومَ: البطاقةُ لا تخزنُ ليرتَها، لأنَّ الليرةَ
+        /// هنا نتيجةُ ضربٍ في سعرٍ يتغيَّرُ كلَّ صباحٍ، ومخزنُها يتركُ الرقمَ الذي وُقِّعَ
+        /// بالأمسِ كاذباً في كلِّ قراءةٍ بعدَهُ. بطاقةٌ ليريَّةٌ (قديمةٌ بلا عملةٍ أو SYP)
+        /// يمرُّ رقمُها كما هو: ضربُها في سعرِ اليومِ يُضاعِفُ ما هو ليرةٌ أصلاً.
+        /// null لا صفرٌ حين لا سعرَ محفوظاً لبطاقةٍ دولارِيَّةٍ: «لا رقمَ بعدَ» غيرُ
+        /// «البطاقةُ بلا ثمنٍ»، والعارضُ يفرِّقُ بينهما — فلا يُخترعُ واحدٌ ضرباً بواحدٍ.
+        /// </summary>
+        public static decimal? ShelfPriceLira(decimal price, string priceCurrency, decimal rate)
+        {
+            if (!IsUsd(priceCurrency)) return InvoiceCurrency.Round(price);
+            if (rate <= 0m) return null;
+            return InvoiceCurrency.Round(price * rate);
+        }
+
+        /// <summary>
+        /// عكسُ سعرِ الرفِّ: يدُ المُشغِّلِ تكتبُ الليرةَ، فلا يُخزَّنُ إلا دولارٌ يُحسبُ من
+        /// سعرِ اليومِ نفسِهِ الذي أرى المُشغِّلَ تلك الليرةَ. بطاقةٌ ليرِيَّةٌ رقمُها هو
+        /// رقمُها بعملةِها، فلا ضربةَ تحويلٍ على ما هو ليرةٌ أصلاً. الصفرُ هنا استثناءٌ
+        /// لا غيبةٌ: بلا سوقٍ محفوظٍ لا تُترجَمُ الليرةُ، والشاشةُ تسألُهُ لا البطاقةُ.
+        /// </summary>
+        public static decimal PriceFromLira(decimal lira, string priceCurrency, decimal rate)
+        {
+            if (!IsUsd(priceCurrency)) return InvoiceCurrency.Round(lira);
+            if (rate <= 0m)
+                throw new Exception(
+                    "لا سعرَ صرفٍ مستخدمٍ لهذا اليومِ، فلا تُكتبُ ليرةٌ على بطاقةٍ دولاريّةٍ بلا سوقٍ يترجمُها");
+            return ConvertPrice(lira, InvoiceCurrency.Base, Default, rate);
+        }
     }
 }

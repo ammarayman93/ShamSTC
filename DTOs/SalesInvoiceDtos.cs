@@ -114,5 +114,13 @@ namespace ISPSystem.DTOs
         public decimal Quantity { get; set; }
         public decimal UnitPrice { get; set; }
         public decimal LineTotal { get; set; }
+
+        /// <summary>لقطةُ السطرِ: كم كانت الليرةُ يومَ وُقِّعَ هذا البندُ بالذاتِ، لا
+        /// يومَ تُقرأُ الشاشةُ. null = بندٌ قبلَ لقطةِ السطرِ، ولا سعرَ لهُ يُدَّعى.</summary>
+        public decimal? ExchangeRate { get; set; }
+
+        /// <summary>سعرُ الوحدةِ بالليرة كما جُمِّدَ يومَ الفاتورةِ؛ المجموعُ الليرِيُّ
+        /// يُقرأُ من الرأسِ لا من جمعِ السطورِ، لأنَّ الضريبةَ والخصمَ على الرأسِ.</summary>
+        public decimal? PriceSyp { get; set; }
     }
 }

@@ -502,6 +502,10 @@ namespace ISPSystem.Data
             modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.UnitCost).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.LineTotal).HasPrecision(18, 2);
+            // لقطةُ السطرِ أرقامٌ لا زينةٌ: بلا اتّساعٍ معلنٍ يبنيها EnsureCreated
+            // DECIMAL(65,30) فتنقلبُ الليرةُ ستّةً وعشرينَ صفراً في كلِّ ردٍّ.
+            modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.ExchangeRate).HasPrecision(18, 4);
+            modelBuilder.Entity<PurchaseInvoiceItem>().Property(p => p.PriceSyp).HasPrecision(18, 2);
             modelBuilder.Entity<PurchaseInvoiceItem>()
                 .HasOne(i => i.PurchaseInvoice)
                 .WithMany(p => p.Items)
@@ -522,6 +526,8 @@ namespace ISPSystem.Data
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.UnitPrice).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.LineTotal).HasPrecision(18, 2);
+            modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.ExchangeRate).HasPrecision(18, 4);
+            modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.PriceSyp).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoiceItem>()
                 .HasOne(i => i.SalesInvoice)
                 .WithMany(p => p.Items)

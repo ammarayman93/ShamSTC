@@ -65,6 +65,7 @@ namespace ISPSystem.Services
             new() { Key = "print", Label = "الفاتورة والطباعة", Description = "أرقامٌ ونصوصٌ تظهر على كل فاتورة PDF بعد إصدارها." },
             new() { Key = "notify", Label = "الإشعارات والتنبيهات", Description = "متى يقرع الجرس، وبأي حدٍّ يُعدّ الشيء ناقصاً أو قارب على الانتهاء." },
             new() { Key = "messaging", Label = "رسائل المشتركين", Description = "ما يخرج إلى واتساب: ترحيبٌ عند فتح الحساب، وتنبيهٌ قبل الانتهاء، وإشعارٌ عند التفعيل." },
+            new() { Key = "goods", Label = "الأسعارُ والمخزون", Description = "كيف تتصرَّفُ بطاقةُ السلعةِ حين يتحرَّكُ سعرُ الصرفِ بعدها." },
         };
 
         private static readonly List<SettingDescriptor> Descriptors = new()
@@ -243,6 +244,19 @@ namespace ISPSystem.Services
                        "المُحدَّدون لكل حدثٍ في شاشة الأبراج، ومَن لم يُحدَّد أحدٌ بقي الأدمن مستلمَه " +
                        "حتى لا يسقط النظام صامتاً عند أول انقطاع.",
                 UsedBy = "AlertService ← TowerTelemetryWorker"
+            },
+
+            // ===== الأسعارُ والمخزونُ =====
+            new()
+            {
+                Key = "goods_auto_update_on_rate_change", Group = "goods",
+                Label = "إعادةُ تقييمِ رفِّ السلعِ عندَ تغييرِ سعرِ الصرفِ",
+                Kind = SettingKind.Bool, Default = "false",
+                Hint = "مطفأٌ بالأصلِ ولا يُرجى تشغيلُهُ: البطاقةُ لا تخزِنُ ليرةً إطلاقاً " +
+                       "(ق١=أ)، فسعرُ الرفِّ بالليرةِ يُحسبُ عندَ القراءةِ من سعرِ اليومِ، والحركاتُ " +
+                       "والفواتيرُ تبقى مجمَّدةً بسعرِ يومِها. لذا الطلبُ هنا لا يُنفَّذُ ولا يُتجاهَلُ: " +
+                       "متى أُشعِلَ رُفِضَ تسجيلُ سعرٍ جديدٍ برسالةٍ تشرحُ، حتى يُطفَأَ من هنا.",
+                UsedBy = "AccountingController — POST /api/accounting/exchange-rates"
             },
 
             // ===== النسخ إلى Google Drive =====

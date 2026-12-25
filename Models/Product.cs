@@ -30,6 +30,13 @@ namespace ISPSystem.Models
         /// <summary>null = سعر قديم بالليرة؛ البضاعة الجديدة تُسعَّر بالدولار فقط.</summary>
         [System.ComponentModel.DataAnnotations.MaxLength(8)]
         public string PriceCurrency { get; set; }
+
+        /// <summary>
+        /// وسمُ اليدِ: true أنَّ مُشغِّلًا كتبَ السعرَ الليرِيَّ بيدِهِ فرُجِعَ منهُ إلى دولارٍ
+        /// بسعرِ يومِهِ — فالرقمُ ليس ناتجَ ضربٍ جارٍ يُعادُ كلَّ صباحٍ. null لم تَمسّهُ يدٌ
+        /// (وهو حالةُ كلِّ بطاقةٍ قبلَ #12)، وقيمةُ false أنَّ المحسوبَ يتبعُ سعرَ اليومِ.
+        /// </summary>
+        public bool? PriceManualOverride { get; set; }
         public int Quantity { get; set; }
         public int? MinStockAlert { get; set; } = 5;
 
