@@ -249,6 +249,14 @@ namespace ISPSystem.Services
                         "— سجّله من شاشة أسعار الصرف ثم احفظ الفاتورة");
                 var money = CurrencyConverter.ToBase(total, currency, rate);
 
+                // الشراءُ كالبيعِ: كلُّ سطرٍ يحملُ ليرتَهُ يومَ دُفِعَ، فلا يتحرَّكَ رقمٌ
+                // وُقِّعَ بمجرَّدِ دخولِ سعرِ صباحٍ جديدٍ على الشاشةِ.
+                foreach (var signed in items)
+                {
+                    signed.ExchangeRate = money.Rate;
+                    signed.PriceSyp = GoodsPricing.ToBase(signed.UnitCost, currency, rate);
+                }
+
                 // عملةُ الفاتورة غير عملةِ المال المدفوع: مورّدٌ يُقاد بالدولار يُدفع
                 // من خزنة الليرة بسعر اللحظة، فيُحصَّل الفرق في الصندوق لا في الدفتر.
                 var askedSettle = string.IsNullOrWhiteSpace(dto.SettlementCurrency)
@@ -561,7 +569,9 @@ namespace ISPSystem.Services
                 ProductCode = x.ProductCode,
                 Quantity = x.Quantity,
                 UnitCost = x.UnitCost,
-                LineTotal = x.LineTotal
+                LineTotal = x.LineTotal,
+                ExchangeRate = x.ExchangeRate,
+                PriceSyp = x.PriceSyp
             }).ToList() ?? new List<PurchaseInvoiceItemDetailDto>()
         };
     }
