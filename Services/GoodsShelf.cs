@@ -26,5 +26,21 @@ namespace ISPSystem.Services
                 .Select(r => r.Rate)
                 .FirstOrDefaultAsync();
         }
+
+        /// <summary>
+        /// سعرُ ذلكَ التاريخِ لتلكَ العملةِ، لا سعرُ اليومِ ولا سعرُ عملةٍ أخرى: من عَكَسَ
+        /// فاتورةَ عامٍ ماضٍ بسعرِ عامٍ حاضرٍ أعادَ تقييمَ تاريخٍ بدلَ أن يعكسَ حركةً،
+        /// فترجعُ الكميةُ إلى الرفِّ بتكلفةٍ لم يَرَها صاحبُها يومَ دفعَها. والصفرُ هنا
+        /// «لا سجلَّ لذلكَ اليومِ»، ولا يُخمَّنُ واحدٌ ولا يُقرَضُ سوقُ الدولارِ لغيرهِ.
+        /// </summary>
+        public static async Task<decimal> RateOnAsync(AppDbContext context, DateTime moment, string currency)
+        {
+            var endOfDay = moment.Date.AddDays(1);
+            return await context.ExchangeRates.AsNoTracking()
+                .Where(r => r.Currency == currency && r.EffectiveDate < endOfDay)
+                .OrderByDescending(r => r.EffectiveDate)
+                .Select(r => r.Rate)
+                .FirstOrDefaultAsync();
+        }
     }
 }
