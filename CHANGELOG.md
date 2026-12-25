@@ -87,6 +87,33 @@
     تحتاجُ تصريحاً ظاهراً جديداً يسمِّي `shamstc-vps`، معَ نسخةِ قاعدةٍ ووسمَي تراجعٍ و`dist`.
   - التراجعُ: `git revert` للمراحلِ ٢–٨ التزاماً التزاماً (الشيفرةُ الحيَّةُ وحدها)؛ ترقيةُ
     المخطَّطِ (المرحلةُ ١) nullable فلا تُبطِلُ رجوعاً — لا يحتاجُ مرقِّعُ التراجعِ عملاً.
+  - **نُشِرَ على `shamstc-vps` (نافذةُ 2026-12-26، بتصريحٍ ظاهرٍ يسمِّي النشرَ)**: SHA المنشورُ
+    `5b4bc3cc0a9c87f14d3fa3b5acaa04ee79f63e10` (رأسُ الفرعِ عندَ البوابةِ الخضراءِ، لا شجرةٌ
+    أحدثُ)، والشجرةُ نُقِلَت بـ`git archive` ومطابقةُ البصمةِ الكاملةِ 863 ملفّاً drift=0 —
+    الفارقُ الوحيدُ `frontend/android/gradlew.bat` وهو CRLF بحتٌ أُثبتَ بإعادةِ التجريدِ.
+    قبلَ التبديلِ: نسخةُ `mysqldump` `isp_system_pre-lira.sql.gz` (35,866,537 بايت، 101 جدولاً،
+    208 `INSERT`، «Dump completed» حاضرٌ، sha256 `dc18bba0…66cad`)، ووسما التراجعِ
+    `shamstc-api:rollback-20261226-before-lira` = `9653e31f37ae` و
+    `shamstc-web:rollback-20261226-before-lira` = `16e82ceb8d0c`، ونسخةُ `dist` (158 ملفّاً،
+    `index-hu3CbdUO.js`). الفحصُ السابقُ لـ`information_schema` أعطى صفرَ صفٍّ، ثمَّ
+    `ALTER` الخمسةُ nullable وحدَها (`alters_exit=0`) وأُعيدَ فحصُها: خمسةُ أعمدةٍ كلُّها
+    `IS_NULLABLE=YES`. البِناءُ بـ`docker-compose.yml` + طبقةِ `infra/rclone/docker-compose.offsite.yml`
+    بلا خطأٍ واحدٍ في السجلِّ، والتبديلُ `up -d --no-deps --force-recreate` للخلفيةِ
+    (`e4c5690fcda2`) فالواجهةِ (`dbefd774d984`) — ولم يُمَسَّ `mysql` ولا `radius` ولا `redis`
+    ولا `caddy` ولا `evolution` ولا `zk-puller` ولا `wa-bridge` ولا `wireguard`.
+    الفحوصُ الأحدَ عشرَ كلها خُضرٌ: `/api/schema/status` = `ok:true` و`failureCount:0`؛
+    الأعمدةُ الخمسةُ حاضرةٌ؛ `SalesInvoiceItems`=0 و`PurchaseInvoiceItems`=0 و`Products`=204
+    (لا صفَّ تاريخيٌّ يُمَسُّ)؛ `/health`=200 داخلَ الوعاءِ ومن الحلقةِ ومن النطاقِ،
+    و`/health/backup`=200 داخلَ الوعاءِ و404 من الحلقةِ ومن النطاقِ؛ `isp_backend` خمسةُ
+    mounts و`RestartCount=0` و`Created` جديدٌ؛ الواجهةُ الحيَّةُ تحملُ `PriceMirror-CdAm2MQr.js`
+    (1,194 بايت، 200) الذي لا وجودَ لهُ في `dist` القديمِ، و`index.html` يشيرُ إلى
+    `index-DzvFNA2Q.js`؛ الثوابتُ الأربعةُ كما هي (`Radius__StaleSessions__Enabled=true`،
+    `…__AutoClose=true`، `Radio__Telemetry__Enabled=true`، `LoginGuard__CaptchaAtFailures=3`)
+    و`Scheduling__Enabled=false` باقٍ؛ عدَّادُ الجلساتِ المفتوحةِ 337 قبلَ التبديلِ و335 بعدَهُ
+    (لا انقطاعَ)؛ صفرُ استثناءٍ في سجلِّ الخلفيةِ منذَ إعادةِ التشكيلِ؛ و`goods_auto_update_on_rate_change`
+    لا صفَّ لهُ في `systemsettings` أيْ مطفَأٌ بالافتراضِ؛ وعددُ الجداولِ بعدَ النشرِ 101 =
+    عددُها في النسخةِ، فلا جدولَ نشأَ معَ المرقِّعِ. لم يُجرَّبْ بيعٌ حيٌّ لأنَّهُ كتابةٌ
+    ماليَّةٌ في الإنتاجِ بيدِ جلسةِ المالكِ — يُثبَّتُ بقراءةِ أولِ سطرِ بيعٍ حقيقيٍّ بعدَ اليومِ.
 
 - **كاميراُ الباركودِ في ثلاثِ شاشاتٍ (§3 / #340 / 2026-12-25)**:
     كانَ الماسحُ موجوداً في بطاقةِ الموادِ وحدَها، فالبائعُ في فاتورةِ المبيعاتِ وفي بيعِ
