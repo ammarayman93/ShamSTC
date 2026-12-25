@@ -10,8 +10,10 @@ import { useAuth } from '../context/AuthContext';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import {
-  CURRENCIES, CHANNELS, settleChoices, currencyLabel, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, dualValue, useLatestRate,
+  CURRENCIES, CHANNELS, settleChoices, currencyLabel, currencySymbol, boxCurrency, channelLabel,
+  walletTarget, isForeign, amount, dualValue, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate,
 } from '../services/money';
+import PriceMirror from '../components/PriceMirror';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 
 interface Line {
@@ -323,7 +325,7 @@ export default function PurchaseInvoices() {
                   <TableCell>{r.createdByName || '—'}</TableCell>
                   <TableCell>{r.itemsCount}</TableCell>
                   <TableCell align="center">
-                    <IconButton size="small" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
+                    <IconButton size="small" title="عرض الفاتورة" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
                     <Tooltip title="طباعة الإيصال">
                       <IconButton size="small" onClick={() => printRow(r.id, '80mm')}><Print fontSize="small" /></IconButton>
                     </Tooltip>
@@ -514,11 +516,11 @@ export default function PurchaseInvoices() {
               <Typography>المورد: {detail.supplierName}</Typography>
               <Typography>التاريخ: {new Date(detail.date).toLocaleString('ar-EG')}</Typography>
               <Typography>العملة: {currencyLabel(detail.currency)}{isForeign(detail.currency) ? ` (${detail.currency})` : ''}</Typography>
-              <Typography>الإجمالي: {Number(detail.total).toLocaleString()}</Typography>
+              <Typography>الإجمالي: {priced(detail.total, detail.currency)}</Typography>
               {isForeign(detail.currency) && (
                 <>
-                  <Typography>سعر الصرف: {amount(detail.exchangeRate)}</Typography>
-                  <Typography>الإجمالي بالليرة: {amount(detail.totalBase)}</Typography>
+                  <Typography>سعر الصرف: {priced(detail.exchangeRate, 'SYP')}</Typography>
+                  <Typography>الإجمالي بالليرة: {lira(detail.totalBase)}</Typography>
                 </>
               )}
               <Typography>الدفع: {statusLabel(detail.paymentStatus)} ({Number(detail.paidAmount).toLocaleString()})</Typography>
@@ -540,12 +542,23 @@ export default function PurchaseInvoices() {
                   </TableRow>
                 </TableHead>
                 <TableBody>
+                  {/* التكلفةُ تُقرَأُ بعملةِ الفاتورةِ، وتحتَها ليرةُ السطرِ كما وُقِّعَت
+                      ساعةَ الشراءِ. سوقُ اليومِ لا يُعادُ به تقييمُ سطرٍ قديمٍ: الفاتورةُ
+                      التي دُفِعَت على ١٢٠٠٠ تبقى ١٢٠٠٠، وإلا كذَبَ دفترُ المخزونِ كلَّ صباحٍ. */}
                   {(detail.items || []).map((it: any) => (
                     <TableRow key={it.id}>
                       <TableCell>{it.productCode ? `${it.productCode} — ` : ''}{it.productName}</TableCell>
                       <TableCell align="right">{it.quantity}</TableCell>
-                      <TableCell align="right">{Number(it.unitCost).toLocaleString()}</TableCell>
-                      <TableCell align="right">{Number(it.lineTotal).toLocaleString()}</TableCell>
+                      <TableCell align="right">
+                        <PriceMirror
+                          price={it.unitCost}
+                          currency={detail.currency}
+                          liraValue={it.priceSyp}
+                          exchangeRate={it.exchangeRate}
+                          missing={LINE_SNAPSHOT_MISSING}
+                        />
+                      </TableCell>
+                      <TableCell align="right">{priced(it.lineTotal, detail.currency)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>

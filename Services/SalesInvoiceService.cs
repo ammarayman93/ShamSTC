@@ -246,6 +246,15 @@ namespace ISPSystem.Services
                         "سجّله من شاشة أسعار الصرف ثم احفظ الفاتورة");
                 var money = CurrencyConverter.ToBase(total, currency, rate);
 
+                // لقطةُ كلِّ سطرٍ من سعرِ المستندِ نفسِهِ: رأسٌ وسطورُهُ رقماً واحداً يومَ
+                // التوقيعِ، فلو أُعيدَ حسابُ السطرِ عندَ القراءةِ لتحرَّكَ ما وُقِّعَ بمجرَّدِ
+                // دخولِ سعرِ صباحٍ جديدٍ، وقرأَ الميزانُ فاتورةً لم يرها أحدٌ.
+                foreach (var signed in items)
+                {
+                    signed.ExchangeRate = money.Rate;
+                    signed.PriceSyp = GoodsPricing.ToBase(signed.UnitPrice, currency, rate);
+                }
+
                 var status = string.IsNullOrWhiteSpace(dto.PaymentStatus) ? "Paid" : dto.PaymentStatus;
                 var paid = status == "Paid" ? total
                     : status == "Unpaid" ? 0
@@ -541,7 +550,9 @@ namespace ISPSystem.Services
                 ProductCode = x.ProductCode,
                 Quantity = x.Quantity,
                 UnitPrice = x.UnitPrice,
-                LineTotal = x.LineTotal
+                LineTotal = x.LineTotal,
+                ExchangeRate = x.ExchangeRate,
+                PriceSyp = x.PriceSyp
             }).ToList() ?? new List<SalesInvoiceItemDetailDto>()
         };
     }

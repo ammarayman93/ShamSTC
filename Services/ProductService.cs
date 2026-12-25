@@ -51,6 +51,9 @@ namespace ISPSystem.Services
                     p.SellPrice,
                     // لا عملةً محفوظة = سعرٌ قديم بالليرة (عبارةٌ تُرجم في SQL).
                     PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
+                    // الشاشةُ لا تُسعِّرُ ليرةً، لكنَّ وسمَ بطاقةِ الموادِ يخبرُها أنَّ
+                    // الليرةَ المعروضةَ يدٌ كتبَتها لا السوقُ.
+                    p.PriceManualOverride,
                     p.Quantity,
                     p.Description,
                     p.MinStockAlert,
@@ -118,10 +121,17 @@ namespace ISPSystem.Services
             if (dto.SerialNumber != null)
                 product.SerialNumber = dto.SerialNumber.Trim();
 
+            // هذه الشاشةُ لا تسألُ عن الليرةِ ولا تكتبُها: رقمُها بعملةِ البطاقةِ. فلو
+            // بقي وسمُ شاشةِ الموادِ بعدَ عددٍ جديدٍ لقرأتِ البطاقةُ يدًا لم تكتبْها هنا،
+            // والوسمُ خبرٌ عن أصلِ الرقمِ لا زينةٌ على الشاشةِ.
+            var repriced = (dto.CostPrice.HasValue && dto.CostPrice.Value != product.CostPrice) ||
+                dto.SellPrice != product.SellPrice;
+
             if (dto.CostPrice.HasValue)
                 product.CostPrice = dto.CostPrice.Value;
 
             product.SellPrice = dto.SellPrice;
+            if (repriced) product.PriceManualOverride = false;
             product.Description = dto.Description ?? product.Description;
 
             if (dto.MinStockAlert.HasValue)

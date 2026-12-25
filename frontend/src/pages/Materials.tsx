@@ -20,7 +20,10 @@ import {
 import { printHtml } from '../services/printing';
 // سعرُ البطاقة يُقرأ بعملتِها لا بعادةِ الشاشة: 130٬000 بلا عملةٍ تُقرأ دولاراً فتُباع
 // المادةُ بخسارةٍ لا يفسّرها أحد، و12.5 تُقرأ ليرةً فلا يبيع بها أحدٌ شيئاً.
-import { PRICE_CURRENCIES, currencyLabel, currencySymbol, priced as priceText, useLatestRate } from '../services/money';
+import {
+  PRICE_CURRENCIES, currencyLabel, currencySymbol, useLatestRate, priced, manualPrice,
+} from '../services/money';
+import PriceMirror from '../components/PriceMirror';
 
 interface Material {
   id: number;
@@ -33,6 +36,11 @@ interface Material {
   sellPrice: number;
   // null/USD-old = بطاقةٌ قديمة ليرِيّة؛ الخادم يُرجعها «SYP» صراحةً.
   priceCurrency?: string | null;
+  // الليرةُ تُحسَبُ عندَ القراءةِ لا تُحمَلُ عموداً: null = بطاقةٌ دولارِيَّةٌ ولا سوقَ
+  // محفوظاً لها، والعرضُ يفرِّقُ بينَ «لا ثمنَ» و«لا سعرَ صرفٍ بعدَ».
+  costPriceSyp?: number | null;
+  sellPriceSyp?: number | null;
+  priceManualOverride?: boolean | null;
   quantity: number;
   warehouseQuantity?: number | null;
   minStockAlert?: number;
@@ -97,6 +105,7 @@ const emptyForm = {
   code: '', name: '', unit: 'قطعة', category: '', modelNumber: '',
   barcode: '', costPrice: '', sellPrice: '', quantity: '0',
   minStockAlert: '5', description: '', priceCurrency: 'USD',
+  costPriceSyp: '', sellPriceSyp: '',
 };
 
 export default function Materials() {
@@ -272,6 +281,10 @@ export default function Materials() {
       minStockAlert: String(m.minStockAlert ?? 5),
       description: m.description || '',
       priceCurrency: (m.priceCurrency || 'SYP').toUpperCase(),
+      // الليرةُ المحسوبةُ تُعرَضُ تلميحاً في الحقلِ لا قيمةً محفوظةً: لو دُفِعَ الرقمُ
+      // المحسوبُ كما هو لأصبحَ كلُّ فتحِ بطاقةٍ يداً كتبتْ سعرَها من جديد.
+      costPriceSyp: '',
+      sellPriceSyp: '',
     });
     setDialogOpen(true);
     setImagePreview('');
@@ -287,6 +300,20 @@ export default function Materials() {
     }
   };
 
+  // يدُ الليرةِ: رقمٌ واحدٌ للحقلِ في الطلبِ الواحدِ. الخادمُ يرفضُ بطاقةً تصلُ والتكلفةُ
+  // مكتوبةٌ دولاراً وليرةً معاً، فالحقلُ المملوءُ يُنشِبُ أخاهُ لا يُضيفُ إليهِ.
+  // والحقلُ لا يظهرُ إلا لبطاقةٍ دولاريةٍ: بطاقةُ الليرةِ رقمُها هو ليرتُها، فسطرٌ
+  // ثانٍ فيها يطلبُ كتابةَ الرقمِ تحتَ الرقمِ.
+  const usdCard = (form.priceCurrency || 'SYP').toUpperCase() === 'USD';
+  const handCost = usdCard && Number(form.costPriceSyp) > 0;
+  const handSell = usdCard && Number(form.sellPriceSyp) > 0;
+  const liraHandBlocked = currencyChanged || !marketRate;
+  const liraHandBlockNote = currencyChanged
+    ? 'حوِّلِ العملةَ أولاً ثم أعدِ التسعيرَ بالليرةِ — لا يُقبلُ طلبٌ يغيِّرُ العملةِ ويدُهُ تكتبُ ليرةً'
+    : !marketRate
+      ? 'لا سعرَ صرفٍ مسجَّلاً اليومَ، فلا تُترجَمُ ليرةٌ إلى دولارِ البطاقةِ'
+      : '';
+
   const save = async () => {
     try {
       const body: Record<string, unknown> = {
@@ -296,13 +323,17 @@ export default function Materials() {
         category: form.category || null,
         modelNumber: form.modelNumber || null,
         barcode: form.barcode || null,
-        costPrice: Number(form.costPrice) || 0,
-        sellPrice: Number(form.sellPrice) || 0,
         quantity: Number(form.quantity) || 0,
         minStockAlert: Number(form.minStockAlert) || 5,
         description: form.description || null,
         priceCurrency: form.priceCurrency,
       };
+      // البطاقةُ القائمةُ وحدها تقبلُ يدَ الليرةِ (UpdateMaterialDto)، فالمادةُ الجديدةُ
+      // تُسعَّرُ بعملةِها ثم تُعادُ البطاقةُ لتلمسَ الليرةَ.
+      if (editing && handCost) body.costPriceSyp = Number(form.costPriceSyp);
+      else body.costPrice = Number(form.costPrice) || 0;
+      if (editing && handSell) body.sellPriceSyp = Number(form.sellPriceSyp);
+      else body.sellPrice = Number(form.sellPrice) || 0;
       if (currencyChanged) {
         if (pricesRewritten) body.pricesRewritten = true;
         else body.priceConversionRate = Number(priceConversion) || null;
@@ -612,8 +643,14 @@ export default function Materials() {
                         title="اضغط لرؤية الصورة كاملة"
                       />
                     </Box>
-                    <Box display="flex" justifyContent="space-between" alignItems="center" mt={1.5}>
-                      <Typography fontWeight={600}>{priceText(m.sellPrice, m.priceCurrency)}</Typography>
+                    <Box display="flex" justifyContent="space-between" alignItems="flex-start" mt={1.5}>
+                      <PriceMirror
+                        price={m.sellPrice}
+                        currency={m.priceCurrency}
+                        liraValue={m.sellPriceSyp}
+                        manual={manualPrice(m.priceManualOverride)}
+                        strong
+                      />
                       <Box display="flex" alignItems="center" gap={0.5}>
                         {m.isLowStock && <WarningAmber color="warning" fontSize="small" />}
                         <Typography variant="body2">
@@ -700,8 +737,17 @@ export default function Materials() {
                   </TableCell>
                   <TableCell>{m.category || '—'}</TableCell>
                   <TableCell>{m.unit || 'قطعة'}</TableCell>
-                  <TableCell align="right">{priceText(m.costPrice, m.priceCurrency)}</TableCell>
-                  <TableCell align="right">{priceText(m.sellPrice, m.priceCurrency)}</TableCell>
+                  <TableCell align="right">
+                    <PriceMirror price={m.costPrice} currency={m.priceCurrency} liraValue={m.costPriceSyp} />
+                  </TableCell>
+                  <TableCell align="right">
+                    <PriceMirror
+                      price={m.sellPrice}
+                      currency={m.priceCurrency}
+                      liraValue={m.sellPriceSyp}
+                      manual={manualPrice(m.priceManualOverride)}
+                    />
+                  </TableCell>
                   {warehouseId !== '' && <TableCell align="right">{shelfQty(m) ?? '—'}</TableCell>}
                   <TableCell align="right">
                     <Box display="flex" alignItems="center" justifyContent="flex-end" gap={0.5}>
@@ -801,6 +847,8 @@ export default function Materials() {
               <TextField
                 fullWidth type="number" label="سعر التكلفة" value={form.costPrice}
                 onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
+                disabled={handCost}
+                helperText={handCost ? 'يدُكَ كتبتْ التكلفةَ بالليرةِ أسفلَ، فدولارُها يُحسَبُ منهُ' : undefined}
                 InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol(form.priceCurrency)}</InputAdornment> }}
               />
             </Grid>
@@ -808,9 +856,36 @@ export default function Materials() {
               <TextField
                 fullWidth type="number" label="سعر البيع" value={form.sellPrice}
                 onChange={(e) => setForm({ ...form, sellPrice: e.target.value })}
+                disabled={handSell}
+                helperText={handSell ? 'يدُكَ كتبتْ سعرَ البيعِ بالليرةِ أسفلَ، فدولارُهُ يُحسَبُ منهُ' : undefined}
                 InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol(form.priceCurrency)}</InputAdornment> }}
               />
             </Grid>
+            {/* بطاقةُ الليرةِ لا تحتاجُ هذا السطرَ: رقمُها هو ليرتُها. الحقلُ هنا يُقرِّبُ
+                الموظّفَ من حالةٍ واحدةٍ — رفٌّ يُسعَّرُ بما يسمعُهُ الزبونُ لا بما يوازيهِ
+                الدولارُ في رأسِ المُسعِّرِ — وشارةُ «كُتِبَ يدوياً» تبقى أثرَها بعدَ الحفظ. */}
+            {editing && usdCard && (
+              <>
+                <Grid item xs={4}>
+                  <TextField
+                    fullWidth type="number" label="تكلفةُ الليرةِ (باليدِ)" value={form.costPriceSyp}
+                    onChange={(e) => setForm({ ...form, costPriceSyp: e.target.value })}
+                    disabled={liraHandBlocked}
+                    helperText={liraHandBlockNote || (marketRate ? `يُحسَبُ دولارُها على ${priced(marketRate, 'SYP')}` : undefined)}
+                    InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol('SYP')}</InputAdornment> }}
+                  />
+                </Grid>
+                <Grid item xs={4}>
+                  <TextField
+                    fullWidth type="number" label="بيعُ الليرةِ (باليدِ)" value={form.sellPriceSyp}
+                    onChange={(e) => setForm({ ...form, sellPriceSyp: e.target.value })}
+                    disabled={liraHandBlocked}
+                    helperText={liraHandBlockNote || 'الخادمُ يحفظُ دولارَها ويوسمُ البطاقةَ أنَّ ليرتَها قرارُ موظفٍ لا سوقٌ'}
+                    InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol('SYP')}</InputAdornment> }}
+                  />
+                </Grid>
+              </>
+            )}
             {currencyChanged && (
               <>
                 <Grid item xs={4}>

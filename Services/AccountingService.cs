@@ -464,10 +464,19 @@ namespace ISPSystem.Services
         /// مدخل للمخزون يعيد متوسط التكلفة المرجّح، لا سعر آخر فاتورة: بالأخير كان
         /// شراء قطعة واحدة بسعر مرتفع يُقيّم كل المخزون القائم بها، فتُرحَّل تكلفة
         /// المبيعات مبالغاً فيها وتُنقص أرباح الفترة بلا سبب.
+        ///
+        /// الوعاءُ رقمٌ واحدٌ بعملةِ البطاقةِ: السطرُ يدخلُهُ مُترجَماً لا خاماً، لأنَّ
+        /// ليرةَ بطاقةٍ قديمةٍ ودولارَ فاتورةٍ لو جُمِعا لَأعطَيا متوسطاً لا يساوي عملةً
+        /// واحدةً، والخطأُ لا يظهرُ حتى يبيعَ أحدٌ بخسارةٍ لا يفسّرها أحدٌ. ولا يُترجَمُ
+        /// رقمٌ بلا سوقٍ: الرفضُ سابقٌ على الكتابةِ، فلا يبقى الوعاءُ نصفَ مصحَّحٍ.
         /// </summary>
-        public static void ApplyReceiptCost(Product product, int inQty, decimal unitCost)
+        public static void ApplyReceiptCost(Product product, int inQty, decimal unitCost,
+            string unitCostCurrency, decimal liraPerUnit)
         {
             if (product == null || inQty <= 0 || unitCost < 0) return;
+
+            var cost = Helpers.GoodsPricing.ConvertPrice(unitCost, unitCostCurrency,
+                Helpers.GoodsPricing.Effective(product.PriceCurrency), liraPerUnit);
 
             // الكمية السالبة (بيع قبل تسجيل الشراء) وزنٌ لا وجود له: دخولها في
             // المتوسط يقسم القيمة على عدد أقل فترتفع التكلفة بلا سبب.
@@ -476,10 +485,10 @@ namespace ISPSystem.Services
             // ينصف سعر الفاتورة ويُرجع تكلفة أقل من الواقع.
             if (oldQty == 0 || product.CostPrice <= 0)
             {
-                product.CostPrice = unitCost;
+                product.CostPrice = cost;
                 return;
             }
-            product.CostPrice = CalculateWeightedAverageCost(oldQty, product.CostPrice, inQty, unitCost);
+            product.CostPrice = CalculateWeightedAverageCost(oldQty, product.CostPrice, inQty, cost);
         }
 
         /// <summary>
@@ -488,14 +497,54 @@ namespace ISPSystem.Services
         /// الجاري، والباقي يُعاد توزيعه عليه. فإذا لم يبقَ مخزون أو لم تكفِ القيمة —
         /// لأن تكلفة الشراء خرجت مع بيع قبل الحذف — بقي المتوسط كما هو، واختراع رقم
         /// أصغر من الصفر أكذب من ترك القديم.
+        ///
+        /// والمُخرَجُ يُطرحُ بعملةِ الوعاءِ: ليرةُ فاتورةٍ قديمةٍ تُطرحُ من وعاءٍ صارَ
+        /// دولاراً تُنقصُهُ إلى السالبِ فلا يتحرَّكُ المتوسطُ إطلاقاً — حركةٌ عُكِسَتْ في
+        /// الرفِّ وبقيتْ في البطاقةِ.
         /// </summary>
-        public static void ApplyRemovalCost(Product product, int outQty, decimal unitCost)
+        public static void ApplyRemovalCost(Product product, int outQty, decimal unitCost,
+            string unitCostCurrency, decimal liraPerUnit)
         {
             if (product == null || outQty <= 0 || product.Quantity <= 0) return;
 
-            var pooled = (product.Quantity + outQty) * product.CostPrice - outQty * unitCost;
+            var cost = Helpers.GoodsPricing.ConvertPrice(unitCost, unitCostCurrency,
+                Helpers.GoodsPricing.Effective(product.PriceCurrency), liraPerUnit);
+
+            var pooled = (product.Quantity + outQty) * product.CostPrice - outQty * cost;
             if (pooled <= 0) return;
             product.CostPrice = Math.Round(pooled / product.Quantity, 4);
+        }
+
+        /// <summary>
+        /// سعرُ ترجمةِ رقمٍ من عملةِ المستندِ المحفوظةِ إلى عملةِ البطاقةِ يومَ نُقضَ
+        /// المستندُ (إلغاءُ فاتورةٍ، حذفُ مشترياتٍ): لقطةُ السطرِ إن كانَ المستندُ
+        /// أجنبياً وقد خُتِمَ على سعرٍ — فهوَ ما دُفِعَ فعلاً؛ وسوقُ تاريخِ المستندِ إن
+        /// لم تكنْ لقطةٌ أو كانَ المستندُ ليرياً لا يحملُ سعرَ دولارٍ. تغييرُ العملةِ على
+        /// البطاقةِ بعدَ التوقيعِ لا يُلغي ما وُقِّعَ، ولكنْ يُسألُ ما يساويهِ اليومَ في
+        /// وعاءِ البطاقةِ — بسعرِ ذلكَ التاريخِ لا بسعرِ هذهِ اللحظةِ.
+        ///
+        /// صفرُ السوقِ رفضٌ مسمّى: بلا سوقٍ لذلكَ اليومِ لا تُترجَمُ الليرةُ، ومن رَجَمَ
+        /// واحداً فقدْ قيّمَ بضاعةً بعُشرِ كلفتِها في كلِّ بطاقةٍ دولاريَةٍ.
+        /// </summary>
+        public static async Task<decimal> TranslationRateAsync(AppDbContext context,
+            string lineCurrency, string cardCurrency, decimal? frozenRate, DateTime moment)
+        {
+            var from = Helpers.GoodsPricing.Effective(lineCurrency);
+            var to = Helpers.GoodsPricing.Effective(cardCurrency);
+            if (string.Equals(from, to, StringComparison.Ordinal)) return 1m;
+
+            // سوقُ الجهةِ الأجنبيةِ لا سوقُ الدفاترِ: رفٌّ لا يُسعَّرُ إلا بالدولارِ أو
+            // الليرةِ (حاجزُ بطاقةِ المادةِ)، فالطرفُ الذي يطلبُ سوقاً أحدُهما بعينِهِ.
+            // ولو سُئِلَ سوقُ الليرةِ لكانَ صِفراً يرفضُ كلَّ نقضٍ.
+            var market = Helpers.InvoiceCurrency.IsForeign(from) ? from : to;
+            var rate = Helpers.InvoiceCurrency.IsForeign(from) ? (frozenRate ?? 0m) : 0m;
+            if (rate <= 0m) rate = await GoodsShelf.RateOnAsync(context, moment, market);
+            if (rate <= 0m)
+                throw new Exception(
+                    $"لا سعرَ صرفٍ مسجَّل بتاريخ {moment:yyyy-MM-dd} يترجمُ " +
+                    $"{Helpers.GoodsPricing.Label(from)} إلى {Helpers.GoodsPricing.Label(to)} — " +
+                    "سجّل سعرَ ذلكَ اليومِ من شاشةِ أسعارِ الصرفِ، أو أعِد البطاقةَ إلى عملتِها قبلَ النقضِ");
+            return rate;
         }
 
         // ==================== الإهلاك الدوري ====================

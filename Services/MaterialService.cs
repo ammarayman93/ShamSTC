@@ -81,6 +81,10 @@ namespace ISPSystem.Services
                 .Select(p => MapExpr(p))
                 .ToListAsync();
 
+            // الليرةُ تُحسَبُ بعدَ قراءةِ الصفوفِ لا داخلَ الإسقاطِ: سؤالُ سعرِ اليومِ
+            // استعلامٌ، واستدعاءُ دالَّةٍ في الإسقاطِ يحمّلُ المادةَ كاملةً ولا يُترجَمُ إلى SQL.
+            ApplyShelfLira(data, await ShelfRateAsync());
+
             var ids = data.Select(d => d.Id).ToList();
             if (shelf != null && ids.Count > 0)
             {
@@ -105,7 +109,10 @@ namespace ISPSystem.Services
                 .Include(x => x.CostAccount)
                 .Include(x => x.RevenueAccount)
                 .FirstOrDefaultAsync(x => x.Id == id);
-            return p == null ? null : Map(p);
+            if (p == null) return null;
+            var card = Map(p);
+            ApplyShelfLira(card, await ShelfRateAsync());
+            return card;
         }
 
         /// <summary>
@@ -146,10 +153,13 @@ namespace ISPSystem.Services
             var key = (code ?? "").Trim();
             if (key.Length == 0) return null;
 
-            return await _context.Products
+            var shelfRate = await ShelfRateAsync();
+            var scanned = await _context.Products
                 .Where(p => p.Barcode == key || (p.Code != null && p.Code == key))
                 .Select(p => MapExpr(p))
                 .FirstOrDefaultAsync();
+            ApplyShelfLira(scanned, shelfRate);
+            return scanned;
         }
 
         private static MaterialBarcodeDto BarcodeResult(Product p, string barcode, bool generated) => new()
@@ -317,17 +327,30 @@ namespace ISPSystem.Services
             // الغائبُ لا يُمسُّ، والصريحُ الفراغُ هو وحدهُ طلبُ المسحِ.
             product.SerialNumber = dto.SerialNumber ?? product.SerialNumber;
             product.Barcode = dto.Barcode;
+
+            // رقمٌ واحدٌ للحقلِ في الطلبِ الواحدِ: يدٌ تكتبُ الدولارَ ويدٌ تكتبُ الليرةَ
+            // للحقلِ نفسِه لا يُختارُ بينهما في الخفاءِ، وإلا حفظتِ البطاقةُ غيرَ ما
+            // رآهُ المُشغِّلُ على الشاشةِ لحظةَ كتبَ.
+            if (dto.CostPrice.HasValue && dto.CostPriceSyp.HasValue)
+                throw new Exception(
+                    "التكلفةُ مُرسَلةٌ بعملةِ البطاقةِ وليرةً في طلبٍ واحدٍ — أرسلِ الرقمَ الذي كتبَتْهُ يدُكَ وحدَهُ");
+            if (dto.SellPrice.HasValue && dto.SellPriceSyp.HasValue)
+                throw new Exception(
+                    "سعرُ البيعِ مُرسَلٌ بعملةِ البطاقةِ وليرةً في طلبٍ واحدٍ — أرسلِ الرقمَ الذي كتبَتْهُ يدُكَ وحدَهُ");
+
             if (dto.CostPrice.HasValue) product.CostPrice = dto.CostPrice.Value;
             if (dto.SellPrice.HasValue) product.SellPrice = dto.SellPrice.Value;
 
             // تغييرُ العملة تحويلٌ لا إعادةُ قراءة. الحركاتُ والفواتير القديمة لا تُمسّ:
             // كلٌّ يحمل عملتَه التي قُوّم بها.
+            var currencyChanged = false;
             if (!string.IsNullOrWhiteSpace(dto.PriceCurrency))
             {
                 var asked = GoodsPricing.EnsurePricable(dto.PriceCurrency);
                 var current = GoodsPricing.Effective(product.PriceCurrency);
                 if (asked != current)
                 {
+                    currencyChanged = true;
                     // مُدخِلُ الشاشة يُعيد أسعارَ بطاقته كما يقرأها، فـ«أُرسلت أسعارٌ
                     // جديدة» لا تعني «كُتبت بالعملة الجديدة». بلا تصريحٍ صريحِ إعادةِ
                     // التسعير يبقى السعرُ القديمُ نفسه مُعاداً تفسيره: 130٬000 ليرةٍ
@@ -348,6 +371,26 @@ namespace ISPSystem.Services
                 }
                 product.PriceCurrency = asked;
             }
+
+            // يدُ الليرةِ تُطبَقُ بعدَ تغييرِ العملةِ لا قبلَهُ: التحويلُ شأنُ رقمٍ وُقِّعَ
+            // بالعملةِ القديمةِ، واليدُ الليريّةُ طلبٌ أن تُقرَأَ البطاقةُ بسعرِ اليومِ.
+            // لا يُختَزَنُ إلا الدولارُ، والوسمُ وحدهُ يخبرُ أنَّ خلفَ الرقمِ يدًا لا سوقًا.
+            var liraHand = dto.CostPriceSyp.HasValue || dto.SellPriceSyp.HasValue;
+            if (liraHand && currencyChanged)
+                throw new Exception(
+                    "لا تُغيَّرُ عملةُ البطاقةِ ويدُكَ تكتبُ فيها ليرةً في الطلبِ نفسِه — " +
+                    "حوِّلِ العملةَ أولاً ثم أعدِ التسعيرَ بالليرة");
+            if (liraHand)
+            {
+                var shelfRate = await ShelfRateAsync();
+                if (dto.CostPriceSyp.HasValue)
+                    product.CostPrice = GoodsPricing.PriceFromLira(dto.CostPriceSyp.Value, product.PriceCurrency, shelfRate);
+                if (dto.SellPriceSyp.HasValue)
+                    product.SellPrice = GoodsPricing.PriceFromLira(dto.SellPriceSyp.Value, product.PriceCurrency, shelfRate);
+                product.PriceManualOverride = GoodsPricing.IsUsd(product.PriceCurrency);
+            }
+            else if (currencyChanged || dto.CostPrice.HasValue || dto.SellPrice.HasValue)
+                product.PriceManualOverride = false;
 
             if (dto.MinStockAlert.HasValue) product.MinStockAlert = dto.MinStockAlert;
             product.Description = dto.Description;
@@ -460,6 +503,7 @@ namespace ISPSystem.Services
                 .OrderBy(p => p.Quantity)
                 .Select(p => MapExpr(p))
                 .ToListAsync();
+            ApplyShelfLira(list, await ShelfRateAsync());
             return list;
         }
 
@@ -479,6 +523,29 @@ namespace ISPSystem.Services
             return $"MAT-{count:D5}";
         }
 
+        /// <summary>
+        /// سعرُ اليومِ الذي يُقرأُ بهِ الرفُّ ويُكتبُ بهِ (انظر GoodsShelf): سؤالٌ واحدٌ
+        /// للقراءةِ واليدِ، فلا تُرى ليرةٌ بسعرٍ وتُدفَعُ ليرةٌ بسعرٍ آخرَ.
+        /// </summary>
+        private Task<decimal> ShelfRateAsync() => GoodsShelf.RateAsync(_context);
+
+        /// <summary>
+        /// الليرةُ تُضافُ بعدَ قراءةِ الصفوفِ لا داخلَ الإسقاطِ، فلا عمودَ على البطاقةِ
+        /// يختمرُ وحدَهُ حين يتغيَّرُ السوقُ. بطاقةٌ دولارِيَّةٌ بلا سعرٍ محفوظٍ تبقى null:
+        /// «لا رقمَ بعدَ» رقمٌ مختلفٌ عن «البطاقةُ بلا ثمنٍ»، والأخيرُ يُقرأُ صفراً.
+        /// </summary>
+        private static void ApplyShelfLira(MaterialDto card, decimal rate)
+        {
+            if (card == null) return;
+            card.CostPriceSyp = GoodsPricing.ShelfPriceLira(card.CostPrice, card.PriceCurrency, rate);
+            card.SellPriceSyp = GoodsPricing.ShelfPriceLira(card.SellPrice, card.PriceCurrency, rate);
+        }
+
+        private static void ApplyShelfLira(List<MaterialDto> cards, decimal rate)
+        {
+            foreach (var card in cards) ApplyShelfLira(card, rate);
+        }
+
         private static MaterialDto Map(Product p) => new MaterialDto
         {
             Id = p.Id,
@@ -492,6 +559,7 @@ namespace ISPSystem.Services
             CostPrice = p.CostPrice,
             SellPrice = p.SellPrice,
             PriceCurrency = GoodsPricing.Effective(p.PriceCurrency),
+            PriceManualOverride = p.PriceManualOverride,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
@@ -525,6 +593,7 @@ namespace ISPSystem.Services
             // لا عملةً محفوظة = سعرٌ قديم بالليرة. العبارةُ هنا تُرجم في SQL لأن
             // استدعاء دالةٍ في هذا الـ Select كان يحمّل المادة كاملةً بصورها.
             PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
+            PriceManualOverride = p.PriceManualOverride,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),

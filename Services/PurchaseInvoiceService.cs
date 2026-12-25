@@ -151,22 +151,43 @@ namespace ISPSystem.Services
 
                 var items = new List<PurchaseInvoiceItem>();
                 decimal subTotal = 0;
-                var priceCurrencies = new List<string>();
                 var products = await LoadProductsAsync(dto.Items.Select(l => l.ProductId));
                 var received = new List<MaterialMovement>();
 
-                foreach (var line in dto.Items)
+                // كلُّ سطرٍ يُحمَّلُ اسمُهُ قبلَ أيِّ حسابٍ: مادةٌ مفقودةٌ تُسمّى مفقودةً،
+                // لا «لا سعرَ صرفٍ» لأنَّ حاجزَ العملةِ قرأَ ما وُجدَ دونَ ما طُلبَ.
+                foreach (var asked in dto.Items)
                 {
-                    if (!products.TryGetValue(line.ProductId, out var product))
-                        throw new Exception($"المادة رقم {line.ProductId} غير موجودة");
+                    if (!products.TryGetValue(asked.ProductId, out var card))
+                        throw new Exception($"المادة رقم {asked.ProductId} غير موجودة");
                     // نفس حاجز المبيعات: الشراء لمادة معطّلة يعني أن التعطيل كان قراراً
                     // خاطئاً أو البند أُدخل بالخطأ — كليهما يُصحَّح بالتفعيل لا بالتجاوز.
-                    if (!product.IsActive)
-                        throw new Exception($"المادة «{product.Name}» معطّلة — أعِد تفعيلها من بطاقة المادة إن كنت تقصد شراءها");
+                    if (!card.IsActive)
+                        throw new Exception($"المادة «{card.Name}» معطّلة — أعِد تفعيلها من بطاقة المادة إن كنت تقصد شراءها");
+                }
 
-                    // سعرُ الشراء مكتوبٌ بعملة بطاقة المادة: رقمٌ ليرٌ في فاتورةٍ دولارية
-                    // يُقيَّم بعشرات الأضعاف بصمت.
-                    priceCurrencies.Add(product.PriceCurrency);
+                // عملةُ المستند تُقرأ من موادّه لا من الخانة: الشراءُ بالدولار لأن
+                // البضاعة تُشترى بالدولار، والدفترُ يقرأ ليرتها. بلا سعرٍ مسجَّل
+                // رفضٌ لا تقييمٌ بواحد — دولارٌ بليرةٍ واحدة مخزونٌ بأقلَّ من كلفته.
+                // والحاجزُ يسبقُ الرفَّ: من رُفِعَ لأجلِ خلطِ العملتينِ لا يتركُ بطاقاتٍ
+                // دخلَ متوسطَها رقمٌ ثمَّ فاتورةً لم تُكتبْ.
+                var currency = GoodsPricing.ResolveDocumentCurrency(
+                    products.Values.Select(p => p.PriceCurrency));
+                if (!string.IsNullOrWhiteSpace(dto.Currency) && InvoiceCurrency.Normalize(dto.Currency) != currency)
+                    throw new Exception(
+                        $"أسعار مواد هذه الفاتورة بـ{InvoiceCurrency.Label(currency)} فلا تُختم بعملة " +
+                        $"{InvoiceCurrency.Label(dto.Currency)} — حوّل سعر المادة من بطاقتها أو اجعل لكل عملةٍ فاتورتها");
+
+                var moment = dto.Date ?? DateTime.Now;
+                var rate = dto.ExchangeRate > 0 ? dto.ExchangeRate : await _accounting.LatestRateAsync(currency, moment);
+                if (InvoiceCurrency.IsForeign(currency) && rate <= 0m)
+                    throw new Exception(
+                        $"لا سعر صرفٍ مسجَّل لـ{InvoiceCurrency.Label(currency)} بتاريخ {moment:yyyy-MM-dd} " +
+                        "— سجّله من شاشة أسعار الصرف ثم احفظ الفاتورة");
+
+                foreach (var line in dto.Items)
+                {
+                    var product = products[line.ProductId];
 
                     var lineTotal = Math.Round(line.Quantity * line.UnitCost, 2);
                     subTotal += lineTotal;
@@ -186,7 +207,9 @@ namespace ISPSystem.Services
 
                     // المتوسط المرجّح يُحسب قبل زيادة الكمية: product.Quantity هو الوزن
                     // القديم، وبعدها يصير الجمع مضاعفاً والوسط مائلاً.
-                    AccountingService.ApplyReceiptCost(product, qtyInt, line.UnitCost);
+                    // والرقمُ بعملةِ البطاقةِ: المستندُ كلُّهُ على عملتِها (حاجزُها أعلاهَ)
+                    // وسعرُهُ هو المُجمَّدُ على السطرِ، فوعاءُ المتوسطِ رقمٌ واحدٌ لا رقمَانِ.
+                    AccountingService.ApplyReceiptCost(product, qtyInt, line.UnitCost, currency, rate);
 
                     received.AddRange(await _stock.PostAsync(new StockPosting
                     {
@@ -231,23 +254,18 @@ namespace ISPSystem.Services
                     : status == "Unpaid" ? 0
                     : Math.Min(dto.PaidAmount ?? 0, total);
 
-                // عملةُ المستند تُقرأ من موادّه لا من الخانة: الشراءُ بالدولار لأن
-                // البضاعة تُشترى بالدولار، والدفترُ يقرأ ليرتها. بلا سعرٍ مسجَّل
-                // رفضٌ لا تقييمٌ بواحد — دولارٌ بليرةٍ واحدة مخزونٌ بأقلَّ من كلفته.
-                var currency = GoodsPricing.ResolveDocumentCurrency(priceCurrencies);
-                if (!string.IsNullOrWhiteSpace(dto.Currency) && InvoiceCurrency.Normalize(dto.Currency) != currency)
-                    throw new Exception(
-                        $"أسعار مواد هذه الفاتورة بـ{InvoiceCurrency.Label(currency)} فلا تُختم بعملة " +
-                        $"{InvoiceCurrency.Label(dto.Currency)} — حوّل سعر المادة من بطاقتها أو اجعل لكل عملةٍ فاتورتها");
-
                 var channel = InvoiceCurrency.NormalizeChannel(dto.PaymentChannel);
-                var moment = dto.Date ?? DateTime.Now;
-                var rate = dto.ExchangeRate > 0 ? dto.ExchangeRate : await _accounting.LatestRateAsync(currency, moment);
-                if (InvoiceCurrency.IsForeign(currency) && rate <= 0m)
-                    throw new Exception(
-                        $"لا سعر صرفٍ مسجَّل لـ{InvoiceCurrency.Label(currency)} بتاريخ {moment:yyyy-MM-dd} " +
-                        "— سجّله من شاشة أسعار الصرف ثم احفظ الفاتورة");
+                // عملةُ المستندِ وسعرُهُ حُسِما قبلَ الحلقةِ: هما شرْطُ السطرِ لا نتيجتُهُ،
+                // ومن جُمِعَ رفٌّ ثمَّ رُفِعَ المستندُ بقيَ الرفُّ ناقصاً في الدفاترِ.
                 var money = CurrencyConverter.ToBase(total, currency, rate);
+
+                // الشراءُ كالبيعِ: كلُّ سطرٍ يحملُ ليرتَهُ يومَ دُفِعَ، فلا يتحرَّكَ رقمٌ
+                // وُقِّعَ بمجرَّدِ دخولِ سعرِ صباحٍ جديدٍ على الشاشةِ.
+                foreach (var signed in items)
+                {
+                    signed.ExchangeRate = money.Rate;
+                    signed.PriceSyp = GoodsPricing.ToBase(signed.UnitCost, currency, rate);
+                }
 
                 // عملةُ الفاتورة غير عملةِ المال المدفوع: مورّدٌ يُقاد بالدولار يُدفع
                 // من خزنة الليرة بسعر اللحظة، فيُحصَّل الفرق في الصندوق لا في الدفتر.
@@ -425,8 +443,16 @@ namespace ISPSystem.Services
                         var removed = StockService.QtyMoved(created);
                         // المتوسط يُعاد بعد الخصم: الشراء المحذوف يخرج من الوعاء بما
                         // كلفه فعلاً، فيبقى الباقي بتكلفته الحقيقية لا بسعر الجولة.
+                        // و«ما كلَّفَهُ» يُقرَأُ بعملةِ البطاقةِ: بطاقةٌ تحوَّلَتْ إلى
+                        // دولارٍ بعدَ أن دُفِعَتْ هذهِ ليرةً لا تُطرَحُ منها ليرةٌ خاماً،
+                        // وإلّا سالَ الوعاءُ إلى السالبِ فبقيَ المتوسطُ لا يتحرَّكُ.
                         if (removed > 0)
-                            AccountingService.ApplyRemovalCost(product, removed, line.UnitCost);
+                        {
+                            var liraPerUnit = await AccountingService.TranslationRateAsync(_context,
+                                invoice.Currency, product.PriceCurrency, line.ExchangeRate, invoice.Date);
+                            AccountingService.ApplyRemovalCost(product, removed, line.UnitCost,
+                                invoice.Currency, liraPerUnit);
+                        }
                     }
                 }
 
@@ -561,7 +587,9 @@ namespace ISPSystem.Services
                 ProductCode = x.ProductCode,
                 Quantity = x.Quantity,
                 UnitCost = x.UnitCost,
-                LineTotal = x.LineTotal
+                LineTotal = x.LineTotal,
+                ExchangeRate = x.ExchangeRate,
+                PriceSyp = x.PriceSyp
             }).ToList() ?? new List<PurchaseInvoiceItemDetailDto>()
         };
     }

@@ -138,8 +138,11 @@ namespace ISPSystem.Services
 
                 // متوسط المرجّح لا سعر آخر فاتورة: يُحسب قبل زيادة الكمية لأن
                 // product.Quantity هو الوزن القديم، وبعدها يصير الجمع مضاعفاً.
+                // وهذهِ الشاشةُ لا تسألُ عن عملةٍ: رقمُها بعملةِ البطاقةِ التي وُسِمَ بها
+                // السجلُّ أسفَلَهُ، فلا ترجمةَ لرقمٍ هو هو ولا سوقَ يُسأَلُ لهُ.
                 if (dto.UpdateProductCostPrice)
-                    AccountingService.ApplyReceiptCost(product, dto.Quantity, dto.CostPerUnit);
+                    AccountingService.ApplyReceiptCost(product, dto.Quantity, dto.CostPerUnit,
+                        product.PriceCurrency, 1m);
 
                 _context.Purchases.Add(purchase);
                 await _context.SaveChangesAsync();
@@ -215,8 +218,16 @@ namespace ISPSystem.Services
                         DrainAnyWarehouse = true,
                     });
                     removed = StockService.QtyMoved(created);
+                    // السجلُّ يحملُ عملتَهُ التي قُوِّمَ بها، والبطاقةُ قد تكونُ انتقلتْ
+                    // إليها بعدَهُ: الليرةُ تُترجَمُ بسوقِ تاريخِ الشراءِ لا بسوقِ اليومِ،
+                    // ولا يُطرَحُ رقمٌ غريبُ العملةِ في وعاءٍ لا يعلمُ ما يساويهِ.
                     if (removed > 0)
-                        AccountingService.ApplyRemovalCost(purchase.Product, removed, purchase.CostPerUnit);
+                    {
+                        var liraPerUnit = await AccountingService.TranslationRateAsync(_context,
+                            purchase.Currency, purchase.Product.PriceCurrency, null, purchase.Date);
+                        AccountingService.ApplyRemovalCost(purchase.Product, removed, purchase.CostPerUnit,
+                            purchase.Currency, liraPerUnit);
+                    }
                 }
 
                 _context.Purchases.Remove(purchase);

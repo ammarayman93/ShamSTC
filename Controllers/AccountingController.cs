@@ -24,12 +24,15 @@ namespace ISPSystem.Controllers
         private readonly AccountingService _accounting;
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
+        private readonly SystemSettingService _settings;
 
-        public AccountingController(AccountingService accounting, AppDbContext context, AuditService audit)
+        public AccountingController(AccountingService accounting, AppDbContext context, AuditService audit,
+            SystemSettingService settings)
         {
             _accounting = accounting;
             _context = context;
             _audit = audit;
+            _settings = settings;
         }
 
         private string UserName => User.Identity?.Name ?? "unknown";
@@ -448,6 +451,11 @@ namespace ISPSystem.Controllers
         {
             if (request == null)
                 return BadRequest(ApiResponse<string>.Fail("الطلب فارغ"));
+
+            // المفتاحُ المُعلَنُ لا يُقابَلُ بصمتٍ: مَن أشعلَهُ طلبَ رفّاً يتغيَّرُ، ولا رفَّ
+            // يتغيَّرُ في هذا التصميمِ — فيُرفَضُ التسجيلُ برسالةٍ لا تُذرُ شكّاً في رقمٍ.
+            if (await _settings.GetBoolAsync(GoodsShelf.RateRepricingSwitchKey, false))
+                return BadRequest(ApiResponse<string>.Fail(GoodsShelf.RateRepricingRefusal));
 
             var cur = NormalizeCurrency(request.Currency);
             if (request.Rate <= 0)
