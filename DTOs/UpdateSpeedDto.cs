@@ -1,10 +1,12 @@
-﻿using System.ComponentModel.DataAnnotations;
-
-namespace ISPSystem.DTOs
+﻿namespace ISPSystem.DTOs
 {
+    /// <summary>
+    /// السرعةُ تُختارُ باقةً لا رقماً: القلمُ الحرُّ كانَ يكتبُ سقفاً في radreply لا تعرفُ
+    /// البطاقةُ باقتَهُ، فيأخذُ كلُّ تحصيلٍ أو تجديدٍ لاحقٍ سرعةَ الباقةِ القديمةِ ويكتبُها
+    /// فوقَ يدِ المُشغِّلِ.
+    /// </summary>
     public class UpdateSpeedDto
     {
-        [Required(ErrorMessage = "السرعة مطلوبة")]
-        public string Speed { get; set; }  // مثال: "10M/10M" أو "20M/5M"
+        public int? PlanId { get; set; }
     }
 }

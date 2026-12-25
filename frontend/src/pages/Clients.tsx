@@ -198,7 +198,7 @@ export default function Clients() {
     const [activate24Open, setActivate24Open] = useState(false);
     const [activate24Loading, setActivate24Loading] = useState(false);
     const [detailMode, setDetailMode] = useState<'view' | 'edit'>('view');
-    const [newSpeed, setNewSpeed] = useState('10M/10M');
+    const [speedPlanId, setSpeedPlanId] = useState<number | ''>('');
     const [generatedPassword, setGeneratedPassword] = useState<string | null>(null);
 
     const [error, setError] = useState('');
@@ -212,6 +212,9 @@ export default function Clients() {
     const canLink = hasPermission('clients.password.reset');
     const canUndoRenewals = hasPermission('clients.renew.undo');
     const canRenew = hasPermission('clients.renew');
+    // بابُ السقفِ للمديرِ وحدَهُ لا لكلِ من حُمِّلَ الصلاحيةَ، كما في الخادمِ: زرٌّ يظهرُ
+    // لموظفٍ ثم يردُّهُ الطلبُ 403َ أصدقُ أن يُخبَّأَ منه.
+    const canChangeSpeed = isAdmin;
 
     useEffect(() => {
         // التحديدُ لا يعبر الصفحةَ ولا ترشيحاً: صفٌّ اختفى من العين لا يُنقل بيدٍ ثانية.
@@ -755,20 +758,19 @@ export default function Clients() {
 
     // ========== Speed ==========
     const handleSpeedClick = () => {
-        const currentSpeed =
-            selectedClient?.activeSubscription?.planSpeed || '10M/10M';
-        setNewSpeed(currentSpeed);
+        // المفتتحُ على باقةِ البطاقةِ نفسها: لا يُتركُ المُشغِّلُ يخمّنُ أيَّ سقفٍ سيبدلُ.
+        setSpeedPlanId(selectedClient?.activeSubscription?.planId ?? '');
         setSpeedDialogOpen(true);
         handleMenuClose();
     };
 
     const handleSpeedConfirm = async () => {
-        if (!selectedClient || !newSpeed.trim()) return;
+        if (!selectedClient || !speedPlanId) return;
         setSubmitting(true);
         setError('');
         try {
             const response = await api.put(`/clients/${selectedClient.id}/speed`, {
-                speed: newSpeed.trim(),
+                planId: speedPlanId,
             });
             const d = response.data?.data ?? response.data?.Data ?? response.data;
             // السطرُ في radcheck جديدٌ والجلسةُ قد تكونُ قديمةً: «sessionKicked=false»
@@ -1482,12 +1484,14 @@ const handleResetPasswordConfirm = async () => {
                     </MenuItem>
                 )}
 
-                <MenuItem onClick={handleSpeedClick}>
-                    <ListItemIcon>
-                        <SpeedIcon fontSize="small" color="info" />
-                    </ListItemIcon>
-                    <ListItemText>تغيير السرعة</ListItemText>
-                </MenuItem>
+                {canChangeSpeed && (
+                    <MenuItem onClick={handleSpeedClick}>
+                        <ListItemIcon>
+                            <SpeedIcon fontSize="small" color="info" />
+                        </ListItemIcon>
+                        <ListItemText>تغيير السرعة</ListItemText>
+                    </MenuItem>
+                )}
 
                 <MenuItem onClick={handleResetPasswordClick}>
                     <ListItemIcon>
@@ -2114,12 +2118,22 @@ const handleResetPasswordConfirm = async () => {
                     </Typography>
                     <TextField
                         fullWidth
-                        label="السرعة (رفع/تنزيل، مثال: 5M/20M)"
-                        value={newSpeed}
-                        onChange={(e) => setNewSpeed(e.target.value)}
-                        helperText="القيمة الأولى لرفع العميل والثانية لتنزيله وفق صيغة MikroTik."
-                        autoFocus
-                    />
+                        select
+                        label="الباقة / السرعة"
+                        value={speedPlanId}
+                        onChange={(e) => setSpeedPlanId(e.target.value === '' ? '' : Number(e.target.value))}
+                    >
+                        <MenuItem value="">— اخترِ الباقةَ —</MenuItem>
+                        {plans.map((plan) => (
+                            <MenuItem key={plan.id} value={plan.id}>
+                                {plan.name} — {plan.speed}
+                            </MenuItem>
+                        ))}
+                    </TextField>
+                    <Typography variant="caption" color="text.secondary" sx={{ mt: 1, display: 'block' }}>
+                        السرعةُ باقةٌ مسجَّلةٌ لا رقمٌ حرٌّ: تُكتبُ الباقةُ في بطاقةِ العميلِ وفي سقفِ
+                        RADIUS معاً، ويبقَى تاريخُ الانتهاءِ كما هو. تُفصلُ الجلسةُ الحيّةُ لتُطبَّقَ.
+                    </Typography>
                 </DialogContent>
                 <DialogActions>
                     <Button onClick={() => setSpeedDialogOpen(false)}>
@@ -2129,7 +2143,7 @@ const handleResetPasswordConfirm = async () => {
                         onClick={handleSpeedConfirm}
                         variant="contained"
                         color="info"
-                        disabled={submitting || !newSpeed.trim()}
+                        disabled={submitting || !speedPlanId}
                     >
                         {submitting ? (
                             <CircularProgress size={20} />

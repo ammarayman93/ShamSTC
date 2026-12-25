@@ -1520,20 +1520,54 @@ namespace ISPSystem.Controllers
             }
         }
 
-        // 🚀 تحديث السرعة في RADIUS
+        // تغييرُ السرعةِ بإسنادِ باقةٍ مسجَّلةٍ: البطاقةُ تحملُ اسمَ السقفِ الجديدِ، فالتجديدُ
+        // والتحصيلُ يقرَآنِ نفسَ القيمةِ التي رأتها اليدُ بدلَ أن يعودَ الدفترُ ويكتبَ فوقَها.
         [HttpPut("{id}/speed")]
-        [Authorize(Roles = "Admin,Employee")]
+        [Authorize(Roles = "Admin")]
+        [HasPermission("clients.speed")]
         public async Task<IActionResult> UpdateSpeed(int id, [FromBody] UpdateSpeedDto dto)
         {
-            if (dto == null || string.IsNullOrWhiteSpace(dto.Speed))
-                return BadRequest(ApiResponse<string>.Fail("السرعة مطلوبة"));
+            var planId = dto?.PlanId ?? 0;
+            if (planId <= 0)
+                return BadRequest(ApiResponse<string>.Fail(
+                    "اخترْ باقةً من الباقاتِ المسجَّلةِ — السرعةُ لا تُكتبُ رقماً حرّاً"));
 
             var (client, outsideScope) = await ScopedClientAsync(id);
             if (outsideScope != null) return outsideScope;
 
-            var ok = await _radius.UpdateSpeed(client.Username, dto.Speed);
-            if (!ok)
-                return BadRequest(ApiResponse<string>.Fail("فشل تحديث السرعة في RADIUS"));
+            var plan = await _context.Plans.FirstOrDefaultAsync(p => p.Id == planId);
+            if (plan == null)
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"لا باقةَ برقمِ {planId} في الدفترِ: اخترْ باقةً موجودةً قبلَ أن تُبدَّلَ السقوفُ"));
+            if (string.IsNullOrWhiteSpace(plan.Speed))
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"الباقةُ «{plan.Name}» بلا سرعةٍ مكتوبةٍ في الدفترِ: سجِّلْ سرعتَها من شاشةِ الباقاتِ أولاً."));
+
+            // الحاكمُ هو ما تراهُ البطاقةُ لا آخرُ سطرٍ في الجدولِ، كما في توحيدِ الباقاتِ.
+            var governing = await _context.Subscriptions
+                .Where(s => s.ClientId == id)
+                .OrderByDescending(s => s.IsActive)
+                .ThenByDescending(s => s.EndDate)
+                .FirstOrDefaultAsync();
+            var relabeled = governing != null && governing.PlanId != plan.Id;
+            if (relabeled)
+            {
+                // تواريخُ الدفترِ لا تُمَسُّ: هذا إجراءُ سقفٍ لا تجديدٌ، فلا فاتورةَ ولا قبضَ.
+                governing.PlanId = plan.Id;
+                await _context.SaveChangesAsync();
+            }
+
+            if (!await _radius.UpdateSpeed(client.Username, plan.Speed))
+            {
+                var ledger = relabeled
+                    ? $"أُسنِدَتِ الباقةُ «{plan.Name}» في الدفترِ،"
+                    : governing == null
+                        ? "لا اشتراكَ حاكماً في الدفترِ،"
+                        : "";
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"{ledger} ولم يُكتَبِ الحدُّ «{plan.Speed}» في RADIUS — بقِيَ المشترَكُ على سقفِهِ القديمِ، " +
+                    "فأعِدِ المحاولةَ أو صحِّحْ سرعةَ الباقةِ."));
+            }
 
             var appliedRate = await _radius.GetRateLimit(client.Username);
             if (string.IsNullOrWhiteSpace(appliedRate))
@@ -1546,17 +1580,26 @@ namespace ISPSystem.Controllers
             if (session == PppSessionState.Survived)
                 _logger.LogWarning("سرعةُ {User}: كُتِبَ الحدُّ في RADIUS وبقِيَتِ الجلسةُ على الراوترِ حيّةً — السقفُ في اللوحةِ جديدٌ وفي الشارعِ قديمٌ.", client.Username);
 
-            await _audit.Log("UpdateSpeed", "Client", id);
+            var ledgerSentence = relabeled
+                ? $"أُسنِدَتِ البطاقةُ إلى «{plan.Name}» ({appliedRate}) وتبقَّى تاريخُ الانتهاءِ كما هو"
+                : governing == null
+                    ? "لا اشتراكَ حاكماً في الدفترِ لهذا العميلِ: دُفِعَ السقفُ إلى RADIUS ولا باقةَ تُسنَدُ"
+                    : $"البطاقةُ كانت على «{plan.Name}» سلفاً، والسقفُ كُتِبَ ({appliedRate})";
+
+            await _audit.Log("UpdateSpeed", "Client", id,
+                $"{ledgerSentence} | الجلسةُ: {SessionClause(session)}");
 
             return Ok(ApiResponse<object>.Ok(new
             {
-                message = (kicked
-                    ? "تم حفظ حد السرعة وفصل الجلسة — سيُعاد اتصال العميل بالسرعة الجديدة"
+                message = ledgerSentence + "؛ " + (kicked
+                    ? "وفُصلتِ الجلسةُ الحيّةُ — سيُعادُ اتصالُ العميلِ بالسرعةِ الجديدةِ"
                     : $"حُدِّثَ حدُّ السرعةِ في RADIUSِ {SessionClause(session)}")
                     + (session == PppSessionState.None ? " ويُطبَّقُ الحدُّ عند أولِ اتصالٍ" : ""),
                 username = client.Username,
-                requestedSpeed = dto.Speed,
+                planId = plan.Id,
+                planName = plan.Name,
                 appliedRate,
+                planRelabeled = relabeled,
                 sessionKicked = kicked,
                 sessionState = session.ToString()
             }));

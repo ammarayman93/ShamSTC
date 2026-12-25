@@ -307,3 +307,37 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   بفاصلةٍ عليا واقيةٍ (`'=1+1`) ويقرؤُهُ القارئُ فيرجعُ نصّاً لا صيغةً.
 - البواباتُ: `SubscriberImportTabularTests` (٢٦ حالةً، صنفُ unit) و
   `SubscriberImportExportDbTests` (٢، صنفُ db) و`SubscriberImport.test.tsx` (٩، الواجهةُ).
+
+## ١١) سقفُ السرعةِ باقةٌ لا رقمٌ — البندُ #2، 2026-12-25
+
+مسارٌ واحدٌ في [ClientsController.cs](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Controllers/ClientsController.cs):
+
+| المسارُ | الوسامُ | الجسدُ | ما يردُّ |
+|---|---|---|---|
+| `/api/clients/{id}/speed` | `PUT` | `{ "planId": 41 }` | `ApiResponse<object>` — `planId`، `planName`، `appliedRate`، `planRelabeled`، `sessionKicked`، `sessionState`، `message` |
+
+- **الجسدُ تغيَّرَ، ولا بابَ قديمَ**: كانَ `{ "speed": "20M/5M" }` رقماً حرّاً يكتبُ سقفاً في
+  `radreply` لا تعرفُ البطاقةُ باقتَهُ، فيعودُ كلُّ تحصيلٍ أو تجديدٍ ويقرَؤُا `Plan.Speed`
+  من الباقةِ القديمةِ ويكتبُها فوقَ يدِ المُشغِّلِ. اليومَ تُقرأُ السرعةُ من `Plans` وحدها،
+  و`UpdateSpeedDto.Speed` زالَ من الشجرةِ لا من السلوكِ — لا callersَ غيرَ شاشةِ العملاءِ.
+- **بابانِ لا بابٌ**: `[Authorize(Roles = "Admin")]` و`[HasPermission("clients.speed")]`.
+  الأوَّلُ هو الحاجزُ الفعليُّ لأنَّ المديرَ يتجاوزُ الصفةَ الثانيةَ، والموظفُ — ولو حُمِّلَ
+  `clients.speed` — يُردُّ 403 عندَ مرشِّحِ الدورِ؛ والواجهةُ تُخفي «تغيير السرعةِ» إذا لم
+  يكنْ `isAdmin`، فلا زرٌّ يوعِدُ ثم يُرفَضُ.
+- **كتابةٌ في مكانينِ وتواريخُ لا تُمَسُّ**: `radreply.Mikrotik-Rate-Limit` (`op=':='`) هو
+  السقفُ الحيُّ، و`Subscriptions.PlanId` للاشتراكِ الحاكمِ (`IsActive` ثم `EndDate`
+  تنازليّاً) هو ما تراهُ البطاقةُ. لا `StartDate` ولا `EndDate` ولا `PaidAmount` تتغيَّرُ:
+  هذا إجراءُ سقفٍ لا تجديدٌ، فلا فاتورةَ ولا قبضَ. `planRelabeled` تخبرُ المقرِئَ أنَّ
+  البطاقةَ انتقلتْ باقةً فعلاً، ومنقولاً تُحسَبُ الدورةُ القادمةُ بثمنِ الباقةِ الجديدةِ.
+- **الرفضُ يسمّي نفسَهُ**: لا `planId` أو صفرٌ أو سالبٌ ← 400 «اخترْ باقةً…»، ورقمٌ لا باقةَ
+  بهِ ← 400 ويسمي الرقمَ، وباقةٌ بلا سرعةٍ ← 400 وتسمّي الباقةَ — كلُّها قبلَ أيِّ كتابةٍ،
+  فلا تبقى بطاقةٌ مُسنَدةٌ وسقفٌ قديمٌ.
+- **الفصلُ شرطُ التطبيقِ**: MikroTik يقرَؤُا الحدَّ عندَ مفاوضةِ الجلسةِ، فلا بدَّ من
+  `Kick`. `sessionState` قيمتُهُ من الواقعِ (`Dropped`/`Survived`/`None`/`Unknown`) و
+  `message` ينقلُ قولَ الخادمِ حرفيّاً؛ الشاشةُ لا تخترعُ «تمَّ» حينَ بقيتِ الجلسةُ على
+  سقفِها.
+- **لا يُمسُّ `/api/mikrotik/user/{username}/speed`**: كتابةُ `/ppp secret` وحدهُ لا يمرُّ
+  بها FreeRADIUS، وهي بابٌ كانَ مفتوحاً لـSupport — خارجَ هذا العقدِ وبلا callersَ في
+  الواجهةِ، وملاحظةٌ للمالكِ لا تغييرٌ معه.
+- البواباتُ: `ClientSpeedPlanTests` (٥، منها ٤ صنفُ db وحارسُ انعكاسٍ للبابينِ) و
+  `Clients.test.tsx` (١٨، منها إسنادُ `planId` وإخفاءُ الزرِّ عن الموظفِ).

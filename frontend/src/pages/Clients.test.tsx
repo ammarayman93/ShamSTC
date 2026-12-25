@@ -320,7 +320,26 @@ describe('Clients edit', () => {
         expect(screen.queryByText('تم تحديث التواريخ وتعليق الاشتراك؛ لا جلسة حيّة لفصلها')).toBeNull();
     });
 
-    it('keeps the old rate visible when the speed change left the session alive', async () => {
+    // الدفترُ باقاتٌ لا أرقامٌ: الشاشةُ التي تفتحُ حقلاً حرّاً للسرعةِ تكذبُ على
+    // البطاقةِ، لأنَّ ما يُحفظُ في radreply لا تعرفُ لهُ الباقةُ اسماً.
+    const speedPlans = [
+        { id: 41, name: 'عشرونَ ميغا', speed: '20M/5M', price: 9000, durationDays: 30 },
+        { id: 42, name: 'خمسةٌ ميغا', speed: '5M/5M', price: 4000, durationDays: 30 },
+    ];
+
+    const openSpeedMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+        const username = await screen.findByText('client7');
+        const row = username.closest('tr');
+        expect(row).not.toBeNull();
+        await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+    };
+
+    it('saves the speed as a plan and reads the survived session from the server', async () => {
+        auth.isAdmin = true;
+        const base = api.get.getMockImplementation()!;
+        api.get.mockImplementation(async (url: string) => (url === '/plans'
+            ? { data: { data: speedPlans } }
+            : base(url)));
         // السطرُ في radcheck جديدٌ والاتصالُ الحاليُّ على السقفِ القديمِ: لو قالتِ
         // الشاشةُ «تم حفظ السرعة» وحدها بقِيَ المشتركُ على حدِّه وهو يظنَّهُ صعدَ.
         const survived = 'حُدِّثَ حدُّ السرعةِ في RADIUSِ لكنَّ جلسةَهُ الحيّةَ باقيةٌ لم تُفصلْ';
@@ -334,15 +353,34 @@ describe('Clients edit', () => {
             </MemoryRouter>,
         );
 
-        const username = await screen.findByText('client7');
-        const row = username.closest('tr');
-        expect(row).not.toBeNull();
-        await user.click(within(row as HTMLTableRowElement).getByRole('button'));
+        await openSpeedMenu(user);
         await user.click(await screen.findByRole('menuitem', { name: 'تغيير السرعة' }));
-        await user.click(await screen.findByRole('button', { name: 'حفظ السرعة' }));
 
+        const save = await screen.findByRole('button', { name: 'حفظ السرعة' });
+        expect(save).toBeDisabled();
+        await user.click(await screen.findByRole('combobox', { name: 'الباقة / السرعة' }));
+        await user.click(await screen.findByRole('option', { name: /عشرونَ ميغا/ }));
+        await user.click(save);
+
+        await waitFor(() => expect(api.put).toHaveBeenCalledWith('/clients/7/speed', { planId: 41 }));
         expect(await screen.findByText(survived)).toBeInTheDocument();
         expect(screen.queryByText('تم حفظ السرعة؛ لا توجد جلسة PPP نشطة لفصلها')).toBeNull();
+    });
+
+    it('hides the speed action from an employee who is not the manager', async () => {
+        // الصلاحيةُ الممنوحةُ لا تفتحُ بابَ السقفِ: الخادمُ يردُّ الموظفَ 403، فزرٌّ
+        // يظهرُ ثم يُرفَضُ أصدقُ أن يُخبَّأَ منه.
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openSpeedMenu(user);
+        await screen.findByRole('menuitem', { name: 'إعادة تعيين كلمة المرور' });
+        expect(screen.queryByRole('menuitem', { name: 'تغيير السرعة' })).toBeNull();
+        expect(api.put).not.toHaveBeenCalled();
     });
 
     // الفلاترُ الجديدةُ تُمسَكُ من بطاقتِها العربيةِ لا من ترتيبِها في الشريطِ: لو
