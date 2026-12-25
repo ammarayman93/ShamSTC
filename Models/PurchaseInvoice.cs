@@ -83,5 +83,13 @@ namespace ISPSystem.Models
         public decimal Quantity { get; set; }
         public decimal UnitCost { get; set; }
         public decimal LineTotal { get; set; }
+
+        /// <summary>سعرُ الليرة لحظةَ الشراءِ على هذا السطرِ: سطرٌ ليرِيٌّ وسطَ فاتورةٍ
+        /// دولارِيَّةٍ لا يُقسَمُ على سعرِ الرأسِ. null = سطرٌ قديمٌ بلا لقطةٍ، ولا يُخمَّنُ لهُ سعرٌ.</summary>
+        public decimal? ExchangeRate { get; set; }
+
+        /// <summary>تكلفةُ هذا السطرِ بالليرة كما دُفِعَت يومَها — تدخلُ المتوسطَ المرجَّحَ
+        /// بعملةٍ واحدةٍ، ولا تُعادُ قيمتُها أبداً لأنَّ التاريخَ لا يُعادُ تقييمُه.</summary>
+        public decimal? PriceSyp { get; set; }
     }
 }

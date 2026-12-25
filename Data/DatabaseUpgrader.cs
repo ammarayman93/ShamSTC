@@ -2153,6 +2153,32 @@ namespace ISPSystem.Data
                 AddGoodsCurrencyColumn("ClientOrders", "Currency");
                 AddGoodsCurrencyColumn("Quotations", "Currency");
 
+                // ===== لقطةُ السطرِ: ما وُقّعَ عليهِ لا ما يوازيهِ اليومُ =====
+                // الرأسُ يحفظُ سعرَ صرفِهِ منذُ فصلِ العملتين، أمّا السطرُ ففارغٌ: بطاقةٌ
+                // ليرِيّةُ التكلفةِ وسطَ فاتورةٍ دولارِيّةٍ تُقسَمُ على سعرِ رأسِها، فيُقرأُ
+                // رقمٌ ليرِيٌّ دولاراً. لقطةٌ لكلِّ سطرٍ تجعلُ المتوسطَ المرجَّحَ يدخلُهُ
+                // رقمٌ بعملةٍ واحدةٍ، وتجعلُ الفاتورةَ القديمةَ تُقرأُ كما وُقّعَت لو تغيّرَ
+                // السوقُ. nullable عمداً: السطرُ القديمُ وُقّعَ بلا لقطةٍ، واختراعُ سعرٍ لهُ
+                // اليومَ كذبٌ على الميزانِ — والتاريخُ لا يُعادُ تقييمُهُ أبداً.
+                void AddLineSnapshotColumns(string table)
+                {
+                    if (!TableExists(table)) return;
+                    if (!ColumnExists(table, "ExchangeRate"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN ExchangeRate DECIMAL(18,4) NULL");
+                    if (!ColumnExists(table, "PriceSyp"))
+                        Exec($"ALTER TABLE `{table}` ADD COLUMN PriceSyp DECIMAL(18,2) NULL");
+                }
+
+                AddLineSnapshotColumns("SalesInvoiceItems");
+                AddLineSnapshotColumns("PurchaseInvoiceItems");
+
+                // وسمُ اليدِ على البطاقةِ: سعرٌ كتبَهُ الموظّفُ بيدِهِ لا يُولَدُ من ضربٍ
+                // جارٍ، فلا يعيدُهُ تسجيلُ سعرِ يومٍ جديدٍ إلى حسابٍ. null = لم تَمسّهُ يدٌ
+                // (حالةُ كلِّ بطاقةٍ قبلَ هذا العمودِ)، ولا تُوسَمُ القديمةُ تلقائياً لأنَّ
+                // الوسمَ زعمٌ أنَّ يداً كانت هُنا.
+                if (TableExists("Products") && !ColumnExists("Products", "PriceManualOverride"))
+                    Exec("ALTER TABLE `Products` ADD COLUMN PriceManualOverride TINYINT(1) NULL");
+
                 // لقطةُ التسوية: ما خرج أو دخل في يد الموظف فعلياً، لا ما يوازيه سعرُ
                 // اليوم التالي. بلا هذه الأعمدة يُعكَس السندُ عند الحذف بسعرٍ متحرّك
                 // فيترك في الصندوق فجوةً لا يشرحها سطرٌ في الدفتر.
