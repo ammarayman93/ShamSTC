@@ -3,13 +3,14 @@ import {
     Box, Typography, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
     Button, Dialog, DialogTitle, DialogContent, DialogActions, TextField,
     Grid, Alert, CircularProgress, MenuItem, FormControl, InputLabel, Select, InputAdornment,
-    TablePagination, Autocomplete,
+    TablePagination, Autocomplete, IconButton, Tooltip,
 } from '@mui/material';
-import { Add as AddIcon, Refresh as RefreshIcon } from '@mui/icons-material';
+import { Add as AddIcon, Refresh as RefreshIcon, QrCodeScanner } from '@mui/icons-material';
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { currencySymbol, priced } from '../services/money';
 import MoneyTotals from '../components/MoneyTotals';
+import BarcodeScanner from '../components/BarcodeScanner';
 
 interface Product {
     id: number;
@@ -57,6 +58,7 @@ export default function Sales() {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [scanOpen, setScanOpen] = useState(false);
 
     const [formData, setFormData] = useState({
         productId: '',
@@ -134,6 +136,43 @@ export default function Sales() {
             productId,
             unitSellPrice: p ? p.sellPrice.toString() : formData.unitSellPrice,
         });
+    };
+
+    // المسحُ هنا اختيارٌ للمادةِ لا إضافةُ سطرٍ: قائمةُ /products محمولةٌ حدَّها 500،
+    // فمادةٌ صحيحةٌ خارجَها كانت ستُختارُ ثم تظهرُ في المستطيلٍ فارغةً. تُدرَجُ في
+    // القائمةِ أولاً ثم تُنتقى، لأنَّ العرضَ يقرأُ منها لا من جوابِ الماسحِ وحدَهُ.
+    const onScan = async (code: string) => {
+        setScanOpen(false);
+        setError('');
+        try {
+            const res = await api.get(`/materials/by-barcode/${encodeURIComponent(code)}`);
+            const m = res.data?.data ?? res.data;
+            if (!m?.id) {
+                setError(`لا مادة بالرقم ${code} — اخترها من القائمة أو أمسح بطاقةً أخرى`);
+                return;
+            }
+            if (Number(m.quantity) <= 0) {
+                setError(`«${m.name}» معروفةٌ بالرقم ${code} لكن رصيدها صفرٌ — لا تُباع`);
+                return;
+            }
+            const known = products.some((p) => p.id === m.id);
+            if (!known) {
+                setProducts((prev) => [...prev, {
+                    id: m.id, name: m.name, modelNumber: m.modelNumber,
+                    sellPrice: m.sellPrice, priceCurrency: m.priceCurrency, quantity: m.quantity,
+                }]);
+            }
+            setFormData((prev) => ({
+                ...prev,
+                productId: String(m.id),
+                unitSellPrice: String(m.sellPrice ?? prev.unitSellPrice),
+            }));
+            setSuccess(known
+                ? `«${m.name}» من المسح — متوفر: ${m.quantity}`
+                : `«${m.name}» من المسح — أُدرِجت في القائمة لأنها خارج المحمَّل`);
+        } catch (err: any) {
+            setError(err?.response?.data?.message || `لا مادة بالرقم ${code}`);
+        }
     };
 
     const handleSubmit = async () => {
@@ -283,16 +322,25 @@ export default function Sales() {
                             {error}
                         </Alert>
                     )}
-                    <FormControl fullWidth margin="normal">
-                        <InputLabel>المنتج *</InputLabel>
-                        <Select value={formData.productId} label="المنتج *" onChange={(e) => handleProductChange(e.target.value as string)}>
-                            {products.filter((p) => p.quantity > 0).map((p) => (
-                                <MenuItem key={p.id} value={p.id}>
-                                    {p.name} {p.modelNumber ? `(${p.modelNumber})` : ''} — {priced(p.sellPrice, p.priceCurrency)} — متوفر: {p.quantity}
-                                </MenuItem>
-                            ))}
-                        </Select>
-                    </FormControl>
+                    <Box display="flex" gap={0.5} alignItems="flex-start">
+                        <FormControl fullWidth margin="normal">
+                            {/* بلا labelId لا اسمَ للقارئِ الشاشةِ: خانةٌ تُختارُ منها
+                                المادةُ وتُنطقُ «combobox, empty» لمن يسمعُ لا لمن يرى. */}
+                            <InputLabel id="sale-product-label">المنتج *</InputLabel>
+                            <Select labelId="sale-product-label" id="sale-product-select" value={formData.productId} label="المنتج *" onChange={(e) => handleProductChange(e.target.value as string)}>
+                                {products.filter((p) => p.quantity > 0).map((p) => (
+                                    <MenuItem key={p.id} value={p.id}>
+                                        {p.name} {p.modelNumber ? `(${p.modelNumber})` : ''} — {priced(p.sellPrice, p.priceCurrency)} — متوفر: {p.quantity}
+                                    </MenuItem>
+                                ))}
+                            </Select>
+                        </FormControl>
+                        <Tooltip title="التقاط باركود المادة بالكاميرا">
+                            <IconButton aria-label="التقاط باركود المادة" onClick={() => setScanOpen(true)} sx={{ mt: 1.5 }}>
+                                <QrCodeScanner />
+                            </IconButton>
+                        </Tooltip>
+                    </Box>
 
                     <Grid container spacing={2}>
                         <Grid item xs={6}>
@@ -343,6 +391,8 @@ export default function Sales() {
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            <BarcodeScanner open={scanOpen} onClose={() => setScanOpen(false)} onDetected={onScan} />
         </Box>
     );
 }

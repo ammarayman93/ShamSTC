@@ -2,12 +2,13 @@
 import {
     Box, Typography, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
     Button, IconButton, Dialog, DialogTitle, DialogContent, DialogActions, TextField,
-    Grid, Alert, Chip, CircularProgress, InputAdornment, TablePagination,
+    Grid, Alert, Chip, CircularProgress, InputAdornment, TablePagination, Tooltip,
 } from '@mui/material';
-import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, Refresh as RefreshIcon, Search as SearchIcon } from '@mui/icons-material';
+import { Add as AddIcon, Edit as EditIcon, Delete as DeleteIcon, Refresh as RefreshIcon, Search as SearchIcon, QrCodeScanner } from '@mui/icons-material';
 import api from '../services/api';
 import { useConfirm } from '../components/Confirm';
 import ImageThumbnail from '../components/ImageThumbnail';
+import BarcodeScanner from '../components/BarcodeScanner';
 import { currencyLabel, currencySymbol, priced as priceText } from '../services/money';
 
 interface Product {
@@ -40,6 +41,18 @@ export default function Inventory() {
     const [error, setError] = useState('');
     const [success, setSuccess] = useState('');
     const [submitting, setSubmitting] = useState(false);
+    const [scanOpen, setScanOpen] = useState(false);
+
+    // المسحُ هنا سؤالٌ عن الرقمِ لا مطالعةُ بطاقة: /products يبحثُ في الاسمِ والموديلِ
+    // والسيريال وحدَها (ProductService.cs:31)، فرقمُ باركودٍ لا يظهرُ في أحدِها لا يُوجَدُ
+    // ولو كانَ في الرفِّ — والرسالةُ تقولُ ذلكَ بدلَ أن تَعِدَ بما لا يقع.
+    const onScan = (code: string) => {
+        setScanOpen(false);
+        setError('');
+        setSuccess(`بحثٌ عن «${code}» في الاسمِ أو الموديلِ أو السيريال`);
+        setSearch(code);
+        setPage(0);
+    };
 
     const [formData, setFormData] = useState({
         name: '',
@@ -221,7 +234,18 @@ export default function Inventory() {
                     placeholder="بحث بالاسم أو الموديل أو السيريال..."
                     value={search}
                     onChange={(e) => { setSearch(e.target.value); setPage(0); }}
-                    InputProps={{ startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment> }}
+                    InputProps={{
+                        startAdornment: <InputAdornment position="start"><SearchIcon /></InputAdornment>,
+                        endAdornment: (
+                            <InputAdornment position="end">
+                                <Tooltip title="التقاط بالكاميرا (سيريال أو موديل)">
+                                    <IconButton color="primary" aria-label="التقاط بالكاميرا" onClick={() => setScanOpen(true)}>
+                                        <QrCodeScanner />
+                                    </IconButton>
+                                </Tooltip>
+                            </InputAdornment>
+                        ),
+                    }}
                 />
             </Paper>
 
@@ -244,7 +268,9 @@ export default function Inventory() {
                         {loading ? (
                             <TableRow><TableCell colSpan={9} align="center"><CircularProgress /></TableCell></TableRow>
                         ) : products.length === 0 ? (
-                            <TableRow><TableCell colSpan={9} align="center">لا توجد منتجات</TableCell></TableRow>
+                            // «لا توجد منتجات» كذبٌ عندَ بحثٍ جارٍ: الجوابُ أنَّ لا شيءَ
+                            // يُطابِقُ هذا الرقمَ في الاسمِ والموديلِ والسيريال.
+                            <TableRow><TableCell colSpan={9} align="center">{search.trim() ? `لا منتجٍ باسمٍ أو موديلَ أو سيريالَ يحملُ «${search.trim()}»` : 'لا توجد منتجات'}</TableCell></TableRow>
                         ) : (
                                     products.map((p, idx) => (
                                         <TableRow key={p.id} hover>
@@ -337,6 +363,8 @@ export default function Inventory() {
                     </Button>
                 </DialogActions>
             </Dialog>
+
+            <BarcodeScanner open={scanOpen} onClose={() => setScanOpen(false)} onDetected={onScan} />
         </Box>
     );
 }

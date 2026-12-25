@@ -8,6 +8,7 @@ import { Add, Refresh, Delete, Visibility, Print, ContentCopy, QrCodeScanner } f
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
+import BarcodeScanner from '../components/BarcodeScanner';
 import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, useLatestRate } from '../services/money';
 import { printHtml, receiptHtml } from '../services/printing';
 
@@ -55,6 +56,7 @@ export default function SalesInvoices() {
   const [lines, setLines] = useState<Line[]>([blankLine()]);
   const [scan, setScan] = useState('');
   const [scanBusy, setScanBusy] = useState(false);
+  const [scanOpen, setScanOpen] = useState(false);
   const scanRef = useRef<HTMLInputElement | null>(null);
   const { rate: latestRate } = useLatestRate(form.currency);
   // الصندوقُ المختار هو الجيبُ المدفوعُ منه، فمن يختار صندوقاً ويُرسل تسويةً بعملةٍ
@@ -139,13 +141,19 @@ export default function SalesInvoices() {
 
   // المسحُ يضيف سطراً ولا يفتح بطاقة: الماسحُ يمرّ على عشر بضعفاتٍ في الدقيقة،
   // وكلُّ قفزةٍ إلى بطاقةٍ يعني يدًا على الفأرة في نهاية الطابور.
-  const scanAdd = async () => {
-    const code = scan.trim();
+  // والكاميراُ تُمرَّر رقمَها مباشرةً، لأنَّ تمريرَ حدثِ النقرِ مكانَ الرمزِ كان
+  // يجعلُ «code» كائناً ويعرضُ رسالةَ فشلٍ عن مادةٍ اسمُها [object Object].
+  const scanAdd = async (codeArg?: string) => {
+    const code = (codeArg ?? scan).trim();
     if (!code) return;
     setScanBusy(true);
     try {
       const res = await api.get(`/materials/by-barcode/${encodeURIComponent(code)}`);
       const m = res.data?.data ?? res.data;
+      if (!m?.id) { setError(`لا مادة بالباركود «${code}»`); return; }
+      // قائمةُ الموادِ محمولةٌ حدَّها 200، فمادةٌ خارجُها كانت ستُضافُ سطراً
+      // بلا اسمٍ لأنَّ المستطيلَ يقرأُ منها لا من جوابِ الماسحِ وحدَهُ.
+      setMaterials((prev) => (prev.some((x) => String(x.id) === String(m.id)) ? prev : [...prev, m]));
       setLines((prev) => {
         const at = prev.findIndex((l) => String(l.productId) === String(m.id));
         if (at >= 0) {
@@ -391,7 +399,12 @@ export default function SalesInvoices() {
                   }}
                   helperText="الماسحُ يضيف سطراً ويرفع الكمية إن كانت المادة مذكورة"
                 />
-                <Button onClick={scanAdd} disabled={scanBusy || !scan.trim()}>إضافة</Button>
+                <Tooltip title="التقاط باركود المادة بالكاميرا">
+                  <IconButton aria-label="التقاط باركود المادة" onClick={() => setScanOpen(true)}>
+                    <QrCodeScanner />
+                  </IconButton>
+                </Tooltip>
+                <Button onClick={() => scanAdd()} disabled={scanBusy || !scan.trim()}>إضافة</Button>
               </Box>
             </Grid>
 
@@ -627,6 +640,14 @@ export default function SalesInvoices() {
           <Button onClick={() => setViewOpen(false)}>إغلاق</Button>
         </DialogActions>
       </Dialog>
+
+      {/* فوقَ نافذةِ الفاتورةِ لا داخلَ مستطيلِ المحتوى: نافذةٌ داخلَ نافذةٍ تتقاذفُ
+          معَها التركيز، والكاميرا تُفتَحُ بعدَ الفاتورةِ فتعلوها برتبةِ الطبقة. */}
+      <BarcodeScanner
+        open={scanOpen}
+        onClose={() => setScanOpen(false)}
+        onDetected={(code) => { setScanOpen(false); void scanAdd(code); }}
+      />
     </Box>
   );
 }
