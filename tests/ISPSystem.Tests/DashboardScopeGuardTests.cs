@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text;
+using System.Text.RegularExpressions;
 using Xunit;
 
 // بلا هذا السطرِ يبقى اسمُ الصنفِ في الجامعةِ مجرَّدًا، بينما الجردُ الذي يبنى عليهِ
@@ -84,18 +86,81 @@ public sealed class DashboardScopeGuardTests
     }
 
     /// <summary>
-    /// بوابةُ الجرسِ قائمةُ أدوارٍ لا صلاحيةٌ، فتسبقُ «dashboard.view»: من لا يفتحُ
-    /// الصفحةَ يقرَعُ لهُ الجرسُ في الشريطِ. هذا حارسُ واقعٍ لا قرارِ تصميمٍ — يُذكِّرُ
-    /// بقائهما معاً، فلا تُقلَبُ الواحدةُ على الأخرى بغيرِ علمِ المالكِ (الجرسُ يبقى
-    /// لغيرِ الموظفينَ في الشاشةِ نفسِها).
+    /// الجرسُ صارَ رمزاً في الكتالوجِ لا سمةَ دورٍ تُقارَنُ نصّاً (#15 المرحلة ٣):
+    /// الحاجزُ القديمُ كانَ يُقرِعُ لمن لا يملكُ البابَ نفسَهُ، والكتالوجُ لا يراهُ.
+    /// هذا الحارسُ يُثبِتُ ثلاثةَ أشياءَ معاً — الرمزُ على البابِ، الرمزُ مسمًّى في
+    /// الكتالوجِ (وإلا أسقطَهُ توحيدُ المنحِ بصمتٍ)، والبابُ لم يستقرَّ في مكانٍ آخرَ
+    /// من الملفِ. السلوكُ الحيُّ للرفضِ والقبولِ مقيسٌ على قاعدةٍ رميةٍ في
+    /// BellPermissionTests، فلا يكتفي هذا الحارسُ بوعدِ النصِّ.
     /// </summary>
     [Fact]
-    public void Bell_GateAndPageGate_AreKnownToDiffer()
+    public void Bell_Door_IsGuardedByACatalogCode_NotARoleList()
     {
-        var code = Read("Controllers/DashboardController.cs");
-        Assert.Contains("[Authorize(Roles = \"Admin,Accountant,Support,Employee,Technician,SalesPerson\")]",
+        var file = ReadRaw("Controllers/DashboardController.cs");
+        var code = StripComments(file);
+        var seed = ReadRaw("PermissionSeed.cs");
+
+        // الرمزُ على البابِ، والبابُ خلفَ الرمزِ مباشرةً: صفةٌ تنزِلُ إلى دالةٍ أخرى
+        // تُغلِقُ جرساً وتفتحُ غيرَهُ، فيبقى الحارسُ أخضرَ والشاشةُ مكسورةً.
+        var attr = code.IndexOf("[HasPermission(\"dashboard.notifications\")]", StringComparison.Ordinal);
+        var door = code.IndexOf("GetNotifications()", StringComparison.Ordinal);
+        Assert.True(attr >= 0, "بوابَةُ الجرسِ لم تعدْ برمزِ صلاحيةٍ.");
+        Assert.True(door > attr, "الرمزُ بعدَ البابِ لا قبلَهُ — لا حاجزَ على المنفذِ.");
+        Assert.True(door - attr < 400,
+            "بينَ الرمزِ والبابِ فاصلٌ أكبرُ من تعليقٍ: الرمزُ لغيرِ GetNotifications.");
+
+        // القائمةُ النصّيةُ القديمةُ لا تعيشُ في اللوحةِ: بقاءُها هناك حاجزٌ ثانٍ لا
+        // يراهُ الكتالوجُ ولا تُبطِلُهُ شاشةُ الصلاحياتِ.
+        Assert.DoesNotContain("[Authorize(Roles = \"Admin,Accountant,Support,Employee,Technician,SalesPerson\")]",
             code, StringComparison.Ordinal);
+
+        // الرمزُ مُسمّىً في الكتالوجِ، وإلا مرَّ الحاجزُ على قاعدةٍ لا سطرَ لها فيهِ.
+        Assert.Contains("P(\"dashboard.notifications\"", seed, StringComparison.Ordinal);
+
+        // سياسةُ «Staff» باقيةٌ فوقَ الصنفِ: توكنُ بوابةِ العميلِ يسقطُ قبلَ هذا البابِ،
+        // فالحارسُ لا يُثبِتُ رفضَ العميلِ من نصِّ الصلاحيةِ وحدَهُ.
+        Assert.Contains("[Authorize(Policy = \"Staff\")]", code, StringComparison.Ordinal);
+
+        // واللوحةُ بابٌ آخرُ برمزٍ آخرَ: الجرسُ لم يصرَ مرادفاً للوحةِ ولا ظلّاً لها.
         Assert.Contains("[HasPermission(\"dashboard.view\")]", code, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// SignalR لا تعرفُ وسيطَ MVC، فحاجزُ الصلاحياتِ لا يعملُ داخلَ الجرسِ الفوريِّ:
+    /// بقيَ هناك قائمةُ أدوارٍ نصّيةً. الخطرُ أن تتوسّعَ إحداهما دونَ الأخرى — فيقرَعُ
+    /// الاتصالُ الفوريُّ لمن رُفِعَ عنهُ رمزُ اللوحةِ. اللائحةُ هنا تُستخرَجُ من
+    /// الكتالوجِ نفسِهِ: الإدارةُ تتجاوزُ المنحَ، ومن عداها يدخُلُ بقالبِهِ.
+    /// </summary>
+    [Fact]
+    public void Bell_HubRoleList_EqualsTheRolesHoldingTheCode()
+    {
+        var hub = ReadRaw("Hubs/NotificationHub.cs");
+        var hubMatch = Regex.Match(hub, "\\[Authorize\\(Roles = \"([^\"]+)\"\\)\\]");
+        Assert.True(hubMatch.Success, "فقدَ الجرسُ الفوريُّ قائمةَ أدوارِهِ؟");
+        var hubRoles = hubMatch.Groups[1].Value
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Assert.True(hubRoles.Count >= 6, $"لائحةُ الجرسِ الفوريِّ تقلّصَتْ إلى {hubRoles.Count} دوراً.");
+
+        // الأدوارُ الممنوحةُ فعلياً: كلُّ قالبٍ يحملُ الرمزَ في الكتالوجِ، زائدَ الإدارةِ
+        // التي لا قالبَ لها لأنَّ PermissionService يمرّ Always.
+        var grants = ReadRaw("PermissionSeed.cs");
+        var from = grants.IndexOf("DesiredRoleGrants()", StringComparison.Ordinal);
+        Assert.True(from >= 0, "لا قالبَ أدوارٍ في الكتالوجِ؟");
+        var seeded = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Admin" };
+        foreach (Match block in Regex.Matches(grants[from..],
+                     "\\[\"(?<role>[A-Za-z]+)\"\\]\\s*=\\s*new[^{]*\\{(?<body>[^}]*)\\}", RegexOptions.Singleline))
+        {
+            if (block.Groups["body"].Value.Contains("\"dashboard.notifications\"", StringComparison.Ordinal))
+                seeded.Add(block.Groups["role"].Value);
+        }
+        Assert.True(seeded.Count >= 6, $"الكتالوجُ يمنحُ الجرسَ لـ{seeded.Count - 1} دوراً فقط — أينَ القوالبُ؟");
+
+        var extra = hubRoles.Except(seeded, StringComparer.OrdinalIgnoreCase).OrderBy(r => r, StringComparer.Ordinal);
+        var missing = seeded.Except(hubRoles, StringComparer.OrdinalIgnoreCase).OrderBy(r => r, StringComparer.Ordinal);
+        Assert.True(hubRoles.SetEquals(seeded),
+            "لائحتا الجرسِ افترقتا: فوريٌّ بلا رمزٍ = " + string.Join(", ", extra) +
+            " | رمزٌ بلا فوريٍّ = " + string.Join(", ", missing));
     }
 
     // ==================== عقدُ الفاعلِ في الفواتيرِ ====================

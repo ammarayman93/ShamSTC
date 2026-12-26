@@ -323,9 +323,11 @@ namespace ISPSystem.Controllers
         }
 
         // 🔔 جلب تنبيهات لوحة القيادة الفورية (الاشتراكات، الفواتير، النواقص)
-        // أرقام على مستوى الشركة كلها → للموظفين فقط، لا لتوكن بوابة العميل.
+        // أرقامٌ على مستوى المركزِ والدفترِ → لليدِ الممنوحةِ رمزَ الجرسِ، لا لسمةِ دورٍ
+        // تُقارَنُ نصّاً: بلا الرمزِ رفضٌ (٤٠٣) لا جرسٌ فارغٌ يوهمُ صاحبَهُ أن لا شيءَ
+        // لديهِ، وتوكنُ بوابةِ العميلِ يسقطُ عندَ سياسةِ «Staff» قبلَ هذا البابِ.
         [HttpGet("notifications")]
-        [Authorize(Roles = "Admin,Accountant,Support,Employee,Technician,SalesPerson")]
+        [HasPermission("dashboard.notifications")]
         public async Task<IActionResult> GetNotifications()
         {
             var now = DateTime.Now;

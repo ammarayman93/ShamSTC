@@ -288,6 +288,11 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("settings.manage", "إعدادات النظام", "system"),
                 P("backup.manage", "النسخ الاحتياطي", "system"),
                 P("dashboard.view", "لوحة التحكم", "system"),
+                // الجرسُ بابٌ وحدَهُ لا ظلٌّ للوحةِ: اللوحةُ دفترٌ فيه مالُ المركزِ،
+                // والجرسُ أرقامٌ في شريطٍ أعلى. كانت قائمةُ أدوارٍ نصّيةٌ في رأسِ البابِ
+                // تُقرِعُ لمن لا يفتحُ الصفحةَ، فصارَ الرمزُ يُسمَّى في الكتالوجِ حيثُ
+                // تُسمَّى كلُّ بوابةٍ، ويُمنَحُ حيثُ تُمنَحُ (#15 المرحلة ٣).
+                P("dashboard.notifications", "جرسُ لوحةِ القيادةِ", "system"),
             };
         }
 
@@ -299,6 +304,9 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             ["Employee"] = new[]
             {
                 "dashboard.view",
+                // نافذةُ البيعِ هي من يقبضُ المتأخرَ ويجدّدُ قبلَ الانقطاعِ: ما يُقرَعُ
+                // في الشريطِ هو ما على يدِ صاحبِهِ أن يفعلَهُ اليومَ.
+                "dashboard.notifications",
                 "clients.view", "clients.create", "clients.edit", "clients.renew",
                 "clients.speed", "clients.activate", "clients.status",
                 "clients.password.view", "clients.password.reset",
@@ -322,6 +330,9 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             ["Support"] = new[]
             {
                 "dashboard.view",
+                // دائرةُ الدعمِ تُجيبُ عميلاً يسألُ «لماذا انقطعَ؟» قبلَ أن يفتتحَ
+                // التذكرةَ، فاشتراكٌ يوشكُ أن ينتهيَ خبرٌ يصلُ إليها أولاً.
+                "dashboard.notifications",
                 "clients.view", "clients.edit", "clients.renew", "clients.speed",
                 "clients.suspend", "clients.activate", "clients.status",
                 "clients.password.view", "clients.password.reset",
@@ -345,6 +356,8 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             ["Accountant"] = new[]
             {
                 "dashboard.view",
+                // سندٌ متأخرٌ واجبٌ في دفترِهِ: الجرسُ هنا لا يُقرَعُ على شيءٍ لا يراهُ.
+                "dashboard.notifications",
                 "clients.view",
                 // الدورُ مشرفٌ في BranchScopeService فيكفيهِ ذلك عملياً، والمنحُ مكتوبٌ
                 // هنا لأن الشاشةَ تُسمّي العقدَ: من يرى دفترَ المحاسبةِ كلَّهُ لا يُحجَبُ
@@ -390,7 +403,13 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             // الفنيُّ يملك الهواء: يغيّر التردد ويفصل القطاع ويوصله في الميدان.
             // والتنبيهاتُ إليه لا إلى المدير: هو من يرى الجرسَ ثم يرفعُ يدَهُ عنهُ باسمِه،
             // ومن يطفِئُ جرساً بلا اسمٍ يُنسَبُ إليهِ يُبقِي العطلَ حيّاً في الظلام.
-            ["Technician"] = new[] { "network.monitor", "radio.view", "radio.manage", "radio.alerts", "ptp.view", "ptp.manage" },
+            ["Technician"] = new[] { "dashboard.notifications", "network.monitor", "radio.view", "radio.manage", "radio.alerts", "ptp.view", "ptp.manage" },
+            // بقيةُ قائمةِ الأدوارِ النصّيةِ القديمةِ: «موظفُ المبيعاتِ» يقرَعُ لهُ الجرسُ
+            // في الشريطِ منذُ كانَ الحاجزُ أسماءً، ولا قالبَ لهُ في الكتالوجِ. المنحُ هنا
+            // مقصودٌ لا توليدٌ: الجرسُ وحدَهُ — لا اللوحةُ ولا دفترٌ ولا عمودُ مالٍ —
+            // لأنَّ تحويلَ الحاجزِ إلى رمزٍ يجبُ أن يُبقيَ اليدَ التي تمرُّ اليومَ هي هي،
+            // ولا يفتحَ لها باباً لم تكن تعرفُ أنهُ مفتوحٌ.
+            ["SalesPerson"] = new[] { "dashboard.notifications" },
         };
 
         /// <summary>
