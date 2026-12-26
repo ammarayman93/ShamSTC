@@ -58,7 +58,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("purchases.manage")]
         public async Task<IActionResult> Delete(int id)
         {
             try

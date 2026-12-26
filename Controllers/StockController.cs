@@ -111,7 +111,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("transfer")]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        [HasPermission("stock.transfer")]
         public async Task<IActionResult> Transfer([FromBody] TransferStockDto dto)
         {
             try
@@ -173,7 +173,7 @@ namespace ISPSystem.Controllers
         /// قراءةٌ فقط افتراضياً — لا يُردَم مخزونٌ بطلبٍ عابر، والفحص نفسه هو المطلوب.
         /// </summary>
         [HttpPost("reconcile")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("stock.reconcile")]
         public async Task<IActionResult> Reconcile([FromQuery] bool apply = false, [FromQuery] int take = 500)
         {
             try

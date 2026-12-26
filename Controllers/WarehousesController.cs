@@ -45,7 +45,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("warehouses.manage")]
         public async Task<IActionResult> Create([FromBody] CreateWarehouseDto dto)
         {
             try
@@ -62,7 +62,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("warehouses.manage")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateWarehouseDto dto)
         {
             try

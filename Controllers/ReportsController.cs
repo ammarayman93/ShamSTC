@@ -15,7 +15,8 @@ namespace ISPSystem.backend.Controllers
 {
     [ApiController]
     [Route("api/reports")]
-    [Authorize(Roles = "Admin,Accountant")] // 🔐 تقييد الوصول للتقارير الحساسة فقط للمسؤولين والمحاسبين
+    [Authorize(Policy = "Staff")]
+    [HasPermission("reports.view")] // 🔐 التقاريرُ الحساسةُ لائحةُ أدوارٍ صارت رمزاً: الإدارةُ والمحاسبُ لا غيرُهما
     public class ReportsController : ControllerBase
     {
         private readonly AppDbContext _context;

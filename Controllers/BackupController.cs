@@ -13,7 +13,10 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/backup")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Policy = "Staff")]
+    // سمةُ الدورِ لا تُرى من شاشةِ الصلاحياتِ: صارتِ البوابةُ برمزِ الكتالوجِ، والرمزُ
+    // ممنوحٌ للإدارةِ وحدَها في القوالبِ — فمَن يعبرُ اليومَ هو مَن كانَ يعبرُ بالأمسِ.
+    [HasPermission("backup.manage")]
     public class BackupController : ControllerBase
     {
         private readonly BackupService _backupService;

@@ -89,7 +89,7 @@ namespace ISPSystem.backend.Controllers
 
         // ➕ إضافة باقة إنترنت جديدة (صلاحية Admin فقط)
         [HttpPost]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> Create([FromBody] Plan plan)
         {
             if (plan == null)
@@ -128,7 +128,7 @@ namespace ISPSystem.backend.Controllers
 
         // 🔄 تعديل بيانات باقة الحالية (صلاحية Admin فقط)
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> Update(int id, [FromBody] Plan updatedPlan)
         {
             if (updatedPlan == null)
@@ -176,7 +176,7 @@ namespace ISPSystem.backend.Controllers
         // 1..ن بعدَها: باقاتٌ استُوردت بلا أرقامٍ كانت تتساوى على الصفرِ فيختلطُ
         // مَن فوقَ مَن. لا شيءَ يُكتبُ في السطورِ التي بقيتْ في مقعدِها.
         [HttpPost("{id}/move")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> Move(int id, [FromQuery] string direction = "up")
         {
             if (direction != "up" && direction != "down")
@@ -233,7 +233,7 @@ namespace ISPSystem.backend.Controllers
         // 💡 الحالةُ تُقلَّبُ وحدها: إعادةُ كتابةِ الباقةِ كلِّها من سطرٍ قديمٍ في
         // الشاشةِ كانت تدهسُ ما عدّلَهُ غيرُهُ بعدَ التحميلِ، وهذا كاتبٌ واحدٌ للحقلِ الواحدِ.
         [HttpPost("{id}/active")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> SetActive(int id, [FromQuery] bool value)
         {
             var plan = await _context.Plans.FindAsync(id);
@@ -274,7 +274,7 @@ namespace ISPSystem.backend.Controllers
 
         // ❌ حذف باقة من النظام مع التحقق من الارتباطات
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> Delete(int id)
         {
             var plan = await _context.Plans.FindAsync(id);
@@ -336,7 +336,7 @@ namespace ISPSystem.backend.Controllers
         /// سرعةً حيّةً أو يقطعَ خدمةً.
         /// </summary>
         [HttpPost("{id}/unify-clients")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> UnifyClients(int id, [FromBody] UnifyPlanDto dto)
         {
             dto = dto ?? new UnifyPlanDto();
