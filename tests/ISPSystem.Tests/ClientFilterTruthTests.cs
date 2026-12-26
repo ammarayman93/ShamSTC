@@ -283,6 +283,9 @@ public sealed class ClientFilterTruthTests : IAsyncLifetime
 
         var context = NewContext();
         var cache = new MemoryCache(new MemoryCacheOptions());
+        var branches = new BranchScopeService(context, cache, new HttpContextAccessor());
+        // الفاعلُ هنا بلا هويّةٍ أيضاً، فالقائمةُ تُختبَرُ على الدفترِ كلِّهِ لا على يدِ مَن قبضَ.
+        var actors = new ActorScopeService(branches, new PermissionService(context, cache));
         var radius = new RadiusService(configuration, NullLogger<RadiusService>.Instance);
         var mikroTik = new MikroTikService(
             configuration,
@@ -298,12 +301,12 @@ public sealed class ClientFilterTruthTests : IAsyncLifetime
             context,
             null!,
             radius,
-            new SubscriptionService(context),
+            new SubscriptionService(context, actors),
             null!,
             mikroTik,
             null!,
             null!,
-            new BranchScopeService(context, cache, new HttpContextAccessor()),
+            branches,
             null!,
             null!,
             NullLogger<ClientsController>.Instance);

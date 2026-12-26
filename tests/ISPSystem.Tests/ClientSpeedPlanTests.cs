@@ -252,6 +252,9 @@ public sealed class ClientSpeedPlanTests : IAsyncLifetime
     {
         var context = NewContext();
         var cache = new MemoryCache(new MemoryCacheOptions());
+        var branches = new BranchScopeService(context, cache, new HttpContextAccessor());
+        // بلا هويّةِ موظفٍ يبقى محورُ الفاعلِ واسعاً: المُختبَرُ هنا الباقةُ والسرعةُ.
+        var actors = new ActorScopeService(branches, new PermissionService(context, cache));
         var radius = new RadiusService(_configuration, NullLogger<RadiusService>.Instance);
         var mikroTik = new MikroTikService(
             _configuration,
@@ -267,12 +270,12 @@ public sealed class ClientSpeedPlanTests : IAsyncLifetime
             context,
             new AuditService(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance),
             radius,
-            new SubscriptionService(context),
+            new SubscriptionService(context, actors),
             null!,
             mikroTik,
             null!,
             null!,
-            new BranchScopeService(context, cache, new HttpContextAccessor()),
+            branches,
             null!,
             null!,
             NullLogger<ClientsController>.Instance);

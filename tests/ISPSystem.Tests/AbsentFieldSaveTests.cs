@@ -205,7 +205,10 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
 
         await using (var context = Context())
         {
-            var updated = await new SubscriptionService(context)
+            var cache = new MemoryCache(new MemoryCacheOptions());
+            var branches = new BranchScopeService(context, cache, new HttpContextAccessor());
+            var updated = await new SubscriptionService(context,
+                    new ActorScopeService(branches, new PermissionService(context, cache)))
                 .Update(subscriptionId, new UpdateSubscriptionDto { UserId = clientId, PlanId = planId, Days = 30 });
             Assert.NotNull(updated);
         }

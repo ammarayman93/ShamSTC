@@ -15,8 +15,9 @@ namespace ISPSystem.Tests;
 /// مستخدماً ولا توكنًا ولا قاعدةً، فيقرَأُ النصَّ — وهي نفسُ طريقةِ حارسِ الصلاحياتِ
 /// في هذا المستودعِ: رقمٌ ساقطٌ في شاشةٍ يُكتشَفُ في البناءِ لا عندِ المحاسبِ بعدَ شهرٍ.
 ///
-/// الشقُّ الثاني عقدُ الفاعلِ في «فواتير الاشتراك»: الحقلُ والشرطُ لا يُستنتَجانِ من
-///سلوكٍ بلا قاعدةٍ، بل يُمنَعُ أن يختفيا لأنَّ أحداً أعادَ كتابةَ الاستعلامِ براحةٍ.
+/// الشقُّ الثاني عقدُ الفاعلِ في الدفاترِ الثلاثةِ (الفواتيرُ والاشتراكاتُ والدفعاتُ):
+/// الحقلُ والشرطُ لا يُستنتَجانِ من سلوكٍ بلا قاعدةٍ، بل يُمنَعُ أن يختفيا لأنَّ أحداً
+/// أعادَ كتابةَ الاستعلامِ براحةٍ، ولا يسقطانِ لأنَّ مسارَ إنشاءٍ جديداً نسيَ اليدَ.
 /// </summary>
 public sealed class DashboardScopeGuardTests
 {
@@ -118,20 +119,35 @@ public sealed class DashboardScopeGuardTests
         Assert.Contains("_invoiceService.EnsureVisibleAsync(invoice)", MethodBody(controller, "GetInvoicePdf"),
             StringComparison.Ordinal);
 
-        // الشرطُ نفسُهُ: يدُ الطالبِ أو سطرٌ بلا صاحبٍ.
-        var rule = MethodBody(service, "NarrowByActorAsync");
-        Assert.Contains("CreatedByUserId == null", rule, StringComparison.Ordinal);
-        Assert.Contains("CreatedByUserId == me", rule, StringComparison.Ordinal);
+        // الشرطُ نفسُهُ، لكنهُ لم يعدْ في خدمةِ الفواتيرِ: واسطةٌ واحدةٌ تملكُ العبارةَ
+        // كيلا تُنقَشَ ثلاثَ مرّاتٍ وتنفصلَ. يدُ الطالبِ أو سطرٌ بلا صاحبٍ — لا ثالثَ.
+        var axis = StripComments(Read("Services/ActorScopeService.cs"));
+        Assert.Contains("Expression.Constant((int?)null, typeof(int?))", axis, StringComparison.Ordinal);
+        Assert.Contains("Expression.Constant(me, typeof(int?))", axis, StringComparison.Ordinal);
+        Assert.Contains("Expression.OrElse(ownerless, mine)", axis, StringComparison.Ordinal);
+        // والفواتيرُ تُقرِنُ الواسطةَ بعمودِها نصّاً: إعادةُ تسميةٍ في الخدمةِ تُبطِلُ
+        // الحاجزَ لا الاستعلامَ، فتبقى الشاشةُ واسعةً والرقمُ مكتوماً.
+        Assert.Contains("_actors.NarrowByActorAsync(query, scope, ActorScopeService.InvoicesAll,", service, StringComparison.Ordinal);
+        Assert.Contains("i => i.CreatedByUserId", service, StringComparison.Ordinal);
     }
 
     [Fact]
     public void ActorRule_IsGatedByCatalogPermissionNotByUiFlag()
     {
         var service = StripComments(Read("Services/InvoiceService.cs"));
-        var gate = MethodBody(service, "SeesAllInvoicesAsync");
-        // الدورُ المشرفُ أولاً، ثمَ القدحُ الصريحُ من الكتالوجِ — لا واسمٌ في الواجهةِ.
+        // البوابةُ في الواسطةِ لا في الخدمةِ: قدحٌ من الكتالوجِ بعدَ الدورِ المشرفِ،
+        // وسياقٌ بلا هويّةِ موظفٍ يبقى واسعاً — لا واسمٌ في الواجهةِ يقرّرُ.
+        var gate = MethodBody(StripComments(Read("Services/ActorScopeService.cs")), "SeesAllAsync");
         Assert.Contains("BranchScopeService.IsSupervisorRole(scope.Role)", gate, StringComparison.Ordinal);
-        Assert.Contains("\"invoices.view.all\"", gate, StringComparison.Ordinal);
+        // والقرارُ من الكتالوجِ لا من الشاشةِ: مجموعةُ رموزِ الموظفِ الفعّالةِ تُجلبُ
+        // مرّةً واحدةً للطلبِ ثم يُختبرُ انتماءُ الرمزِ إليها، فالواسطةُ قرأتْ صلاحياتِ
+        // صاحبِ الجلسةِ لا اسمَ دورٍ في الواجهةِ. الحارسُ يسمّي الطرفينِ معاً: لو عادَ
+        // أحدهما شرطاً اسميّاً (دورٌ أو علمٌ) لبقيَ البابُ مفتوحاً ونجا الكودُ من الحارسِ.
+        Assert.Contains("_permissions.GetEffectivePermissionsAsync(scope.UserId.Value)", gate, StringComparison.Ordinal);
+        Assert.Contains("codes.Contains(code)", gate, StringComparison.Ordinal);
+        Assert.Contains("\"invoices.view.all\"", StripComments(Read("Services/ActorScopeService.cs")), StringComparison.Ordinal);
+        // والخدمةُ تسألُ باسمِ الرمزِ لا بسطرٍ منطقيٍّ خاصٍّ بها.
+        Assert.Contains("_actors.SeesAllAsync(scope, ActorScopeService.InvoicesAll)", service, StringComparison.Ordinal);
         Assert.Contains("P(\"invoices.view.all\",", Read("PermissionSeed.cs"), StringComparison.Ordinal);
         // والواجهةُ لا تحملُ القرارَ: بوابةُ القائمةِ تبقى invoices.view كما هي.
         Assert.Contains("[HasPermission(\"invoices.view\")]",
@@ -146,14 +162,58 @@ public sealed class DashboardScopeGuardTests
     [Fact]
     public void HumanInvoiceCreationSites_StampTheActor()
     {
-        var root = RepositoryRoot();
-        var skipped = new Dictionary<string, string>(StringComparer.Ordinal)
-        {
-            ["BillingAutomationJob.cs"] = "تُترَكُ NULL عمداً",
-        };
+        var (sites, missing) = ActorCreationSites("Invoice", "CreatedByUserId",
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                ["BillingAutomationJob.cs"] = "تُترَكُ NULL عمداً",
+            });
 
+        Assert.True(sites >= 7, $"الماسحُ لم يجدْ مساراتِ الإنشاءِ المعروفةَ ({sites})");
+        Assert.Empty(missing);
+    }
+
+    /// <summary>
+    /// الدفعةُ مالٌ في يدٍ لا رقمٌ في جدولٍ: كلُّ سطرِ قبضٍ يُسمِّي قابِضَهُ، وإلا ضاعَ
+    /// مَن يُسألُ عندَ فرقِ الصندوقِ وضاعَ معهُ أساسُ «payments.view.all» — فمنحُ اتساعٍ
+    /// بلا يدٍ على السطرِ منحةٌ على فراغٍ. المسارُ الوحيدُ الذي يخلو منهُ السطرُ عمداً هو
+    /// ما كتبَ سببَهُ، والماسحُ يطلبُ السبَّ لا يكتفي بغيابِ التهمةِ.
+    /// </summary>
+    [Fact]
+    public void HumanPaymentCreationSites_StampTheCustodianHand()
+    {
+        var (sites, missing) = ActorCreationSites("Payment", "CreatedByUserId",
+            new Dictionary<string, string>(StringComparer.Ordinal));
+
+        Assert.True(sites >= 6, $"الماسحُ لم يجدْ مساراتِ القبضِ المعروفةَ ({sites})");
+        Assert.Empty(missing);
+    }
+
+    /// <summary>
+    /// البطاقةُ تُنسَبُ لمَن فعّلَها عندَ الإنشاءِ لا عندَ التجديدِ: التاريخُ يُعرَفُ من
+    /// اللقطةِ والفاتورةِ، واليدُ إن لم تُكتَبْ لحظةَ الميلادِ لم تُعرَفْ بعدها أبداً.
+    /// استيرادُ المشتركين آلافُ سطورٍ بيدٍ واحدةٍ، فهيَ أوجَهُ الحاجةِ للوسمِ لا أقلَّها.
+    /// </summary>
+    [Fact]
+    public void HumanSubscriptionCreationSites_StampTheActivator()
+    {
+        var (sites, missing) = ActorCreationSites("Subscription", "ActivatedByUserId",
+            new Dictionary<string, string>(StringComparer.Ordinal));
+
+        Assert.True(sites >= 3, $"الماسحُ لم يجدْ مساراتِ التفعيلِ المعروفةَ ({sites})");
+        Assert.Empty(missing);
+    }
+
+    /// <summary>
+    /// كنسُ مواقعِ «new {typeName}» في طبقتَيِ الدخولِ والخدماتِ: العددُ والسطورُ التي
+    /// لا تسمي يدَها. الاستثناءاتُ يُطلَبُ سببُها مكتوباً في الملفِ نفسِهِ.
+    /// </summary>
+    private static (int Sites, List<string> Unstamped) ActorCreationSites(
+        string typeName, string column, Dictionary<string, string> skipped)
+    {
+        var root = RepositoryRoot();
+        var needle = $"new {typeName}";
         var sites = 0;
-        var missing = new List<string>();
+        var unstamped = new List<string>();
         foreach (var folder in new[] { "Controllers", "Services" })
         {
             foreach (var file in Directory.GetFiles(Path.Combine(root, folder), "*.cs"))
@@ -162,27 +222,203 @@ public sealed class DashboardScopeGuardTests
                 var raw = File.ReadAllText(file);
                 var code = StripComments(raw);
                 var at = 0;
-                while ((at = code.IndexOf("new Invoice", at, StringComparison.Ordinal)) >= 0)
+                while ((at = code.IndexOf(needle, at, StringComparison.Ordinal)) >= 0)
                 {
                     var start = at;
-                    at += "new Invoice".Length;
-                    // «new InvoiceItem» و«new InvoicePage» ليسا فاتورةً — الحرفُ التالي
-                    // يفصلُ، وإلا عدَّ الماسحُ سطراً لا يوسمُ شيئاً ونقَصَ عددُ المواقع.
+                    at += needle.Length;
+                    // الحرفُ التالي يفصلُ الصنفَ عن اسمٍ يبدأُ بمِثْلِهِ: «new PaymentService»
+                    // ليست دفعةً، و«new SubscriptionRenewal» ليست بطاقةً — وإلا عدَّ الماسحُ
+                    // سطراً لا يوسمُ شيئاً ونقَصَ عددُ المواقعِ الحقيقيةِ.
                     if (at < code.Length && (char.IsLetterOrDigit(code[at]) || code[at] == '_')) continue;
                     var open = code.IndexOf('{', at);
                     if (open < 0) break;
                     var block = code[open..BlockEnd(code, open)];
                     sites++;
-                    if (block.Contains("CreatedByUserId", StringComparison.Ordinal)) continue;
+                    if (block.Contains(column, StringComparison.Ordinal)) continue;
                     if (skipped.TryGetValue(name, out var reason)
                         && raw.Contains(reason, StringComparison.Ordinal)) continue;
-                    missing.Add($"{name}:{LineOf(code, start)}");
+                    unstamped.Add($"{name}:{LineOf(code, start)}");
                 }
             }
         }
 
-        Assert.True(sites >= 7, $"الماسحُ لم يجدْ مساراتِ الإنشاءِ المعروفةَ ({sites})");
-        Assert.Empty(missing);
+        return (sites, unstamped);
+    }
+
+    /// <summary>
+    /// الدفاترُ الثلاثةُ تسألُ محوراً واحداً: لو كتَبَتْ كلُّ خدمةٍ شرطَها لنفسِها
+    /// لَتبايَنَ «ما يراهُ الموظفُ في القائمةِ» و«ما يفتحُهُ بالمعرّفِ المباشرِ»، وهوَ
+    /// الفارقُ بينَ سطرٍ محجوبٍ في الجدولِ وبابٍ مشرَّعٍ في الـAPI. الحارسُ يقرَأُ اسمَ
+    /// الوسيلةِ وقدحَها، فيسقطُ إذا استُبدِلَ المحورُ بشرطٍ يدويٍّ في أيِّ دفترٍ.
+    /// </summary>
+    [Fact]
+    public void ActorAxis_IsSharedByTheThreeRegisters_NotCopiedPerService()
+    {
+        Assert.Contains("services.AddScoped<ActorScopeService>();",
+            ReadRaw("Startup.cs"), StringComparison.Ordinal);
+
+        var subscriptions = Read("Services/SubscriptionService.cs");
+        Assert.Contains("NarrowByActorAsync", MethodBody(subscriptions, "GetAll"), StringComparison.Ordinal);
+        Assert.Contains("SubscriptionsAll", MethodBody(subscriptions, "GetAll"), StringComparison.Ordinal);
+        Assert.Contains("EnsureActorVisibleAsync", MethodBody(subscriptions, "EnsureVisibleAsync"),
+            StringComparison.Ordinal);
+
+        var payments = Read("Services/PaymentService.cs");
+        Assert.Contains("NarrowByActorAsync", MethodBody(payments, "GetAll"), StringComparison.Ordinal);
+        Assert.Contains("PaymentsAll", MethodBody(payments, "GetAll"), StringComparison.Ordinal);
+
+        // والقدحانِ في الكتالوجِ لا في النصِّ وحدَهُ: رمزٌ لا يزرَعُهُ Seedُ لا يُمنَحُ.
+        var catalog = Read("PermissionSeed.cs");
+        Assert.Contains("P(\"subscriptions.view.all\"", catalog, StringComparison.Ordinal);
+        Assert.Contains("P(\"payments.view.all\"", catalog, StringComparison.Ordinal);
+    }
+
+    // ==================== أبوابُ الكتابةِ على البطاقةِ والدفترِ ====================
+
+    /// <summary>
+    /// القائمةُ المحصورةُ بابٌ واحدٌ من سبعةٍ: التجديدُ، وإعادةُ كتابةِ الدورةِ، واليومُ
+    /// المجانيُّ، ورفعُ السقفِ، ودفترُ اللقطاتِ، ومعاينتُها، والتراجعُ عن المالِ — كلُّها
+    /// تلمسُ صفاً يملِكُهُ غيرُهُ برقمٍ يصلُ من الواجهةِ. الحارسُ لا يكتفي برؤيةِ اسمِ
+    /// الوسيلةِ في الملفِ، بل يطلبُها قبلَ أولِ كتابةٍ في الجسمِ: حاجزٌ بعدَ السطرِ
+    /// يرفضُ المعاملةَ ويخلّفُ نصفَها في القاعدةِ، وهو بالضبطِ ما منعَهُ صاحبُ البطاقةِ.
+    /// </summary>
+    [Fact]
+    public void EveryWriteDoorOnACardOrALedger_IsGuardedBeforeItsFirstWrite()
+    {
+        var subs = Read("Services/SubscriptionService.cs");
+        // بطاقةُ الزميلِ لا تُمَدُّ ولا تُعادُ كتابتُها برقمِ عميلٍ في الـAPI.
+        AssertGateBeforeWrite(subs, "RenewWithSnapshotAsync", "EnsureVisibleAsync(sub)", "new SubscriptionRenewal");
+        AssertGateBeforeWrite(subs, "Update", "EnsureVisibleAsync(sub)", "sub.PlanId =");
+        AssertGateBeforeWrite(subs, "GetById", "EnsureVisibleAsync(sub)", null);
+        // والوسيلةُ تُسألُ بقدحِ الكتالوجِ لا بدورِ الطالبِ.
+        Assert.Contains("ActorScopeService.SubscriptionsAll", MethodBody(subs, "EnsureVisibleAsync"),
+            StringComparison.Ordinal);
+
+        var ledger = Read("Services/SubscriptionRenewalService.cs");
+        // الدفترُ يحذفُ سطرَ غيرِهِ، والمعاينةُ ترفضُ، والتراجعُ يبدأُ من المعاينةِ فلا
+        // تُفتَحُ قفلٌ ولا معاملةٌ على لقطةٍ لا يراها صاحبُ الطلبِ.
+        Assert.Contains("HiddenByActorAsync(snaps)", MethodBody(ledger, "ListForClientAsync"),
+            StringComparison.Ordinal);
+        Assert.Contains("SeesAllAsync(scope, ActorScopeService.SubscriptionsAll)",
+            MethodBody(ledger, "HiddenByActorAsync"), StringComparison.Ordinal);
+        AssertGateBeforeWrite(ledger, "PreviewAsync", "EnsureVisibleForCurrentAsync(owner", "DescribeManyAsync");
+        AssertGateBeforeWrite(ledger, "UndoAsync", "PreviewAsync(renewalId)", "BeginTransactionAsync");
+        // والمالُ يُحجَبُ سطراً سطراً قبلَ ردِّ القبضِ: دفعةٌ ثم فاتورةٌ ثم حركةُ الصندوقِ.
+        var drop = MethodBody(ledger, "DropDocumentsAsync");
+        AssertGateBeforeWrite(ledger, "DropDocumentsAsync", "EnsureVisibleForCurrentAsync(payment.CreatedByUserId",
+            "ReverseTransactionAsync");
+        Assert.True(
+            drop.IndexOf("EnsureVisibleForCurrentAsync(invoice.CreatedByUserId", StringComparison.Ordinal)
+            < drop.IndexOf("ReverseTransactionAsync", StringComparison.Ordinal),
+            "الفاتورةُ تُمحى قبلَ حارسِها — الرجوعُ يتركُ سنداً بلا مالٍ أو بالعكسِ.");
+        Assert.Contains("ActorScopeService.PaymentsAll", drop, StringComparison.Ordinal);
+        Assert.Contains("ActorScopeService.InvoicesAll", drop, StringComparison.Ordinal);
+
+        // سقفُ البطاقةِ يُرفعُ كما تُمدُّ: الحارسُ على يدِ المُفعِّلِ قبلَ أيِّ سطرِ رفعٍ.
+        AssertGateBeforeWrite(Read("Services/SpeedBoostService.cs"), "CreateAsync",
+            "EnsureVisibleForCurrentAsync(cardOwner", "_db.SpeedBoosts.Add(boost)");
+
+        // ومن الشاشةِ إلى الخدمةِ: لا بابٌ يكتبُ على البطاقةِ من فوقِ رأسِ الواسطةِ.
+        var clients = Read("Controllers/ClientsController.cs");
+        Assert.Contains("RenewWithSnapshotAsync", MethodBody(clients, "Renew"), StringComparison.Ordinal);
+        AssertGateBeforeWrite(clients, "Activate24h", "EnsureVisibleAsync(sub)", "sub.EndDate =");
+        AssertGateBeforeWrite(clients, "UpdateSubscriptionDates", "EnsureVisibleAsync(sub)", null);
+        Assert.Contains("_renewals.ListForClientAsync", MethodBody(clients, "RenewalSnapshots"),
+            StringComparison.Ordinal);
+        Assert.Contains("_renewals.UndoAsync", MethodBody(clients, "UndoRenewal"), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// الاستثناءُ الذي لا سببَ مكتوباً لهُ ليس استثناءً بل ثغرةٌ أُذِنَ لها بالتراجعِ:
+    /// مسارُ القبضِ يمدُّ البطاقةِ بلا حاجزِ المُفعِّلِ قرارٌ معروفٌ — لا قطعَ لخدمةِ
+    /// مشتركٍ ولا إعادةَ دورةٍ ولا تبديلَ باقةٍ — فبقيَ سببُهُ مطلوباً في الملفِ نفسِهِ.
+    /// زوالُ الشرحِ يُسقِطُ الحارسَ لا الشيفرةَ، فيُعادُ السؤالُ بدلَ أن يُغلَقَ البابُ
+    /// بصمتٍ أو يُفتَحَ من جديدٍ بغيرِ علمِ صاحبِ القرارِ.
+    /// </summary>
+    [Fact]
+    public void PaymentPath_CardExtensionExemption_IsStillNamedInCode()
+    {
+        var payments = ReadRaw("Services/PaymentService.cs");
+        Assert.Contains("استثناءٌ مسمّى سببُهُ", payments, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// القراءةُ لا تُترَكُ واسعةً وراءَ أبوابِ الكتابةِ: دفترُ الدفعاتِ نفسُهُ يُقرَأُ من
+    /// ثلاثةِ أبوابٍ — قائمةُ الدفعاتِ، وكشفُ الماليةِ للطباعةِ، ولوحةُ المالِ — فحصرُ
+    /// واحدٍ منها يتركُ رقمَ زميلٍ يخرجُ في ملفٍ مطبوعٍ يحملُ اسمَ العميلِ وهاتِفَهُ.
+    /// </summary>
+    [Fact]
+    public void PaymentReadPaths_AreAllNarrowedByTheAxis_NotJustTheList()
+    {
+        var list = MethodBody(Read("Services/PaymentService.cs"), "GetAll");
+        Assert.Contains("NarrowByActorAsync", list, StringComparison.Ordinal);
+        Assert.Contains("ActorScopeService.PaymentsAll", list, StringComparison.Ordinal);
+
+        var report = MethodBody(Read("Controllers/FinancialController.cs"), "GetFinancialReport");
+        Assert.Contains("ActorScopeService.PaymentsAll", report, StringComparison.Ordinal);
+        Assert.Contains("ActorScopeService.InvoicesAll", report, StringComparison.Ordinal);
+
+        // والبابُ لا يبني استعلامَهُ الخاصَّ بجنبِ الخدمةِ، وإلا عادَ الحصرُ منسيّاً.
+        Assert.Contains("_service.GetAll", MethodBody(Read("Controllers/PaymentsController.cs"), "GetAll"),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// المجاميعُ الماليةُ تُبنى من الدفاترِ المحصورةِ لا من الجداولِ الخامِ: اللوحةُ
+    /// الماليّةُ والصفحةُ الرئيسيّةُ والجرسُ وإحصاءُ التقاريرِ أربعةُ أبوابٍ تُعرِضُ مالاً،
+    /// وكانَ كلُّها يجمعُ «كلَّ ما في مركزِي» فلا يطابقُ رقمَها سطرٌ في قائمةٍ تحتَها.
+    /// الحارسُ يطلبُ الرمزَينِ في جسمِ البابِ، ويطلبُ معهما القرارَ المعاكسَ مكتوباً:
+    /// عدّاداتُ الاشتراكاتِ والمصروفاتُ تبقى على المركزِ عمداً — الأوّلُ حالةُ خدمةٍ لا
+    /// سطرُ دفترٍ، والثانيُ لا عمودَ يدٍ لهُ ولا رمزَ كتالوجٍ، فحصرُهُ اختراعُ شرطٍ.
+    /// </summary>
+    [Fact]
+    public void MoneyBoards_AggregateFromTheNarrowedLedger_NotTheRawTable()
+    {
+        var financial = MethodBody(Read("Controllers/FinancialController.cs"), "GetFinancialDashboard");
+        Assert.Contains("ActorScopeService.PaymentsAll", financial, StringComparison.Ordinal);
+        Assert.Contains("ActorScopeService.InvoicesAll", financial, StringComparison.Ordinal);
+        // والمصروفاتُ لا تُحصَرُ بيدٍ لأنَّ العمودَ غيرُ موجودٍ: القرارُ يبقى مكتوباً في
+        // الملفِ لا في بالِ مَن كتبَهُ، وإلا قرأَهُ لاحقٌ ثغرةً ونسبةً إلى النسيانِ.
+        Assert.Contains(".Filter(_context.Expenses", financial, StringComparison.Ordinal);
+        Assert.Contains("لا عمودَ «مَن أدخلَ»", ReadRaw("Controllers/FinancialController.cs"),
+            StringComparison.Ordinal);
+
+        var dash = MethodBody(Read("Controllers/DashboardController.cs"), "GetDashboard");
+        Assert.Contains("ActorScopeService.PaymentsAll", dash, StringComparison.Ordinal);
+        Assert.Contains("ActorScopeService.InvoicesAll", dash, StringComparison.Ordinal);
+
+        var stats = MethodBody(Read("Controllers/DashboardController.cs"), "GetStats");
+        Assert.Contains("ActorScopeService.PaymentsAll", stats, StringComparison.Ordinal);
+
+        var bell = MethodBody(Read("Controllers/DashboardController.cs"), "GetNotifications");
+        Assert.Contains("ActorScopeService.InvoicesAll", bell, StringComparison.Ordinal);
+
+        // الشقُّ المعاكسُ من بندِ المالكِ «لا تجعل كلَّ قراءةٍ require actor axis»:
+        // اشتراكاتُ اللوحةِ والجرسِ تُعَدُّ من المركزِ، فظهورُ رمزِ الاشتراكاتِ هنا يعني
+        // أنَّ أحداً وسّعَ الحصارَ إلى حالةِ الخدمةِ فحجبَ عن الموظفِ مَن ينتهي غداً.
+        var dashboardFile = Read("Controllers/DashboardController.cs");
+        Assert.DoesNotContain("ActorScopeService.SubscriptionsAll", dashboardFile, StringComparison.Ordinal);
+        Assert.Contains(".FilterByClient(_context.Subscriptions", bell, StringComparison.Ordinal);
+        Assert.Contains("حالةُ خدمةٍ لا دفترُ مالٍ", ReadRaw("Controllers/DashboardController.cs"),
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// الحاجزُ يسبقُ الكتابةَ أو لا يسبقُها: وجودُهُ في الجسمِ وحدَهُ لا يعني أنَّ الرفضَ
+    /// يقعُ قبلَ الأثرِ، فمَن يقرَأُهُ بعدَ الحفظِ يظنُّ البابَ مغلقاً وهو مخلِّفٌ نصفَ
+    /// معاملةٍ في دفترٍ لا يملِكُهُ.
+    /// </summary>
+    private static void AssertGateBeforeWrite(string source, string method, string gate, string firstWrite)
+    {
+        var body = MethodBody(source, method);
+        var at = body.IndexOf(gate, StringComparison.Ordinal);
+        Assert.True(at >= 0, $"{method}: لا حاجزَ في الجسمِ — عادَ البابُ مفتوحاً برقمٍ يصلُ من الواجهةِ.");
+        if (firstWrite == null) return;
+        var write = body.IndexOf(firstWrite, StringComparison.Ordinal);
+        Assert.True(write >= 0,
+            $"{method}: تغيّرتْ أولُ كتابةٍ في الجسمِ ({firstWrite}) — حدّثِ الحارسَ معها ولا تُسقِطْهُ.");
+        Assert.True(at < write,
+            $"{method}: الحاجزُ بعدَ الكتابةِ — الرفضُ يخلّفُ أثراً في صفٍّ لا يملِكُهُ رافضُهُ.");
     }
 
     // ==================== أدواتُ القراءةِ ====================
@@ -224,11 +460,18 @@ public sealed class DashboardScopeGuardTests
 
     private static string MethodBody(string code, string method)
     {
-        var at = code.IndexOf($" {method}(", StringComparison.Ordinal);
-        Assert.True(at >= 0, $"لم يُعثَر على {method} — تغيَّرَ الاسمُ أم حُذفَ المسارُ؟");
-        var open = code.IndexOf('{', at);
-        Assert.True(open > at, $"لا جسمَ للمنفذِ {method}");
-        return code[open..BlockEnd(code, open)];
+        // الإعلانُ هو الجسم، والنداءُ مجرّدُ ذكرٍ في سطرٍ قبلَهُ: لو أُخذَ أولُ «اسمٍ
+        // ومتّصلِهِ» لكانَ جرمُ «await UndoAsync(...)» هو الجسمَ، فيمرُّ الحارسُ على
+        // فراغٍ ويظنُّ صاحبُهُ أنَّ البابَ محروسٌ. الفاصلةُ المنقوطةُ هي الفرقُ.
+        var at = -1;
+        while (true)
+        {
+            at = code.IndexOf($" {method}(", at + 1, StringComparison.Ordinal);
+            Assert.True(at >= 0, $"لم يُعثَر على {method} — تغيَّرَ الاسمُ أم حُذفَ المسارُ؟");
+            var open = code.IndexOf('{', at);
+            Assert.True(open > at, $"لا جسمَ للمنفذِ {method}");
+            if (!code.AsSpan(at, open - at).Contains(';')) return code[open..BlockEnd(code, open)];
+        }
     }
 
     private static int BlockEnd(string text, int open)

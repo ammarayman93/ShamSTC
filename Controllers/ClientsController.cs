@@ -1222,7 +1222,8 @@ namespace ISPSystem.Controllers
                         PaymentMethod = "Cash",
                         Status = "Completed",
                         Notes = $"تجديد اشتراك — {sub.Plan?.Name} — {sub.Plan?.Speed}",
-                        CashBoxId = receiptBox.Id
+                        CashBoxId = receiptBox.Id,
+                        CreatedByUserId = ActorId
                     };
                     _context.Payments.Add(payment);
                     await _context.SaveChangesAsync();
@@ -1303,6 +1304,7 @@ namespace ISPSystem.Controllers
                     settlementAmount = payment?.SettlementAmount
                 }));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -1332,6 +1334,10 @@ namespace ISPSystem.Controllers
                 if (sub == null)
                     return BadRequest(ApiResponse<string>.Fail(
                         "لا اشتراكَ لهذا العميلِ لتفعيلِهِ — أنشئ باقةً له أولاً ثمَّ فعّلْ 24 ساعة"));
+
+                // يومٌ مجانيٌّ على بطاقةِ زميلٍ كتابةٌ لا خدمةٌ: المقياسُ مقياسُ
+                // الدفترِ، ومن لا يرى البطاقةَ في دفترِهِ لا يُطيلُ عمرَها برقمِ عميلٍ في مسارِ الـAPI.
+                await _subscriptionService.EnsureVisibleAsync(sub);
 
                 sub.EndDate = SubscriptionService.ExtendEndAtNoon(sub.EndDate, 1);
                 sub.IsActive = true;
@@ -1368,6 +1374,7 @@ namespace ISPSystem.Controllers
                     sessionState = sessionState.ToString()
                 }));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
@@ -1483,6 +1490,15 @@ namespace ISPSystem.Controllers
             {
                 return NotFound(ApiResponse<string>.Fail(ex.Message));
             }
+            catch (BranchScopeException)
+            {
+                // المعاينةُ تُسمّي العميلَ والمبلغَ والفاتورةَ والجيبَ، فهي بابُ قراءةٍ
+                // كصفحةِ الدفترِ: تُرفَضُ ٤٠٣ بلا جسدٍ يحملُ رقماً، ويُبقى شاهدٌ في
+                // السجلِّ على يدٍ سألتْ مالَ غيرِها.
+                await _audit.Log("UndoRenewal", "RenewalSnapshot", renewalId,
+                    $"رُفضتْ معاينةُ لقطةِ التجديدِ #{renewalId} خارجَ نطاقِ ({ActorName ?? "بلا هويّة"})", "Warning");
+                throw;
+            }
 
             // الحارسُ على صاحبِ اللقطةِ لا على رقمِها: مركزٌ لا يرى هذا المشتركَ لا
             // يراجعُ مالَهُ ولو عرَفَ الرقمَ.
@@ -1511,8 +1527,16 @@ namespace ISPSystem.Controllers
             {
                 // المحاولةُ المرفوضةُ أثرٌ إداريٌ: من حاولَ محوَ مالٍ بحاجزٍ يحتاجُ شاهداً.
                 await _audit.Log("UndoRenewal", "Client", client.Id,
-                    $"رُفضَ الطلبُ ({ActorName}) على لقطةِ التجديدِ #{renewalId}: {ex.Message}", "Failure");
+                    $"رُفضَ الطلبُ ({ActorName ?? "بلا هويّة"}) على لقطةِ التجديدِ #{renewalId}: {ex.Message}", "Failure");
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+            catch (BranchScopeException)
+            {
+                // رفضُ النطاقِ لا يُختَمُ بـ٥٠٠ ولا يذوبُ في «تعذّرَ التراجعُ»: هو جوابٌ
+                // مختلفٌ («هذا مالُ غيرِكَ») يحتاجُ شاهداً في السجلِّ كما يحتاجُهُ الحاجزُ.
+                await _audit.Log("UndoRenewal", "Client", client.Id,
+                    $"رُفضَ التراجعُ عن لقطةِ التجديدِ #{renewalId} خارجَ نطاقِ ({ActorName ?? "بلا هويّة"})", "Warning");
+                throw;
             }
             catch (Exception ex)
             {
@@ -1899,6 +1923,10 @@ namespace ISPSystem.Controllers
             if (sub == null)
                 return BadRequest(ApiResponse<string>.Fail("لا يوجد اشتراك لهذا العميل"));
 
+            // هذا البابُ يكتبُ تواريخِ البطاقةِ وحالتَها مباشرةً، فبلا مقياسِ الدفترِ
+            // صارَ رقمُ العميلِ في المسارِ مفتاحاً لبطاقةِ زميلٍ لا يراها صاحبُهُ.
+            await _subscriptionService.EnsureVisibleAsync(sub);
+
             if (dto.StartDate.HasValue)
                 sub.StartDate = dto.StartDate.Value;
             if (dto.EndDate.HasValue)
@@ -2208,7 +2236,9 @@ namespace ISPSystem.Controllers
             }
         }
 
-        private string ActorName => User?.Identity?.Name ?? "موظف";
+        // لا يدَ مُختلَقةً في الدفترِ: «موظف» اسمٌ عامٌّ يقرأُهُ المديرُ فيُصدِّقُ أنَّ
+        // إنساناً فعَلَ، والحالُ أنَّ التوكنَ لم يقلْ شيئاً. بلا اسمٍ أصدقُ من بديلٍ.
+        private string ActorName => User?.Identity?.Name;
 
         // ❌ حذف بسيط (من قاعدة البيانات فقط)
         [HttpDelete("{id}")]

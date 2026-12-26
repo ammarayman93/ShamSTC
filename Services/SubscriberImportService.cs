@@ -627,6 +627,15 @@ namespace ISPSystem.Services
                         SkippedExisting = plan.WillSkip
                     };
 
+                    // الاستيرادُ دفعةُ آلافٍ بيدٍ واحدةٍ، فاليدُ تُسمَّى مرةً واحدةً
+                    // بالاسمِ الذي جاءَ من التوكنِ لا من ملفٍ. من يُجرَّدَ من حسابهِ يبقى
+                    // الاسمُ في «CreatedBy» نصّاً والبطاقةُ بلا يدٍ مرقومةٍ — فلا يُنسَبُ
+                    // استيرادٌ لإنسانٍ لا دليلَ على وجودِهِ.
+                    var importerId = await _context.Users.AsNoTracking()
+                        .Where(u => u.Username == user)
+                        .Select(u => (int?)u.Id)
+                        .FirstOrDefaultAsync();
+
                     var importBatch = new SubscriberImportBatch
                     {
                         Batch = plan.Batch,
@@ -692,7 +701,10 @@ namespace ISPSystem.Services
                             // فجراً قبلَ يومِ الانتهاءِ المرسومِ على البطاقةِ بيومٍ.
                             EndDate = SubscriptionService.AtNoon(row.ExpireDate.Value),
                             IsActive = row.AccessAllowed,
-                            Status = row.Status
+                            Status = row.Status,
+                            // البطاقةُ الموردةُ وُلِدَت في هذه الجلسةِ بيدِ مستوردِها،
+                            // فتُوسَمُ بها كبطاقةٍ فُعّلتْ من الشاشةِ لا أقلّ.
+                            ActivatedByUserId = importerId
                         };
                         _context.Subscriptions.Add(row.Subscription);
                     }

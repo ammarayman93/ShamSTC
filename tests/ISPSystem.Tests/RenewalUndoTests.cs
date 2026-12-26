@@ -134,7 +134,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         DateTime renewedEnd;
         await using (var writer = Context())
         {
-            var (sub, snap) = await new SubscriptionService(writer)
+            var (sub, snap) = await Subscriptions(writer)
                 .RenewWithSnapshotAsync(world.ClientId, world.NewPlanId);
             Assert.NotNull(snap);
             renewalId = snap.Id;
@@ -774,10 +774,22 @@ public sealed class RenewalUndoTests : IAsyncLifetime
 
     private AppDbContext Context() => new(_options!, _secrets!);
 
+    /// <summary>
+    /// بلا هويّةِ موظفٍ في التوكنِ يبقى محورُ الفاعلِ واسعاً: المُختبَرُ هنا اللقطةُ
+    /// والرجوعُ، لا مَن فعّلَ البطاقةَ.
+    /// </summary>
+    private SubscriptionService Subscriptions(AppDbContext context)
+    {
+        var cache = new MemoryCache(new MemoryCacheOptions());
+        var branches = new BranchScopeService(context, cache, new HttpContextAccessor());
+        return new SubscriptionService(context, new ActorScopeService(branches, new PermissionService(context, cache)));
+    }
+
     private SubscriptionRenewalService UndoService(AppDbContext context)
     {
         var accessor = new HttpContextAccessor();
-        var branches = new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), accessor);
+        var caches = new MemoryCache(new MemoryCacheOptions());
+        var branches = new BranchScopeService(context, caches, accessor);
         var audit = new AuditService(context, accessor, NullLogger<AuditService>.Instance);
         var cashBoxes = new CashBoxService(context, new AccountingService(context), branches,
             NullLogger<CashBoxService>.Instance, audit);
@@ -788,6 +800,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
         var provisioning = new SubscriptionProvisioningService(radius, mikroTik,
             NullLogger<SubscriptionProvisioningService>.Instance);
         return new SubscriptionRenewalService(context, cashBoxes, provisioning, audit,
+            new ActorScopeService(branches, new PermissionService(context, caches)),
             NullLogger<SubscriptionRenewalService>.Instance);
     }
 
@@ -917,7 +930,7 @@ public sealed class RenewalUndoTests : IAsyncLifetime
     private async Task<(SubscriptionRenewal Snapshot, Subscription Sub)> RenewAsync(
         AppDbContext context, World world, int planId, decimal amount)
     {
-        var (sub, snap) = await new SubscriptionService(context).RenewWithSnapshotAsync(world.ClientId, planId);
+        var (sub, snap) = await Subscriptions(context).RenewWithSnapshotAsync(world.ClientId, planId);
         Assert.NotNull(snap);
 
         var invoice = new Invoice

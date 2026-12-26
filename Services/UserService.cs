@@ -536,6 +536,10 @@ namespace ISPSystem.Services{
                 await _context.SaveChangesAsync();
 
                 // 2. إنشاء الاشتراك
+                // يدٌ واحدةٌ على السطورِ الثلاثةِ الجديدةِ: مَن أدخلَ مشتركاً من الشاشةِ
+                // هو مَن فعّلَ بطاقَتَهُ وأصدرَ فاتورتَها وقبَضَ مالَها، فتُقرَأُ المرّةُ
+                // من التوكنِ مرةً وتُكتَبُ حيثَ يجبُ أن تُعرَفَ كلُّ سطرٍ عليها.
+                var actor = _branches.CurrentUserId();
                 var subscription = new Subscription
                 {
                     ClientId = client.Id,
@@ -544,7 +548,8 @@ namespace ISPSystem.Services{
                     EndDate = endDate,
                     IsActive = true,
                     Status = "Active",
-                    PaidAmount = price
+                    PaidAmount = price,
+                    ActivatedByUserId = actor
                 };
                 _context.Subscriptions.Add(subscription);
                 await _context.SaveChangesAsync();
@@ -564,7 +569,7 @@ namespace ISPSystem.Services{
                     IsPaid = true,
                     PaidAt = DateTime.Now,
                     Status = "Paid",
-                    CreatedByUserId = _branches.CurrentUserId()
+                    CreatedByUserId = actor
                 };
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();
@@ -578,7 +583,8 @@ namespace ISPSystem.Services{
                     Amount = price,
                     Date = DateTime.Now,
                     PaymentMethod = dto.PaymentMethod ?? "Cash",
-                    Status = "Completed"
+                    Status = "Completed",
+                    CreatedByUserId = actor
                 };
                 _context.Payments.Add(payment);
                 await _context.SaveChangesAsync();

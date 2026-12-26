@@ -60,8 +60,13 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
     /// <summary>
     /// المُقيَّدُ يدفعُ رحلةَ صلاحياتِ المراكزِ الإضافيةِ فوقَ لوحةِ المالك: القراءةُ الثانيةُ
     /// في النطاقِ لا في الشاشة، فلا تُدمَجُ بشيءٍ مِمّا فوقَها.
+    ///
+    /// وثلاثُ رحلاتٍ فوقَ ذلكَ لمحورِ الفاعلِ، مقيسةٌ 2026-12-26: صفُّ الموظفِ، ثم قواعدُ
+    /// دورِهِ، ثم قواعدُ استثنائِهِ — مرّةً واحدةً للطلبِ كلِّهِ رغم أنَّ اللوحةَ تسألُ
+    /// محوَرَينِ (الدفعَ ثم الفواتيرَ)، لأنَّ مجموعةَ الرموزِ محفوظةٌ في «ActorScopeService»
+    /// بعمرِ الطلبِ. لو عادَت تتضاعفُ لكلِّ رمزٍ لكانَ السقفُ 16، وهو كسرٌ لا سِعرٌ.
     /// </summary>
-    private const int RestrictedDashboardRoundCeiling = 12;
+    private const int RestrictedDashboardRoundCeiling = 15;
 
     private readonly string _serverConnectionString;
     private readonly string _databaseName;
@@ -168,6 +173,7 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
                 .Options,
             _secrets!);
 
+        var branches = new BranchScopeService(db, cache, new HttpContextAccessor { HttpContext = http });
         // SystemSettingService وAlertService يبنيانِ نطاقاً لكلِّ قراءةٍ كما في الإنتاج،
         // فالأمانةُ أن يُقرأا من مصنعِ النطاقاتِ لا من يدٍ يدوية.
         var controller = new DashboardController(
@@ -175,7 +181,8 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
             new MikroTikService(config, NullLogger<MikroTikService>.Instance, db, cache,
                 new RouterCircuitBreaker(config, NullLogger<RouterCircuitBreaker>.Instance)),
             new RadiusService(config, NullLogger<RadiusService>.Instance),
-            new BranchScopeService(db, cache, new HttpContextAccessor { HttpContext = http }),
+            branches,
+            new ActorScopeService(branches, new PermissionService(db, cache)),
             provider.GetRequiredService<SystemSettingService>(),
             provider.GetRequiredService<AlertService>(),
             NullLogger<DashboardController>.Instance)
@@ -267,7 +274,10 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
         var m = await MeasureAsync(c => c.GetNotifications(), _restrictedUserId, "Employee");
         using var doc = JsonDocument.Parse(m.Json);
         Assert.True(doc.RootElement.GetArrayLength() <= 3, m.Json);
-        Assert.True(m.Rounds <= 8, m.Blame("جرسُ اللوحةِ", 8));
+        // تسعٌ بعدَ محورِ الفاعلِ، مقيسةٌ 2026-12-26: ثلاثٌ منها قرارُ الاتساعِ (صفُّ
+        // الموظفِ، قواعدُ دورِهِ، قواعدُ استثنائِهِ) لرمزٍ واحدٍ تطلبُهُ الجرسُ، لا لكلِّ
+        // بندٍ من بنودِها — وإلا كانَ العددُ يمشي مع طولِ القائمةِ لا مع بابٍ واحدٍ.
+        Assert.True(m.Rounds <= 9, m.Blame("جرسُ اللوحةِ", 9));
     }
 
     [MySqlFact]

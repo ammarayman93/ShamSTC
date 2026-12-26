@@ -76,6 +76,7 @@ namespace ISPSystem.Services
         private readonly CashBoxService _cashBoxes;
         private readonly SubscriptionProvisioningService _provisioning;
         private readonly AuditService _audit;
+        private readonly ActorScopeService _actors;
         private readonly ILogger<SubscriptionRenewalService> _logger;
 
         public SubscriptionRenewalService(
@@ -83,12 +84,14 @@ namespace ISPSystem.Services
             CashBoxService cashBoxes,
             SubscriptionProvisioningService provisioning,
             AuditService audit,
+            ActorScopeService actors,
             ILogger<SubscriptionRenewalService> logger)
         {
             _context = context;
             _cashBoxes = cashBoxes;
             _provisioning = provisioning;
             _audit = audit;
+            _actors = actors;
             _logger = logger;
         }
 
@@ -101,7 +104,46 @@ namespace ISPSystem.Services
                 .OrderByDescending(r => r.Id)
                 .Take(Math.Clamp(take, 1, 200))
                 .ToListAsync();
+
+            // اللقطاتُ دفترٌ ماليٌّ كالفواتيرِ: سطرٌ يسمّي فاتورةً وقبضاً واسمَ جيبٍ،
+            // فلا يُعرَضُ على يدٍ لا تملِكُ البطاقةَ التي وُلِدَ منها. والحذفُ هنا سطرٌ
+            // من القائمةِ لا رفضُ الصفحةِ: لوحةُ العميلِ تظلُّ تفتحُ لصاحبِها.
+            var hidden = await HiddenByActorAsync(snaps);
+            if (hidden.Count > 0)
+                snaps = snaps.Where(r => !hidden.Contains(r.Id)).ToList();
+
             return await DescribeManyAsync(snaps);
+        }
+
+        /// <summary>
+        /// أيُّ لقطةٍ على بطاقةٍ لا يراها صاحبُ الطلبِ؟ السؤالُ على البطاقةِ لا على
+        /// «PerformedBy»: اسمُ الزرِّ نصٌّ حرٌّ، واليدُ المرقومةُ في الاشتراكِ هي العقدُ
+        /// الذي تُقاسُ بهِ القائمةُ والسطرُ معاً.
+        /// </summary>
+        private async Task<HashSet<int>> HiddenByActorAsync(List<SubscriptionRenewal> snaps)
+        {
+            var hidden = new HashSet<int>();
+            if (snaps.Count == 0) return hidden;
+
+            var scope = await _actors.CurrentScopeAsync();
+            if (await _actors.SeesAllAsync(scope, ActorScopeService.SubscriptionsAll)) return hidden;
+
+            var subIds = snaps.Select(s => s.SubscriptionId).Distinct().ToList();
+            var owners = await _context.Subscriptions.AsNoTracking()
+                .Where(s => subIds.Contains(s.Id))
+                .Select(s => new { s.Id, s.ActivatedByUserId })
+                .ToDictionaryAsync(s => s.Id, s => s.ActivatedByUserId);
+
+            foreach (var snap in snaps)
+            {
+                // بطاقةٌ مُحِيَت: لا يدَ تُسألُ، فيبقى السطرُ ليُقرَأَ سببُ المنعِ لا
+                // ليختفيَ صفٌّ كانَ مالاً.
+                if (!owners.TryGetValue(snap.SubscriptionId, out var owner)) continue;
+                if (!await _actors.IsVisibleAsync(scope, owner, ActorScopeService.SubscriptionsAll))
+                    hidden.Add(snap.Id);
+            }
+
+            return hidden;
         }
 
         public async Task<SubscriptionRenewalRow> PreviewAsync(int renewalId)
@@ -109,6 +151,19 @@ namespace ISPSystem.Services
             var snap = await _context.SubscriptionRenewals.AsNoTracking()
                 .FirstOrDefaultAsync(r => r.Id == renewalId);
             if (snap == null) throw new RenewalUndoException("لا لقطةَ تجديدٍ بهذا الرقمِ.");
+
+            // المعاينةُ تُسمّي العميلَ والمبلغَ ورقمَ الفاتورةِ واسمَ الصندوقِ، فهي
+            // قراءةُ دفترٍ لا استعلامُ حالةٍ: رقمُ اللقطةِ في مسارِ الـAPI لا يفتحُ ما
+            // حجبتهُ القائمةُ، والرفضُ يسبقُ أيَّ سطرٍ لأنَّ فشلَ التحققِ لا يُكشفُ فيهِ
+            // مالُ غيرِهِ.
+            var owner = await _context.Subscriptions.AsNoTracking()
+                .Where(s => s.Id == snap.SubscriptionId)
+                .Select(s => s.ActivatedByUserId)
+                .FirstOrDefaultAsync();
+            if (owner.HasValue)
+                await _actors.EnsureVisibleForCurrentAsync(owner,
+                    ActorScopeService.SubscriptionsAll, "لقطةُ التجديدِ هذهِ");
+
             return (await DescribeManyAsync(new List<SubscriptionRenewal> { snap }))[0];
         }
 
@@ -140,6 +195,12 @@ namespace ISPSystem.Services
                     .FirstOrDefaultAsync();
                 if (sub == null)
                     throw new RenewalUndoException("الاشتراكُ الذي جدّدهُ هذا السطرُ لم يعدْ موجوداً — لا شيءَ يُرجَعُ إليهِ.");
+
+                // إذنُ الرجوعِ كإذنِ اللمسِ: البطاقةُ تُراجَعُ بمقياسِ صاحبِها لا برقمِ
+                // اللقطةِ، فلو مرَّ التراجعُ بمعرّفٍ وحدهُ لكانَ «Undo» بابَ كتابةٍ
+                // مفتوحاً على ما حجبتهُ القائمةُ.
+                await _actors.EnsureVisibleForCurrentAsync(sub.ActivatedByUserId,
+                    ActorScopeService.SubscriptionsAll, "الاشتراكُ المتراجَعُ عن تجديدِهِ");
 
                 await EnsureStillTheLatestAsync(snap);
                 EnsureUntouched(sub, snap);
@@ -188,7 +249,7 @@ namespace ISPSystem.Services
 
                 snap.Status = "Undone";
                 snap.UndoneAt = DateTime.Now;
-                snap.UndoneBy = string.IsNullOrWhiteSpace(actor) ? "موظف" : actor;
+                snap.UndoneBy = string.IsNullOrWhiteSpace(actor) ? null : actor;
                 snap.UndoNotes = Truncate(
                     (string.IsNullOrWhiteSpace(reason) ? "" : $"سببٌ: {reason}؛ ") + string.Join("؛ ", warnings), 600);
                 await _context.SaveChangesAsync();
@@ -253,6 +314,23 @@ namespace ISPSystem.Services
 
         private async Task DropDocumentsAsync(SubscriptionRenewal snap, int? userId)
         {
+            // المالُ يُقرَؤُ ويُحكَسُ قبلَ أيِّ حركةٍ على الصندوقِ: يدٌ لا تملكُ سطرَ
+            // الفاتورةِ لا يمشي نصفَ معاملةٍ ثم تُوقِفُها الصلاحياتُ — الحواجزُ
+            // تُقرأُ قبلَ أيِّ كتابةٍ، وهو عقدُ هذهِ الصفحةِ لا استثناءٌ فيه.
+            Payment payment = null;
+            if (snap.PaymentId.HasValue)
+                payment = await _context.Payments.FirstOrDefaultAsync(p => p.Id == snap.PaymentId.Value);
+            if (payment != null)
+                await _actors.EnsureVisibleForCurrentAsync(payment.CreatedByUserId,
+                    ActorScopeService.PaymentsAll, "الدفعةُ المرادُ محوُها");
+
+            Invoice invoice = null;
+            if (snap.InvoiceId.HasValue)
+                invoice = await _context.Invoices.FirstOrDefaultAsync(i => i.Id == snap.InvoiceId.Value);
+            if (invoice != null)
+                await _actors.EnsureVisibleForCurrentAsync(invoice.CreatedByUserId,
+                    ActorScopeService.InvoicesAll, "الفاتورةُ المرادُ محوُها");
+
             if (snap.CashTransactionId.HasValue)
             {
                 var alreadyReversed = await _context.CashBoxTransactions
@@ -266,27 +344,19 @@ namespace ISPSystem.Services
                 }
             }
 
-            if (snap.PaymentId.HasValue)
-            {
-                var payment = await _context.Payments.FirstOrDefaultAsync(p => p.Id == snap.PaymentId.Value);
-                if (payment != null) _context.Payments.Remove(payment);
-            }
+            if (payment != null) _context.Payments.Remove(payment);
 
-            if (snap.InvoiceId.HasValue)
+            if (invoice != null)
             {
-                var invoice = await _context.Invoices.FirstOrDefaultAsync(i => i.Id == snap.InvoiceId.Value);
-                if (invoice != null)
-                {
-                    var others = await _context.Payments.AnyAsync(p =>
-                        p.InvoiceId == invoice.Id && (!snap.PaymentId.HasValue || p.Id != snap.PaymentId.Value));
-                    if (others)
-                        throw new RenewalUndoException(
-                            $"فاتورةُ هذا التجديدِ {invoice.InvoiceNumber} عليها دفعاتٌ غيرُ دفعَتِهِ — لا تُمحى بغيرِ مالِها.");
-                    if (await _context.InvoiceItems.AnyAsync(i => i.InvoiceId == invoice.Id))
-                        throw new RenewalUndoException(
-                            $"فاتورةُ هذا التجديدِ {invoice.InvoiceNumber} فيها بنودٌ — هذا ليسَ سندَ تجديدٍ صافٍ.");
-                    _context.Invoices.Remove(invoice);
-                }
+                var others = await _context.Payments.AnyAsync(p =>
+                    p.InvoiceId == invoice.Id && (!snap.PaymentId.HasValue || p.Id != snap.PaymentId.Value));
+                if (others)
+                    throw new RenewalUndoException(
+                        $"فاتورةُ هذا التجديدِ {invoice.InvoiceNumber} عليها دفعاتٌ غيرُ دفعَتِهِ — لا تُمحى بغيرِ مالِها.");
+                if (await _context.InvoiceItems.AnyAsync(i => i.InvoiceId == invoice.Id))
+                    throw new RenewalUndoException(
+                        $"فاتورةُ هذا التجديدِ {invoice.InvoiceNumber} فيها بنودٌ — هذا ليسَ سندَ تجديدٍ صافٍ.");
+                _context.Invoices.Remove(invoice);
             }
         }
 

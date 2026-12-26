@@ -151,6 +151,11 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("clients.renew.undo", "تراجع عن تجديد اشتراك", "clients"),
 
                 P("subscriptions.view", "عرض الاشتراكات", "subscriptions"),
+                // البطاقةُ تُولَدُ بيدٍ، فمن لا يملكُ الاتساعَ يقرَأُ بطاقاتِهِ وبطاقاتِ
+                // ما قبلَ العمودِ (NULL). الدورُ المشرفُ يكفيهِ عمليّاً، والكودُ مكتوبٌ
+                // لأنَّ شاشةَ الصلاحياتِ تُسمّي العقدَ: يُمنَحُ لمشرفِ دعمٍ أو لمديرِ فرعٍ
+                // بلا رفعِهِ إلى دورِ المحاسبِ كلِّهِ.
+                P("subscriptions.view.all", "عرض كل الاشتراكات لا اشتراكات تفعيله فقط", "subscriptions"),
                 P("subscriptions.create", "تفعيل اشتراك جديد", "subscriptions"),
                 P("subscriptions.edit", "تعديل الاشتراك", "subscriptions"),
 
@@ -211,6 +216,9 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("invoices.create", "إنشاء فاتورة", "accounting"),
                 P("invoices.pay", "سداد فاتورة", "accounting"),
                 P("payments.view", "عرض الدفعات", "accounting"),
+                // الدفعةُ سطرُ مالٍ بيدٍ قبضَت، فلا يُقرأُ دفترُ القيبانِ إلا بمنحٍ
+                // صريحٍ أو بدورٍ مشرفٍ — كما في الفواتيرِ والاشتراكاتِ سواءً.
+                P("payments.view.all", "عرض كل الدفعات لا دفعات قبضه فقط", "accounting"),
                 P("payments.create", "تسجيل دفعة", "accounting"),
                 P("cashboxes.view", "عرض الصناديق", "accounting"),
                 P("cashboxes.manage", "إدارة الصناديق والحركات", "accounting"),
@@ -342,7 +350,7 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // هنا لأن الشاشةَ تُسمّي العقدَ: من يرى دفترَ المحاسبةِ كلَّهُ لا يُحجَبُ
                 // عنهُ سطرٌ لأنَّهُ لم يفعّلْهُ.
                 "invoices.view", "invoices.view.all", "invoices.create", "invoices.pay",
-                "payments.view", "payments.create",
+                "payments.view", "payments.view.all", "payments.create",
                 "cashboxes.view", "cashboxes.manage", "cashboxes.settle",
                 "settlements.view",
                 "quotations.view", "quotations.manage",
@@ -361,7 +369,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // يضيفُ رؤيةً لأحدٍ لم يرَ، بل يُخرجُ ما يراهُ أصلًا من النظامِ إلى يده.
                 "analytics.export",
                 "plans.view",
-                "subscriptions.view",
+                // الدورُ مشرفٌ في BranchScopeService فيكفيهِ ذلك، والكودُ مكتوبٌ هنا
+                // لأنَّ الشاشةَ تُسمّي العقدَ: من يُراجِعُ إيراداتِ الشركةِ لا يُحجَبُ
+                // عنهُ سطرٌ لأنَّهُ لم يفعّلْهُ ولم يقبضْهُ.
+                "subscriptions.view", "subscriptions.view.all",
                 // التحويل فاتورةً يمسّ المخزون والصندوق، وصلاحيات المبيعات موجودة أصلاً هنا
                 "requests.view", "requests.manage",
                 // الرواتب محصورة بالإدارة والمحاسب؛ أجهزة البصمة (بيانات دخولها) للأدمن فقط

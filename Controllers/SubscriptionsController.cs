@@ -82,7 +82,9 @@ namespace ISPSystem.backend.Controllers
                 // تجديد أو إنشاء مع الباقة المختارة — واللقطةُ تُحفظُ مع الحفظَةِ نفسِها
                 var (sub, renewalSnapshot) = await _service.RenewWithSnapshotAsync(dto.UserId, dto.PlanId);
                 if (renewalSnapshot != null)
-                    renewalSnapshot.PerformedBy = User?.Identity?.Name ?? "موظف";
+                    // لا «موظفٌ» عامٌّ في خانةِ اليدِ: الاسمُ من التوكنِ أو يبقى السطرُ
+                    // بلا اسمٍ، فاسمُ الزرِّ ليس دليلاً على مَن ضغطَهُ.
+                    renewalSnapshot.PerformedBy = User?.Identity?.Name;
 
                 // إن طُلبت أيام مخصصة
                 if (dto.Days.HasValue && dto.Days.Value > 0)
@@ -144,7 +146,8 @@ namespace ISPSystem.backend.Controllers
                         PaymentMethod = "Cash",
                         Status = "Completed",
                         Notes = $"تفعيل/تجديد — {plan.Name} — {plan.Speed}",
-                        CashBoxId = receiptBox.Id
+                        CashBoxId = receiptBox.Id,
+                        CreatedByUserId = ActorId
                     };
                     _context.Payments.Add(payment);
                     await _context.SaveChangesAsync();

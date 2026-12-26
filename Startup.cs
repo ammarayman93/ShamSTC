@@ -225,6 +225,10 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.AddScoped<SalesInvoiceService>();
             // نطاق المراكز: تُحلّ مرةً واحدة لكل طلب وتُخبَّأ، فتقرأها الخدمات والكنترولرات معاً.
             services.AddScoped<BranchScopeService>();
+            // محورُ الفاعلِ: عقدٌ واحدٌ للفواتيرِ والاشتراكاتِ والدفعاتِ، يُبنى على نطاقِ
+            // المراكزِ وصلاحياتِ الكتالوجِ — لا يُستنسخُ في كلِّ خدمةٍ لئلا تتباينَ
+            // القائمةُ والسطرُ بمعرّفٍ مباشرٍ (الفجوةُ الشهيرةُ التي تُغلقُ باباً وتفتحُ آخرَ).
+            services.AddScoped<ActorScopeService>();
             services.AddScoped<DeviceControlService>();
             services.AddSingleton<RadiusCoaService>();
             // قاطع الدائرة حالةٌ مشتركة بين الطلبات: راوترٌ ميت يُستثنى مرة، لا يُعاد

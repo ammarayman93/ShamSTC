@@ -67,15 +67,17 @@ namespace ISPSystem.Services
         private readonly AppDbContext _context;
         private readonly CashBoxService _cashBoxes;
         private readonly BranchScopeService _branches;
+        private readonly ActorScopeService _actors;
         private readonly MessagingService _messaging;
         private readonly SubscriptionProvisioningService _provisioning;
 
         public PaymentService(AppDbContext context, CashBoxService cashBoxes, BranchScopeService branches,
-            MessagingService messaging, SubscriptionProvisioningService provisioning)
+            ActorScopeService actors, MessagingService messaging, SubscriptionProvisioningService provisioning)
         {
             _context = context;
             _cashBoxes = cashBoxes;
             _branches = branches;
+            _actors = actors;
             _messaging = messaging;
             _provisioning = provisioning;
         }
@@ -133,6 +135,11 @@ namespace ISPSystem.Services
             var scope = await _branches.CurrentAsync();
             _branches.EnsureVisible(scope, client.BranchId, "العميل");
 
+            // يدُ السطورِ الماليةِ في هذه المعاملة: التوكنُ إن كانَ وراءَ الطلبِ موظفٌ،
+            // وإلا مَن سمّاهُ المُستدعي صراحةً — عاملُ شام كاش يسمّي مَن تولّى الطلبِ.
+            // لا يُترَكُ سطرُ مالٍ بلا يدٍ وهو معروفٌ.
+            var actor = _actors.ActorId ?? userId;
+
             // التحصيل يكتب خمس جهات: تمديد الاشتراك، الفاتورة، الدفعة، حالة العميل،
             // ثم حركة الصندوق وقيدها. كانت تُحفظ على ثلاث SaveChanges متتالية بلا
             // معاملة، فأي انقطاع في الوسط يترك مالاً بلا قيد أو فاتورة مغلقة بلا دفعة.
@@ -184,6 +191,13 @@ namespace ISPSystem.Services
             // تمديد الاشتراك (تحصيل اشتراك) — نفسُ حسابِ التجديد: أيامُ «تفعيل 24
             // ساعة» المعلَّقةُ تُخصَمُ من المدّةِ ثم يُصفَّرُ العدّادُ، وإلا صار التحصيلُ
             // من شاشةِ المالِ باباً خلفياً يُهدي الأيامَ المجانيةَ ولا يقصُّها أبداً.
+            // استثناءٌ مسمّى سببُهُ، لا فجوةٌ: التحصيلُ قبضُ مالٍ مستحقٍّ على بطاقةٍ قد
+            // لا تراهُ يدُ الجابِي في دفترِها، فحاجزُ المُفعِّلِ هنا يردُّ قبضاً صحيحاً
+            // ويُبقِي الدَّينَ مفتوحاً — وهو قرارُ خدمةِ مشتركٍ لا قرارُ صلاحياتٍ، ولا
+            // يقطعُ دورةً ولا يبدّلُ باقةً، إنما يمدُّ بالمدّةِ المدفوعةِ وحدَها.
+            // المحروسُ في هذا المسارِ: المركزُ قبلَ المعاملةِ، ويدُ القابضِ على الفاتورةِ
+            // والدفعةِ، وصندوقُ المركزِ؛ وبابا تعديلِ البطاقةِ التامّانِ — التجديدُ
+            // وإعادةُ كتابةِ الدورةِ — يبقيانِ محجوبينِ بيدِ مَن فعّلَها.
             if (extendSubscription && activeSubscription != null)
             {
                 var planDays = activeSubscription.Plan?.DurationDays ?? 30;
@@ -247,7 +261,7 @@ namespace ISPSystem.Services
                     PaidAt = DateTime.Now,
                     Status = "Paid",
                     Notes = notes ?? "تحصيل اشتراك",
-                    CreatedByUserId = userId
+                    CreatedByUserId = actor
                 };
                 _context.Invoices.Add(invoice);
                 await _context.SaveChangesAsync();
@@ -273,7 +287,8 @@ namespace ISPSystem.Services
                 // وعمودُ «الرقم المرجعي» في دفتر المحاسبة كلُّهم يقرؤونه، فكان يضيع
                 // عند الحفظ فيبقى السطرُ بلا سندٍ عند المطالبة.
                 ReferenceNumber = string.IsNullOrWhiteSpace(referenceNumber) ? null : referenceNumber.Trim(),
-                CashBoxId = box?.Id
+                CashBoxId = box?.Id,
+                CreatedByUserId = actor
             };
 
             _context.Payments.Add(payment);
@@ -394,6 +409,13 @@ namespace ISPSystem.Services
             _branches.EnsureFilter(scope, branchId, "الفرع المطلوب");
             var query = _branches.FilterByClient(_context.Payments, scope,
                 p => p.ClientId, branchId);
+
+            // والمركزُ وحدَهُ لا يفصلُ بين زميلينِ في المكتبِ نفسِه: الدفترُ ماليٌّ،
+            // فسطرُ القيبانِ يعرفُ يدَ مَن قبضَ. من لا يملكُ «payments.view.all» يقرَأُ
+            // قبوضَ نفسِه والسطورَ القديمةَ بلا يدٍ (NULL ظاهرٌ، وإلا صارَ الدفترُ فارغاً
+            // في يدِ من لا ذنبَ لهُ في الترحيلِ).
+            query = await _actors.NarrowByActorAsync(query, scope,
+                ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
 
             return await query
                 .Include(p => p.Client)

@@ -21,18 +21,20 @@ namespace ISPSystem.Controllers
         private readonly MikroTikService _mikroTik;
         private readonly RadiusService _radius;
         private readonly BranchScopeService _branches;
+        private readonly ActorScopeService _actors;
         private readonly SystemSettingService _settings;
         private readonly AlertService _alerts;
         private readonly ILogger<DashboardController> _logger;
 
         public DashboardController(AppDbContext context, MikroTikService mikroTik, RadiusService radius,
-            BranchScopeService branches, SystemSettingService settings, AlertService alerts,
-            ILogger<DashboardController> logger)
+            BranchScopeService branches, ActorScopeService actors, SystemSettingService settings,
+            AlertService alerts, ILogger<DashboardController> logger)
         {
             _context = context;
             _mikroTik = mikroTik;
             _radius = radius;
             _branches = branches;
+            _actors = actors;
             _settings = settings;
             _alerts = alerts;
             _logger = logger;
@@ -128,13 +130,19 @@ namespace ISPSystem.Controllers
                     .OrderByDescending(x => x.Count)
                     .ToListAsync();
 
-                // 4. المالية
-                // الشهرُ نطاقٌ لا دالةٌ على العمود: MONTH(Date)=6 يمنعُ MySQL من استعمالِ
-                // فهرسِ التاريخِ فيمسحُ جدولَ الدفعاتِ كلَّهُ كلَّ فتحِ شاشة، بينما النطاقُ
-                // [أولُ الشهرِ، أولُ التالي) سؤالٌ واحدٌ على الفهرس. والمتساويانِ يُجمَعانِ
-                // في قراءةٍ واحدةٍ لأنَّ «اليومَ» جزءٌ من «الشهرِ» لا جدولٌ غيرُه.
-                var pays = _branches.FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId);
+                // 4. الماليةُ: رقمُ اللوحةِ من دفترِ الدفعاتِ الذي تفتحُهُ القائمةُ لا من
+                // جدولِ الدفعاتِ كلِّه — بطاقةٌ عليا تجمعُ تحصيلَ زميلٍ في المركزِ نفسِهِ
+                // تُقرأُ قراراً مالياً، والصفُّ المحجوبُ في /api/payments لا يسقطُ من
+                // المجموعِ إلا بمحورِهِ لا بمركزِهِ. أمّا عدّاداتُ الاشتراكاتِ فبقيَت على
+                // نطاقِ المركزِ لأنَّ البطاقةَ حالةُ خدمةٍ حيّةٍ لا سطرٌ في دفترٍ (قرارٌ
+                // مكتوبٌ في «ملخّصِ المشتركِ» ومقيّدٌ بالحارسِ).
+                var pays = await _actors.NarrowByActorAsync(
+                    _branches.FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId),
+                    scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
 
+                // الشهرُ نطاقٌ لا دالةٌ على العمود: MONTH(Date)=6 يمنعُ MySQL من استعمالِ
+                // فهرسِ التاريخِ، والنطاقُ [أولُ الشهرِ، أولُ التالي) سؤالٌ على الفهرس،
+                // والمتساويانِ يُجمَعانِ في قراءةٍ واحدةٍ لأنَّ «اليومَ» جزءٌ من «الشهرِ».
                 var revenue = await pays
                     .Where(p => p.Status == "Completed" && p.Date >= monthStart && p.Date < monthEnd)
                     .GroupBy(_ => 1)
@@ -153,8 +161,11 @@ namespace ISPSystem.Controllers
                     .SumAsync(e => (decimal?)(e.BaseAmount ?? e.Amount)) ?? 0m;
 
                 // 5. الفواتير: الثلاثةُ أرقامُها من مسحٍ واحدٍ لجدولٍ واحد — كانَ كلُّ
-                // رقمٍ يسألُ عن «غيرِ المدفوعةِ» من جديد.
-                var invoices = _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId);
+                // رقمٍ يسألُ عن «غيرِ المدفوعةِ» من جديد — ومن دفترِ الفواتيرِ بمحورِهِ:
+                // عدٌّ على سطرٍ يحجبُهُ /api/invoices يقرَعُ جرساً على صفحةٍ لا تُفتَح.
+                var invoices = await _actors.NarrowByActorAsync(
+                    _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId),
+                    scope, ActorScopeService.InvoicesAll, i => i.CreatedByUserId);
 
                 var invoiceStats = await invoices
                     .Where(i => !i.IsPaid)
@@ -267,10 +278,15 @@ namespace ISPSystem.Controllers
 
             // مجموعٌ بلا صفوفٍ لا يُرجع صفراً بل NULL في MySQL، فالتحويل إلى decimal
             // يرفع استثناءً ويقلب اللوحة 500 لأول موظفٍ مركزُه فارغ.
-            var totalRevenue = await _branches
-                .FilterByClient(_context.Payments.AsNoTracking().Where(p => p.Status == "Completed"),
-                    scope, p => p.ClientId)
-                .SumAsync(p => (decimal?)p.Amount) ?? 0m;
+            // والإيرادُ العمرِيُّ من دفترِ الدفعاتِ بمحورِهِ لا من جدولِها: هذا رقمُ
+            // «reports.financial» لكنَّهُ يبقى مجموعَ ما يراهُ صاحبُ الشاشةِ في صفحتِهِ،
+            // فلا يُفتَحُ بابُ التقريرِ بما حجبَهُ بابُ القائمةِ.
+            var payRows = await _actors.NarrowByActorAsync(
+                _branches.FilterByClient(_context.Payments.AsNoTracking().Where(p => p.Status == "Completed"),
+                    scope, p => p.ClientId),
+                scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
+
+            var totalRevenue = await payRows.SumAsync(p => (decimal?)p.Amount) ?? 0m;
 
             // الليرةُ وحدها ما يُجمع: سندٌ من صندوقٍ دولاريٍّ رقمُه «50» يعني خمسَين
             // وعشرين ألف ليرة، وجمعُه كما هو يُنقص المصروفاتَ ويكذبُ على الربح.
@@ -318,6 +334,8 @@ namespace ISPSystem.Controllers
             // الجرسُ يقرّع بما على صاحبه أن يفعل: تنبيهٌ بفواتيرَ لا يراها المُقيَّد
             // رقمٌ على شاشةٍ لا يفتحها. والنافذة والحدّ والمفعّل من لوحة الإعدادات،
             // فلا يُحسب بندٌ ثم يُرمى — الحساب نفسه يُتخطّى حين أُوقف.
+            // وعدُّ المتأخراتِ من دفترِ الفواتيرِ بمحورِهِ: جرسٌ يعدُّ سندَ زميلٍ في
+            // المركزِ يدعُو الموظفَ إلى صفحةٍ لا تُعطِيهِ سطرَها، فتصبحُ الإحالةُ كذبَها.
             var expiryDays = await _settings.ExpiryWarningDaysAsync();
             var lowStockAt = await _settings.LowStockThresholdAsync();
             var showExpiring = await _settings.GetBoolAsync("notify_expiring");
@@ -333,9 +351,12 @@ namespace ISPSystem.Controllers
                     .CountAsync(s => s.IsActive && s.EndDate <= bellWindowEnd && s.EndDate > now)
                 : 0;
 
+            // الاشتراكاتُ في الجرسِ حالةُ خدمةٍ لا دفترُ مالٍ: تُعَدُّ من مركزِهِ كما في
+            // اللوحةِ، أمّا سندُ الفاتورةِ فسطرُ دفترٍ بمحورِهِ.
             var overdueInvoices = showOverdue
-                ? await _branches
-                    .FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId)
+                ? await (await _actors.NarrowByActorAsync(
+                    _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId),
+                    scope, ActorScopeService.InvoicesAll, i => i.CreatedByUserId))
                     .CountAsync(i => !i.IsPaid && i.DueDate < now)
                 : 0;
 

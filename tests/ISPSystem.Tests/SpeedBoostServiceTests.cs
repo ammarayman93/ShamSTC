@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
@@ -322,10 +323,89 @@ public class SpeedBoostServiceTests
         Assert.NotNull(row.EndedAt);
     }
 
+    /// <summary>
+    /// رفعُ السرعةِ لمسةٌ على سقفِ بطاقةٍ لا سطرٌ مستقلٌّ: زميلٌ في المركزِ نفسِهِ لا
+    /// يرى البطاقةَ في دفترِهِ لا يرفعُ حدَّها ولا يقبضُ ثمنَ رفعِها. والحاجزُ يسبقُ
+    /// كلَّ كتابةٍ، فلا يبقى سطرُ رفعٍ ولا قبضٌ ولا radreply مبدَّلاً — فالرفضُ الذي
+    /// يترُكُ نصفاً ليس رفضاً.
+    /// </summary>
+    [MySqlFact]
+    public async Task CreateAsync_RefusesACardOwnedByAColleagueAndWritesNothing()
+    {
+        await using var database = await IsolatedMySql.CreateAsync();
+        await database.CreateRadiusTableAsync();
+        await database.SeedRateAsync("mate-owned-user", "5M/5M");
+
+        int strangerId, clientId;
+        await using (var seed = database.CreateContext())
+        {
+            var branch = new Branch { Code = "BST", Name = "مركزُ الرفعِ", IsActive = true, CreatedAt = DateTime.Now };
+            seed.Branches.Add(branch);
+            await seed.SaveChangesAsync();
+
+            var mate = new User
+            {
+                Username = "mate@boost.test", Password = "not-a-real-hash", FullName = "صاحبُ البطاقةِ",
+                Role = "Employee", Status = "Active", BranchScope = "Assigned", BranchId = branch.Id,
+                CreatedAt = DateTime.Now
+            };
+            var stranger = new User
+            {
+                Username = "stranger@boost.test", Password = "not-a-real-hash", FullName = "الزميلُ الآخرُ",
+                Role = "Employee", Status = "Active", BranchScope = "Assigned", BranchId = branch.Id,
+                CreatedAt = DateTime.Now
+            };
+            seed.Users.AddRange(mate, stranger);
+            var plan = new Plan
+            {
+                Name = "باقةُ الرفعِ", Speed = "20", Price = 100m, DurationDays = 30, IsActive = true
+            };
+            seed.Plans.Add(plan);
+            var client = new Client
+            {
+                Username = "mate-owned-user", Password = "not-a-real-hash", FullName = "مشترِكُ الزميلِ",
+                Phone = "0900000001", Status = "Active", BranchId = branch.Id, CreatedAt = DateTime.Now
+            };
+            seed.Clients.Add(client);
+            await seed.SaveChangesAsync();
+            strangerId = stranger.Id;
+            clientId = client.Id;
+
+            seed.Subscriptions.Add(new Subscription
+            {
+                ClientId = client.Id, PlanId = plan.Id,
+                StartDate = DateTime.Now.AddDays(-5), EndDate = DateTime.Now.AddDays(25),
+                IsActive = true, Status = "Active", PaidAmount = plan.Price,
+                ActivatedByUserId = mate.Id
+            });
+            await seed.SaveChangesAsync();
+        }
+
+        await using (var context = database.CreateContext())
+        {
+            database.ActAs(strangerId);
+            var service = database.CreateService(context);
+            var refused = await Assert.ThrowsAsync<BranchScopeException>(() =>
+                service.CreateAsync(clientId, "20M", 7, 0m, null, strangerId, "stranger"));
+            database.ClearSession();
+            OrdinalText.Has("موظف آخر", refused.Message);
+        }
+
+        // والرفضُ لا يذرُّ: لا رفعٌ في الدفترِ، ولا قبضٌ، ولا سطرُ radreply تحرّكَ.
+        await using (var after = database.CreateContext())
+        {
+            Assert.Equal(0, await after.SpeedBoosts.CountAsync());
+            Assert.Equal(0, await after.Payments.CountAsync());
+            Assert.Equal(0, await after.Invoices.CountAsync());
+        }
+        Assert.Equal("5M/5M", await database.ReadRateAsync("mate-owned-user"));
+    }
+
     private sealed class IsolatedMySql : IAsyncDisposable
     {
         private readonly string _adminConnectionString;
         private readonly string _databaseName;
+        private readonly HttpContextAccessor _http = new();
         private bool _disposed;
 
         private IsolatedMySql(string adminConnectionString, string databaseName,
@@ -388,13 +468,35 @@ public class SpeedBoostServiceTests
         public SpeedBoostService CreateService(AppDbContext context)
         {
             var branches = new BranchScopeService(
-                context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor());
+                context, new MemoryCache(new MemoryCacheOptions()), _http);
             var cashBoxes = new CashBoxService(
                 context, new AccountingService(context), branches, NullLogger<CashBoxService>.Instance,
-                new AuditService(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance));
+                new AuditService(context, _http, NullLogger<AuditService>.Instance));
             var radius = new RadiusService(Configuration, NullLogger<RadiusService>.Instance);
-            return new SpeedBoostService(context, radius, cashBoxes, branches);
+            // يدُ الطلبِ تُقرأُ من accessor واحدٍ مشتركٍ: بلا جلسةٍ تبقى null فيُفتَحُ
+            // المقياسُ — وهذه السطورُ تختبرُ المالَ والقفلَ، والعزلُ يُثبَتُ في اختبارٍ
+            // يجلسُ على مقعدِ موظفٍ آخرَ في المركزِ نفسِه.
+            var actors = new ActorScopeService(branches,
+                new PermissionService(context, new MemoryCache(new MemoryCacheOptions())));
+            return new SpeedBoostService(context, radius, cashBoxes, branches, actors);
         }
+
+        /// <summary>
+        /// جلسةٌ محقونةٌ قبلَ النداءِ: النطاقُ والفاعلُ يُسمَعانِ من التوكنِ، وبلا
+        /// محقونٍ يبقى البابُ مفتوحاً فيخضرُّ الإثباتُ بلا سببٍ.
+        /// </summary>
+        public void ActAs(int userId)
+        {
+            var identity = new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+                new Claim(ClaimTypes.Name, $"staff-{userId}"),
+                new Claim(ClaimTypes.Role, "Employee"),
+            }, "TestAuth");
+            _http.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        }
+
+        public void ClearSession() => _http.HttpContext = null;
 
         public async Task CreateRadiusTableAsync()
         {

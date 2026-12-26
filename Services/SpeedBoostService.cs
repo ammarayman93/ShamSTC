@@ -39,6 +39,7 @@ namespace ISPSystem.Services
         private readonly RadiusService _radius;
         private readonly CashBoxService _cashBoxes;
         private readonly BranchScopeService _branches;
+        private readonly ActorScopeService _actors;
         private readonly MikroTikService _mikroTik;
         private readonly DeviceControlService _control;
         private readonly ILogger<SpeedBoostService> _logger;
@@ -48,7 +49,7 @@ namespace ISPSystem.Services
         private readonly bool _kickSessionOnExpiry;
 
         public SpeedBoostService(AppDbContext db, RadiusService radius, CashBoxService cashBoxes,
-            BranchScopeService branches, IConfiguration configuration = null,
+            BranchScopeService branches, ActorScopeService actors, IConfiguration configuration = null,
             MikroTikService mikroTik = null, DeviceControlService control = null,
             ILogger<SpeedBoostService> logger = null)
         {
@@ -56,6 +57,7 @@ namespace ISPSystem.Services
             _radius = radius;
             _cashBoxes = cashBoxes;
             _branches = branches;
+            _actors = actors;
             _mikroTik = mikroTik;
             _control = control;
             _logger = logger ?? NullLogger<SpeedBoostService>.Instance;
@@ -141,6 +143,17 @@ namespace ISPSystem.Services
                 if (client == null) throw new SpeedBoostRejectionException("العميل غير موجود");
                 _branches.EnsureVisible(await _branches.CurrentAsync(), client.BranchId, "رفع السرعة");
                 if (string.IsNullOrWhiteSpace(client.Username)) throw new SpeedBoostRejectionException("لا اسم مستخدم RADIUS لهذا العميل");
+
+                // سقفُ البطاقةِ يُرفعُ كما تُمدُّ: لمسةٌ على بطاقةٍ لا سطرٌ مستقلٌّ عنها.
+                // من لا يرى البطاقةَ في دفترِهِ لا يرفعُ حدَّها ولا يقبضُ ثمنَ رفعِها،
+                // والحارسُ على يدِ مَن فعَّلَها — العقدُ الواحدُ لا نسخةٌ رابعةٌ تُكتبُ هنا.
+                var cardOwner = await _db.Subscriptions.AsNoTracking()
+                    .Where(s => s.ClientId == client.Id)
+                    .OrderByDescending(s => s.EndDate)
+                    .Select(s => s.ActivatedByUserId)
+                    .FirstOrDefaultAsync();
+                await _actors.EnsureVisibleForCurrentAsync(cardOwner,
+                    ActorScopeService.SubscriptionsAll, "بطاقةُ رفعِ السرعةِ");
 
                 var running = await _db.SpeedBoosts.AsNoTracking()
                     .FirstOrDefaultAsync(b => b.ClientId == clientId && b.Status == "Active");
@@ -254,7 +267,9 @@ namespace ISPSystem.Services
                 PaymentMethod = "Cash",
                 Status = "Completed",
                 Notes = $"رفع سرعة مؤقت — {boost.FromRate} ← {boost.ToRate} حتى {boost.ExpiresAt:yyyy-MM-dd}",
-                CashBoxId = box.Id
+                CashBoxId = box.Id,
+                // يدُ سطرِ الرفعِ هي يدُ المالِ المصاحبِ لهُ، كما في الفاتورةِ أختِها.
+                CreatedByUserId = boost.CreatedBy
             };
             _db.Payments.Add(payment);
             await _db.SaveChangesAsync();

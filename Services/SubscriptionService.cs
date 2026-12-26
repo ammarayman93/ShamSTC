@@ -13,10 +13,12 @@ namespace ISPSystem.Services
     public class SubscriptionService
     {
         private readonly AppDbContext _context;
+        private readonly ActorScopeService _actors;
 
-        public SubscriptionService(AppDbContext context)
+        public SubscriptionService(AppDbContext context, ActorScopeService actors)
         {
             _context = context;
+            _actors = actors;
         }
 
         /// <summary>
@@ -88,7 +90,12 @@ namespace ISPSystem.Services
                 EndDate = EndAtNoon(DateTime.Now, days),
                 IsActive = true,
                 Status = "Active",
-                PaidAmount = plan.Price
+                PaidAmount = plan.Price,
+                // البطاقةُ تُولَدُ بيدٍ، فتُعرَفُ تلك اليدُ في لحظةِ ولادتِها لا في شاشةٍ
+                // تُرسِلُها: المتصفحُ يقولُ ما يشاءُ والتوكنُ هو الشهيدُ الوحيدُ على مَن
+                // فعّلَ. التجديدُ لا يُمسُّ هنا — يدٌ جديدةٌ على بطاقةٍ قائمةٍ سجلٌ مالِيٌّ
+                // (فاتورةٌ ودفعَةٌ ولقطةُ تجديدٍ) يسمّيها، لا محوُ اسمِ مَن فتحَ البطاقةَ.
+                ActivatedByUserId = _actors.ActorId
             };
 
             _context.Subscriptions.Add(sub);
@@ -101,6 +108,9 @@ namespace ISPSystem.Services
         /// <summary>
         /// قائمة الاشتراكات. النطاق يُمرَّر من واجهة الموظّف: مركز الاشتراك هو مركز
         /// عميلِه (لا فرع في جدول الاشتراكات)، والمُقيَّد لا يرى اشتراك جاره.
+        ///
+        /// المركزُ وحدَهُ لا يفصلُ بين زميلينِ في المكتبِ نفسِه، فتُضافُ يدُ مَن فعَّلَ
+        /// فوقَها — والرقمُ الذي تراهُ الشاشةُ هو ما تراهُ نفسُها لا عدّاً خفيّاً.
         /// </summary>
         public async Task<List<Subscription>> GetAll(BranchScope scope = null)
         {
@@ -109,13 +119,31 @@ namespace ISPSystem.Services
                 .Include(s => s.Client)
                 .Include(s => s.Plan);
 
-            if (scope != null && !scope.Unrestricted)
+            if (scope == null)
+                scope = await _actors.CurrentScopeAsync();
+
+            if (!scope.Unrestricted)
             {
                 var ids = scope.BranchIds;
                 q = q.Where(s => s.Client.BranchId != null && ids.Contains(s.Client.BranchId.Value));
             }
 
+            q = await _actors.NarrowByActorAsync(q, scope,
+                ActorScopeService.SubscriptionsAll, s => s.ActivatedByUserId);
+
             return await q.ToListAsync();
+        }
+
+        /// <summary>
+        /// هل يراهُ الطالبُ في دفترِهِ؟ العقدُ كلُّهُ في <see cref="ActorScopeService"/>:
+        /// المشرفُ وصاحبُ «subscriptions.view.all» والسياقُ بلا هويّةٍ يقرَؤونَ الكلّ،
+        /// والباقي يقرَأُ بطاقاتِهِ وبطاقاتِ ما قبلَ العمودِ (NULL ظاهرٌ).
+        /// </summary>
+        public async Task EnsureVisibleAsync(Subscription sub)
+        {
+            if (sub == null) return;
+            await _actors.EnsureActorVisibleAsync(await _actors.CurrentScopeAsync(),
+                sub.ActivatedByUserId, ActorScopeService.SubscriptionsAll, "الاشتراك");
         }
 
         /// <summary>
@@ -145,12 +173,18 @@ namespace ISPSystem.Services
 
             if (sub == null)
             {
-                // لا يوجد اشتراك سابق — إنشاء واحد جديد إن وُجدت باقة
+                // لا يوجد اشتراك سابق — إنشاءٌ جديدٌ لا لمسُ بطاقةِ غيرِهِ، فاليدُ هنا
+                // هي اليدُ التي تُوقِّعُ السطرَ ولا شيءَ يُحجَبُ عنها.
                 if (!newPlanId.HasValue || newPlanId.Value <= 0)
                     throw new Exception("لا يوجد اشتراك سابق — يجب اختيار باقة للتفعيل");
 
                 return (await Subscribe(clientId, newPlanId.Value), null);
             }
+
+            // التجديدُ لمسةٌ على بطاقةٍ لا قراءةٌ، فبابُهُ عقدُ القائمةِ نفسِهِ: مَن
+            // لا يراهُ في دفترِهِ لا يمدُّ يدَهُ إلى تاريخِهِ وحصتِهِ من خلالِ رقمِ
+            // العميلِ في مسارِ الـAPI — الفجوةُ ذاتُها التي أُغلقتْ في Update.
+            await EnsureVisibleAsync(sub);
 
             var snapshot = new SubscriptionRenewal
             {
@@ -234,11 +268,16 @@ namespace ISPSystem.Services
 
         public async Task<Subscription> GetById(int id)
         {
-            return await _context.Subscriptions
+            var sub = await _context.Subscriptions
                 .AsNoTracking()
                 .Include(s => s.Client)
                 .Include(s => s.Plan)
                 .FirstOrDefaultAsync(s => s.Id == id);
+
+            // القائمةُ محروسةٌ والسطرُ وحدَهُ لا يُفتَحُ بمعرّفٍ في شريطِ العنوانِ:
+            // الحارسُ واحدٌ على الطريقينِ وإلا صارَ رقمُ البطاقةِ تذكرةَ مرورٍ.
+            await EnsureVisibleAsync(sub);
+            return sub;
         }
 
         public async Task<Subscription> Update(int id, UpdateSubscriptionDto dto)
@@ -246,6 +285,11 @@ namespace ISPSystem.Services
             var sub = await _context.Subscriptions.FindAsync(id);
             if (sub == null)
                 return null;
+
+            // التعديلُ إعادةُ دورةٍ لا قراءةٌ، فبابُهُ أخطرُ من القائمةِ: فبلا الحاجزِ
+            // صارَ رقمُ البطاقةِ في مسارِ الـAPI تذكرةَ مرورٍ لضبطِ بطاقةِ زميلٍ
+            // وإعادةِ عدِّ حصتِها — والعقدُ واحدٌ على الطريقينِ.
+            await EnsureVisibleAsync(sub);
 
             sub.PlanId = dto.PlanId;
             sub.ClientId = dto.UserId;

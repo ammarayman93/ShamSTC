@@ -26,12 +26,15 @@ namespace ISPSystem.backend.Controllers
         private readonly AppDbContext _context;
         private readonly ExpenseService _expenses;
         private readonly BranchScopeService _branches;
+        private readonly ActorScopeService _actors;
 
-        public FinancialController(AppDbContext context, ExpenseService expenses, BranchScopeService branches)
+        public FinancialController(AppDbContext context, ExpenseService expenses, BranchScopeService branches,
+            ActorScopeService actors)
         {
             _context = context;
             _expenses = expenses;
             _branches = branches;
+            _actors = actors;
         }
 
         // من أدخل السند؟ بلا هذا يُسجَّل المصروف مجهول المُدخِل
@@ -67,9 +70,16 @@ namespace ISPSystem.backend.Controllers
             // والمقارنة على العمود مباشرة بلا .Date لتعمل الفهارس.
             var startOfWeek = today.AddDays(-(((int)today.DayOfWeek + 6) % 7));
 
-            // 1. مجاميع الإيرادات: جولة واحدة على القاعدة بدل ست
-            var pay = await _branches
-                .FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId)
+            // 1. مجاميعُ الإيراداتِ: جولةٌ واحدةٌ على القاعدةِ بدلَ ستٍّ.
+            // والرقمُ يُبنى من دفترِ الدفعاتِ الذي تراهُ هذه اليدُ لا من الجدولِ كلِّه:
+            // من حُجِبَ عنهُ سطرُ زميلِهِ في القائمةِ لا يقرَأُ مجموعَهُ في البطاقةِ
+            // العليا، وإلا كانَ المجموعُ تسريباً بأثرٍ رجعيٍّ لما أغلقتهُ السلسلةُ،
+            // وكانَ «إيرادُ الشهرِ» عدّاً لا يطابقُ أسطُرَ الكشفِ تحتَهُ.
+            var payRows = await _actors.NarrowByActorAsync(
+                _branches.FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId),
+                scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
+
+            var pay = await payRows
                 .GroupBy(p => 1)
                 .Select(g => new
                 {
@@ -110,8 +120,14 @@ namespace ISPSystem.backend.Controllers
 
             // 3. الفواتير: تُعدّ في القاعدة. كانت كل صفوف الجدول تُحمَّل إلى الذاكرة
             // لِيُحسب منها العدد والمبلغ، فتكبر مع كل فاتورة آليّة شهرياً.
-            var inv = await _branches
-                .FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId)
+            // والعددُ من دفترِ الفواتيرِ الذي تُطابقُهُ القائمةُ لا من الجدولِ كلِّه،
+            // كما في «تقريرِ_كشفِ_الحساباتِ» فوقَ — سطرٌ محجوبٌ في /api/invoices لا
+            // يبقَى عدّاً ومبلغاً في بطاقةٍ عليا، وإلا كانَ البابُ رقمُ السطرِ لا اليدُ.
+            var invRows = await _actors.NarrowByActorAsync(
+                _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId),
+                scope, ActorScopeService.InvoicesAll, i => i.CreatedByUserId);
+
+            var inv = await invRows
                 .GroupBy(i => 1)
                 .Select(g => new
                 {
@@ -128,15 +144,23 @@ namespace ISPSystem.backend.Controllers
             var overdueInvoices = inv?.Overdue ?? 0;
             var overdueAmount = inv?.OverdueAmount ?? 0m;
 
-            // 4. الرسم البياني الشهري: التجميع في القاعدة بشهرَي السنة لا بكل الصفوف
-            var revenueByMonth = await _branches
-                .FilterByClient(_context.Payments.AsNoTracking()
+            // 4. الرسمُ البيانيُّ الشهريُّ: التجميعُ في القاعدةِ بشهرَيِ السنةِ لا بكلِّ
+            // الصفوفِ، ومِنَ الدفعاتِ المرئيّةِ وحدها — من حُجِبَت عنهُ دفعةٌ في البطاقةِ
+            // العليا لا يقرَأُ ظلَّها في عمودِ الشهرِ، وإلا كانَ المخطَّطُ ينطقُ بما
+            // كتمَهُ الدفترُ.
+            var revenueByMonth = await (await _actors.NarrowByActorAsync(
+                _branches.FilterByClient(_context.Payments.AsNoTracking()
                     .Where(p => p.Status == "Completed" && p.Date >= startOfYear && p.Date < startOfNextYear),
-                    scope, p => p.ClientId)
+                    scope, p => p.ClientId),
+                scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId))
                 .GroupBy(p => p.Date.Month)
                 .Select(g => new { Month = g.Key, Amount = g.Sum(p => p.Amount) })
                 .ToListAsync();
 
+            // المصروفاتُ تُجمَعُ من مركزِهِ لا من يدِهِ: لا عمودَ «مَن أدخلَ» في جدولِ
+            // سنداتِ الصرفِ ولا رمزَ كتالوجٍ لحصرِها، فحصرُها بلا عمودٍ يعني اختراعَ
+            // شرطٍ لا يُترجَمُ إلى SQL. القرارُ مكتوبٌ لا سهوٌ: بابُ السندِ محروسٌ برمزِ
+            // كتالوجٍ ودورَينِ (Admin/Accountant) في أعلى الشاشةِ لا بيدِ المُدخِلِ.
             var expenseByMonth = await _branches
                 .Filter(_context.Expenses.AsNoTracking()
                     .Where(e => e.Date >= startOfYear && e.Date < startOfNextYear),
@@ -217,10 +241,17 @@ namespace ISPSystem.backend.Controllers
             // صفوف الكشف تُختصر في القاعدة على الخانات المطبوعة: كانت الكيانات
             // كاملة مع عميل كل صفّ تُحمَّل وتُتبَّع، فيدفع التقرير مثلي ما يحتاج
             // ويثقل على الخادم في كل مرة يُفتح فيها كشف شهر.
-            var payments = await _branches
-                .FilterByClient(_context.Payments.AsNoTracking()
+            // والسطرُ من زميلِهِ في مركزِهِ محجوبٌ أيضاً: هذا هو دفترُ الدفعاتِ الذي
+            // تُحجَبُ عنهُ يدٌ بلا «payments.view.all»، فلا يُفتَحُ من بابِ الطباعةِ ما
+            // أُغلقَ من بابِ القائمةِ — والمجموعُ يُبنى من الصفوفِ المرئيّةِ لا من جدولٍ
+            // ثانٍ، فيبقى الكشفُ صادقاً مع نفسِهِ سطراً وعدّاً.
+            var paymentRows = await _actors.NarrowByActorAsync(
+                _branches.FilterByClient(_context.Payments.AsNoTracking()
                     .Where(p => p.Date >= start && p.Date <= end && p.Status == "Completed"),
-                    scope, p => p.ClientId)
+                    scope, p => p.ClientId),
+                scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
+
+            var payments = await paymentRows
                 .OrderByDescending(p => p.Date)
                 .Select(p => new
                 {
@@ -251,10 +282,13 @@ namespace ISPSystem.backend.Controllers
                 })
                 .ToListAsync();
 
-            var invoices = await _branches
-                .FilterByClient(_context.Invoices.AsNoTracking()
+            var invoiceRows = await _actors.NarrowByActorAsync(
+                _branches.FilterByClient(_context.Invoices.AsNoTracking()
                     .Where(i => i.Date >= start && i.Date <= end),
-                    scope, i => i.ClientId)
+                    scope, i => i.ClientId),
+                scope, ActorScopeService.InvoicesAll, i => i.CreatedByUserId);
+
+            var invoices = await invoiceRows
                 .OrderByDescending(i => i.Date)
                 .Select(i => new
                 {

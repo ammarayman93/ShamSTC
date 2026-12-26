@@ -113,7 +113,7 @@ public class SpeedBoostSessionProofTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         // لا قاعدةَ ولا خدماتِ هنا: البابُ يُقرَأُ في الباني وحدَهُ، والاختبارُ يسألُ
         // عن القيمةِ التي استقرَّتْ في الحقلِ لا عن كتابةٍ في ملفٍّ.
-        return new SpeedBoostService(null!, null!, null!, null!, configuration);
+        return new SpeedBoostService(null!, null!, null!, null!, null!, configuration);
     }
 
     private static object? Property(object dto, string name)

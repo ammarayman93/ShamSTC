@@ -29,11 +29,14 @@ namespace ISPSystem.Controllers
     {
         private readonly AppDbContext _context;
         private readonly BranchScopeService _branches;
+        private readonly ActorScopeService _actors;
 
-        public SubscriberOverviewController(AppDbContext context, BranchScopeService branches)
+        public SubscriberOverviewController(AppDbContext context, BranchScopeService branches,
+            ActorScopeService actors)
         {
             _context = context;
             _branches = branches;
+            _actors = actors;
         }
 
         [HttpGet("{clientId}/overview")]
@@ -65,8 +68,16 @@ namespace ISPSystem.Controllers
                     .FirstOrDefaultAsync()
                 : null;
 
-            var invoices = await _context.Invoices.AsNoTracking()
-                .Where(i => i.ClientId == clientId)
+            // وجهُ المالِ في هذه الصفحةِ دفترٌ كدفترِ الفواتيرِ لا ملحقٌ بالبطاقةِ: لو
+            // بقِيَ على نطاقِ المركزِ وحدَهُ لكانَ سطرٌ محجوبٌ في /api/invoices يُقرأُ
+            // هنا بمعرّفِ العميلِ — والعقدُ واحدٌ على الطريقينِ. أمّا بطاقةُ الاشتراكِ
+            // فحالةُ خدمةٍ حيّةٍ تقرأُها وجوهُ الشبكةِ في الصفحةِ نفسِها، فبقيَت على
+            // نطاقِ المركزِ لا على يدِ المُفعِّلِ (قرارٌ مكتوبٌ لا سهوٌ).
+            var invoiceRows = await _actors.NarrowByActorAsync(
+                _context.Invoices.AsNoTracking().Where(i => i.ClientId == clientId),
+                scope, ActorScopeService.InvoicesAll, i => i.CreatedByUserId);
+
+            var invoices = await invoiceRows
                 .OrderByDescending(i => i.Date)
                 .Take(20)
                 .Select(i => new
@@ -76,8 +87,11 @@ namespace ISPSystem.Controllers
                 })
                 .ToListAsync();
 
-            var payments = await _context.Payments.AsNoTracking()
-                .Where(p => p.ClientId == clientId)
+            var paymentRows = await _actors.NarrowByActorAsync(
+                _context.Payments.AsNoTracking().Where(p => p.ClientId == clientId),
+                scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
+
+            var payments = await paymentRows
                 .OrderByDescending(p => p.Date)
                 .Take(20)
                 .Select(p => new
