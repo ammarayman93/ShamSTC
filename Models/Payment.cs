@@ -19,6 +19,11 @@ namespace ISPSystem.Models
         public int? CashBoxId { get; set; }
         public CashBox CashBox { get; set; }
 
+        // يدُ التي قبَضَت لا يدُ من أصدرَ الفاتورةَ: الدفعةُ قد تدخلُ الصندوقَ بموظفٍ
+        // غيرِ البائعِ، فاشتقاقُها من Invoice.CreatedByUserId ينسبُ مالاً ليدٍ لم تلمسْهُ.
+        // nullable كسابقِها في Invoices، وبلا مفتاحٍ أجنبيٍّ — الموظفُ قد يُحذفُ والسجلُّ يبقى.
+        public int? CreatedByUserId { get; set; }
+
         /// <summary>
         /// لقطةُ التسوية: الباقةُ ليرِيّةُ الثمن دائماً، لكن يدَ الدافع قد تحمل دولاراً.
         /// Amount يبقى ليرتَه — بها تُقرأ الديون والإيرادات — وما هنا هو ما دخل الصندوق

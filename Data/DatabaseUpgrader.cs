@@ -2956,6 +2956,23 @@ namespace ISPSystem.Data
                               AND r.PerformedBy <> ''");
                 }
 
+                // ===== يدُ الموظّفِ على الاشتراكِ والدفعةِ (#15) =====
+                // «فاعلٌ لكلِّ سجلٍّ ماليٍّ» كانَ عقدَ الفواتيرِ وحدَها، فالدفعاتُ
+                // والاشتراكاتُ تُقرَأُ على دفترِ المركزِ كلِّهِ: موظفٌ بلا صلاحيةِ «الكلِّ»
+                // يرى مالَ زميلِهِ ولا يميّزُ يدَهُ، واللوحةُ لا تجيبُ عن «مَن فعَّلَ؟».
+                // العمودانِ nullable بلا تعبئةٍ: لا دليلَ على يدٍ سبقتْهما، والفراغُ
+                // يُعرَضُ ولا يُحجَبُ. ولا مفتاحَ أجنبيَّ على Users كسابقِهِ أعلاه —
+                // الموظفُ قد يُحذفُ والسجلُّ الماليُّ يبقى.
+                if (TableExists("Subscriptions") && !ColumnExists("Subscriptions", "ActivatedByUserId"))
+                    Exec("ALTER TABLE Subscriptions ADD COLUMN ActivatedByUserId INT NULL");
+                if (TableExists("Payments") && !ColumnExists("Payments", "CreatedByUserId"))
+                    Exec("ALTER TABLE Payments ADD COLUMN CreatedByUserId INT NULL");
+
+                if (ColumnExists("Subscriptions", "ActivatedByUserId"))
+                    CreateIndex("Subscriptions", "IX_Subscriptions_ActivatedByUserId", "(ActivatedByUserId)");
+                if (ColumnExists("Payments", "CreatedByUserId"))
+                    CreateIndex("Payments", "IX_Payments_CreatedByUserId", "(CreatedByUserId)");
+
                 // ===== جداولُ النموذجِ التي لا توجدُ في القاعدةِ =====
                 // EnsureCreated لا يبني شيئاً فوقَ قاعدةٍ فيها جدولٌ واحدٌ، فاستعادةُ نسخةٍ
                 // من كودٍ أقدمَ تتركُ الشاشةَ تنكسرُ عند أولِ نداءٍ بلا سببٍ مكتوب. الفحصُ
