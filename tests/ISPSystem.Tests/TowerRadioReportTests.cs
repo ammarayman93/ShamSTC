@@ -8,9 +8,12 @@ using ISPSystem.DTOs;
 using ISPSystem.Models;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using MySqlConnector;
+using System.Security.Claims;
 using Xunit;
 
 namespace ISPSystem.Tests;
@@ -409,6 +412,240 @@ public class TowerRadioReportTests
             OrdinalText.Lacks("لا-يخرج-من-هنا", value);
     }
 
+    // ==================== نطاقُ المركزِ في اللوحةِ والتقرير ====================
+
+    /// <summary>
+    /// مشهدٌ واحدٌ بثلاثةِ أبراجٍ وطالبين: برجٌ لمركزٍ يطلبُ صاحبُهُ البياناتِ،
+    /// وبرجٌ لمركزٍ جارٍ، وبرجٌ بلا مركزٍ (وهو الحالةُ الحيّةُ في الشبكةِ اليومِ)،
+    /// ومشتركانِ من مركزينِ مختلفينِ على أجهزةِ البرجِ الأولِ. الغرضُ أن يُرىَ
+    /// الفرقُ بينَ عتبةِ العتادِ وعتبةِ الناسِ في القراءةِ نفسها لا في صفحتينِ.
+    /// </summary>
+    private sealed class Scene
+    {
+        public int TowerHome, TowerOther, TowerUnassigned;
+        public int ClientHome, ClientOther, ClientHomedOther;
+        public int TechnicianId, AdminId;
+        public decimal HomeCollected, OtherOutstanding;
+    }
+
+    private static async Task<Scene> SeedSceneAsync(TowerDb db)
+    {
+        var scene = new Scene();
+        var damascus = await db.AddBranchAsync("DRM", "دمشق");
+        var homs = await db.AddBranchAsync("HMS", "حمص");
+        scene.TowerHome = await db.AddTowerAsync("برجُ دمشقَ", branchId: damascus);
+        scene.TowerOther = await db.AddTowerAsync("برجُ حمصَ", branchId: homs);
+        scene.TowerUnassigned = await db.AddTowerAsync("برجٌ لم يُقسَّم بعدَ");
+
+        var apHome = await db.AddApAsync(scene.TowerHome, "172.16.10.5");
+        var apOther = await db.AddApAsync(scene.TowerOther, "172.16.20.5");
+        var apUnassigned = await db.AddApAsync(scene.TowerUnassigned, "172.16.30.5");
+
+        var server = await db.AddDeviceAsync("سيرفرُ برجِ دمشقَ");
+        await db.AddRouterAsync(scene.TowerHome, "Online", DateTime.Now.AddMinutes(-3), deviceId: server);
+
+        scene.ClientHome = await db.AddClientAsync("سامرُ دمشقي", branchId: damascus, phone: "0944-000001");
+        scene.ClientOther = await db.AddClientAsync("راميُ حمصي", branchId: homs, phone: "0933-000002");
+        scene.ClientHomedOther = await db.AddClientAsync("حيدرُ حمصي", deviceId: server, branchId: homs);
+
+        await db.AddCpeAsync(scene.ClientHome, apHome, signal: -72);
+        // جهازٌ لصاحبِ المركزِ الجارِ على جدارِ برجِهِ، وآخرُ على برجِ مركزِه: هذا قلبُ
+        // التسريبِ — السطرُ في لوحةِ دمشقَ لا في قائمةِ دمشقَ.
+        await db.AddCpeAsync(scene.ClientOther, apHome, signal: -77);
+        await db.AddCpeAsync(scene.ClientOther, apOther, signal: -66);
+        await db.AddCpeAsync(scene.ClientHomedOther, apUnassigned, signal: -70);
+
+        var plan = await db.AddPlanAsync("ثابتةٌ ١٦ ميغا", "16M", 250_000m);
+        await db.AddSubscriptionAsync(scene.ClientHome, plan, isActive: true, endInDays: 12);
+        await db.AddSubscriptionAsync(scene.ClientOther, plan, isActive: true, endInDays: -4);
+
+        scene.HomeCollected = 250_000m;
+        scene.OtherOutstanding = 400_000m;
+        await db.AddInvoiceAsync(scene.ClientHome, scene.HomeCollected, isPaid: true);
+        await db.AddInvoiceAsync(scene.ClientOther, scene.OtherOutstanding, isPaid: false,
+            dueDate: DateTime.Today.AddDays(-9));
+
+        await db.AddTicketAsync(scene.ClientHome, "انقطاعٌ في الحيِّ", "Open");
+        await db.AddTicketAsync(scene.ClientOther, "بطءٌ في حمصَ", "Open");
+
+        await db.AddRadioAsync("برجُ دمشقَ — قطاعٌ", towerId: scene.TowerHome, ip: "172.16.10.5",
+            status: "Online");
+        // بطاقةُ سطحٍ لمالكٍ من مركزٍ جارٍ: عتادُ البرجِ يُعَدُّ، وصاحبُهُ لا يُسمّى.
+        await db.AddRadioAsync("سطحُ راميَ", towerId: scene.TowerHome, clientId: scene.ClientOther,
+            ip: "192.168.1.21", status: "Online");
+        await db.AddRadioAsync("سطحُ راميَ الثاني", clientId: scene.ClientOther,
+            ip: "192.168.1.22", status: "Unreachable");
+
+        scene.TechnicianId = await db.AddUserAsync("tech-damascus", "Technician", "Assigned", damascus);
+        scene.AdminId = await db.AddUserAsync("owner-all", "Admin", "All", damascus);
+        return scene;
+    }
+
+    // الفنّيُّ يرى برجهُ كلَّهُ بأسمائِهِ ومالِهِ: الحائلُ لا يقتطعُ من حقِّهِ شيئاً،
+    // وإلا كانَ الإصلاحُ عقاباً للمركزِ لا حمايةً لغيرِهِ.
+    [MySqlFact]
+    public async Task Scope_TechnicianSeesHisOwnTowerData()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var scene = await SeedSceneAsync(db);
+        db.ActAs(scene.TechnicianId, "Technician");
+
+        var report = await ReportAsync(db, scene.TowerHome);
+
+        Assert.Equal("برجُ دمشقَ", report.Tower.Name);
+        var cpe = Assert.Single(report.Cpes);
+        Assert.Equal(scene.ClientHome, cpe.ClientId);
+        Assert.Equal("سامرُ دمشقي", cpe.ClientName);
+        Assert.Equal("0944-000001", cpe.ClientPhone);
+
+        Assert.Equal(1, report.Summary.SubscriberCount);
+        Assert.Equal(1, report.CpeSummary.Total);
+        Assert.Equal(1, report.CpeSummary.Weak);
+        Assert.Equal(1, report.AccessPoints.Sum(a => a.CpeCount));
+
+        // المالُ في صفحةِ برجِهِ مالُهُ: لا قِسطَ من ديونِ مركزٍ جارٍ في بطاقتِه.
+        Assert.Equal(scene.HomeCollected, report.Summary.MonthCollected);
+        Assert.Equal(0m, report.Summary.Outstanding);
+        Assert.Equal(0, report.Summary.OverdueInvoices);
+        Assert.Equal(1, report.Summary.OpenTickets);
+        Assert.All(report.Tickets, t => Assert.Equal("سامرُ دمشقي", t.ClientName));
+
+        var sector = report.Radios.Single(r => r.Name == "برجُ دمشقَ — قطاعٌ");
+        Assert.Equal("Tower", sector.Owner);
+    }
+
+    // برجُ المركزِ الجارِ ليس في لوحتِهِ، وبرجٌ بلا مركزٍ باقٍ فيها: العتبةُ الأولى
+    // عتادٌ، والثانيةُ ناسٌ — فلا تسقطُ الشبكةُ كلُّها ولم يُقسَّم شيءٌ بعدُ.
+    [MySqlFact]
+    public async Task Scope_TowerOfAnotherBranchIsAbsentFromTheBoard()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var scene = await SeedSceneAsync(db);
+
+        db.ActAs(scene.TechnicianId, "Technician");
+        var techRows = await BoardAsync(db);
+        var names = techRows.Select(r => r.Tower.Name).ToList();
+
+        Assert.Contains("برجُ دمشقَ", names);
+        Assert.Contains("برجٌ لم يُقسَّم بعدَ", names);
+        Assert.DoesNotContain("برجُ حمصَ", names);
+
+        // اللوحةُ تعدُّ ما تراهُ الصفحةُ لا ما تُخزِنُهُ القاعدةُ: سطرٌ «برجٌ له جهازانِ»
+        // وقائمةٌ بجهازٍ واحدٍ هي التسريبُ نفسُهُ في ثوبِ عدَدٍ.
+        var home = techRows.Single(r => r.Tower.Name == "برجُ دمشقَ");
+        Assert.Equal(1, home.CpeCount);
+        Assert.Equal(1, home.WeakSignals);
+        Assert.Equal(1, home.OpenTickets);
+        Assert.Equal(2, home.RadioCount);
+
+        db.ActAs(scene.AdminId, "Admin");
+        var adminRows = await BoardAsync(db);
+        Assert.Contains("برجُ حمصَ", adminRows.Select(r => r.Tower.Name));
+        Assert.Equal(2, adminRows.Single(r => r.Tower.Name == "برجُ دمشقَ").CpeCount);
+    }
+
+    // رقمُ البرجِ في شريطِ العنوانِ لا يفتحُ برجَ جارٍ: الرفضُ صراحةً (٤٠٣) لا «غيرُ
+    // موجودٍ»، ومنطقُ «السطرُ لا يُعرَفُ» كان ليُوهِمَ الفنّيَّ بأنَّ البرجَ حُذفَ.
+    [MySqlFact]
+    public async Task Scope_ChangingTheTowerIdDoesNotOpenAnotherBranch()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var scene = await SeedSceneAsync(db);
+        db.ActAs(scene.TechnicianId, "Technician");
+
+        var denied = await Assert.ThrowsAsync<BranchScopeException>(() => ReportAsync(db, scene.TowerOther));
+        Assert.Contains("البرج", denied.Message);
+
+        // البرجُ بلا مركزٍ مفتوحٌ كعتادٍ، والرقمُ الذي لا صفحةَ لهُ يبقى «غيرَ موجودٍ»:
+        // الرفضُ والحُرمُ جوابانِ مختلفانِ ولا يُخلطُ بينهما.
+        Assert.NotNull(await ReportAsync(db, scene.TowerUnassigned));
+        Assert.Null(await ReportAsync(db, scene.TowerOther + 7777));
+    }
+
+    // لا اسمَ ولا رقمَ هاتفٍ ولا مجموعَ مالٍ لمركزٍ جارٍ يمرُّ من تقريرِ برجِهِ:
+    // البطاقةُ التي صاحبُها في حمصَ تُعَدُّ على جدارِ دمشقَ ويسقطُ اسمُ صاحبِها.
+    [MySqlFact]
+    public async Task Scope_NoClientNamesNorMoneyLeakThroughTheTowerBoard()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var scene = await SeedSceneAsync(db);
+        db.ActAs(scene.TechnicianId, "Technician");
+
+        var report = await ReportAsync(db, scene.TowerHome);
+
+        var text = string.Join("|", new[]
+        {
+            string.Join(",", report.Cpes.SelectMany(c => new[] { c.ClientName, c.ClientUsername, c.ClientPhone })),
+            string.Join(",", report.Tickets.SelectMany(t => new[] { t.Title, t.ClientName })),
+            string.Join(",", report.Radios.Select(r => r.ClientName)),
+        });
+        OrdinalText.Lacks("رامي", text);
+        OrdinalText.Lacks("حيدر", text);
+        OrdinalText.Lacks("0933-000002", text);
+
+        // بطاقةُ السطحِ على جدارِ برجِهِ باقيةٌ سطرٌ (عتادٌ يُصانُ عدَدُهُ)، وصاحبُها
+        // محجوبٌ: لا معرّفَ ولا اسمَ، فلا يُعادُ بناؤهُ من أيِّ حقلٍ آخرَ.
+        var roof = report.Radios.Single(r => r.Name == "سطحُ راميَ");
+        Assert.Null(roof.ClientId);
+        Assert.Null(roof.ClientName);
+        Assert.DoesNotContain(report.Radios, r => r.Name == "سطحُ راميَ الثاني");
+
+        // المجاميعُ الماليّةُ كلُّها من قائمةِ العملاءِ المحجوبةِ، فالفاتورةُ القائمةُ
+        // في حمصَ لا تدخلُ «المستحقَّ» ولا «المتأخّرَ» في بطاقةِ دمشقَ.
+        Assert.Equal(scene.HomeCollected, report.Summary.MonthCollected);
+        Assert.Equal(0m, report.Summary.Outstanding);
+        Assert.Equal(0, report.Summary.ExpiredSubscriptions);
+        var plan = Assert.Single(report.PlanMix);
+        Assert.Equal(1, plan.Count);
+    }
+
+    // المديرُ المخوّلُ يبقى راؤياً كلَّ شيءٍ من البابِ نفسِه: الحائلُ يُضيفُ شرطاً
+    // للمُقيَّدِ لا يقلبُ نتائجَ المشرفِ رأساً على عقب.
+    [MySqlFact]
+    public async Task Scope_AdminKeepsFullRightsOnTheSameReads()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var scene = await SeedSceneAsync(db);
+        db.ActAs(scene.AdminId, "Admin");
+
+        var board = await BoardAsync(db);
+        Assert.Equal(3, board.Select(r => r.Tower.Name).Distinct().Count());
+
+        var home = await ReportAsync(db, scene.TowerHome);
+        Assert.Equal(2, home.Cpes.Count);
+        Assert.Contains(home.Cpes, c => c.ClientName == "راميُ حمصي");
+        Assert.Equal(3, home.Summary.SubscriberCount);
+        Assert.Equal(scene.HomeCollected, home.Summary.MonthCollected);
+        Assert.Equal(scene.OtherOutstanding, home.Summary.Outstanding);
+        Assert.Equal(1, home.Summary.OverdueInvoices);
+        Assert.Equal(2, home.Summary.OpenTickets);
+
+        var roof = home.Radios.Single(r => r.Name == "سطحُ راميَ");
+        Assert.Equal(scene.ClientOther, roof.ClientId);
+        Assert.Equal("راميُ حمصي", roof.ClientName);
+
+        var other = await ReportAsync(db, scene.TowerOther);
+        Assert.Equal("برجُ حمصَ", other.Tower.Name);
+        Assert.Single(other.Cpes);
+    }
+
+    // بلا جلسةٍ عاملٌ خلفيٌّ لا موظفٌ مُهمَل: غرفةُ العملياتِ والعمّالُ يقرؤونَ الشبكةَ
+    // كلَّها، فالحاجزُ منسوبٌ إلى هويّةِ الطالبِ لا إلى غيابِ سؤالِهِ.
+    [MySqlFact]
+    public async Task Scope_SystemContextWithoutEmployeeSeesEveryTower()
+    {
+        await using var db = await TowerDb.CreateAsync();
+        var scene = await SeedSceneAsync(db);
+        db.ClearSession();
+
+        var board = await BoardAsync(db);
+        Assert.Equal(3, board.Count);
+
+        var report = await ReportAsync(db, scene.TowerOther);
+        Assert.Equal("برجُ حمصَ", report.Tower.Name);
+        Assert.Contains(report.Cpes, c => c.ClientName == "راميُ حمصي");
+    }
+
     private static IEnumerable<string> StringsOf(TowerRadioDto radio) =>
         typeof(TowerRadioDto).GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.PropertyType == typeof(string))
@@ -418,19 +655,21 @@ public class TowerRadioReportTests
     private static async Task<TowerReportDto> ReportAsync(TowerDb db, int towerId)
     {
         await using var context = db.CreateContext();
-        return await new TowerReportService(context).GetReport(towerId);
+        return await new TowerReportService(context, db.CreateBranches(context)).GetReport(towerId);
     }
 
     private static async Task<List<TowerBoardRowDto>> BoardAsync(TowerDb db)
     {
         await using var context = db.CreateContext();
-        return await new TowerReportService(context).GetBoard();
+        return await new TowerReportService(context, db.CreateBranches(context)).GetBoard();
     }
 
     private sealed class TowerDb : IAsyncDisposable
     {
         private readonly string _adminConnectionString;
         private readonly string _databaseName;
+        private readonly HttpContextAccessor _http = new();
+        private readonly MemoryCache _cache = new(new MemoryCacheOptions());
         private bool _disposed;
 
         private TowerDb(string adminConnectionString, string databaseName, string connectionString,
@@ -482,7 +721,122 @@ public class TowerRadioReportTests
 
         public AppDbContext CreateContext() => new(Options, Secrets);
 
-        public async Task<int> AddTowerAsync(string name)
+        /// <summary>
+        /// النطاقُ يُسمَعُ من HttpContext لا من وسيطٍ في التوقيع: بلا محقونٍ يرجعُ
+        /// مفتوحاً، فتخضرُ الاختباراتُ القديمةُ لأنَّ أحداً لم يسألْ «مَن هذا؟».
+        /// </summary>
+        public BranchScopeService CreateBranches(AppDbContext context) => new(context, _cache, _http);
+
+        /// <summary>جلسةُ موظّفٍ بمعرّفِهِ ودورِهِ — النطاقُ يُقرأُ من صفِّ الموظّفِ لا من الدور.</summary>
+        public void ActAs(int userId, string role)
+        {
+            var identity = new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
+                new Claim(ClaimTypes.Name, $"staff-{userId}"),
+                new Claim(ClaimTypes.Role, role),
+                new Claim("Type", "employee"),
+            }, "TestAuth");
+            _http.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        }
+
+        /// <summary>بلا جلسةٍ: سياقُ العاملِ الخلفيِّ، حيثُ لا يُسألُ أحدٌ عن مركزٍ.</summary>
+        public void ClearSession() => _http.HttpContext = null;
+
+        public async Task<int> AddBranchAsync(string code, string name)
+        {
+            await using var context = CreateContext();
+            var branch = new Branch { Code = code, Name = name, City = name, IsActive = true };
+            context.Branches.Add(branch);
+            await context.SaveChangesAsync();
+            return branch.Id;
+        }
+
+        public async Task<int> AddUserAsync(string username, string role, string branchScope, int? branchId)
+        {
+            await using var context = CreateContext();
+            var user = new User
+            {
+                Username = username,
+                Password = "not-a-real-hash",
+                FullName = username,
+                Role = role,
+                Status = "Active",
+                BranchScope = branchScope,
+                BranchId = branchId,
+                CreatedAt = DateTime.Now
+            };
+            context.Users.Add(user);
+            await context.SaveChangesAsync();
+            return user.Id;
+        }
+
+        public async Task<int> AddPlanAsync(string name, string speed, decimal price)
+        {
+            await using var context = CreateContext();
+            var plan = new Plan { Name = name, Speed = speed, Price = price, DurationDays = 30, IsActive = true };
+            context.Plans.Add(plan);
+            await context.SaveChangesAsync();
+            return plan.Id;
+        }
+
+        public async Task<int> AddSubscriptionAsync(int clientId, int planId, bool isActive, int endInDays)
+        {
+            await using var context = CreateContext();
+            var sub = new Subscription
+            {
+                ClientId = clientId,
+                PlanId = planId,
+                StartDate = DateTime.Today.AddMonths(-1),
+                EndDate = DateTime.Today.AddDays(endInDays),
+                IsActive = isActive,
+                Status = isActive ? "Active" : "Expired",
+                PaidAmount = 0m
+            };
+            context.Subscriptions.Add(sub);
+            await context.SaveChangesAsync();
+            return sub.Id;
+        }
+
+        public async Task<int> AddInvoiceAsync(int clientId, decimal total, bool isPaid, DateTime? dueDate = null)
+        {
+            await using var context = CreateContext();
+            var invoice = new Invoice
+            {
+                InvoiceNumber = $"INV-{Guid.NewGuid():N}"[..14],
+                ClientId = clientId,
+                SubTotal = total,
+                Total = total,
+                Date = DateTime.Today,
+                DueDate = dueDate ?? DateTime.Today.AddDays(-3),
+                IsPaid = isPaid,
+                PaidAt = isPaid ? DateTime.Today : null,
+                Status = isPaid ? "Paid" : "Pending"
+            };
+            context.Invoices.Add(invoice);
+            await context.SaveChangesAsync();
+            return invoice.Id;
+        }
+
+        public async Task<int> AddTicketAsync(int clientId, string title, string status)
+        {
+            await using var context = CreateContext();
+            var ticket = new Ticket
+            {
+                ClientId = clientId,
+                Title = title,
+                Description = title,
+                Status = status,
+                Priority = "High",
+                Category = "Technical",
+                CreatedAt = DateTime.Now
+            };
+            context.Tickets.Add(ticket);
+            await context.SaveChangesAsync();
+            return ticket.Id;
+        }
+
+        public async Task<int> AddTowerAsync(string name, int? branchId = null)
         {
             await using var context = CreateContext();
             var tower = new TowerSite
@@ -490,6 +844,7 @@ public class TowerRadioReportTests
                 Name = name,
                 Code = $"TW-{Guid.NewGuid():N}"[..12],
                 Region = "ريف دمشق",
+                BranchId = branchId,
                 IsActive = true,
                 CreatedAt = DateTime.Now
             };
@@ -515,13 +870,15 @@ public class TowerRadioReportTests
             return ap.Id;
         }
 
-        public async Task<int> AddRouterAsync(int towerId, string status, DateTime? lastSeenAt)
+        public async Task<int> AddRouterAsync(int towerId, string status, DateTime? lastSeenAt,
+            int? deviceId = null)
         {
             await using var context = CreateContext();
             var router = new NasRouter
             {
                 Name = "راوتر البرج",
                 TowerSiteId = towerId,
+                MikroTikDeviceId = deviceId,
                 Status = status,
                 LastSeenAt = lastSeenAt,
                 CreatedAt = DateTime.Now
@@ -547,15 +904,18 @@ public class TowerRadioReportTests
             return device.Id;
         }
 
-        public async Task<int> AddClientAsync(string fullName, int? deviceId = null)
+        public async Task<int> AddClientAsync(string fullName, int? deviceId = null, int? branchId = null,
+            string? phone = null)
         {
             await using var context = CreateContext();
             var client = new Client
             {
                 Username = $"c-{Guid.NewGuid():N}"[..16],
                 FullName = fullName,
+                Phone = phone,
                 Password = "not-a-real-hash",
                 Status = "Active",
+                BranchId = branchId,
                 MikroTikServerId = deviceId,
                 CreatedAt = DateTime.Now
             };
@@ -636,6 +996,7 @@ public class TowerRadioReportTests
         {
             if (_disposed) return;
             _disposed = true;
+            _cache.Dispose();
             await using var cleanup = new MySqlConnection(_adminConnectionString);
             await cleanup.OpenAsync();
             await ExecuteAsync(cleanup, $"DROP DATABASE IF EXISTS `{_databaseName}`");

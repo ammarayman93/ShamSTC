@@ -65,13 +65,14 @@ namespace ISPSystem.backend.Controllers
         [Authorize(Roles = "Admin,Accountant,Support,Employee,Client")]
         public async Task<IActionResult> GetInvoiceById(int id)
         {
-            var invoice = await _invoiceService.GetById(id);
-            if (invoice == null)
-                return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
-
-            // بلا هذا الحاجز يغيّر أي عميل الرقم في المتصفح إلى فاتورة جاره.
+            // بابانِ لا بابٌ واحد: توكنُ العميلِ لا يقفُ في صفِّ الموظفين، فمسارُهُ
+            // ملكيّتُهُ وحدها، ومسارُ الموظفِ يُحاسَبُ على المركزِ ثم على الفاعل.
             var ownClientId = ClientAccountId;
-            if (ownClientId.HasValue && invoice.ClientId != ownClientId.Value)
+            var invoice = ownClientId.HasValue
+                ? await _invoiceService.GetOwnedById(id, ownClientId.Value)
+                : await _invoiceService.GetById(id);
+
+            if (invoice == null)
                 return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
 
             // تفاصيل الصندوق عبر الدفعات
@@ -101,6 +102,18 @@ namespace ISPSystem.backend.Controllers
         [Authorize(Roles = "Admin,Accountant,Support,Employee,Client")]
         public async Task<IActionResult> GetInvoicePdf(int id)
         {
+            // pdf يحمل اسم العميل وهاتفه وعنوانه ومبلغ الفاتورة — لصاحبها ولموظفين فقط.
+            // وصاحبُها يُطلَبُ من الاستعلامِ لا من الحارس: بوابةُ العميلِ لا تُسألُ محاورُ
+            // الموظفين، وسطرُ جارِها لا يُرجَعُ به أصلاً.
+            var ownPdfClientId = ClientAccountId;
+            if (ownPdfClientId.HasValue)
+            {
+                var owned = await _invoiceService.GetOwnedById(id, ownPdfClientId.Value);
+                if (owned == null)
+                    return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
+                return await RenderInvoicePdfAsync(owned);
+            }
+
             var invoice = await _context.Invoices
                 .Include(i => i.Client)
                 .Include(i => i.Subscription)
@@ -110,11 +123,6 @@ namespace ISPSystem.backend.Controllers
             if (invoice == null)
                 return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
 
-            // pdf يحمل اسم العميل وهاتفه وعنوانه ومبلغ الفاتورة — لصاحبها ولموظفين فقط.
-            var ownPdfClientId = ClientAccountId;
-            if (ownPdfClientId.HasValue && invoice.ClientId != ownPdfClientId.Value)
-                return NotFound(ApiResponse<string>.Fail("الفاتورة المطلوبة غير موجودة"));
-
             // وموظّف المركز لا يُصدّر pdf جاره: الحارس على القراءة وحدها كان يترك
             // المستخرج الورقي بكل بياناته خارج النطاق.
             await _branches.EnsureClientVisible(await _branches.CurrentAsync(), invoice.ClientId, "الفاتورة");
@@ -122,6 +130,11 @@ namespace ISPSystem.backend.Controllers
             // صفحةٍ واحدةٍ، فمَن لا يراهُ في قائمتِهِ لا يُطلَعُ عليهُ من شريطِ العنوان.
             await _invoiceService.EnsureVisibleAsync(invoice);
 
+            return await RenderInvoicePdfAsync(invoice);
+        }
+
+        private async Task<IActionResult> RenderInvoicePdfAsync(Invoice invoice)
+        {
             // الاشتراكُ اختياريٌّ في الفاتورة لا في العميل: رسومُ تركيبٍ أو بندٌ يدويٌّ مستندٌ
             // رسميٌّ كاملٌ بنفسه، فكان شرطُ الباقةِ يرمي 400 في وجهِ الموظفِ على ثلثِ الفواتير.
             if (invoice.Client == null)

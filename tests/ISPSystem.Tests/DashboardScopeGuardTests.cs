@@ -136,9 +136,26 @@ public sealed class DashboardScopeGuardTests
     {
         var service = StripComments(Read("Services/InvoiceService.cs"));
         // البوابةُ في الواسطةِ لا في الخدمةِ: قدحٌ من الكتالوجِ بعدَ الدورِ المشرفِ،
-        // وسياقٌ بلا هويّةِ موظفٍ يبقى واسعاً — لا واسمٌ في الواجهةِ يقرّرُ.
+        // لا واسمٌ في الواجهةِ يقرّرُ.
         var gate = MethodBody(StripComments(Read("Services/ActorScopeService.cs")), "SeesAllAsync");
         Assert.Contains("BranchScopeService.IsSupervisorRole(scope.Role)", gate, StringComparison.Ordinal);
+        // والهُويّةُ تُسألُ قبلَ الدورِ: توكنُ عميلٍ يحملُ دوراً مشرفاً لو سُئِلَ الدورُ
+        // أولاً لدخلَ الدفترَ باسمِ جارِهِ. والشرطُ يُثبَتُ وجودُهُ أولاً، فـ«سابقٌ على»
+        // بلا وجودٍ يُخضرُّ على نصٍّ حُذِفَ لا على نصٍّ تُرِّبَ.
+        Assert.Contains("scope.UserId == null", gate, StringComparison.Ordinal);
+        Assert.Contains("IsSupervisorRole", gate, StringComparison.Ordinal);
+        Assert.True(gate.IndexOf("scope.UserId == null", StringComparison.Ordinal) <
+                    gate.IndexOf("IsSupervisorRole", StringComparison.Ordinal),
+            "معرّفُ الطلبِ يجبُ أن يُسألَ قبلَ اسمِ الدورِ، وإلا مرَّ توكنٌ بلا موظفٍ");
+        // ومَن لا هويّةَ لهُ في الطلبِ لا يُفسَّرُ فراغُهُ «سياقاً نظاميّاً»: القرارُ في
+        // وسمِ المصدرِ وحدهُ، والرفضُ صريحٌ لا قائمةٌ فارغةٌ توهمُ أنَّ الدفترَ خلا.
+        Assert.Contains("scope.StaffAxisAllowed", gate, StringComparison.Ordinal);
+        Assert.Contains("throw new BranchScopeException(scope.Origin == ScopeOrigin.Portal", gate,
+            StringComparison.Ordinal);
+        // والوسمُ يُقرَأُ من تعريفِهِ لا من نسخةٍ ثانيةٍ في الواسطةِ: حالةٌ خامسةٌ
+        // لاحقاً تُضافُ في مكانٍ واحدٍ فتُطاعُ حيثَ تُطلب.
+        Assert.Contains("Origin == ScopeOrigin.System || Origin == ScopeOrigin.Staff",
+            StripComments(Read("Services/BranchScopeService.cs")), StringComparison.Ordinal);
         // والقرارُ من الكتالوجِ لا من الشاشةِ: مجموعةُ رموزِ الموظفِ الفعّالةِ تُجلبُ
         // مرّةً واحدةً للطلبِ ثم يُختبرُ انتماءُ الرمزِ إليها، فالواسطةُ قرأتْ صلاحياتِ
         // صاحبِ الجلسةِ لا اسمَ دورٍ في الواجهةِ. الحارسُ يسمّي الطرفينِ معاً: لو عادَ

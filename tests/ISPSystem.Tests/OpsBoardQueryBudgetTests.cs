@@ -205,9 +205,11 @@ public sealed class OpsBoardQueryBudgetTests : IAsyncLifetime
                 new System.Security.Claims.ClaimsIdentity())
         };
         var cache = new MemoryCache(new MemoryCacheOptions());
+        var accessor = new HttpContextAccessor { HttpContext = http };
+        var branches = new BranchScopeService(ctx, cache, accessor);
         var service = new OpsBoardService(ctx,
-            new TowerReportService(ctx),
-            new BranchScopeService(ctx, cache, new HttpContextAccessor { HttpContext = http }));
+            new TowerReportService(ctx, branches),
+            branches);
 
         var mark = counter.Mark();
         var board = await service.GetToday(staffId, mineOnly);

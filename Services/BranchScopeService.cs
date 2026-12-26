@@ -14,6 +14,29 @@ using Microsoft.Extensions.Caching.Memory;
 namespace ISPSystem.Services
 {
     /// <summary>
+    /// مِن أين جاءَ هذا النطاق؟ أربعُ حالاتٍ لا حالتانِ «مفتوحةٌ ومغلقةٌ»:
+    /// <list type="bullet">
+    /// <item><b>System</b> — لا طلبَ الجاري: مؤقّتٌ، ترقيةُ قاعدةٍ، سكريبتٌ. المحاورُ
+    /// مفتوحةٌ وإلا ماتَ الجامعُ وهو يسألُ عن كلِّ المراكز، والفاعلُ يبقى null لأنَّ
+    /// العملَ لم تنفّذْهُ يدُ إنسانٍ.</item>
+    /// <item><b>Staff</b> — توكنُ موظفٍ بمعرّفٍ مقروءٍ: النطاقُ من صفِّ الموظفِ لا منَ
+    /// الورقةِ، والفاعلُ هو هو.</item>
+    /// <item><b>Portal</b> — توكنُ بوابةِ عميلٍ: صاحبُهُ محدودٌ بحسابِه، فليس موظفاً ولا
+    /// يُقرأُ له دفترٌ.</item>
+    /// <item><b>Anonymous</b> — طلبٌ داخلَ سياقِ عملٍ بلا هويّةِ موظفٍ أصلاً (لا متصفّحَ
+    /// مُصادقاً عليه، أو توكنٌ لا معرّفَ فيه). هذهِ الحالةُ هي الفجوةُ التي كانت تُحسَبُ
+    /// «نظاماً» فتُفتَحُ لها الأقسامُ كلها.</item>
+    /// </list>
+    /// </summary>
+    public enum ScopeOrigin
+    {
+        System,
+        Staff,
+        Portal,
+        Anonymous
+    }
+
+    /// <summary>
     /// نطاق فروعٍ يراه موظّفٌ واحد. يُحسَب مرةً واحدة عند أول طلب ثم يُخبَّأ كالصلاحيات.
     /// </summary>
     public class BranchScope
@@ -30,6 +53,22 @@ namespace ISPSystem.Services
         public int? UserId { get; set; }
         public string Username { get; set; }
         public string Role { get; set; }
+
+        /// <summary>
+        /// مصدرُ النطاقِ: بلا هذا الوسمِ يتساوى «عاملٌ في الخلفيةِ لا سؤالَ له» و«طلبٌ
+        /// موظفُهُ مجهولٌ»، فيُفتَحُ ما يجبُ أن يُغلَق. الوسمُ لا يمسُّ محورَ المراكزِ
+        /// ليُبقيَ كلَّ بابٍ يعملُ كما كان، بل يمنحُ محورَ الفاعلِ سبباً لا فراغاً.
+        /// </summary>
+        public ScopeOrigin Origin { get; set; } = ScopeOrigin.System;
+
+        /// <summary>
+        /// هل يُسمَحُ لهذا السياقِ أن يسألَ دفاترَ الموظفينَ (الفواتيرُ والدفعاتُ
+        /// والاشتراكاتُ)؟ النظامُ والموظفُ نعم، والبوابةَ والمجهولُ لا. هو القرارُ نفسه
+        /// الذي يسألُهُ «ActorScopeService» عندَ بابٍ بلا هويّةِ موظفٍ، فلا يُنقَشُ
+        /// الشرطُ في موضعينِ لينفصلَ أحدهما عنِ الآخرِ عندَ حالةٍ خامسةٍ.
+        /// </summary>
+        public bool StaffAxisAllowed =>
+            Origin == ScopeOrigin.System || Origin == ScopeOrigin.Staff;
 
         /// <summary>
         /// لا مركز له على الإطلاق: موظّفٌ مُقيَّد ولم يُسند إليه فرع بعد.
@@ -94,16 +133,30 @@ namespace ISPSystem.Services
         public async Task<BranchScope> ResolveAsync(ClaimsPrincipal principal)
         {
             var id = UserIdOf(principal);
-            return await ResolveAsync(id, principal?.FindFirst(ClaimTypes.Role)?.Value);
+            var role = principal?.FindFirst(ClaimTypes.Role)?.Value;
+            // الورقةُ هي التي تُخبِرُ عن صاحبِها: توكنُ البوابةِ يحملُ Type=client،
+            // ومَن لا معرّفَ موظفٍ فيه ولا صفةَ عميلٍ يبقى مجهولاً لا نظاماً.
+            var origin = id != null ? ScopeOrigin.Staff
+                : IsClientToken(principal) ? ScopeOrigin.Portal
+                : ScopeOrigin.Anonymous;
+            return await ResolveAsync(id, role, origin);
         }
 
-        public async Task<BranchScope> ResolveAsync(int? userId, string role)
+        public static bool IsClientToken(ClaimsPrincipal principal) =>
+            string.Equals(principal?.FindFirst("Type")?.Value, "client",
+                StringComparison.OrdinalIgnoreCase);
+
+        public Task<BranchScope> ResolveAsync(int? userId, string role) =>
+            ResolveAsync(userId, role, userId == null ? ScopeOrigin.System : ScopeOrigin.Staff);
+
+        public async Task<BranchScope> ResolveAsync(int? userId, string role, ScopeOrigin origin)
         {
-            var scope = new BranchScope { UserId = userId, Role = role };
+            var scope = new BranchScope { UserId = userId, Role = role, Origin = origin };
             if (userId == null)
             {
-                // بلا هويّة موظّف: لا نمنح «كل شيء» ولا نمنح فراغاً — المستدعي
-                // يفترض أن يكون قد فحص التوكن، وهذا احتياطٌ لا سياسة.
+                // بلا هويّةِ موظفٍ: المراكزُ مفتوحةٌ كما كانت (بابُ البوابةِ لا يُسألُ عن
+                // فروعٍ، والسياقُ النظاميُّ يسألُ كلها)، لكنَّ الوسمَ يبقى في اليدِ فلا
+                // يقرأَ مجهولٌ دفترَ الفواتيرِ لأنَّ سؤالَهُ لم يحملْ رقماً.
                 scope.Unrestricted = true;
                 return scope;
             }
@@ -168,12 +221,19 @@ namespace ISPSystem.Services
         /// بلا HttpContext (عاملٌ في الخلفية، ترقية قاعدة، سكريبت) النطاق مفتوح:
         /// ExpirationService يجب أن يجدّد كل المراكز لا مركزاً واحداً، فـ«لا طلب = لا
         /// تقييد» هو السلوك الصحيح لا ثغرة فيه.
+        ///
+        /// أمّا الطلبُ الذي لم يُصادَقْ على صاحِبِهِ فليس «لا طلب»: السياقُ هنا سياقُ
+        /// HTTP، فلا يُعرَّفُ غيابُ الموظفِ فيه على أنه عاملٌ موثوق. المراكزُ تبقى كما
+        /// كانت لألّا تنقلبَ بوابةٌ بعدَ الترقية، ويُدَّخَرُ الوسمُ ليُرفَضَ على محورِ
+        /// الفاعلِ رفضاً صريحاً بدلَ أن يُفتَحَ افتراضاً.
         /// </summary>
         public async Task<BranchScope> CurrentAsync()
         {
             var ctx = _http?.HttpContext;
-            if (ctx?.User?.Identity?.IsAuthenticated != true)
-                return new BranchScope { Unrestricted = true };
+            if (ctx == null)
+                return new BranchScope { Unrestricted = true, Origin = ScopeOrigin.System };
+            if (ctx.User?.Identity?.IsAuthenticated != true)
+                return new BranchScope { Unrestricted = true, Origin = ScopeOrigin.Anonymous };
             return await ResolveAsync(ctx.User);
         }
 

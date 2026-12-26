@@ -1243,6 +1243,131 @@ public class BranchIsolationTests
         }
     }
 
+    // ==================== مصدرُ الطلبِ لا غيابُهُ ====================
+
+    /// <summary>
+    /// «لا معرّفَ في الطلبِ» كانَ يُقرأُ «سياقٌ نظاميٌّ» فتُنزَعُ الحواجزُ كلُّها. الصيغةُ
+    /// الآنَ أربعةُ وجوهٍ تُسمَّى قبلَ أن تُجاب: نظامٌ بلا طلبٍ، وموظفٌ، وبوابةُ عميلٍ،
+    /// وطلبٌ لا هويّةَ فيهِ. المقياسُ من الخدمةِ لا من الشاشةِ، لأنَّ الشاشةَ تُخفي
+    /// والخدمةَ هي التي تقرّرُ مَن يقرَأُ مالَ الشركةِ كلِّه.
+    /// </summary>
+    [MySqlFact]
+    public async Task StaffAxis_IsOpenToSystemContextOnly_PortalAndAnonymousAreRefused()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        await using (var context = db.CreateContext())
+        {
+            var branches = db.CreateBranches(context);
+            var actors = db.CreateActors(context);
+
+            // (١) بلا طلبٍ أصلاً: المؤقّتُ وترقيةُ القاعدةِ والسكريبتُ. هنا يبقى المفتوحُ
+            // صواباً وإلا ماتَ الجامعُ الخلفيُّ وهو يسألُ عن كلِّ المراكز.
+            db.ClearSession();
+            var system = await branches.CurrentAsync();
+            Assert.Equal(ScopeOrigin.System, system.Origin);
+            Assert.True(system.StaffAxisAllowed);
+            Assert.True(await actors.SeesAllAsync(system, ActorScopeService.InvoicesAll));
+            Assert.Null(actors.ActorId);
+
+            // (٢) موظفٌ: الصفةُ مقروءةٌ، فمحورُ الفاعلِ يعملُ عليهِ كما كانَ قبلَ التقسيمِ.
+            db.ActAs(db.HomsStaffId, "Employee");
+            var staff = await branches.CurrentAsync();
+            Assert.Equal(ScopeOrigin.Staff, staff.Origin);
+            Assert.True(staff.StaffAxisAllowed);
+            Assert.Equal(new[] { db.HomsBranchId }, staff.BranchIds);
+            Assert.False(await actors.SeesAllAsync(staff, ActorScopeService.InvoicesAll));
+
+            // (٣) طلبٌ حيٌّ لا هويّةَ لموظفٍ فيهِ: يُرفَضُ رفضاً. القائمةُ الفارغةُ كانت
+            // توهمُ الناظرَ أنَّ الدفترَ خلا، والرفضُ يقولُ الحقيقةَ: لا إذنْ لا وجودْ.
+            db.ActAnonymously();
+            var anon = await branches.CurrentAsync();
+            Assert.Equal(ScopeOrigin.Anonymous, anon.Origin);
+            Assert.False(anon.StaffAxisAllowed);
+            // ومحورُ المركزِ لم يمسّهُ التقسيمُ: كلُّ مَن يقرَأُ «Unrestricted» بقِيَ على
+            // قاعدتِهِ، وإلا كانت الترقيةُ عطّلتِ المنصّةَ كلَّها لتسدَّ باباً واحداً.
+            Assert.True(anon.Unrestricted);
+            var refusal = await Assert.ThrowsAsync<BranchScopeException>(() =>
+                actors.SeesAllAsync(anon, ActorScopeService.InvoicesAll));
+            Assert.Contains("لا يحملُ هويّةَ موظفٍ", refusal.Message, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
+    /// توكنُ البوابةِ لا يقفُ في صفِّ الموظفين: محاورُهم تُغلَقُ عندَهُ، ومالُ صاحبِ
+    /// الحسابِ يبقَى لهُ من بابِهِ. الوجهانِ في اختبارٍ واحدٍ لأنَّ الإصلاحَ الناقصَ كانَ
+    /// سيُغلقُ البوابةَ على صاحبِها قبلَ أن يمنعَها عن جارِهِ.
+    /// </summary>
+    [MySqlFact]
+    public async Task PortalToken_ReadsItsOwnInvoiceAndNeverTheStaffBooks()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        await using (var context = db.CreateContext())
+        {
+            var branches = db.CreateBranches(context);
+            var invoices = db.CreateInvoices(context);
+
+            db.ActAsClient(db.HomsClientId);
+            var scope = await branches.CurrentAsync();
+            Assert.Equal(ScopeOrigin.Portal, scope.Origin);
+            Assert.False(scope.StaffAxisAllowed);
+            Assert.True(BranchScopeService.IsClientToken(db.CurrentPrincipal));
+
+            // ملكيَّتُهُ تُفتَّشُ في الاستعلامِ لا بعدَهُ: لا صفٌّ يُحمَلُ ثم يُدفَن.
+            var own = await invoices.GetOwnedById(db.HomsInvoiceId, db.HomsClientId);
+            Assert.NotNull(own);
+            Assert.Equal(db.HomsClientId, own.ClientId);
+            Assert.Null(await invoices.GetOwnedById(db.TartusInvoiceId, db.HomsClientId));
+            // وسطرٌ في مركزِهِ لكنهُ لعميلٍ غيرِهِ: لا يُرجَعُ به أصلاً.
+            Assert.Null(await invoices.GetOwnedById(db.HomsMateInvoiceId, db.TartusClientId));
+
+            // ودفترُ الموظفينَ بمحورِهِ لا يُفتَحُ لها: القائمةُ والسطرُ سؤالٌ واحد.
+            await Assert.ThrowsAsync<BranchScopeException>(() => invoices.GetById(db.HomsInvoiceId));
+            await Assert.ThrowsAsync<BranchScopeException>(() => invoices.GetPagedDetailed(1, 50));
+            await Assert.ThrowsAsync<BranchScopeException>(() =>
+                db.CreateActors(context).EnsureActorVisibleAsync(scope, null,
+                    ActorScopeService.InvoicesAll, "الفاتورة"));
+            // وسطرٌ بلا صاحبٍ لا يفتحُ الدفترَ لبوابةٍ: السؤالُ عن الطلبِ قبلَ السؤالِ عن الصفِّ.
+            await Assert.ThrowsAsync<BranchScopeException>(() => invoices.GetById(db.HomsUnownedInvoiceId));
+        }
+    }
+
+    /// <summary>
+    /// البابانِ اللذانِ يقرؤُهُما العميلُ نفسُهُ بعدَ التقسيمِ: فاتورتُهُ تصلُهُ، ورقمٌ في
+    /// شريطِ العنوانِ لا يصلُ إلى فاتورةِ جارِهِ، والموظفُ يبقى على حارسِهِ. المقياسُ من
+    /// المتحكّمِ لأنَّ الحارسَ القديمَ كانَ يقرّرُ بعدَ أن يُخرَجَ الصفُّ.
+    /// </summary>
+    [MySqlFact]
+    public async Task InvoiceDoors_PortalKeepsItsOwnRows_StaffKeepsTheirGuards()
+    {
+        await using var db = await ScopePlate.CreateAsync();
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAsClient(db.HomsClientId);
+            var portalDoor = db.CreateInvoiceDoor(context);
+            Assert.IsType<OkObjectResult>(await portalDoor.GetInvoiceById(db.HomsInvoiceId));
+            Assert.IsType<NotFoundObjectResult>(await portalDoor.GetInvoiceById(db.TartusInvoiceId));
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.HomsStaffId, "Employee");
+            var staffDoor = db.CreateInvoiceDoor(context);
+            Assert.IsType<OkObjectResult>(await staffDoor.GetInvoiceById(db.HomsInvoiceId));
+            await Assert.ThrowsAsync<BranchScopeException>(() =>
+                staffDoor.GetInvoiceById(db.HomsMateInvoiceId));
+        }
+
+        await using (var context = db.CreateContext())
+        {
+            db.ActAs(db.OwnerId, "Admin");
+            var ownerDoor = db.CreateInvoiceDoor(context);
+            Assert.IsType<OkObjectResult>(await ownerDoor.GetInvoiceById(db.TartusInvoiceId));
+        }
+    }
+
     // ==================== القاعدةُ الرمية ====================
 
     private sealed class ScopePlate : IAsyncDisposable
@@ -1365,6 +1490,39 @@ public class BranchIsolationTests
         /// ويكذبُ على من يقرأُهُ بعدَ شهرٍ.
         /// </summary>
         public void ClearSession() => _http.HttpContext = null;
+
+        /// <summary>
+        /// توكنُ بوابةِ العميلِ كما يخرِجُهُ «JwtService.GenerateToken(client)»: الدورُ
+        /// «Client» و«Type=client» و«NameIdentifier» معرّفُ العميلِ لا الموظفِ. هذا هو
+        /// الوجهُ الذي كانَ يُحسَبُ «سياقاً نظامياً» فتُنزَعُ عندَهُ الحواجزُ كلُّها.
+        /// </summary>
+        public void ActAsClient(int clientId)
+        {
+            var identity = new ClaimsIdentity(new[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, clientId.ToString()),
+                new Claim(ClaimTypes.Name, "portal"),
+                new Claim(ClaimTypes.Role, "Client"),
+                new Claim("Type", "client"),
+            }, "TestAuth");
+            _http.HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        }
+
+        /// <summary>طلبٌ وصلَ بلا هويّةٍ مقروءةٍ: منفذٌ مجهولٌ لا عاملٌ خلفيٌّ.</summary>
+        public void ActAnonymously() => _http.HttpContext = new DefaultHttpContext();
+
+        public ClaimsPrincipal CurrentPrincipal => _http.HttpContext?.User;
+
+        /// <summary>
+        /// بابُ الفاتورةِ كما يقرَأُهُ المتصفّحُ: الجلسةُ المحقونةُ هي نفسُها التي تسمعُ
+        /// منها الخدمةُ نطاقَها، فلا يُثبَتُ قرارٌ على نسخةٍ من البابِ لا يفتَحُها أحدٌ.
+        /// ما بعدَ الحاجزِ (تصديرُ الورقةِ) لا يُستدعى في هذا المسارِ، فلا علبةَ pdf تُبنى.
+        /// </summary>
+        public InvoicesController CreateInvoiceDoor(AppDbContext context) =>
+            new(CreateInvoices(context), null!, context, CreateBranches(context), null!, null!)
+            {
+                ControllerContext = new ControllerContext { HttpContext = _http.HttpContext! }
+            };
 
         public BranchScopeService CreateBranches(AppDbContext context) => new(context, _cache, _http);
 

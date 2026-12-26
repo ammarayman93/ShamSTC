@@ -18,6 +18,9 @@ namespace ISPSystem.DTOs
         public bool IsActive { get; set; }
         public string Notes { get; set; }
         public DateTime CreatedAt { get; set; }
+
+        /// <summary>مصدرُ نطاق البرج للحاجز: لا يُستنتج من الدور ولا من اسم المنطقة.</summary>
+        public int? BranchId { get; set; }
     }
 
     public class TowerRouterDto

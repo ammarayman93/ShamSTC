@@ -15,6 +15,16 @@ namespace ISPSystem.Services
     /// مشتركوته، عايدُه، تذاكرُه المفتوحة، ونقاط الخطر فيه.
     /// كل الحسابات تُترجَم إلى SQL بسلسلة استعلامات قليلة ثابتة العدد (لا N+1 لكل برج
     /// ولا لكل مشترك)، والمخرجات DTO مسطّح فلا تدور المراجع في JSON ولا يخرج سرّ.
+    ///
+    /// قاعدتان للنطاق هنا، لا واحدة، لأن ما يُعرض نوعان:
+    /// <list type="bullet">
+    /// <item><b>العتادُ</b> (برجٌ، راوترٌ، نقطة وصول، بطاقة، وصلة، حزمة عناوين) يُحاسَب
+    /// بقاعدة <see cref="BranchScopeService.SeesAsset"/>: البرجُ بلا مركزٍ عهدةُ الشركة
+    /// كلها، فمَن قُسِّمت مراكزُه لاحقاً لا تُسقِط ترقيةٌ بقيةَ الشبكة من الوجود.</item>
+    /// <item><b>الناسُ والمالُ</b> (مشتركٌ، اشتراكٌ، فاتورةٌ، تذكرةٌ) يُحاسَب بقاعدة
+    /// <see cref="Filter"/> الصارمة على مركز العميل: برجٌ في نطاق الموظف لا يُسرّبُ
+    /// أسماءَ مَن على أجهزةِهِ من مركزٍ جارٍ ولا مجاميعَ أموالِهم.</item>
+    /// </list>
     /// </summary>
     public class TowerReportService
     {
@@ -25,10 +35,12 @@ namespace ISPSystem.Services
         private const double WeakSignalDbm = -70;
 
         private readonly AppDbContext _context;
+        private readonly BranchScopeService _branches;
 
-        public TowerReportService(AppDbContext context)
+        public TowerReportService(AppDbContext context, BranchScopeService branches)
         {
             _context = context;
+            _branches = branches;
         }
 
         // ======================= لوحة الأبراج =======================
@@ -36,6 +48,7 @@ namespace ISPSystem.Services
         public async Task<List<TowerBoardRowDto>> GetBoard()
         {
             var now = DateTime.Now;
+            var scope = await _branches.CurrentAsync();
 
             var towers = await _context.TowerSites.AsNoTracking()
                 .OrderBy(t => t.Region).ThenBy(t => t.Name)
@@ -43,9 +56,14 @@ namespace ISPSystem.Services
                 {
                     Id = t.Id, Name = t.Name, Code = t.Code, Region = t.Region,
                     Location = t.Location, Latitude = t.Latitude, Longitude = t.Longitude,
-                    IsActive = t.IsActive, Notes = t.Notes, CreatedAt = t.CreatedAt
+                    IsActive = t.IsActive, Notes = t.Notes, CreatedAt = t.CreatedAt,
+                    BranchId = t.BranchId
                 })
                 .ToListAsync();
+
+            // البرجُ عتادٌ لا مشتركٌ: ما لم يُنسَب إلى مركزٍ يبقى عهدةَ الشركة كلِّها،
+            // وإلا كانت الترقيةُ تُسقط نصفَ الشبكة من غرفةِ العمليات قبل أن يُقسَّم شيء.
+            towers = towers.Where(t => BranchScopeService.SeesAsset(scope, t.BranchId)).ToList();
 
             var result = towers.Select(t => new TowerBoardRowDto
             {
@@ -60,10 +78,7 @@ namespace ISPSystem.Services
                 .Select(a => new
                 {
                     TowerId = a.TowerSiteId,
-                    Online = a.Status == "Online",
-                    Cpes = a.SubscriberCpes.Count,
-                    CpesOnline = a.SubscriberCpes.Count(c => c.Status == "Online"),
-                    Weak = a.SubscriberCpes.Count(c => c.SignalLevel != null && c.SignalLevel <= WeakSignalDbm)
+                    Online = a.Status == "Online"
                 })
                 .ToListAsync();
 
@@ -95,24 +110,50 @@ namespace ISPSystem.Services
                 .ToListAsync();
 
             var radioStats = await _context.RadioDevices.AsNoTracking()
-                .Select(r => new { r.TowerSiteId, r.ClientId, Online = r.Status == "Online" })
+                .Select(r => new
+                {
+                    r.TowerSiteId, r.ClientId, Online = r.Status == "Online",
+                    OwnerBranchId = r.Client.BranchId
+                })
+                .ToListAsync();
+
+            // جردُ أجهزةِ المشتركين في مسحةٍ واحدةٍ تحملُ مركزَ صاحبِ الجهاز: عددُ العلبةِ
+            // على جدارِ البرجِ عتادٌ، ومن يملكُها ناسٌ بمركزِه. بلا هذه العمودِ لا يُعرَفَ
+            // أيُّ عدَدٍ يُسرَّبُ من مركزٍ جارٍ حين تعدُّ اللوحةُ ما لا تُريهُ الصفحة.
+            var cpeRows = await _context.SubscriberCpes.AsNoTracking()
+                .Where(c => c.AccessPointId != null)
+                .Select(c => new
+                {
+                    c.ClientId, TowerId = c.AccessPoint.TowerSiteId,
+                    ClientBranchId = c.Client.BranchId, c.Status, c.SignalLevel
+                })
                 .ToListAsync();
 
             // تذاكر مفتوحة منسوبة لبرج عبر جهاز CPE المسجَّل لصاحب التذكرة.
             // زوج (عميل، برج) مميز في SQL ثم العدّ في الذاكرة — الاستعلام الفرعي المتداخل
             // داخل projection لا يترجم بثقة عبر مزوّد MySQL.
-            var clientTowers = await _context.SubscriberCpes.AsNoTracking()
-                .Where(c => c.AccessPointId != null)
-                .Select(c => new { c.ClientId, TowerId = c.AccessPoint.TowerSiteId })
+            var clientTowers = cpeRows
+                .Select(c => new { c.ClientId, c.TowerId })
                 .Distinct()
-                .ToListAsync();
+                .ToList();
 
             var towerOfClients = clientTowers
                 .GroupBy(x => x.ClientId)
                 .ToDictionary(g => g.Key, g => g.Select(x => x.TowerId).Distinct().ToList());
 
+            var cpeStatsByTower = cpeRows
+                .Where(c => SeesPerson(scope, c.ClientBranchId))
+                .GroupBy(c => c.TowerId)
+                .ToDictionary(g => g.Key, g => new
+                {
+                    Total = g.Count(),
+                    Online = g.Count(c => c.Status == "Online"),
+                    Weak = g.Count(c => c.SignalLevel != null && c.SignalLevel <= WeakSignalDbm)
+                });
+
             // بطاقةُ راديو عند مشتركٍ يخدمه البرج تُعَدّ من عتاده كما يُعَدّ جهازُه:
             // الاستقبالُ عند السطح طرفٌ من سلسلة هذا البرج، وإن تُرِكت بطاقتُه بلا برج.
+            // وصاحبُها ناسٌ بمركزِه، فلا تعدُّها اللوحةُ لموظفٍ لا يرى صاحبه ولا توريهِ الصفحة.
             var radioCountByTower = new Dictionary<int, int>();
             var radioOnlineByTower = new Dictionary<int, int>();
             void CountRadio(int towerKey, bool online)
@@ -130,20 +171,22 @@ namespace ISPSystem.Services
                     CountRadio(r.TowerSiteId.Value, r.Online);
                     continue;
                 }
-                if (r.ClientId != null && towerOfClients.TryGetValue(r.ClientId.Value, out var towersOfRadio))
+                if (r.ClientId == null || !SeesPerson(scope, r.OwnerBranchId)) continue;
+                if (towerOfClients.TryGetValue(r.ClientId.Value, out var towersOfRadio))
                     foreach (var t in towersOfRadio) CountRadio(t, r.Online);
             }
 
             var openTicketClients = await _context.Tickets.AsNoTracking()
                 .Where(t => t.Status != "Closed" && t.Status != "Resolved")
-                .Select(t => t.ClientId)
+                .Select(t => new { t.ClientId, ClientBranchId = t.Client.BranchId })
                 .Distinct()
                 .ToListAsync();
 
             var ticketCountByTower = new Dictionary<int, int>();
-            foreach (var clientId in openTicketClients)
+            foreach (var ticket in openTicketClients)
             {
-                if (!towerOfClients.TryGetValue(clientId, out var towerIds)) continue;
+                if (!SeesPerson(scope, ticket.ClientBranchId)) continue;
+                if (!towerOfClients.TryGetValue(ticket.ClientId, out var towerIds)) continue;
                 foreach (var towerId in towerIds)
                 {
                     ticketCountByTower.TryGetValue(towerId, out var c);
@@ -173,9 +216,10 @@ namespace ISPSystem.Services
                 var tas = apStats.Where(a => a.TowerId == id).ToList();
                 row.ApCount = tas.Count;
                 row.ApsOnline = tas.Count(a => a.Online);
-                row.CpeCount = tas.Sum(a => a.Cpes);
-                row.CpeOnline = tas.Sum(a => a.CpesOnline);
-                row.WeakSignals = tas.Sum(a => a.Weak);
+                cpeStatsByTower.TryGetValue(id, out var cps);
+                row.CpeCount = cps?.Total ?? 0;
+                row.CpeOnline = cps?.Online ?? 0;
+                row.WeakSignals = cps?.Weak ?? 0;
 
                 radioCountByTower.TryGetValue(id, out var radios);
                 radioOnlineByTower.TryGetValue(id, out var radiosOnline);
@@ -205,17 +249,24 @@ namespace ISPSystem.Services
 
         public async Task<TowerReportDto> GetReport(int towerId)
         {
+            var scope = await _branches.CurrentAsync();
+
             var tower = await _context.TowerSites.AsNoTracking()
                 .Where(t => t.Id == towerId)
                 .Select(t => new TowerInfoDto
                 {
                     Id = t.Id, Name = t.Name, Code = t.Code, Region = t.Region,
                     Location = t.Location, Latitude = t.Latitude, Longitude = t.Longitude,
-                    IsActive = t.IsActive, Notes = t.Notes, CreatedAt = t.CreatedAt
+                    IsActive = t.IsActive, Notes = t.Notes, CreatedAt = t.CreatedAt,
+                    BranchId = t.BranchId
                 })
                 .FirstOrDefaultAsync();
 
             if (tower == null) return null;
+
+            // رقمُ البرج في شريط العنوان لا يفتح برجَ مركزٍ جارٍ: رفضٌ (٤٠٣) لا «غير
+            // موجود» — السطرُ موجودٌ وصاحبُ السؤالِ ليس مَن يُخبَرُ به.
+            _branches.EnsureAssetVisible(scope, tower.BranchId, "البرج");
 
             var now = DateTime.Now;
             var monthStart = new DateTime(now.Year, now.Month, 1);
@@ -263,18 +314,20 @@ namespace ISPSystem.Services
                 {
                     Id = a.Id, Name = a.Name, Model = a.Model, Ssid = a.Ssid,
                     ManagementIp = a.ManagementIp, Status = a.Status, LastSeenAt = a.LastSeenAt,
-                    Notes = a.Notes,
-                    CpeCount = a.SubscriberCpes.Count,
-                    CpeOnline = a.SubscriberCpes.Count(c => c.Status == "Online"),
-                    AvgSignal = a.SubscriberCpes.Where(c => c.SignalLevel != null)
-                        .Select(c => (double?)c.SignalLevel.Value).Average()
+                    Notes = a.Notes
                 })
                 .ToListAsync();
 
             var apIds = accessPoints.Select(a => a.Id).ToList();
 
-            var cpes = await _context.SubscriberCpes.AsNoTracking()
-                .Where(c => c.AccessPointId != null && apIds.Contains(c.AccessPointId.Value))
+            // جهازُ البرجِ عتادٌ في نطاقه، وصاحبُ الجهازِ مشتركٌ بمركزِه: قد ينقلُ الفنيُّ
+            // جهازاً أو يُبرِجَ بطاقةً فيبقى سطرٌ لمالكٍ جارٍ. القائمةُ تُقرأُ على مركزِ
+            // صاحبِ الجهازِ لا على مركزِ الجدارِ الذي يعلو عليه، فلا تُسرَّبُ أسماءٌ ولا
+            // أرقامُ هواتفَ، وتبقى الخلاصةُ عدّاً لما يُعرَضُ لا لما يُحمَلُ من القاعدةِ.
+            var cpes = await _branches.Filter(
+                    _context.SubscriberCpes.AsNoTracking()
+                        .Where(c => c.AccessPointId != null && apIds.Contains(c.AccessPointId.Value)),
+                    scope, c => c.Client.BranchId)
                 .OrderBy(c => c.SignalLevel ?? 0)
                 .Select(c => new TowerCpeDto
                 {
@@ -287,6 +340,18 @@ namespace ISPSystem.Services
                     ClientPhone = c.Client.Phone, ServerId = c.Client.MikroTikServerId
                 })
                 .ToListAsync();
+
+            // عدَدُ الأجهزةِ على كلِّ نقطةٍ يُحصَى من القائمةِ المعروضةِ لا من القاعدةِ:
+            // نقطةٌ تخدمُ خمسةً منها اثنانِ في مركزِ الطالبِ لا تقولُ «خمسةٌ» ثم تسردُ
+            // اثنين، والفرقُ بين الرقمين هو التسريبُ نفسُهُ في ثوبِ عدَدٍ لا اسمٍ.
+            foreach (var ap in accessPoints)
+            {
+                var owned = cpes.Where(c => c.AccessPointId == ap.Id).ToList();
+                ap.CpeCount = owned.Count;
+                ap.CpeOnline = owned.Count(c => c.Status == "Online");
+                var signals = owned.Where(c => c.SignalLevel != null).Select(c => c.SignalLevel.Value).ToList();
+                if (signals.Count > 0) ap.AvgSignal = Math.Round(signals.Average(), 1);
+            }
 
             var cpeSummary = new TowerCpeSummaryDto
             {
@@ -347,7 +412,7 @@ namespace ISPSystem.Services
             var cpeClientIds = cpes.Select(c => c.ClientId).Distinct().ToList();
             var homedClientIds = deviceIds.Count == 0
                 ? new List<int>()
-                : await _context.Clients.AsNoTracking()
+                : await _branches.Filter(_context.Clients.AsNoTracking(), scope, c => c.BranchId)
                     .Where(c => c.MikroTikServerId != null && deviceIds.Contains(c.MikroTikServerId.Value))
                     .Select(c => c.Id).ToListAsync();
 
@@ -387,6 +452,18 @@ namespace ISPSystem.Services
                 r.Owner = r.TowerSiteId != null ? "Tower" : "Client";
                 r.IsStale = r.ConfigReadAt == null || r.ConfigReadAt < now - StaleAfter;
             }
+
+            // بطاقةٌ مثبّتةٌ على البرجِ عتادُهُ يرى صاحبُ البرجِ عددَها كما تعدُّهُ اللوحةُ،
+            // لكن مالكَها إن كان من مركزٍ جارٍ فاسمُهُ ورقمُ سطرِهِ ليسا من عتادِهِ:
+            // يُحجَبُ وصفُ الشخصِ لا السطرُ، فلا تنفصلُ عدّةُ اللوحةِ عن عدّةِ الصفحة.
+            var cardOwners = await VisibleClientIdsAsync(scope,
+                radios.Where(r => r.ClientId != null).Select(r => r.ClientId.Value).ToList());
+            if (!scope.Unrestricted)
+                foreach (var r in radios.Where(r => r.ClientId != null && !cardOwners.Contains(r.ClientId.Value)))
+                {
+                    r.ClientId = null;
+                    r.ClientName = null;
+                }
 
             // مطابقةُ البطاقة بالجرد بلا مفتاحٍ ثانٍ: العلبةُ واحدةٌ إن اتفق عنوانُ الإدارة
             // داخل البرج نفسه، فالتطابقُ هنا وصفٌ للقارئ لا مصدرُ حقيقةٍ جديدٌ ينحرف عن الجرد.
@@ -507,6 +584,30 @@ namespace ISPSystem.Services
         }
 
         // ======================= المساعدة =======================
+
+        /// <summary>
+        /// قاعدةُ «الناسِ» في العدّ: مشتركٌ بلا مركزٍ لا يراهُ موظفٌ مُقيَّدٌ كما لا تراهُ
+        /// <see cref="BranchScopeService.Filter"/>، ونطاقُ المشرفِ مفتوحٌ فلا يُسألُ أحدٌ.
+        /// </summary>
+        private static bool SeesPerson(BranchScope scope, int? clientBranchId) =>
+            scope == null || scope.Unrestricted || scope.Sees(clientBranchId);
+
+        /// <summary>
+        /// أيُّ هؤلاءِ العملاءِ داخلُ نطاقِ الطالبِ؟ سؤالٌ على مركزِ العميلِ لا على مركزِ
+        /// البرجِ — قاعدةُ «الناسِ والمالِ» صارمةٌ فلا يستثنى فراغُ المركزِ كما يُستثنى
+        /// العتادُ. النطاقُ المفتوحُ لا يسألُ القاعدةَ عن شيءٍ هو راؤهُ كلُّهُ.
+        /// </summary>
+        private async Task<HashSet<int>> VisibleClientIdsAsync(BranchScope scope, List<int> clientIds)
+        {
+            if (scope == null || scope.Unrestricted) return clientIds.ToHashSet();
+            if (clientIds.Count == 0) return new HashSet<int>();
+
+            var ids = clientIds.Distinct().ToList();
+            var rows = await _branches.Filter(
+                    _context.Clients.AsNoTracking().Where(c => ids.Contains(c.Id)), scope, c => c.BranchId)
+                .Select(c => c.Id).ToListAsync();
+            return rows.ToHashSet();
+        }
 
         /// <summary>
         /// عدد العناوين المضيّفة في CIDR (بلا عنوان الشبكة ولا البث العام).

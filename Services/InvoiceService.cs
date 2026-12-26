@@ -29,9 +29,11 @@ namespace ISPSystem.Services
         /// <summary>
         /// هل يرى الطالبُ دفترَ الفواتيرِ كلَّهُ أم فواتيرَ يدِهِ فقط؟ العقدُ كلُّهُ في
         /// <see cref="ActorScopeService"/> — ثلاثُ حالاتٍ تُفتحُ للدفترِ كلِّه: المشرفُ
-        /// (المديرُ والمحاسبُ)، وصاحبُ القدحِ المخوَّلِ «invoices.view.all»، وسياقٌ بلا
-        /// هويّةِ موظفٍ (المؤقّتُ، خدمةٌ خلفيةٌ، توكنُ عميلٍ). الباقيُّ — الموظفُ العاديُّ
-        /// والمقيّدُ — يقرَأُ ما فعّلَهُ هو.
+        /// (المديرُ والمحاسبُ)، وصاحبُ القدحِ المخوَّلِ «invoices.view.all»، وسياقٌ
+        /// نظاميٌّ بلا طلبٍ أصلاً (المؤقّتُ، ترقيةُ قاعدةٍ، سكريبتٌ). الباقيُّ — الموظفُ
+        /// العاديُّ والمقيّدُ — يقرَأُ ما فعّلَهُ هو، أمّا توكنُ عميلٍ أو طلبٌ بلا هويّةٍ
+        /// فيُرفَضُ على هذا المحورِ لا يُفتَحُ لهُ، فالنافذةُ التي لا موظفَ خلفَها لا
+        /// يقرّرُ أحدٌ لها ما يُرى.
         /// </summary>
         private Task<bool> SeesAllInvoicesAsync(BranchScope scope) =>
             _actors.SeesAllAsync(scope, ActorScopeService.InvoicesAll);
@@ -297,6 +299,8 @@ namespace ISPSystem.Services
 
             // الحارس هنا لا في الكنترولر: القائمة المرشَّحة تمنح نظرةً، والمنفذ
             // بمعرّفٍ مباشر كان يمنح تعديلاً وسداداً — وحارسٌ واحد يسدّ الاثنين.
+            // وبوابةُ العميلِ لا تدخلُ من هنا: لها GetOwnedById، فمحاورُ الموظفينَ
+            // تُرفَضُ عندَها لا تُطوى، والدخولُ من هذا البابِ يعني موظفاً.
             if (invoice != null)
             {
                 await _branches.EnsureClientVisible(scope, invoice.ClientId, "الفاتورة");
@@ -304,6 +308,21 @@ namespace ISPSystem.Services
             }
 
             return invoice;
+        }
+
+        /// <summary>
+        /// فاتورةٌ يقرؤها صاحبُها من بوابةِ العميلِ لا من دفترِ الموظفين: المِلكيّةُ
+        /// تُفتَّشُ في الاستعلامِ نفسِهِ لا بعدَهُ، فسطرُ جارِهِ يُجابُ عنه «غيرُ موجودة»
+        /// ولا يُرى ثم يُدفَن. ولا حارسَ هنا على المركزِ ولا على الفاعلِ — محورانِ
+        /// وُضِعا لموظفٍ، ومَن لا موظفَ خلفَ طلبِهِ لا يُسألانِ بل لا يَمسّانِهِ.
+        /// </summary>
+        public async Task<Invoice> GetOwnedById(int id, int clientId)
+        {
+            return await _context.Invoices
+                .Include(i => i.Client)
+                .Include(i => i.Subscription)
+                    .ThenInclude(s => s.Plan)
+                .FirstOrDefaultAsync(i => i.Id == id && i.ClientId == clientId);
         }
 
         /// <summary>
