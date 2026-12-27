@@ -479,13 +479,29 @@ using System.Security.Claims;
             if (exists)
                 return BadRequest(ApiResponse<string>.Fail("اسم المستخدم موجود بالفعل"));
 
+            // التجهيزُ الأولُ «Admin» دائماً، وبعدهُ الدورُ قرارُ المديرِ — لكن برسمِ
+            // الكتالوجِ وحدَهُ: «ADMIN» بالمخزَّنِ لا تُرضي «[Authorize(Roles=…)]» الحسّاسةَ
+            // للحالِ فتحرمُ صاحبَها ما منحَها هو، و«SuperAdmin» صفٌّ بلا قالبٍ ولا بابٍ
+            // يُفتحُ — بطاقةُ موظفٍ لا عملَ لها. المرفوضُ يُشهَدُ عليهِ باسمِ رافضِهِ من
+            // التوكنِ لا باسمِ الحسابِ المطلوبِ: السؤالُ عن الكتابةِ لا عن صاحبِ البطاقةِ.
+            var requestedRole = hasUsers ? (dto.Role ?? StaffRoles.Admin) : StaffRoles.Admin;
+            if (!StaffRoles.TryCanonical(requestedRole, out var approvedRole))
+            {
+                await _audit.LogSecurity("RegisterRoleRejected", "Denied",
+                    $"دورٌ خارجَ كتالوجِ الأدوارِ في طلبِ إنشاءِ مستخدمٍ: {StaffRoles.Quoted(requestedRole)}",
+                    "Auth", 0);
+                return BadRequest(ApiResponse<string>.Fail(
+                    $"دورٌ غيرُ معتمدٍ: {StaffRoles.Quoted(requestedRole)} — الأدوارُ المعتمدةُ: " +
+                    string.Join(" / ", StaffRoles.Catalog)));
+            }
+
             // 2. إنشاء كائن المستخدم الجديد
             var newUser = new User // افترضت أن اسم الموديل هو User
             {
                 Username = dto.Username,
                 FullName = dto.FullName,
                 // التجهيز الأول دائماً Admin؛ بعدها الدور قراري كما يرسله المدير
-                Role = hasUsers ? (dto.Role ?? "Admin") : "Admin",
+                Role = approvedRole,
                 Status = "Active",
                 // 3. تشفير كلمة المرور باستخدام الخدمة المتوفرة لديك
                 Password = _password.Hash(dto.Password)

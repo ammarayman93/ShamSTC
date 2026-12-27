@@ -92,10 +92,36 @@ namespace ISPSystem.Services{
             return await _context.Users.FindAsync(id);
         }
 
+        /// <summary>
+        /// الدورُ الذي يُخزَّنُ: الرسمُ المعتمدُ من كتالوجِ الأدوارِ أو رفضٌ برمزِ 400.
+        ///
+        /// لا خفضَ على «Employee»: مجهولٌ يُطوى على دورٍ معروفٍ عقوبةٌ بلا حكمٍ، ومنْ
+        /// حُفِظَ بدورٍ خارجَ الكتالوجِ لا يقرؤُ لهُ PermissionService قالباً ولا يفتحُ
+        /// «[Authorize(Roles=…)]» باباً — يبانُ موظفاً صفرَ الصلاحياتِ ولا يبانُ أنَّ
+        /// الكتابةَ كانتْ غلط. والرفضُ هنا لا في الشاشةِ وحدَها: للبابِ مستدعونَ غيرُها.
+        ///
+        /// كلُّ مرفوضٍ يُشهَدُ عليهِ في سجلِّ الأمانِ باسمِهِ مجرَّداً وبلا كلمةِ مرورٍ
+        /// ولا بريدٍ ولا اسمِ موظفٍ — السؤالُ عن الدورِ لا عن صاحبِهِ.
+        /// </summary>
+        private async Task<string> ApprovedRoleAsync(string raw, string attempt)
+        {
+            if (StaffRoles.TryCanonical(raw, out var canonical)) return canonical;
+
+            var shown = StaffRoles.Quoted(raw);
+            await _audit.LogSecurity($"{attempt}/RoleRejected", "Denied",
+                $"دورٌ خارجَ كتالوجِ الأدوارِ المسموحِ بكتابتِهِ: {shown}");
+            throw Rejection.BadRequest($"دورٌ غيرُ معتمدٍ: {shown} — الأدوارُ المعتمدةُ: " +
+                string.Join(" / ", StaffRoles.Catalog));
+        }
+
         public async Task<User> Create(CreateUserDto dto)
         {
             if (await _context.Users.AnyAsync(u => u.Username == dto.Username))
                 throw new Exception("اسم المستخدم موجود بالفعل");
+
+            // الدورُ يُقرَّرُ قبلَ بناءِ الصفِّ: موظفٌ وُلِدَ بدورٍ لا قالبَ لهُ بطاقةٌ
+            // بلا أبوابٍ تُفتحُ، ومن يُخبَّرُ عنهُ بعدَ الحفظِ لا يُصلَحُ إلا بالحذفِ.
+            var role = await ApprovedRoleAsync(dto.Role, "Users/Create");
 
             var user = new User
             {
@@ -104,7 +130,7 @@ namespace ISPSystem.Services{
                 FullName = dto.FullName,
                 Phone = dto.Phone,
                 Email = dto.Email,
-                Role = dto.Role,
+                Role = role,
                 Status = "Active",
                 CreatedAt = DateTime.Now
             };
@@ -129,11 +155,20 @@ namespace ISPSystem.Services{
             var user = await _context.Users.FindAsync(id);
             if (user == null) return null;
 
+            // القرارُ قبلَ الكتابةِ: «SaveChangesAsync» ليستْ الحفظَ الوحيدَ في المسارِ،
+            // فسطرُ الأمانِ الذي يكتبُهُ الحارسُ يحفظُ معهُ ما على المتتبِّعِ من تعديلٍ.
+            // لو تأخَّرَ قرارُ الدورِ إلى أسفلِ الدالةِ لَمضى الاسمُ والهاتفُ والبريدُ مع
+            // دورٍ مرفوضٍ — بطاقةٌ نصفُها مقبولٌ لا يقولُ بها أحدٌ ولا تُرَدُّ بطلبٍ واحدٍ.
+            // غائبٌ أو مسافةٌ وحدَها = لا تبديلَ للدورِ (عقدُ الشاشةِ القائمُ لا يُمسّ)،
+            // ومعتمدٌ = يُخزَّنُ برسمِ الكتالوجِ لا كما وُصِلَ، ومجهولٌ = رفضٌ لا خفضٌ.
+            var role = string.IsNullOrWhiteSpace(dto.Role)
+                ? user.Role
+                : await ApprovedRoleAsync(dto.Role, "Users/Update");
+
             user.FullName = dto.FullName;
             user.Phone = dto.Phone;
             user.Email = dto.Email;
-            if (!string.IsNullOrWhiteSpace(dto.Role))
-                user.Role = dto.Role;
+            user.Role = role;
             if (!string.IsNullOrWhiteSpace(dto.Status))
                 user.Status = dto.Status;
             var passwordReplaced = !string.IsNullOrWhiteSpace(dto.Password);

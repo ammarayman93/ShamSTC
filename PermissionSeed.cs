@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ISPSystem.Data;
 using ISPSystem.Models;
+using ISPSystem.Services;
 using Microsoft.EntityFrameworkCore;
 
 namespace ISPSystem
@@ -424,20 +425,26 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 if (!string.IsNullOrWhiteSpace(p.Code)) byCode[p.Code.Trim()] = p.Id;
             }
 
+            // مقارنةُ الأسماءِ هنا يجبُ أن تكونَ كمقارنةِ الكتالوجِ لا كحساسيّةِ الحرفِ:
+            // مفتاحُ UNIQUE على (Role, PermissionId) يعملُ بأيّةِ قاعدةٍ لا تُميّزُ
+            // الأحرفَ، فصفٌّ مخزَّنٌ «employee» ليس «Employee» في هذه المجموعةِ،
+            // وتكرارُ البذرِ عليهِ يطلبُ إدراجَ الثاني فيصطدمُ بالمفتاحِ ويُلغي
+            // مزامنةَ الصلاحياتِ كلَّها. الرسمُ المعتمدُ جهةٌ واحدةً تُقرأُ وتُكتَبُ.
             var existing = new HashSet<(string role, int permissionId)>(
                 context.RolePermissions.Select(r => new { r.Role, r.PermissionId }).ToList()
-                    .Select(x => ((x.Role ?? "").Trim(), x.PermissionId)));
+                    .Select(x => (RoleKey(x.Role), x.PermissionId)));
 
             var added = 0;
             foreach (var (role, codes) in DesiredRoleGrants())
             {
+                var key = RoleKey(role);
                 foreach (var code in codes)
                 {
                     if (!byCode.TryGetValue(code, out var permissionId)) continue;
-                    if (existing.Contains((role, permissionId))) continue;
+                    if (existing.Contains((key, permissionId))) continue;
 
-                    context.RolePermissions.Add(new RolePermission { Role = role, PermissionId = permissionId });
-                    existing.Add((role, permissionId));
+                    context.RolePermissions.Add(new RolePermission { Role = key, PermissionId = permissionId });
+                    existing.Add((key, permissionId));
                     added++;
                 }
             }
@@ -447,5 +454,14 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             context.SaveChanges();
             Console.WriteLine($"✅ صلاحيات معيّنة للأدوار: {added}");
         }
+
+        /// <summary>
+        /// مفتاحُ الدورِ في جدولِ المنحِ: الرسمُ المعتمدُ من كتالوجِ StaffRoles، ومن
+        /// ليسَ في الكتالوجِ (أسماءُ القوالبِ القديمةِ أو يدويّةُ الترميمِ) يبقى كما
+        /// هو مقتصَّاً — فالحارسُ هنا يوحّدُ القراءةَ مع الكتابةِ لا يعيدُ تسميةَ
+        /// ما منحَهُ أحدٌ سابقاً، والمبدأُ add-only: لا حذفُ ولا تعديلُ صفٍّ قائمٍ.
+        /// </summary>
+        private static string RoleKey(string raw) =>
+            StaffRoles.TryCanonical(raw, out var canonical) ? canonical : (raw ?? "").Trim();
     }
 }

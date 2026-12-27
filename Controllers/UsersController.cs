@@ -121,10 +121,13 @@ namespace ISPSystem.backend.Controllers
 
             if (!IsAdmin)
             {
-                // المقارنة بالحقل المخزّن لا بوصول الطلب: واجهة الموظفين ترسل الدور
-                // مع كل تحرير، فرفض أي إرسال يحمل Role كان يمنع تغيير الاسم وحده.
+                // المقارنةُ بالحقلِ المخزَّنِ لا بوصولِ الطلبِ، وبالرسمِ المعتمدِ لا بالنصِّ
+                // الوصلِ: واجهةُ الموظفينَ تُرسِلُ الدورَ مع كلِّ تحريرٍ، فرفضُ أيِّ إرسالٍ
+                // يحملُ Role كانَ يمنعُ تغييرَ الاسمِ وحدَهُ — و« admin » و«Admin» دورٌ
+                // واحدٌ، والمجهولُ لا يُطابِقُ المخزَّنَ فيبقى الرفضُ 403 لا 400.
                 var changesRole = !string.IsNullOrWhiteSpace(dto.Role)
-                    && !string.Equals(dto.Role, target.Role, StringComparison.OrdinalIgnoreCase);
+                    && !string.Equals(StaffRoles.Normalize(dto.Role), StaffRoles.Normalize(target.Role),
+                        StringComparison.Ordinal);
 
                 var touchesPrivilege = changesRole
                     || !string.IsNullOrWhiteSpace(dto.Password)
@@ -134,11 +137,25 @@ namespace ISPSystem.backend.Controllers
                 if (PermissionService.IsAdminRole(target.Role)) return NotAdmin();
             }
 
-            var user = await _service.Update(id, dto);
-            if (user == null)
+            User updated;
+            try
+            {
+                updated = await _service.Update(id, dto);
+            }
+            catch (Exception ex)
+            {
+                // رفضٌ موسومٌ من الخدمةِ قرارٌ يُقالُ لصاحبِهِ برمزِهِ (400 للدورِ
+                // غيرِ المعتمدِ)، وغيرُ الموسومِ عطلٌ لا يُعرَضُ نصُّهُ: يبقى لمسارِ
+                // الاستثناءاتِ القائمِ فيعودُ 500 بسجلٍّ، لا 400 يُخفي خللاً.
+                var status = Rejection.StatusOf(ex);
+                if (status == null) throw;
+                return StatusCode(status.Value, ApiResponse<string>.Fail(ex.Message));
+            }
+
+            if (updated == null)
                 return NotFound(ApiResponse<string>.Fail("المستخدم المطلوب غير موجود لتعديله"));
 
-            return Ok(ApiResponse<User>.Ok(user));
+            return Ok(ApiResponse<User>.Ok(updated));
         }
 
         // ❌ حذف حساب موظف من النظام
