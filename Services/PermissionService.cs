@@ -22,8 +22,20 @@ namespace ISPSystem.Services
         }
 
         /// <summary>Admin يتجاوز كل الصلاحيات دائماً</summary>
+        /// <remarks>
+        /// التسويةُ عندَ التعريفِ لا عندَ مواضعِ النداءِ: تسعةٌ من ثلاثةَ عشرَ موضعاً تقرأُ العمودَ من
+        /// صفٍّ لا من ورقةٍ — «AuthController» يصدِرُ علمَ المديريةِ في جوابِ الدخولِ، وهذهِ
+        /// الفئةُ تحسبُ بهِ القالبَ والسترَ وجوابَ الشاشةِ، و«BranchScopeService» يفتحُ بهِ
+        /// النطاقَ. فمن خُزِّنَ « ADMIN\t» قرأتِ الورقةُ الموقَّعةُ «Admin» ففُتِحَت لهُ أبوابُ
+        /// المديرِ كلِّها، وبقيَ عندَ التسويةِ الخامَةِ غيرَ مديرٍ: جوابُ دخولِهِ يقولُ لا،
+        /// وقالبُهُ فارغٌ لأنَّ لا منحَ مكتوباً لاسمِ المديرِ، وشاشةُ الصلاحياتِ تُخفي عنهُ ما
+        /// يملكُ في الطلبِ، وحارسُ بطاقةِ المديرِ يجهلُ مديراً فيبطشُ بتلكَ البطاقةِ من لا
+        /// يملكُ البطاقاتِ. الرسمُ يتبدَّلُ هنا وحدَهُ: ما ليسَ في الكتالوجِ بحروفِهِ لا يصيرَ
+        /// مديراً، فلا اتساعَ سلطةٍ لم يقصدْها أحدٌ — بل هو الجوابُ نفسُهُ الذي تُصدِرُهُ
+        /// الورقةُ منذَ وصلَ الطورُ الثالثُ حدودَ القراءةِ.
+        /// </remarks>
         public static bool IsAdminRole(string role) =>
-            string.Equals(role, "Admin", StringComparison.OrdinalIgnoreCase);
+            string.Equals(StaffRoles.Signed(role), "Admin", StringComparison.OrdinalIgnoreCase);
 
         public async Task<List<Permission>> GetAllPermissionsAsync()
         {
@@ -39,13 +51,23 @@ namespace ISPSystem.Services
             if (string.IsNullOrWhiteSpace(role))
                 return new List<string>();
 
-            if (IsAdminRole(role))
+            // القالبُ يُسألُ برسمِ الكتالوجِ لا برسمِ السائلِ، والرسمُ يستوي قبلَ تسويةِ
+            // المديريةِ لا بعدَها: تسويةُ القاعدةِ تُساوي الحروفَ فلا تُبدِّلُ جواباً هناك،
+            // أمّا مسافةٌ بادئةٌ أو محرفُ تنسيقٍ لا يُرى فيبقيانِ فرقاً يُرجِعُ قائمةً فارغةً
+            // لموظفٍ قالبُهُ ممتلئ. والنقطةُ أن يتساوى سؤالُ الشاشةِ مع حملِ الورقةِ في
+            // الموضعينِ معاً: أبوابُ الدورِ تُقرَأُ من التوكنِ وقد استوى رسمُهُ، فمن قرأتِ
+            // الورقةُ «Admin» قرأَهُ المرشّحُ «Admin» — فلا أبوابٌ بلا صلاحياتٍ تُسمَّى ولا
+            // صلاحياتٌ وراءَ أبوابٍ مُغلَقةٍ. ولا محتوى منحٍ تبدَّلَ: رسمُ سؤالٍ فقط، فمن
+            // وسِخَ دورُهُ بقيَ لهُ دورُهُ لا دورٌ لم يُمنحْ لأحدٍ.
+            var approved = StaffRoles.Signed(role);
+
+            if (IsAdminRole(approved))
             {
                 return await _context.Permissions.Select(p => p.Code).ToListAsync();
             }
 
             return await _context.RolePermissions
-                .Where(rp => rp.Role == role)
+                .Where(rp => rp.Role == approved)
                 .Select(rp => rp.Permission.Code)
                 .ToListAsync();
         }
@@ -77,16 +99,21 @@ namespace ISPSystem.Services
                 return stale.Codes;
 
             HashSet<string> result;
+            var approved = StaffRoles.Signed(user.Role);
 
-            if (IsAdminRole(user.Role))
+            if (IsAdminRole(approved))
             {
                 var all = await _context.Permissions.Select(p => p.Code).ToListAsync();
                 result = new HashSet<string>(all, StringComparer.OrdinalIgnoreCase);
             }
             else
             {
+                // سؤالُ المنحِ برسمِ الكتالوجِ لأنَّ الورقةَ تُحمَلُ به: حارسُ الطلبِ يسألُ هذهِ
+                // القائمةَ لا شاشةَ الصلاحياتِ، فمن خُزِّنَ « technician» فتحتِ الورقةُ أبوابَ
+                // التقنيِّ وحدَهُ وأغلقتْها هذهِ السطرُ — صلاحيٌّ عندَ البابِ ممنوعٌ عندَ
+                // التنفيذِ، وهوَ الشقُّ الذي جاءَ الطورُ الثالثُ ليُغلقَهُ لا ليُزيدهُ.
                 var roleCodes = await _context.RolePermissions
-                    .Where(rp => rp.Role == user.Role)
+                    .Where(rp => rp.Role == approved)
                     .Select(rp => rp.Permission.Code)
                     .ToListAsync();
 

@@ -60,13 +60,18 @@ namespace ISPSystem.Services
         /// البصمةُ تُحسَبُ من أعمدةِ بطاقةِ الوصولِ فقط: الاسمُ والدورُ والحالةُ والمركزُ
         /// ونطاقُه. «آخرُ دخولٍ» خارجُها عمداً: لو دخلَ الموظفُ من جوالِهِ أثناءَ عملِهِ
         /// على حاسوبِهِ لطردَهُ الثاني من نفسِهِ في كلِّ مرة.
+        ///
+        /// والدورُ يدخلُ ختماً برسمِ الكتالوجِ، لا كما كَتَبَتَهُ اليدُ: الورقةُ الموقَّعةُ
+        /// اليومَ تحملُ «Signed» نفسَهُ، فلو حُسِبَتِ البصمةُ على رسمٍ آخرَ لردَّ الحارسُ
+        /// بطاقةً لم تتغيَّرْ لأنَّ حرفاً من اسمِ دورِها كانَ كبيراً. الصفُّ المعتمدُ
+        /// الرسمِ يُنتجُ البصمةَ ذاتِها التي كانَ يُنتجُها، فلا يُسحَبَ من الجلسةِ أحدٌ.
         /// </summary>
         public static string SessionStamp(string username, string role, string status,
             int? branchId, string branchScope)
         {
             var card = string.Join('\n',
                 Bare(username),
-                Bare(role).Length == 0 ? "Employee" : Bare(role),
+                StaffRoles.Normalize(role),
                 Bare(status),
                 branchId?.ToString() ?? "-",
                 Bare(branchScope));
@@ -129,11 +134,15 @@ namespace ISPSystem.Services
 
             var creds = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
+            // الورقةُ تحملُ رسمَ الكتالوجِ لا رسمَ الكاتب: «[Authorize(Roles=…)]» و«IsInRole»
+            // يقارنانِ الحرفَ حرفاً، فمن خُزِّنَ بدورٍ كُتِبَ «ADMIN» يملكُ صلاحياتِ المديرِ
+            // ولا يقرَعُ بابَ المديرِ — التطبيعُ هنا يُطابِقُ الاسمَ الواحدَ في الموضعينِ
+            // معاً، ولا يمنحُ صفةً لم تكن: فراغُ العمودِ يبقى فراغاً كما تُصدِرُهُ الشيفرةُ.
             var claims = new[]
             {
                 new Claim(ClaimTypes.Name, user.Username),
                 new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-                new Claim(ClaimTypes.Role, user.Role ?? "Employee"),
+                new Claim(ClaimTypes.Role, StaffRoles.Signed(user.Role)),
                 new Claim("FullName", user.FullName ?? ""),
                 new Claim("Type", "employee"),
                 new Claim(SessionStampClaim, SessionStamp(user))

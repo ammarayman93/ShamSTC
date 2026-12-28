@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IdentityModel.Tokens.Jwt;
 using System.Linq;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -29,6 +30,11 @@ namespace ISPSystem.Tests;
 /// الكتابةُ ببوّابتِها، وما لا يستقرُّ حينَ تُرفَضُ. الاختباراتُ هنا لا تقرؤُ ما رجَعَتَهُ
 /// الدوالُ بل ما في الصفِّ: «TryCanonical» وحدَها لا تُثبتُ أنَّ «ADMIN» لم يبقَ «ADMIN»
 /// مخزَّناً، والمتتبِّعُ قد يُرينا ما أردناهُ لا ما جرى.
+///
+/// والقسمُ السابعُ من هذا الطورِ هوَ الطورُ الثالثُ على العمودِ القديمِ نفسِهِ: قراءةُ
+/// صفٍّ كُتِبَ برسمٍ لا يقبلُهُ الكتالوجُ — الورقةُ الصادرةُ عنهُ والحارسُ الذي يقبلُها
+/// والقالبُ الذي يُسألُ باسمِه. لا ترقيةَ فيهِ ولا تصحيحَ بياناتٍ، بل إثباتٌ أنَّ الرسمَ
+/// تبدَّلَ عندَ الحدودِ وحدها.
 ///
 /// لذلك كلُّ اختبارٍ قاعدةٌ رميةٌ باسمٍ فريدٍ (xUnit يبني النسخةَ من هذا الصنفِ لكلِّ
 /// اختبارٍ)، تُقامُ بـ«EnsureCreated» ثم تُبذَرُ ببذارِ الصلاحياتِ ثم تُسقَطُ في
@@ -655,6 +661,216 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
         }
     }
 
+    // ====================================================== ٧) حدودُ القراءةِ: الورقةُ والقالبُ
+
+    /// <summary>
+    /// الطورُ الثالثُ على قاعدةٍ حقيقيةٍ: صفٌّ قديمٌ كُتِبَ دورُهُ برسمٍ لا يقبلُهُ
+    /// الكتالوجُ — من زمنٍ كانتِ الكتابةُ فيهِ مفتوحةً — لا يُصلَحُ هنا، بل تُقرأُ نفسُهُ.
+    /// الشهادةُ مطلوبةٌ في الاتجاهينِ معاً، لأنَّ أحدهُما يُغري بالخطإِ في الآخرِ: الورقةُ
+    /// الصادرةُ عنهُ تحملُ الرسمَ المعتمدَ فتفتحُ أبوابَ دورِها (لا «صلاحياتٌ بلا أبوابٍ»)،
+    /// وختمُها يُطابِقُ ما يحسبُهُ الحارسُ من العمودِ الخامِ فلا تُسحَبُ جلسةٌ حيّةٌ بحرفٍ
+    /// (لا «إصلاحٌ» بطردٍ صامتٍ). ولا كتابةَ في العمودِ: بقيَ كما كانَ شاهداً على الاستطلاعِ.
+    /// </summary>
+    [MySqlTheory]
+    [InlineData(StaffRoles.Admin)]
+    [InlineData(StaffRoles.Accountant)]
+    [InlineData(StaffRoles.Employee)]
+    [InlineData(StaffRoles.Support)]
+    [InlineData(StaffRoles.Technician)]
+    [InlineData(StaffRoles.SalesPerson)]
+    public async Task Read_LegacySpelling_IssuesCanonicalPaper_AndKeepsTheSessionLive(string canonical)
+    {
+        var at = 0;
+        foreach (var raw in Spellings(canonical))
+        {
+            var username = $"rd_{at++}_{canonical.ToLowerInvariant()}";
+            var id = await StaffAsync(username, raw);
+
+            var card = await CardAsync(username);
+            // العمودُ لم يُمسَّ: حدودُ القراءةِ تُطابِقُ الرسمَ ولا تُبدِّلُ المخزَّنَ،
+            // فلو وصلَ هنا رسمٌ آخرُ لكانَ التطبيعُ تسلَّلَ إلى الكتابةِ خفيةً.
+            Assert.Equal(raw, card.Role);
+
+            var paper = PaperOf(card);
+            var role = paper.FindFirstValue(ClaimTypes.Role);
+
+            Assert.Equal(canonical, role);
+            Assert.True(paper.IsInRole(canonical),
+                "بابُ «" + canonical + "» مُغلَقٌ على ورقةٍ صدرتْ من صفٍّ كُتِبَ «" + raw + "»");
+            Assert.Equal(canonical == StaffRoles.Admin, PermissionService.IsAdminRole(role));
+
+            using var scope = _root.CreateScope();
+            var verdict = await scope.ServiceProvider
+                .GetRequiredService<StaffSessionAuthority>().VerifyAsync(paper);
+
+            Assert.Equal(StaffSessionAuthority.Fate.Live, verdict.Fate);
+            Assert.Equal(id, verdict.UserId);
+        }
+    }
+
+    /// <summary>
+    /// الدورُ الواحدُ قالبٌ واحدٌ مهما كُتِبَ اسمُهُ: الشاشةُ تسألُ برسمِ السائلِ، فقبلَ
+    /// الوصلِ كانَ «  EMPLOYEE\t» يسألُ عن دورٍ لا يعرفُهُ أحدٌ فيرجِعُ خالياً لموظفٍ لهُ
+    /// ثلاثونَ باباً. المقارنةُ مجموعتُهُنَّ لا عددُهنَّ: تبادلُ منحٍ بينَ دورينِ يُبقي
+    /// العددَ كما هو ويقلِبُ الوصولَ، والرتيبُ وحدهُ يراهُ.
+    /// </summary>
+    [MySqlTheory]
+    [InlineData(StaffRoles.Admin)]
+    [InlineData(StaffRoles.Accountant)]
+    [InlineData(StaffRoles.Employee)]
+    [InlineData(StaffRoles.Support)]
+    [InlineData(StaffRoles.Technician)]
+    [InlineData(StaffRoles.SalesPerson)]
+    public async Task Read_EverySpelling_AsksTheTemplate_GetsTheSameTemplate(string canonical)
+    {
+        using var scope = _root.CreateScope();
+        var permissions = scope.ServiceProvider.GetRequiredService<PermissionService>();
+
+        var baseline = await permissions.GetRolePermissionCodesAsync(canonical);
+        Assert.NotEmpty(baseline);
+
+        // والقالبُ المعتمدُ نفسُهُ هو ما في الجدولِ: المديرُ لا قالبَ لهُ فتنفردُ لهُ
+        // الشيفرةُ بكلِّ الصلاحياتِ، وغيرُهُ يُسألُ عن منحِهِ حرفاً بحرف.
+        var stored = canonical == StaffRoles.Admin
+            ? await AllPermissionCodesAsync()
+            : await GrantCodesAsync(canonical);
+        Assert.Equal(Sorted(stored), Sorted(baseline));
+
+        foreach (var raw in Spellings(canonical))
+            Assert.Equal(Sorted(baseline), Sorted(await permissions.GetRolePermissionCodesAsync(raw)));
+    }
+
+    /// <summary>
+    /// الشقُّ مقيسٌ على اللوحةِ لا محكيٌّ: تسويةُ هذه القاعدةِ تُساوي الأحرفَ وتُهمِلُ
+    /// المسافاتِ الطرفيةَ، أمّا البادئةُ فلا تُهمَلُ ومحرفُ التنسيقِ لا يُرى هناك أصلاً.
+    /// فمن سألَ الجدولَ بالرسمِ الخامِ — وهو السؤالُ الذي كانَ يقفُ في «PermissionService»
+    /// قبلَ الوصلِ — سمعَ جوابَ دورٍ لا وجودَ لهُ، والصفُّ أمامَ عينِهِ باسمِهِ المعتمدِ.
+    /// </summary>
+    [MySqlFact]
+    public async Task Read_RawQuestion_OnThisCollation_IsNotTheCanonicalQuestion()
+    {
+        var raw = "  " + StaffRoles.Employee.ToUpperInvariant() + "\t";
+
+        // السؤالُ القديمُ حرفاً بحرفٍ: لا صفَّ لم يُعرَّفْ، مع أنَّ منحَ الموظفِ في
+        // الجدولِ باسمِهِ المعتمدِ. هذا هو الجوابُ الذي كانَ يصلُ إلى الشاشةِ.
+        Assert.Empty(await RawQuestionAsync(raw));
+
+        Assert.Equal(30, (await GrantCodesAsync(StaffRoles.Employee)).Count);
+
+        using var scope = _root.CreateScope();
+        var asked = await scope.ServiceProvider
+            .GetRequiredService<PermissionService>().GetRolePermissionCodesAsync(raw);
+
+        Assert.Equal(30, Sorted(asked).Count);
+        Assert.Equal(Sorted(await GrantCodesAsync(StaffRoles.Employee)), Sorted(asked));
+    }
+
+    /// <summary>
+    /// لا قالبَ يُختَرعُ لمن لا دورَ لهُ: فراغٌ ويتيمٌ يسألانِ فلا يرجعُ شيءُ — لا
+    /// «Employee» يُقذَفُ إليهِ السائلُ لأنَّ اسمَهُ كُتِبَ خطأً، ولا صلاحياتُ مديرٍ يقرؤُها
+    /// متسامحٌ في رسمٍ يشبهُ «ADMIN» ولا هو هو. الاتساعُ هنا تسريبٌ بحرفٍ واحدٍ.
+    /// </summary>
+    [MySqlFact]
+    public async Task Read_NoTemplateIsInvented_ForBlankAndOrphanRoles()
+    {
+        using var scope = _root.CreateScope();
+        var permissions = scope.ServiceProvider.GetRequiredService<PermissionService>();
+
+        var askew = new[] { "", "   ", "\u200B", (string) null, "SuperAdmin", "admin2", "Client", "مدير" };
+        foreach (var ask in askew)
+        {
+            Assert.False(StaffRoles.IsKnown(ask ?? ""), "يتيمٌ في قائمةِ الأسئلةِ: «" + ask + "»");
+            Assert.Empty(await permissions.GetRolePermissionCodesAsync(ask));
+        }
+    }
+
+    /// <summary>
+    /// الحالةُ التي وقفتْ عليها نظريةُ التكافؤِ، فسمُّتها هنا لا إخفاؤُها: « ADMIN\t» في
+    /// العمودِ — دورٌ معنيُّهُ مديرٌ ورسمُهُ وسِخٌ. قبلَ الوصلِ كانَ نصفَ مديرٍ: لا بابَ
+    /// يفتحُ لهُ ولا قالبَ يجيبُ عنهُ. والطورُ الثالثُ يقرؤُهُ مديرٍ في الموضعينِ معاً،
+    /// لا لأنَّ سلطةً أُضيفتْ — لا صلاحيةً دخلتْ قالباً ولا دوراً خرجَ عن الكتالوجِ — بل
+    /// لأنَّ الطورَ الثاني قضى عندَ الكتابةِ أنَّ هذا الرسمَ «Admin». عددُ هذه الصفوفِ في
+    /// الإنتاجِ يُعرَفُ من الاستطلاعِ قبلَ أيِّ نافذةٍ، لا من هنا.
+    /// </summary>
+    [MySqlFact]
+    public async Task Read_PaddedAdmin_IsTheSameRole_AtTheDoor_AndOnTheScreen()
+    {
+        var raw = " ADMIN\t";
+
+        // السؤالُ القديمُ جوابُهُ الفراغُ، مع أنَّ الاسمَ في القلبِ اسمُ المديرِ.
+        Assert.Empty(await RawQuestionAsync(raw));
+
+        var all = Sorted(await AllPermissionCodesAsync());
+        using var scope = _root.CreateScope();
+        var permissions = scope.ServiceProvider.GetRequiredService<PermissionService>();
+
+        Assert.Equal(all, Sorted(await permissions.GetRolePermissionCodesAsync(raw)));
+        Assert.Equal(all, Sorted(await permissions.GetRolePermissionCodesAsync(StaffRoles.Admin)));
+
+        // والورقةُ الصادرةُ عن الصفِّ نفسه تُوقَّعُ بالرسمِ المعتمدِ، فيكونُ البابُ والمرشّحُ
+        // والحارسُ جواباً واحداً لدورٍ واحدٍ — ولا جلسةَ تُسحَبُ لأنَّ اليدَ كتبتْ مسافةً.
+        var id = await StaffAsync("rd_padded_admin", raw);
+        var card = await CardAsync("rd_padded_admin");
+        Assert.Equal(raw, card.Role);
+
+        // والسائلُ من العمودِ لا من الورقةِ: تسعةٌ من ثلاثةَ عشرَ موضعاً تسألُ «IsAdminRole»
+        // الخامَ، فكانَ « ADMIN\t» يجحدُ المديريةَ عندَها كلِّها بينما بابُ الدورِ مفتوحٌ
+        // من الورقةِ — نصفُ سلطةٍ لا نصفُ مديرٍ. التسويةُ عندَ التعريفِ وحدَهُ، فلا العمودُ
+        // مُمِسَّ ولا نطاقٌ يملكُ قاعدةً ثانيةً للمقارنةِ.
+        Assert.True(PermissionService.IsAdminRole(card.Role));
+
+        var resolved = await scope.ServiceProvider
+            .GetRequiredService<BranchScopeService>().ResolveAsync(id, card.Role);
+        Assert.True(resolved.Unrestricted);
+
+        var paper = PaperOf(await CardAsync("rd_padded_admin"));
+        Assert.Equal(StaffRoles.Admin, paper.FindFirstValue(ClaimTypes.Role));
+        Assert.True(paper.IsInRole(StaffRoles.Admin));
+
+        var verdict = await scope.ServiceProvider
+            .GetRequiredService<StaffSessionAuthority>().VerifyAsync(paper);
+        Assert.Equal(StaffSessionAuthority.Fate.Live, verdict.Fate);
+        Assert.Equal(id, verdict.UserId);
+    }
+
+    /// <summary>
+    /// المقيسُ عندَ حارسِ الطلبِ لا عندَ شاشةِ الصلاحياتِ: «EffectiveAsync» هو الذي يُجيبُ عن
+    /// «[HasPermission]»، وكانَ يسألُ جدولَ المنحِ بالرسمِ الخامِ بينما الورقةُ الموقَّعةُ
+    /// تحملُ رسمَ الكتالوجِ — فمن خُزِّنَ «  employee» فُتِحَت لهُ الأبوابُ باسمِ الموظفِ
+    /// وأُغلِقَتْ من داخلِها بقائمةٍ فارغةٍ: صلاحيٌّ عندَ البابِ ممنوعٌ عندَ التنفيذِ. بعدَ
+    /// الوصلِ بطاقتا دورٍ واحدٍ تتساويانِ حساباً حرفاً بحرفٍ، ولا واحدةٍ زادتْ ولا نقصَتْ.
+    /// </summary>
+    [MySqlFact]
+    public async Task Enforcement_DirtySpelling_ReceivesExactlyWhatTheCanonicalCardReceives()
+    {
+        var raw = "  " + StaffRoles.Employee.ToLowerInvariant();
+
+        // السؤالُ القديمُ على هذهِ التسويةِ: لا صفَّ، مع أنَّ منحَ الموظفِ باسمِهِ المعتمدِ.
+        Assert.Empty(await RawQuestionAsync(raw));
+
+        var dirty = await StaffAsync("rd_enf_dirty", raw);
+        var clean = await StaffAsync("rd_enf_clean", StaffRoles.Employee);
+
+        using var scope = _root.CreateScope();
+        var permissions = scope.ServiceProvider.GetRequiredService<PermissionService>();
+
+        var template = Sorted(await GrantCodesAsync(StaffRoles.Employee));
+        Assert.Equal(30, template.Count);
+
+        var fromClean = Sorted((await permissions.GetEffectivePermissionsAsync(clean)).ToList());
+        var fromDirty = Sorted((await permissions.GetEffectivePermissionsAsync(dirty)).ToList());
+        Assert.Equal(template, fromClean);
+        Assert.Equal(template, fromDirty);
+
+        // ولا اتساعَ بحرفٍ: ما خرجَ عن قالبِ الموظفِ مرفوضٌ على الرسمينِ معاً.
+        var outside = (await AllPermissionCodesAsync())
+            .Where(c => !template.Contains(c, StringComparer.Ordinal))
+            .OrderBy(c => c, StringComparer.Ordinal).ToList();
+        Assert.NotEmpty(outside);
+        Assert.False(await permissions.HasAsync(clean, outside[0]));
+        Assert.False(await permissions.HasAsync(dirty, outside[0]));
+    }
+
     // ====================================================== أدواتُ القياسِ
 
     private static IEnumerable<string> Spellings(string canonical) => new[]
@@ -666,6 +882,43 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
     };
 
     private AppDbContext Context() => new(_options, _secrets);
+
+    /// <summary>
+    /// الورقةُ كما تصلُ إلى البابِ: توقيعٌ بمفتاحِ اللوحةِ ثم تحقّقٌ ببارامتراتِ القناةِ
+    /// نفسِها، فلا قياسَ على يدٍ تبني ادّعاءاتٍ لا يُنتجُها المُصدِرُ.
+    /// </summary>
+    private ClaimsPrincipal PaperOf(User card)
+    {
+        var token = new JwtService(Config()).GenerateToken(card);
+        var paper = new JwtSecurityTokenHandler().ValidateToken(token,
+            JwtService.ValidationParameters(_jwtKey, JwtService.DefaultIssuer, JwtService.DefaultAudience),
+            out _);
+
+        Assert.True(paper.Identity?.IsAuthenticated, "لم تُقبلِ الورقةُ في قناةِ التحقّقِ");
+        return paper;
+    }
+
+    private static List<string> Sorted(List<string> codes) =>
+        codes.OrderBy(c => c, StringComparer.Ordinal).ToList();
+
+    private async Task<List<string>> AllPermissionCodesAsync()
+    {
+        await using var db = Context();
+        return await db.Permissions.AsNoTracking().Select(p => p.Code).ToListAsync();
+    }
+
+    /// <summary>
+    /// السؤالُ كما كانَ يُطرَحُ قبلَ الوصلِ: الرسمُ الخامُ يصلُ إلى «Where» كما كُتِبَ،
+    /// فيُجيبُ المُجمِّعُ بحساسيةِ التسويةِ لا برسمِ الكتالوجِ.
+    /// </summary>
+    private async Task<List<string>> RawQuestionAsync(string role)
+    {
+        await using var db = Context();
+        return await db.RolePermissions.AsNoTracking()
+            .Where(r => r.Role == role)
+            .Select(r => r.Permission.Code)
+            .ToListAsync();
+    }
 
     private IConfiguration Config() => new ConfigurationBuilder()
         .AddInMemoryCollection(new Dictionary<string, string>

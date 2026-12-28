@@ -315,18 +315,22 @@ public sealed class StaffRoleWriteGuardTests
     // ==================== ٦) الوصلُ تمَّ، والكتالوجُ هو المرجع ====================
 
     /// <summary>
-    /// الطورُ الأولُ كانَ تعريفاً بلا وصلٍ، والثاني وصلٌ مقصورٌ على الكتابةِ: أربعةُ ملفاتٍ
-    /// تسمّي الكتالوجَ، ولا شيءَ من «PermissionService» ولا «BranchScopeService» ولا قناةِ
-    /// JWT يمسُّ في هذا الطورِ. القائمةُ مقفلةٌ بالعضويةِ، فالتوسيعُ إلى القراءةِ طورٌ آخرُ
-    /// يُفتَحُ بموافقةٍ لا بتسلُّلِ سطرِ using.
+    /// الكتالوجُ يُسمَّى بالاسمِ في ملفاتٍ معدودةٍ، والقائمةُ مقفلةٌ بالعضويةِ فلا تتوسَّعُ
+    /// بتسلُّلِ سطرِ using: الكتابةُ وصلَها الطورُ الثاني في أربعةِ ملفاتٍ، والقراءةُ وصلَها
+    /// الطورُ الثالثُ في ملفينِ لا غيرِ — «JwtService» لتوقيعِ الورقةِ وختمِها،
+    /// و«PermissionService» لسؤالِ القالبِ. «BranchScopeService» و«ActorScopeService» خارجَ
+    /// القائمةِ: الأولى تقرؤُ الدورَ من الورقةِ وقد استوى رسمُها، والثانيةُ طورٌ رابعٌ لم
+    /// يُفتَحْ بعدَ.
     /// </summary>
     [Fact]
-    public void StaffRoles_IsWired_IntoExactlyThePhaseTwoFiles()
+    public void StaffRoles_IsWired_IntoExactlyTheBoundFiles()
     {
         var root = RepositoryRoot();
         var expected = new[]
         {
             "PermissionSeed.cs",
+            "Services/JwtService.cs",
+            "Services/PermissionService.cs",
             "Services/UserService.cs",
             "Controllers/AuthController.cs",
             "Controllers/UsersController.cs",
@@ -343,26 +347,40 @@ public sealed class StaffRoleWriteGuardTests
             .ToArray();
 
         Assert.True(expected.OrderBy(f => f, StringComparer.Ordinal).SequenceEqual(live, StringComparer.Ordinal),
-            "ملفاتٌ تسمّي الكتالوجَ خلافاً للطورِ الثاني:" + Environment.NewLine +
+            "ملفاتٌ تسمّي الكتالوجَ خلافاً للطورينِ الثاني والثالثِ:" + Environment.NewLine +
             "المتوقعُ [" + string.Join(", ", expected) + "] والواقعُ [" + string.Join(", ", live) + "]");
     }
 
+    /// <summary>
+    /// كانَ النصُّ «PhaseTwo_LeavesJwtAndPermissionResolutionAlone» يمنعُ على هذينِ الملفينِ
+    /// أن يسمّيا الكتالوجَ، لأنَّ المنعَ كانَ هو العقدَ يومَها وحدودُ الطورِ الثاني. الطورُ
+    /// الثالثُ قلبَ العقدَ إلى وصلٍ مسمّىً، فواقعةُ المنعِ تُستبدَلُ بواقعةِ الوصلِ بسببٍ
+    /// مكتوبٍ لا بحذفٍ: ما بقيَ ممنوعاً هو نطاقُ المراكزِ ومحورُ الفاعلِ، وممنوعٌ عليهِما
+    /// إلى أن يُفتَحَ طورُهُما بكلمةٍ لا بانزلاقِ سطرٍ.
+    /// </summary>
     [Fact]
-    public void PhaseTwo_LeavesJwtAndPermissionResolutionAlone()
+    public void PhaseThree_WiresTheTokenAndTheTemplate_AndStillLeavesScopeAlone()
     {
-        // ترقيةُ الدورِ تُبقي الجلسةَ القديمةَ حيّةً حتى يُعيدَ صاحبُها الدخولَ (ختمُ
-        // «SessionStamp»)، وهذا الطورُ لا يغيّرُ الختمَ ولا يقرأُ الكتالوجَ في حلِّ الصلاحياتِ.
         var jwt = StripComments(Read("Services", "JwtService.cs"));
-        OrdinalText.Lacks("StaffRoles", jwt, "قناةُ التوكنِ لا تُمسُّ في الطورِ الثاني");
+        OrdinalText.Has("new Claim(ClaimTypes.Role, StaffRoles.Signed(user.Role))", jwt,
+            "دورُ الورقةِ يُوقَّعُ برسمِ الكتالوجِ");
+        OrdinalText.Has("StaffRoles.Normalize(role)", jwt,
+            "ختمُ الجلسةِ يُحسَبُ على الرسمِ المعتمدِ لا على رسمِ الكاتبِ");
+        OrdinalText.Lacks("user.Role ?? \"Employee\"", jwt,
+            "لا عودةَ إلى النصِّ الخامِ في صفةِ الدورِ");
 
         var permissions = StripComments(Read("Services", "PermissionService.cs"));
-        OrdinalText.Lacks("StaffRoles", permissions, "حلُّ الصلاحياتِ لا يُمسُّ في الطورِ الثاني");
+        OrdinalText.Has("StaffRoles.Signed(role)", permissions,
+            "قالبُ الدورِ يُسألُ برسمٍ واحدٍ كما تُحمَلُ الورقةُ");
+        OrdinalText.Has("StaffRoles.Signed(user.Role)", permissions,
+            "وقائمةُ حارسِ الطلبِ تُسألُ بالرسمِ نفسِهِ، فلا بابَ يُفتحُ وقائمةٌ تُفرَغُ");
 
         var branches = StripComments(Read("Services", "BranchScopeService.cs"));
-        OrdinalText.Lacks("StaffRoles", branches, "نطاقُ المراكزِ لا يُمسُّ في الطورِ الثاني");
+        OrdinalText.Lacks("StaffRoles", branches,
+            "نطاقُ المراكزِ يقرؤُ الورقةَ بعدَ أن استوى رسمُها، فلا يسمّي الكتالوجَ");
 
         var actors = StripComments(Read("Services", "ActorScopeService.cs"));
-        OrdinalText.Lacks("StaffRoles", actors, "محورُ الفاعلِ لا يُمسُّ في الطورِ الثاني");
+        OrdinalText.Lacks("StaffRoles", actors, "محورُ الفاعلِ طورٌ رابعٌ لم يُفتَحْ بعدَ");
     }
 
     // ==================== ٧) الراويةُ نفسها: ما يُرفَضُ يُسمَّى بلا محارفَ تتحكَّم ====================
@@ -412,7 +430,7 @@ public sealed class StaffRoleWriteGuardTests
     [InlineData("superadmin")]
     [InlineData("Adminn")]
     [InlineData("Admin\u200Bx")]
-    [InlineData("SuperAdmin")]
+    [InlineData("SUPERADMIN")]
     [InlineData("Supervisor")]
     [InlineData("")]
     [InlineData("   ")]
