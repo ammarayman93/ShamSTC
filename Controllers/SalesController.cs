@@ -31,6 +31,9 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet]
+        // كانَ البابُ مفتوحاً لكلِّ توكنِ موظفٍ، وقائمةُ «المبيعاتِ» في الشاشةِ تُسمّي
+        // هذينِ الرمزينِ تماماً: من لا يرى الصفحةَ لا يسألُ دفترَها.
+        [HasPermission("sales.view", "sales.manage")]
         public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20)
         {
             var result = await _service.GetAll(page, pageSize);

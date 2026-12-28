@@ -91,7 +91,9 @@ namespace ISPSystem.backend.Controllers
 
         /// <summary>سجل التحصيل — لمراكز الطالب فقط؛ الفرع خارج نطاقه 403 لا قائمة فارغة.</summary>
         [HttpGet]
-        [Authorize(Roles = "Admin,Accountant")]
+        // «Admin,Accountant» نصّاً، و«payments.view» ممنوحٌ للمحاسبِ وحدَهُ: لا لا لقطةَ
+        // للواجهةِ على هذا المسارِ، والتحويلُ يحفظُ اليدَيْنِ ولا يفتحُ ثالثةً.
+        [HasPermission("payments.view")]
         public async Task<IActionResult> GetAll([FromQuery] int? branchId = null)
         {
             var payments = await _service.GetAll(branchId);

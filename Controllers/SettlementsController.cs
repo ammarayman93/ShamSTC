@@ -155,7 +155,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/approve")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("settlements.manage")]
         public async Task<IActionResult> ApproveHandover(int id, [FromBody] ApproveHandoverDto dto)
         {
@@ -182,7 +181,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/reject")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("settlements.manage")]
         public async Task<IActionResult> RejectHandover(int id, [FromBody] RejectHandoverDto dto)
         {
@@ -206,7 +204,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("advance")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("settlements.manage")]
         public async Task<IActionResult> CustodyAdvance([FromBody] CustodyAdvanceDto dto)
         {
@@ -229,7 +226,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/undo")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("settlements.manage")]
         public async Task<IActionResult> Undo(int id, [FromBody] UndoSettlementDto dto)
         {

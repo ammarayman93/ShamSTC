@@ -133,7 +133,6 @@ namespace ISPSystem.Controllers
         /// فالطلب الذي يُرسَل بلا جسم صريح يعرض ما سيحدث ولا يلمس شيئاً.
         /// </summary>
         [HttpPost("{loserId:int}/merge-into/{winnerId:int}")]
-        [Authorize(Roles = "Admin")]
         [HasPermission("clients.merge")]
         public async Task<IActionResult> MergeInto(int loserId, int winnerId, [FromBody] MergeClientsDto dto)
         {
@@ -193,7 +192,6 @@ namespace ISPSystem.Controllers
         /// إلى القائمة وقد يكون صاحبُه دفع اشتراكه باسم الباقي.
         /// </summary>
         [HttpPost("merges/{mergeId:int}/undo")]
-        [Authorize(Roles = "Admin")]
         [HasPermission("clients.merge")]
         public async Task<IActionResult> UndoMerge(int mergeId, [FromQuery] bool confirm = false)
         {

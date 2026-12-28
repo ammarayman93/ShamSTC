@@ -329,7 +329,9 @@ namespace ISPSystem.backend.Controllers
 
         // ➕ تسجيل سند صرف/مصروف جديد
         [HttpPost("expense")]
-        [Authorize(Roles = "Admin,Accountant")]
+        // كانتِ القائمةُ «Admin,Accountant»: المحاسبُ وحدَهُ يملِكُ «expenses.create»،
+        // وحاجزُ الصنفِ (reports.*) لم يتغيّرْ، فاليدانِ بقيتا يدًا واحدَةً لا ثالثةَ لَهما.
+        [HasPermission("expenses.create")]
         public async Task<IActionResult> AddExpense([FromBody] CreateExpenseDto dto)
         {
             try

@@ -48,6 +48,9 @@ namespace ISPSystem.Controllers
 
         /// <summary>لوحة الأرصدة: سطرٌ لكل مادة مع عمودٍ لكل مستودع.</summary>
         [HttpGet]
+        // كانَ مفتوحاً لكلِّ توكنِ موظفٍ، و«stock.view» هو ما تُسمّيهِ الشاشةُ في
+        // لوحةِ المخزونِ وحدَها: لا صفحةَ تطلبُ اللوحةَ بغيرِ مفتاحِها.
+        [HasPermission("stock.view")]
         public async Task<IActionResult> GetStock(
             [FromQuery] int? warehouseId = null,
             [FromQuery] string search = null,
@@ -61,6 +64,9 @@ namespace ISPSystem.Controllers
 
         /// <summary>موادُّ تحت حدّ الطلب — نفس اللوحة مفلترة، للشاشة الصغيرة لا للتقرير.</summary>
         [HttpGet("low")]
+        // لوحةُ الأرصدةِ نفسُها بمفلَّترٍ، فحاجزُها حاجزُها: لا شاشةَ تطلبُهُ اليومَ،
+        // ولا معنى أن يبقى مفتوحاً ما دمَتِ اللوحةُ مُغلَقةً.
+        [HasPermission("stock.view")]
         public async Task<IActionResult> GetLowStock([FromQuery] int page = 1, [FromQuery] int pageSize = 50)
         {
             var board = await _stock.GetStockAsync(null, null, page, pageSize, lowOnly: true);
@@ -68,6 +74,9 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet("movements")]
+        // دفترُ الحركةِ هو ما تقرأُهُ صفحةُ «الحركاتِ» ومِنها شاشةُ التحويلِ، فالرمزَانِ
+        // هما مفتاحا الصفحةِ في قائمةِ التنقّلِ بحرفيهِما.
+        [HasPermission("stock.movements", "stock.transfer")]
         public async Task<IActionResult> GetMovements(
             [FromQuery] int? productId = null,
             [FromQuery] int? warehouseId = null,

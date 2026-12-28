@@ -55,8 +55,13 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
     /// </summary>
     private const string UntouchedHash = "placeholder-not-a-real-hash";
 
-    /// <summary>عددُ أزواجِ (دور ↔ صلاحيةِ) التي يزرعُها الكتالوجُ يومَ الطورِ الثاني.</summary>
-    private const int SeededGrants = 117;
+    /// <summary>
+    /// عددُ أزواجِ (دور ↔ صلاحيةِ) التي يزرعُها الكتالوجُ: مأخوذٌ من جدولِ الحارسِ
+    /// («RoleListRatchetTests.SeedGrantTotal») لا من رقمٍ هنا — طبقتُ الكتابةِ تقيسُ
+    /// القاعدةَ الرميَّةَ بعدَ البذرِ، والرقمُ إن تُرِكَ منفصلاً سبقَ أحدُهُما الآخرَ في
+    /// التزامٍ، فنزلَ الفحصُ إلى صرخةٍ بلا عنوانٍ.
+    /// </summary>
+    private static readonly int SeededGrants = RoleListRatchetTests.SeedGrantTotal;
 
     private static ServerVersion _serverVersion;
 
@@ -559,7 +564,7 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
         // والقوائمُ الحسّاسةُ للحالِ في الطبقاتِ الأخرى تقرأُ الاثنينِ معاً، فلا منحٌ
         // اختفى لأنَّ أحداً كتبَ اسمَ الدورِ صغيراً قبلَ هذا الطورِ.
         var employeeGrants = await GrantCodesAsync("Employee");
-        Assert.Equal(30, employeeGrants.Count);
+        Assert.Equal(RoleListRatchetTests.GrantCountBaseline["Employee"], employeeGrants.Count);
     }
 
     /// <summary>
@@ -569,14 +574,7 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
     [MySqlFact]
     public async Task PermissionSeed_LeavesTheFiveRoleTemplates_UntaggedAndUnchanged()
     {
-        var expected = new Dictionary<string, int>(StringComparer.Ordinal)
-        {
-            [StaffRoles.Employee] = 30,
-            [StaffRoles.Support] = 29,
-            [StaffRoles.Accountant] = 50,
-            [StaffRoles.Technician] = 7,
-            [StaffRoles.SalesPerson] = 1
-        };
+        var expected = new Dictionary<string, int>(RoleListRatchetTests.GrantCountBaseline, StringComparer.Ordinal);
 
         foreach (var (role, count) in expected)
             Assert.Equal(count, await GrantCountAsync(role));
@@ -755,13 +753,14 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
         // الجدولِ باسمِهِ المعتمدِ. هذا هو الجوابُ الذي كانَ يصلُ إلى الشاشةِ.
         Assert.Empty(await RawQuestionAsync(raw));
 
-        Assert.Equal(30, (await GrantCodesAsync(StaffRoles.Employee)).Count);
+        Assert.Equal(RoleListRatchetTests.GrantCountBaseline[StaffRoles.Employee],
+            (await GrantCodesAsync(StaffRoles.Employee)).Count);
 
         using var scope = _root.CreateScope();
         var asked = await scope.ServiceProvider
             .GetRequiredService<PermissionService>().GetRolePermissionCodesAsync(raw);
 
-        Assert.Equal(30, Sorted(asked).Count);
+        Assert.Equal(RoleListRatchetTests.GrantCountBaseline[StaffRoles.Employee], Sorted(asked).Count);
         Assert.Equal(Sorted(await GrantCodesAsync(StaffRoles.Employee)), Sorted(asked));
     }
 
@@ -855,7 +854,7 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
         var permissions = scope.ServiceProvider.GetRequiredService<PermissionService>();
 
         var template = Sorted(await GrantCodesAsync(StaffRoles.Employee));
-        Assert.Equal(30, template.Count);
+        Assert.Equal(RoleListRatchetTests.GrantCountBaseline[StaffRoles.Employee], template.Count);
 
         var fromClean = Sorted((await permissions.GetEffectivePermissionsAsync(clean)).ToList());
         var fromDirty = Sorted((await permissions.GetEffectivePermissionsAsync(dirty)).ToList());

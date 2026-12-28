@@ -63,6 +63,10 @@ namespace ISPSystem.backend.Controllers
 
         // 📋 الحصول على جميع الباقات مرتبة حسب رغبة العرض
         [HttpGet]
+        // كانَ مفتوحاً لكلِّ توكنِ موظفٍ: الرمزَانِ هما ما تُسمّيهِ الشاشةُ في قائمةِ
+        // التنقّلِ، وكلُّ صفحةٍ تطلبُ القائمةَ (العملاءُ، نموذجُ العميلِ) يملِكُ زوارُها
+        // «plans.view» اليومَ — فلا يدٍ تعملُ من شاشةٍ تُغلَقُ عنها.
+        [HasPermission("plans.view", "plans.manage")]
         public async Task<IActionResult> Get()
         {
             var plans = await _context.Plans
@@ -78,6 +82,8 @@ namespace ISPSystem.backend.Controllers
 
         // 🆔 الحصول على باقة محددة بواسطة المعرف
         [HttpGet("{id}")]
+        // نفسُ الرمزينِ: سطرٌ واحدٌ من الدفترِ لا يُرى إلّا حيث تُرى الدفترُ كلُّهُ.
+        [HasPermission("plans.view", "plans.manage")]
         public async Task<IActionResult> GetById(int id)
         {
             var plan = await _context.Plans.FindAsync(id);

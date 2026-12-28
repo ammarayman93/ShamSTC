@@ -56,7 +56,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
         [HasPermission("quotations.manage")]
         public async Task<IActionResult> Create([FromBody] CreateQuotationDto dto)
         {
@@ -73,7 +72,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}/status")]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
         [HasPermission("quotations.manage")]
         public async Task<IActionResult> SetStatus(int id, [FromBody] UpdateQuotationStatusDto dto)
         {
@@ -92,7 +90,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/convert")]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
         [HasPermission("quotations.manage")]
         public async Task<IActionResult> Convert(int id, [FromBody] ConvertQuotationDto dto)
         {

@@ -177,7 +177,6 @@ namespace ISPSystem.backend.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("invoices.create")]
         public async Task<IActionResult> Create([FromBody] CreateInvoiceDto dto)
         {
@@ -197,7 +196,6 @@ namespace ISPSystem.backend.Controllers
         /// سداد فاتورة اشتراك → الصندوق المختار (التفعيلات ما لم يُطلب غيره أو تُطلب عملة)
         /// </summary>
         [HttpPut("{id}/pay")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("invoices.pay")]
         public async Task<IActionResult> MarkAsPaid(int id, [FromBody] MarkInvoicePaidDto dto = null)
         {

@@ -58,7 +58,6 @@ namespace ISPSystem.backend.Controllers
         /// تفعيل / تجديد اشتراك: اختيار الباقة (السرعة) + إضافة المبلغ لصندوق التفعيل
         /// </summary>
         [HttpPost]
-        [Authorize(Roles = "Admin,Support,SalesPerson,Employee")]
         [HasPermission("subscriptions.create")]
         public async Task<IActionResult> Create([FromBody] CreateSubscriptionDto dto)
         {
@@ -351,7 +350,6 @@ namespace ISPSystem.backend.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Support")]
         [HasPermission("subscriptions.edit")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateSubscriptionDto dto)
         {

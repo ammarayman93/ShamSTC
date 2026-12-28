@@ -70,8 +70,10 @@ namespace ISPSystem.Controllers
             return Ok(ApiResponse<object>.Ok(account));
         }
 
+        // كانتْ قائمةُ الإنشاءِ والتعديلِ النصّيّةَ «Admin,Accountant»: المحاسبُ هو
+        // حاملُ «accounts.manage» وحدهُ، فالرمزُ يُبقي اليدَيْنِ ولا يفتحُ ثالثةً.
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("accounts.manage")]
         public async Task<IActionResult> Create([FromBody] CreateAccountDto dto)
         {
             try
@@ -86,7 +88,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("accounts.manage")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateAccountDto dto)
         {
             try

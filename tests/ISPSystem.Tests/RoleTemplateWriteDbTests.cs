@@ -46,8 +46,16 @@ namespace ISPSystem.Tests;
 /// </summary>
 public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
 {
-    /// <summary>عددُ أزواجِ (دور ↔ صلاحيةٍ) التي يزرعُها الكتالوجُ: نفسُ رقمِ رتيبِ المنحِ.</summary>
-    private const int SeededGrants = 117;
+    /// <summary>
+    /// عددُ أزواجِ (دور ↔ صلاحيةٍ) التي يزرعُها الكتالوجُ: مأخوذٌ من جدولِ الحارسِ، لا من
+    /// رقمٍ يُعادُ كتابتُهُ هنا. كلُّ ما في هذه الطبقةِ يُقاسُ على قالبٍ حيٍّ، فلو تُرِكَ
+    /// الرقمُ منفصلاً عن «GrantCountBaseline» لتحرَّكَ أحدُهما في التزامٍ وسقطَ الآخرُ.
+    /// </summary>
+    private static readonly int SeededGrants = RoleListRatchetTests.SeedGrantTotal;
+
+    /// <summary>حجمُ قالبِ الموظفِ ثمَّ الدعمِ — من الجدولِ نفسِهِ، لا من مقياسٍ ثانٍ.</summary>
+    private static readonly int EmployeeGrants = RoleListRatchetTests.GrantCountBaseline[StaffRoles.Employee];
+    private static readonly int SupportGrants = RoleListRatchetTests.GrantCountBaseline[StaffRoles.Support];
 
     private const string Email = "template-probe@example.test";
     private const string UntouchedHash = "placeholder-not-a-real-hash";
@@ -114,9 +122,10 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
 
     /// <summary>
     /// الشقُّ الذي بلاهُ هذا الطورُ، مُثبَتاً قبلَ أن يُدَّعى شفاؤُهُ: من محَا منحَ الموظفِ في
-    /// القرصِ يدَياً بقيَ الحارسُ يفتحُ الأبوابَ الثلاثينَ في الطلباتِ التاليةِ. المقارنةُ مع
+    /// القرصِ يدَياً بقيَ الحارسُ يفتحُ أبوابَ القالبِ كلَّها — أحدًا وثلاثينَ بابًا — في
+    /// الطلباتِ التاليةِ. المقارنةُ مع
     /// سؤالٍ خامٍ على نفسِ اللوحةِ تُغلقُ التفسيرَ البديلَ — «ربَّما لا منحَ للموظفِ أصلاً» —
-    /// فالقرصُ يقولُ صفراً والذاكرةُ تقولُ ثلاثينَ في اللحظةِ نفسِها.
+    /// فالقرصُ يقولُ صفراً والذاكرةُ تقولُ أحدًا وثلاثينَ في اللحظةِ نفسِها.
     /// </summary>
     [MySqlFact]
     public async Task SilentTemplateChange_IsNotVisible_ToTheGuard_OnTheNextRequests()
@@ -124,7 +133,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
         var id = await StaffAsync("tpl_stale", StaffRoles.Employee);
 
         var warmed = await EffectiveAsync(id);
-        Assert.Equal(30, warmed.Count);
+        Assert.Equal(EmployeeGrants, warmed.Count);
 
         await using (var db = Context())
             await db.Database.ExecuteSqlRawAsync(
@@ -135,7 +144,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
         // والذاكرةُ تُصرُّ على القديمِ حتى يسقطَ مفتاحُهُ: هذا هو الفرقُ بينَ «قرارُ نشرٍ»
         // و«قرارُ شاشةٍ»، وهوَ ثمانيَ تسعينَ مرةً من كلِّ مئةِ طلبٍ لمن خُفِّضَ قالبُهُ.
         var stale = await EffectiveAsync(id);
-        Assert.Equal(30, stale.Count);
+        Assert.Equal(EmployeeGrants, stale.Count);
         Assert.Contains(EmployeeDoorCode, stale, StringComparer.Ordinal);
         Assert.True(CacheHolds(id), "لم يُدفأْ مفتاحُ القائمةِ: قياسُ البُطلانِ يقيسُ قراءةً لا كاشاً.");
 
@@ -160,9 +169,9 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
         var kept = await StaffAsync("tpl_kept", StaffRoles.Support);
         var moved = await StaffAsync("tpl_moved", StaffRoles.Employee);
 
-        Assert.Equal(30, (await EffectiveAsync(moved)).Count);
+        Assert.Equal(EmployeeGrants, (await EffectiveAsync(moved)).Count);
         var supportBefore = Sorted(await EffectiveAsync(kept));
-        Assert.Equal(29, supportBefore.Count);
+        Assert.Equal(SupportGrants, supportBefore.Count);
 
         // الرمزُ مرسَلٌ مرّتينِ وبمسافةٍ وبفارغٍ: الشاشةُ تُرسِلُ ما في صناديقِها كما هو،
         // فمن أضافَ خانةٍ مرتينِ في قائمةٍ يدويةٍ لا يجبُ أن يُرفَضَ ولا أن يُمنَحَ مرّتينِ.
@@ -187,7 +196,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
 
         // وقالبُ الدورِ الآخرِ لم يتأثرْ: الإسقاطُ بالدورِ لا بمسحِ الذاكرةِ كلِّها.
         Assert.Equal(supportBefore, Sorted(await EffectiveAsync(kept)));
-        Assert.Equal(29, await GrantCountAsync(StaffRoles.Support));
+        Assert.Equal(SupportGrants, await GrantCountAsync(StaffRoles.Support));
     }
 
     // ====================================================== ٣) ق٥=ج: الجلسةُ حيّةٌ بلا إبطالٍ
@@ -248,7 +257,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
     public async Task SetRoleTemplate_RefusesOffCatalogue_AndWritesNothingOnEveryRefusal()
     {
         var untouched = await GrantsAsync(StaffRoles.Employee);
-        Assert.Equal(30, untouched.Count);
+        Assert.Equal(EmployeeGrants, untouched.Count);
 
         // الأسماءُ المقيسةُ بلا حركاتٍ: سطرُ السجلِّ والرسالةُ يُقارَنانِ ترتيبياً،
         // والحركةُ تسقطُ من المطابقةِ لا من المعنى.
@@ -310,7 +319,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
             "قالبٌ أُفرِغَ عنوةً وبابُهُ ما زالَ مفتوحاً: " + Describe(closed));
 
         // ولا يتسرَّبُ النزْعُ إلى دورٍ آخرَ ولا إلى تجاوزِ الإدارةِ.
-        Assert.Equal(29, await GrantCountAsync(StaffRoles.Support));
+        Assert.Equal(SupportGrants, await GrantCountAsync(StaffRoles.Support));
         Assert.True(await GateAsync(admin, StaffRoles.Admin, EmployeeDoorCode) is null,
             "تجاوزُ الإدارةِ اختَفَى مع قالبِ الموظفِ: النزعُ تعدَّى صفَّهُ.");
     }
@@ -365,7 +374,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
     public async Task DeleteStaff_DropsTheCachedListOfTheDeadCard()
     {
         var id = await StaffAsync("tpl_deleted", StaffRoles.Employee);
-        Assert.Equal(30, (await EffectiveAsync(id)).Count);
+        Assert.Equal(EmployeeGrants, (await EffectiveAsync(id)).Count);
         Assert.True(CacheHolds(id), "لم تُدفَّأْ قائمةٌ أصلاً: لا شيءَ في القياسِ أن تُسقَطَ.");
 
         using var scope = _root.CreateScope();
@@ -420,7 +429,7 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
         Assert.Contains("SuperAdmin", rows[1].Details ?? "", StringComparison.Ordinal);
 
         // ولا دورَ آخرَ مسَّتهُ الرفضةُ: قالبُ الموظفِ كما بذرَهُ الكتالوجُ.
-        Assert.Equal(30, await GrantCountAsync(StaffRoles.Employee));
+        Assert.Equal(EmployeeGrants, await GrantCountAsync(StaffRoles.Employee));
     }
 
     // ====================================================== ٨) الحدُّ: البذرُ إضافيٌّ، فما نُزِعَ عادَ عندَ الإقلاعِ

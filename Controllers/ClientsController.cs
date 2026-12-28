@@ -92,6 +92,7 @@ namespace ISPSystem.Controllers
 
         // 📋 الحصول على جميع العملاء
         [HttpGet]
+        [HasPermission("clients.view")]
         public async Task<IActionResult> GetAll([FromQuery] ClientQuery query)
         {
             if (query.Page <= 0) query.Page = 1;
@@ -695,7 +696,6 @@ namespace ISPSystem.Controllers
 
         // ➕ إضافة عميل جديد
         [HttpPost]
-        [Authorize(Roles = "Admin,Employee")]
         [HasPermission("clients.create")]
         public async Task<IActionResult> Create([FromBody] CreateClientDto dto)
         {
@@ -1022,7 +1022,11 @@ namespace ISPSystem.Controllers
 
         // ⛔ إيقاف العميل
         [HttpPost("{id}/suspend")]
-        [Authorize(Roles = "Admin,Support,Employee")]
+        // كانتْ قائمةُ الإيقافِ النصّيّةُ «Admin,Support,Employee» و«clients.suspend» لا
+        // يحملُها إلا الدعمُ، فالثانيّةُ («clients.activate») هي يدُ النافذةِ التي كانتْ
+        // في القائمةِ القديمةِ: الرمزَانِ معاً يُبقيانِ الأيدي هي هي ولا يمنحانِ أحداً
+        // وقفاً لم يكنْ لهُ.
+        [HasPermission("clients.suspend", "clients.activate")]
         public async Task<IActionResult> Suspend(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
@@ -1071,7 +1075,9 @@ namespace ISPSystem.Controllers
 
         // ▶️ تفعيل العميل
         [HttpPost("{id}/activate")]
-        [Authorize(Roles = "Admin,Support,Employee")]
+        // «Admin,Support,Employee» نصّاً كانتْ، و«clients.activate» ممنوحٌ للموظفِ
+        // والدعمِ فقط — فتجاوزُ الإدارةِ يُبقي الثلاثةَ ولا يضيفُ رابعاً.
+        [HasPermission("clients.activate")]
         public async Task<IActionResult> Activate(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
@@ -1633,6 +1639,12 @@ namespace ISPSystem.Controllers
 
         /// <summary>إحصاءات حية: استهلاك، IP، سرعات، عدد أجهزة تقريبي</summary>
         [HttpGet("{id}/live-stats")]
+        // كانَ البابُ مفتوحاً لكلِّ توكنِ موظفٍ، فصارَ ثلاثةَ رموزٍ تُسمّي ثلاثَ طرقٍ
+        // إلى البطاقةِ: «clients.status» للنافذةِ والدعمِ، و«clients.view» للمحاسبِ الذي
+        // يصلُها من دفترِ العملاءِ، و«network.monitor» للفنيِّ الذي يفتحُها من بطاقةِ
+        // الجهازِ (DeviceDrawer). لا يدٍ تمرُّ اليومَ من طريقٍ لها شاشةٌ تُغلَقُ، واليدُ
+        // الوحيدةُ التي خرجَتْ هي التي لا شاشةَ لها على البطاقةِ أصلاً: موظفُ المبيعاتِ.
+        [HasPermission("clients.status", "clients.view", "network.monitor")]
         public async Task<IActionResult> GetLiveStats(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
@@ -2007,7 +2019,11 @@ namespace ISPSystem.Controllers
 
         /// <summary>عرض كلمة مرور العميل من RADIUS (Cleartext-Password) — للأدمن فقط</summary>
         [HttpGet("{id}/password")]
+        // حاجزَانِ لا واحدٌ: الرمزُ أوسعُ من البابِ (الموظفُ والدعمُ يملِكانُ «clients.
+        // password.view» لقائمةِ الصلاحياتِ)، والقائمةُ النصّيّةُ «Admin» هي الضيّقةُ،
+        // فالتلاقي يُبقي الكشفَ للإدارةِ وحدَها ويُخرجُ الرمزَ من عدادِ اليتامى.
         [Authorize(Roles = "Admin")]
+        [HasPermission("clients.password.view")]
         public async Task<IActionResult> GetPassword(int id)
         {
             // الجوابُ كلمةُ مرورٍ نصّاً صريحاً، فلا مكانَ لها في ذاكرةِ المتصفحِ ولا في
@@ -2242,7 +2258,6 @@ namespace ISPSystem.Controllers
 
         // ❌ حذف بسيط (من قاعدة البيانات فقط)
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
         [HasPermission("clients.delete")]
         public async Task<IActionResult> Delete(int id)
         {
@@ -2340,7 +2355,10 @@ namespace ISPSystem.Controllers
 
         // 🗑️ حذف نهائي (من النظام + RADIUS + كل السجلات المرتبطة)
         [HttpDelete("{id}/permanent")]
-        [Authorize(Roles = "Admin")]
+        // الحذفُ النهائيُّ من RADIUS كانَ «Admin» نصّاً، ولا دورَ في الكتالوجِ يملِكُ
+        // «clients.delete.permanent»: البابُ كما كانَ للإدارةِ وحدَها، والرمزُ يُمنحُ
+        // لاحقاً بيدِ المالكِ لا بتوسيعِ القائمةِ.
+        [HasPermission("clients.delete.permanent")]
         public async Task<IActionResult> DeletePermanent(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);

@@ -4,11 +4,16 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
 using ISPSystem.Helpers;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Abstractions;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.AspNetCore.Routing;
 using Xunit;
 
 // بلا هذا السطرِ يبقى اسمُ الصنفِ في الجامعةِ مجرَّدًا، بينما الجردُ الذي يبنى عليه
@@ -26,7 +31,7 @@ namespace ISPSystem.Tests;
 /// ثلاثةُ أمورٍ تُثبَتُ هنا، لا الأمرُ الرابعُ (سريانُ الرمزِ حيًّا) فهو في طبقةِ القاعدةِ:
 /// ١) العدُّ لكلُّ ملفٍ على حدةٍ، لا المجموعُ فقط: نزولُ قائمةٍ من ملفٍ وصعودُ أختِها في
 ///    آخرَ مجموعٌهُ صفرٌ، وهو أخطرُ ما يُسرَقُ في مراجعةٍ سريعةٍ.
-/// ٢) الأشكالُ الأربعةَ عشرَ المعروفةُ مقفلةٌ: تغييرٌ «بريءٌ» من «Admin,Accountant» إلى
+/// ٢) أشكالُ القوائمِ المعروفةُ مقفلةٌ بالعضويةِ لا بالعدِّ: تغييرٌ «بريءٌ» من «Admin,Accountant» إلى
 ///    «Admin,Accountant,Employee» يبقي العدَّ كما هو ويمنحُ موظفًا لم يكن يقرَعُ البابَ.
 /// ٣) مصفوفةُ التكافؤِ (دستورُ المالكِ): لكلِّ بابٍ في سجلِّ التحويلِ مجموعةُ الأدوارِ
 ///    القديمةُ مسجَّلةٌ، والمجموعةُ الفاعلةُ اليومَ — نصًّا إن بقيَ النصُّ، أو حملةُ رمزِ
@@ -50,61 +55,78 @@ public sealed class RoleListRatchetTests
     /// والزيادةُ الوحيدةُ بعدَ ذلكَ القياسِ بابٌ جديدٌ لا تحويلٌ: «PUT roles/{role}» في الطورِ
     /// السابعِ — قالبُ الدورِ صارَ يُكتَبُ من الشاشةِ، فحُصِرَ بالإدارةِ بحاجزَينِ كما حُصِرَ
     /// منحُ الموظفِ، لأنَّ يدًا تحملُ «users.manage» كانتْ تكتبُ لنفسِها دورًا فيه كلُّ شيءٍ.
+    ///
+    /// ثمَّ الدفعةُ الثانيةُ من الطورِ ٤ب: تسعةَ عشرَ بابًا من مالٍ وأجهزةٍ واشتراكاتٍ
+    /// وعروضِ أسعارٍ وتسوياتٍ وصناديقَ ودمجِ هويَّاتٍ، فمئةٌ وأربعةٌ في اثنينِ وأربعينَ
+    /// ملفًا. لم تَنقُصْ عشرونَ لأنَّ ثلاثةَ أبوابٍ قرَأَها القياسُ وتركَها: رمزُها أوسعُ
+    /// من قائمتِها (Quotations/Delete، Subscriptions/NormalizeExpiryTime) أو يحمِلُهُ بابٌ
+    /// آخرُ بلا قائمةٍ (Payments/Pay)، فنزْعُ القائمةِ كانَ يوسّعُ لا يُساوي. تلكَ الثلاثةُ
+    /// في «DoubleGuardedDoors» لا في السجلِّ، فلا «تنظيفٌ» لاحقٌ يقرّبُها.
+    ///
+    /// ثمَّ الطورُ ٥: أربعةَ عشرَ بابًا قرَأَ رمزَهُ، اثنا عشرَ منها أسقطَ قائمتَهُ النصيَّةَ
+    /// فبقيتِ التسعونَ والاثنتانِ في واحدٍ وأربعينَ ملفًا. توزيعُ الساقطةِ: الفروعُ خمسةٌ
+    /// (كانتِ administrationُ وحدَها تقرَعُها، و«branches.manage» لا يملِكُهُ قالبٌ فيبقى
+    /// البابُ بيدِ الإدارةِ)، والعُهدُ اثنانِ والعملاءُ ثلاثةٌ (تعليقٌ وتفعيلٌ وحذفٌ نهائيٌّ)
+    /// والماليةُ واحدةٌ والمدفوعاتُ واحدةٌ. والبابانِ الباقيانِ أبقَيا قائمتَهُما فوقَ رمزِهِما:
+    /// «Clients/GetPassword» و«Tickets/UpdateStatus» — رمزُ كلٍّ منهما أوسعُ من أصحابِ البابِ
+    /// (كلاهما في قالبَيِ الدعمِ والموظفِ، والأولُ للإدارةِ وحدَها والثاني للدعمِ معها)،
+    /// فالحارسُ يقرؤُهُما في «DoubleGuardedDoors» ولا يحذفُهُما.
     /// </summary>
-    private const int LiteralRoleListsTotal = 123;
+    private const int LiteralRoleListsTotal = 92;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
-        ["ClientsController.cs"] = 13,
+        ["ClientsController.cs"] = 8,
         ["MikroTikController.cs"] = 9,
         ["RadiusController.cs"] = 8,
-        ["PlansController.cs"] = 1,
-        ["CashBoxesController.cs"] = 6,
-        ["MikroTikDevicesController.cs"] = 6,
         ["MikroTikDiscoveryController.cs"] = 6,
-        ["BranchesController.cs"] = 5,
+        ["MikroTikDevicesController.cs"] = 6,
         ["MaterialsController.cs"] = 5,
-        ["InvoicesController.cs"] = 4,
-        ["QuotationsController.cs"] = 4,
-        ["SettlementsController.cs"] = 4,
-        ["StockController.cs"] = 2,
-        ["SubscriptionsController.cs"] = 4,
-        ["WarehousesController.cs"] = 2,
-        ["AccountsController.cs"] = 3,
-        ["ExpensesController.cs"] = 3,
-        ["FinancialController.cs"] = 3,
-        ["MikroTikProfilesController.cs"] = 3,
         ["ProductsController.cs"] = 3,
-        ["ClientIdentityController.cs"] = 2,
-        ["PaymentsController.cs"] = 2,
-        ["PurchaseInvoicesController.cs"] = 2,
-        ["PurchasesController.cs"] = 1,
-        ["ReportsController.cs"] = 1,
+        ["MikroTikProfilesController.cs"] = 3,
+        ["FinancialController.cs"] = 2,
+        ["ExpensesController.cs"] = 3,
+        ["AccountsController.cs"] = 1,
+        ["WarehousesController.cs"] = 2,
+        ["SubscriptionsController.cs"] = 2,
+        ["StockController.cs"] = 2,
         ["SalesInvoicesController.cs"] = 2,
-        ["AccountingController.cs"] = 1,
-        ["AnalyticsController.cs"] = 1,
-        ["AuthController.cs"] = 1,
-        ["DeviceControlController.cs"] = 1,
-        ["LedgerImportController.cs"] = 1,
-        ["NetworkInventoryController.cs"] = 1,
+        ["PurchaseInvoicesController.cs"] = 2,
         ["PermissionsController.cs"] = 2,
-        ["PtpLinksController.cs"] = 1,
-        ["ResellersController.cs"] = 1,
-        ["SalesController.cs"] = 1,
-        ["SchemaStatusController.cs"] = 1,
-        ["SecretsController.cs"] = 1,
-        ["SubscriberImportController.cs"] = 1,
-        ["SubscriberOverviewController.cs"] = 1,
-        ["SystemSettingsController.cs"] = 1,
-        ["TestController.cs"] = 1,
-        ["TicketsController.cs"] = 1,
+        ["PaymentsController.cs"] = 1,
+        ["InvoicesController.cs"] = 2,
+        ["CashBoxesController.cs"] = 2,
         ["UsersController.cs"] = 1,
+        ["TicketsController.cs"] = 1,
+        ["TestController.cs"] = 1,
+        ["SystemSettingsController.cs"] = 1,
+        ["SubscriberOverviewController.cs"] = 1,
+        ["SubscriberImportController.cs"] = 1,
+        ["SecretsController.cs"] = 1,
+        ["SchemaStatusController.cs"] = 1,
+        ["SalesController.cs"] = 1,
+        ["ResellersController.cs"] = 1,
+        ["ReportsController.cs"] = 1,
+        ["QuotationsController.cs"] = 1,
+        ["PurchasesController.cs"] = 1,
+        ["PtpLinksController.cs"] = 1,
+        ["PlansController.cs"] = 1,
+        ["NetworkInventoryController.cs"] = 1,
+        ["LedgerImportController.cs"] = 1,
+        ["DeviceControlController.cs"] = 1,
+        ["AuthController.cs"] = 1,
+        ["AnalyticsController.cs"] = 1,
+        ["AccountingController.cs"] = 1,
     };
 
     /// <summary>
-    /// الأشكالُ الأربعةَ عشرَ التي وجدها الجردُ. القائمةُ مغلقةٌ بالعضويةِ لا بالعدِّ:
-    /// شكلٌ جديدٌ ولو كانَ أقصرَ يُسألُ عنهُ صاحبُهُ، لا عن عددِ الأسطرِ.
+    /// الأشكالُ اثنا عشرَ التي بقيتْ في الشجرةِ بعدَ الطورِ ٥: كانت أربعةَ عشرَ، فسقطَ منها
+    /// «Admin,Support,SalesPerson,Employee» لأنَّ بابَ الاشتراكِ الذي كانَ يسمّيها تحوَّلَ إلى
+    /// رمزٍ، وسقطَ «Admin,Support,Employee» لأنَّ التعليقَ والتفعيلَ تحوَّلا معًا (التعليقُ
+    /// برمزَيْنِ لأنَّ حاملَيِ الرمزِ وحدَهُ ليسا أصحابَ البابِ، والتفصيلُ في السجلِّ).
+    /// القائمةُ مغلقةٌ بالعضويةِ لا بالعدِّ: شكلٌ جديدٌ ولو كانَ أقصرَ يُسألُ عنهُ صاحبُهُ،
+    /// لا عن عددِ الأسطرِ.
     /// </summary>
     private static readonly HashSet<string> KnownRoleListShapes = new(StringComparer.Ordinal)
     {
@@ -114,9 +136,7 @@ public sealed class RoleListRatchetTests
         "Admin,Support",
         "Admin,Employee",
         "Admin,Technician",
-        "Admin,Support,Employee",
         "Admin,Accountant,Support,Employee,Client",
-        "Admin,Support,SalesPerson,Employee",
         "Admin,Support,Accountant",
         "Admin,Employee,Support,Technician",
         "Admin,Accountant,SalesPerson,Employee",
@@ -154,7 +174,7 @@ public sealed class RoleListRatchetTests
     }
 
     [Fact]
-    public void LiteralRoleLists_NoShapeOutsideTheKnownFourteen()
+    public void LiteralRoleLists_NoShapeOutsideTheKnownSet()
     {
         var offenders = new List<string>();
         foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), "Controllers"), "*.cs"))
@@ -177,21 +197,50 @@ public sealed class RoleListRatchetTests
     // ==================== ٢) الأبوابُ المحميَّةُ ====================
 
     /// <summary>
-    /// يدٌ يمنحُ الصلاحياتِ بيدٍ تحملُها: هذهِ الأبوابُ الثلاثةُ مزدوجةُ الحرسِ بالعمدِ (رمزُ
-    /// «users.manage» + سمةُ الإدارةِ)، لأنَّ موظفًا بالرمزِ كانَ يستطيعُ أن يمنحَ نفسَهُ أيَّ
+    /// يدٌ يمنحُ الصلاحياتِ بيدٍ تحملُها: الأبوابُ الثلاثةُ الأولى مزدوجةُ الحرسِ بالعمدِ
+    /// (رمزُ «users.manage» + سمةُ الإدارةِ)، لأنَّ موظفًا بالرمزِ كانَ يستطيعُ أن يمنحَ نفسَهُ أيَّ
     /// كودٍ في الكتالوجِ — ومن يكتبُ قالبَ دورٍ يكتبُهُ لكلِّ حاملٍ لا لصاحبِهِ وحدَهُ.
-    /// لا يمسُّها تحويلٌ ولا «تنظيفٌ».
+    ///
+    /// والسبعةُ الباقيةُ بقيتْ مزدوجةً لأنَّ القياسَ منعَ حذفَها لا لأنَّ القياسَ لم
+    /// يقرأْها، وهيَ وجهُ السجلِّ المعكوسُ: بابٌ فيهِ رمزٌ وقائمةٌ معًا، والقائمةُ أضيقُ
+    /// أو البابُ أوسعُ من قائمةٍ واحدةٍ —
+    ///  • «Payments/Pay»: رمزُهُ «payments.create» تحمِلُهُ بوابةٌ في
+    ///    ShamCashPaymentsController بلا قائمةٍ نصيَّةٍ، فنزْعُ القائمةِ هنا يفتحُ التحصيلَ
+    ///    للموظفِ والدعمِ على مسارٍ لا يسمّي أيدِيَهُ.
+    ///  • «Quotations/Delete»: بقيَ نصَّ «Admin,Accountant» لأنَّ «quotations.manage» صارَ
+    ///    بيدِ الموظفِ بعدَ توليدِهِ، والحذفُ كانَ يفتحُ حذفَ العرضِ لهُ.
+    ///  • «CashBoxes/ReconcileLedger» و«/AuditBalances»: تسويةُ الدفترِ تُعيدُ كتابةَ
+    ///    أرصدةٍ، و«cashboxes.manage» أوسعُ لأنَّهُ يحمِلُ الإنشاءَ والتعديلَ والحركةَ
+    ///    اليدويَّةَ والتحويلَ — فالقائمةُ هي الحاجزُ لا الرمزُ.
+    ///  • «Subscriptions/NormalizeExpiryTime»: «subscriptions.edit» بيدِ الدعمِ مع الإدارةِ،
+    ///    والبابُ تصحيحُ بياناتٍ للإدارةِ وحدَها.
+    ///  • «Clients/GetPassword» (الطورُ ٥): كلمةُ مرورِ المشتركِ كانتْ نصَّ «Admin»، ورمزُ
+    ///    «clients.password.view» يقرَعُ شاشةَ الصلاحياتِ فحملتُهُ الدعمُ والموظفُ، فنزْعُ
+    ///    القائمةِ كانَ يفتحُ القراءةَ ويدَيْنِ لم تقرَعُها قطُّ.
+    ///  • «Tickets/UpdateStatus» (الطورُ ٥): قائمةُ البابِ «Admin,Support» و«tickets.manage»
+    ///    بيدِ الموظفِ مع الدعمِ لأنَّهُ يخدمُ الشاشةَ كلَّها، فالتحويلُ وحدهُ كانَ يجعلُ
+    ///    الموظفَ يُقفلُ تذكرةً لم يكنْ يقفلُها.
+    /// لا يمسُّها تحويلٌ ولا «تنظيفٌ»، وهيَ خارجَ سجلِّ التحويلِ لأنَّ حارسَ السجلِّ يطلبُ
+    /// بابًا بلا قائمةَ، ولأنَّ مصفوفةَ التكافؤِ الحيَّةِ تشتقُّ أصحابَ الرمزِ من قوائمِ
+    /// السجلِّ فلو دخلَتْ لانتظرَتْ من القاعدةِ منحًا لا يملكُهُ صاحبُهُ.
     /// </summary>
     [Theory]
-    [InlineData("UsersController.cs", "Create", "users.manage")]
-    [InlineData("PermissionsController.cs", "SetUserPermissions", "users.manage")]
-    [InlineData("PermissionsController.cs", "SetRolePermissions", "users.manage")]
-    public void DoubleGuardedDoors_KeepBothTheCodeAndTheAdminClaim(string file, string action, string code)
+    [InlineData("UsersController.cs", "Create", "Admin", "users.manage")]
+    [InlineData("PermissionsController.cs", "SetUserPermissions", "Admin", "users.manage")]
+    [InlineData("PermissionsController.cs", "SetRolePermissions", "Admin", "users.manage")]
+    [InlineData("PaymentsController.cs", "Pay", "Admin,Accountant,Employee,Support", "payments.create")]
+    [InlineData("QuotationsController.cs", "Delete", "Admin,Accountant", "quotations.manage")]
+    [InlineData("CashBoxesController.cs", "ReconcileLedger", "Admin", "cashboxes.manage")]
+    [InlineData("CashBoxesController.cs", "AuditBalances", "Admin", "cashboxes.manage")]
+    [InlineData("SubscriptionsController.cs", "NormalizeExpiryTime", "Admin", "subscriptions.edit")]
+    [InlineData("ClientsController.cs", "GetPassword", "Admin", "clients.password.view")]
+    [InlineData("TicketsController.cs", "UpdateStatus", "Admin,Support", "tickets.manage")]
+    public void DoubleGuardedDoors_KeepBothTheCodeAndTheRecordedRoles(string file, string action, string roles, string code)
     {
         var block = GuardBlock(file, MethodAnchor(action));
 
         OrdinalText.Has($"[HasPermission(\"{code}\")]", block, $"{file}.{action}");
-        OrdinalText.Has("[Authorize(Roles = \"Admin\")]", block, $"{file}.{action}");
+        OrdinalText.Has($"[Authorize(Roles = \"{roles}\")]", block, $"{file}.{action}");
     }
 
     /// <summary>
@@ -251,15 +300,31 @@ public sealed class RoleListRatchetTests
     /// <summary>خمسةُ قوالبَ لا سادسَ: الإدارةُ تتجاوزُ فلا قالبَ لها، والعميلُ لا دورَ لهُ هنا.</summary>
     private static readonly string[] ApprovedTemplates = { "Employee", "Support", "Accountant", "Technician", "SalesPerson" };
 
-    /// <summary>حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١١٧ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ يُذكَرُ سببُهُ.</summary>
-    private static readonly Dictionary<string, int> GrantCountBaseline = new(StringComparer.Ordinal)
+    /// <summary>
+    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٢ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
+    /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ خمسةُ أسطرٍ لا سادسَ لها، كلُّها توليدٌ يقابلُ قائمةً
+    /// نصيَّةً سقَطَتْ: «quotations.manage» للموظفِ و«settlements.manage» للمحاسبِ و
+    /// «subscriptions.create» للدعمِ ولموظفِ المبيعاتِ و«subscriptions.edit» للدعمِ. لا
+    /// منحَ فيهِ يُوسّعُ بابًا لم يكنْ مفتوحًا، ومنحُ موظفِ المبيعاتِ وحدَهُ يستحقُّ الذكرَ
+    /// لأنَّ شرطَ المالكِ منعَ التوليدِ التلقائيِّ لهُ — والقائمةُ التي حُوِّلَتْ سمّتهُ
+    /// نصًّا «Admin,Support,SalesPerson,Employee»، فمنحُهُ حفظٌ ليَدٍ كانتْ داخلَةً لا فتحُ
+    /// يدٍ جديدةٍ، ولو مُنِعَ لخرجَ موظفٌ كانَ يُفعّلُ اشتراكًا منذُ أشهرٍ.
+    ///
+    /// الجدولُ داخليٌّ لا خاصٍّ لأنَّ ثلاثَ طبقاتٍ أخرى تقيسُ المنحَ نفسَها على قاعدةٍ رميةٍ
+    /// («StaffRoleWriteDbTests»، «RoleTemplateWriteDbTests»): رقمٌ واحدٌ للقرارِ، لا خمسةُ
+    /// أرقامٍ تتحرَّكُ باليدِ وتتباعدُ في الالتزامِ التاليِ.
+    /// </summary>
+    internal static readonly Dictionary<string, int> GrantCountBaseline = new(StringComparer.Ordinal)
     {
-        ["Employee"] = 30,
-        ["Support"] = 29,
-        ["Accountant"] = 50,
+        ["Employee"] = 31,
+        ["Support"] = 31,
+        ["Accountant"] = 51,
         ["Technician"] = 7,
-        ["SalesPerson"] = 1,
+        ["SalesPerson"] = 2,
     };
+
+    /// <summary>مجموعُ أسطرِ المنحِ في القوالبِ الخمسةِ — الرقمُ الذي تتجمَّدُ عليهِ البصمةُ.</summary>
+    internal static readonly int SeedGrantTotal = GrantCountBaseline.Values.Sum();
 
     [Fact]
     public void CatalogGrants_AreExactlyTheFiveApprovedTemplates()
@@ -302,8 +367,21 @@ public sealed class RoleListRatchetTests
     /// لا يُحوَّلُ، ودخولُ بابٍ جديدٍ إليهِ قرارُ المالكِ لا اجتهادُ الحارسِ. وهي داخليةٌ
     /// لأنَّ مصفوفةَ التكافؤِ الحيَّةَ (ConvertedDoorParityTests) تُعيدُ استعمالَ السجلِّ
     /// نفسِهِ على القاعدةِ الرميةِ: جدولٌ واحدٌ للقرارِ، طبقتانِ تقرأانِهِ.
+    ///
+    /// و«Also» للبابِ الذي لا يساوي رمزٌ واحدٌ أصحابَهُ: «params string[]» في الحاجزِ معنىهُ
+    /// OR، فحملةُ البابِ هي اتحادُ حملَةِ رموزِهِ لا حملَةُ أولِها. بابٌ واحدٌ اليومَ كذلكَ
+    /// («Clients/Suspend»): قائمةُ حملَةِ «clients.suspend» وحدها أدنى من أصحابِ البابِ
+    /// الذينَ سمّتهمُ القائمةُ النصيَّةُ، فثُمَّ رمزٌ ثانٍ يُبقي اليدَ الثالثةَ بلا منحٍ جديدٍ
+    /// في القالبِ. ولا بابَ بلا «Also» يقرَأُ هذا الحقلَ، فسلوكُ السجلِّ القديمِ كما هو.
     /// </summary>
-    internal sealed record Door(string File, string Anchor, string RecordedRoles, string Code);
+    internal sealed record Door(string File, string Anchor, string RecordedRoles, string Code, string[]? Also = null)
+    {
+        /// <summary>رموزُ البابِ كلُّها بترتيبِها في السمةِ: رمزٌ واحدٌ فالبابُ رمزُهُ، ورمزانِ فمعناهُ OR.</summary>
+        internal string[] Codes => Also is null ? new[] { Code } : new[] { Code }.Concat(Also).ToArray();
+
+        /// <summary>سطرُ الحاجزِ كما يجبُ أن يُقرَأَ في الشجرةِ حرفيًّا، لا رمزًا رمزًا.</summary>
+        internal string AttributeText => "[HasPermission(\"" + string.Join("\", \"", Codes) + "\")]";
+    }
 
     internal static readonly Door[] LedgerDoors =
     {
@@ -329,19 +407,104 @@ public sealed class RoleListRatchetTests
         new("WarehousesController.cs", "method:Update", "Admin,Accountant", "warehouses.manage"),
         new("PurchasesController.cs", "method:Delete", "Admin,Accountant", "purchases.manage"),
         new("ReportsController.cs", "class:ReportsController", "Admin,Accountant", "reports.view"),
+
+        // ===== الدفعةُ الثانيةُ (٤ب): المالُ والعقدُ والاشتراكُ =====
+
+        // الصناديقُ أربعةُ أبوابَ بيدِ المحاسبِ والإدارةِ: رمزٌ واحدٌ يجمعُ حركاتِها.
+        // أمَّا تسويةُ الدفترِ وجردُ الأرصدةِ فبقيا نصَّ «Admin» مزدوجَي الحرسِ — الرمزُ
+        // أوسعُ من البابِ لأنَّهُ يخدمُ الإنشاءَ والتعديلَ أيضًا، فالحارسُ يقرؤُهُما في
+        // «DoubleGuardedDoors» ولا يحذفُهُما.
+        new("CashBoxesController.cs", "method:Create", "Admin,Accountant", "cashboxes.manage"),
+        new("CashBoxesController.cs", "method:Update", "Admin,Accountant", "cashboxes.manage"),
+        new("CashBoxesController.cs", "method:ManualMovement", "Admin,Accountant", "cashboxes.manage"),
+        new("CashBoxesController.cs", "method:Transfer", "Admin,Accountant", "cashboxes.manage"),
+
+        // دمجُ الهويَّاتِ وتراجُعُهُ: لا يدُ في الكتالوجِ تملِكُ «clients.merge» — بابٌ
+        // أُغلِقَ على الإدارةِ وحدَها لأنَّهُ كانَ مفتوحًا لها وحدَها.
+        new("ClientIdentityController.cs", "method:MergeInto", "Admin", "clients.merge"),
+        new("ClientIdentityController.cs", "method:UndoMerge", "Admin", "clients.merge"),
+
+        // الإنشاءُ بيدِ نافذةِ البيعِ، والحذفُ بيدِ الإدارةِ فقط: رمزانِ لا رمزٌ واحدٌ،
+        // فلو جُمِعا لقرأَ الموظفُ بابَ الحذفِ الذي لم يقرعْهُ قطُّ.
+        new("ClientsController.cs", "method:Create", "Admin,Employee", "clients.create"),
+        new("ClientsController.cs", "method:Delete", "Admin", "clients.delete"),
+
+        // إنشاءُ الفاتورةِ وسدادُها بابانِ برمزينِ: المحاسبُ يقرعُهما معًا، لكنَّ شاشةَ
+        // الصلاحياتِ تُراجِعُ السدادَ وحدَهُ حينَ تُريدُ الإدارةُ ذلكَ غدًا.
+        new("InvoicesController.cs", "method:Create", "Admin,Accountant", "invoices.create"),
+        new("InvoicesController.cs", "method:MarkAsPaid", "Admin,Accountant", "invoices.pay"),
+
+        // عروضُ الأسعارِ ثلاثةُ أبوابَ (إنشاءٌ وحالةٌ وتحويلٌ فاتورةً) كانتْ نصَّ
+        // «Admin,Accountant,Employee»، فمُنِحَ الموظفُ الرمزَ ليقرعَها كما كانَ يقرَعُها.
+        new("QuotationsController.cs", "method:Create", "Admin,Accountant,Employee", "quotations.manage"),
+        new("QuotationsController.cs", "method:SetStatus", "Admin,Accountant,Employee", "quotations.manage"),
+        new("QuotationsController.cs", "method:Convert", "Admin,Accountant,Employee", "quotations.manage"),
+
+        // التسوياتُ أربعةُ أبوابَ للمحاسبِ: اعتمادُ التسليمِ ورفضُهُ والتقدّمُ بالعهدَةِ
+        // والتراجعُ عنها — كلها رمزٌ واحدٌ لأنَّ كلَّها توقيعٌ على عهدةٍ واحدةٍ.
+        new("SettlementsController.cs", "method:ApproveHandover", "Admin,Accountant", "settlements.manage"),
+        new("SettlementsController.cs", "method:RejectHandover", "Admin,Accountant", "settlements.manage"),
+        new("SettlementsController.cs", "method:CustodyAdvance", "Admin,Accountant", "settlements.manage"),
+        new("SettlementsController.cs", "method:Undo", "Admin,Accountant", "settlements.manage"),
+
+        // التفعيلُ كانَ نصَّهُ يسمّي الدعمَ وموظفَ المبيعاتِ والموظفَ، فثلاثةُ منحٍ
+        // تحفظُ الأيدِيَ الثلاثَ. والتعديلُ للدعمِ وحدَهُ.
+        new("SubscriptionsController.cs", "method:Create", "Admin,Support,SalesPerson,Employee", "subscriptions.create"),
+        new("SubscriptionsController.cs", "method:Update", "Admin,Support", "subscriptions.edit"),
+
+        // ===== الدفعةُ الثالثةُ (الطورُ ٥): ما كانَ نصًّا وأصبحَ رمزًا =====
+
+        // الحساباتُ بابانِ للمحاسبِ مع الإدارةِ: «accounts.manage» لا يملِكُهُ سواهُ في
+        // القوالبِ، فاليدانِ محفوظتانِ ولا ثالثةَ تُفتَحُ.
+        new("AccountsController.cs", "method:Create", "Admin,Accountant", "accounts.manage"),
+        new("AccountsController.cs", "method:Update", "Admin,Accountant", "accounts.manage"),
+
+        // الفروعُ خمسةُ أبوابَ كانتِ الإدارةَ وحدَها، و«branches.manage» لا يملِكُهُ قالبٌ:
+        // الرمزُ لا يُوسّعُ البابَ بل يُخرِجُهُ من نصِّ الأدوارِ إلى شاشةِ الصلاحياتِ،
+        // فيبقى بيدِ الإدارةِ وحدها ويصيرُ منحُهُ قرارًا ظاهِرًا لا تعديلَ شيفرةٍ.
+        new("BranchesController.cs", "method:CreateBranch", "Admin", "branches.manage"),
+        new("BranchesController.cs", "method:UpdateBranch", "Admin", "branches.manage"),
+        new("BranchesController.cs", "method:DeleteBranch", "Admin", "branches.manage"),
+        new("BranchesController.cs", "method:LinkClients", "Admin", "branches.manage"),
+        new("BranchesController.cs", "method:LinkTowers", "Admin", "branches.manage"),
+
+        // التعليقُ والتفعيلُ كانا نصَّ «Admin,Support,Employee»: التفعيلُ يساوي
+        // «clients.activate» حرفيًّا، أمَّا التعليقُ فأدنى (لا يملِكُهُ إلا الدعمُ)،
+        // فبابُهُ رمزَانِ بمعنى OR يحفظانِ اليدَ الثالثةَ بلا منحٍ جديدٍ في القالبِ.
+        new("ClientsController.cs", "method:Suspend", "Admin,Support,Employee", "clients.suspend",
+            new[] { "clients.activate" }),
+        new("ClientsController.cs", "method:Activate", "Admin,Support,Employee", "clients.activate"),
+
+        // الحذفُ النهائيُّ لا رجعةَ فيهِ: كانَ للإدارةِ وحدَها، ورمزُهُ لا قالبَ يملِكُهُ،
+        // فلا بوابةَ تُغلَقُ على أحدٍ ولا تُفتَحُ لأحدٍ.
+        new("ClientsController.cs", "method:DeletePermanent", "Admin", "clients.delete.permanent"),
+
+        // مصروفٌ يدويٌّ وسجلُّ المدفوعاتِ: المحاسبُ كانَ يقرَعُهما مع الإدارةِ، ورمزا
+        // «expenses.create» و«payments.view» في قالبِهِ وحدَهُ.
+        new("FinancialController.cs", "method:AddExpense", "Admin,Accountant", "expenses.create"),
+        new("PaymentsController.cs", "method:GetAll", "Admin,Accountant", "payments.view"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheThirteenApprovedDoors()
+    public void ConversionLedger_IsTheFortyFourApprovedDoors()
     {
-        Assert.Equal(13, LedgerDoors.Length);
+        Assert.Equal(44, LedgerDoors.Length);
         Assert.Equal(
-            new[] { "backup.manage", "plans.manage", "purchases.manage", "reports.view", "stock.reconcile", "stock.transfer", "warehouses.manage" },
-            LedgerDoors.Select(d => d.Code).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray());
+            new[]
+            {
+                "accounts.manage", "backup.manage", "branches.manage", "cashboxes.manage",
+                "clients.activate", "clients.create", "clients.delete", "clients.delete.permanent",
+                "clients.merge", "clients.suspend", "expenses.create", "invoices.create", "invoices.pay",
+                "payments.view", "plans.manage", "purchases.manage", "quotations.manage", "reports.view",
+                "settlements.manage", "stock.reconcile", "stock.transfer",
+                "subscriptions.create", "subscriptions.edit", "warehouses.manage",
+            },
+            LedgerDoors.SelectMany(d => d.Codes).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray());
 
         var catalog = CatalogCodes();
-        var missing = LedgerDoors.Where(d => !catalog.Contains(d.Code))
-            .Select(d => $"{d.File}.{d.Anchor} → {d.Code}")
+        var missing = LedgerDoors.SelectMany(d => d.Codes.Select(c => (d, c)))
+            .Where(x => !catalog.Contains(x.c))
+            .Select(x => $"{x.d.File}.{x.d.Anchor} → {x.c}")
             .ToList();
 
         // رمزٌ ليسَ في الكتالوجِ لا يمنحُهُ دورٌ أبدًا: البابُ ينغلِقُ على الإدارةِ وحدَها،
@@ -368,8 +531,11 @@ public sealed class RoleListRatchetTests
 
             var literal = Regex.Matches(block, @"\[Authorize\(\s*Roles\s*=\s*""([^""]*)""")
                 .Select(m => m.Groups[1].Value).ToList();
-            var codes = Regex.Matches(block, @"\[HasPermission\(\s*""([^""]+)""\s*\)\]")
-                .Select(m => m.Groups[1].Value).ToList();
+            var codes = Regex.Matches(block, @"\[HasPermission\(\s*(?<args>[^)]*)\)")
+                .Select(m => Regex.Matches(m.Groups["args"].Value, @"""([^""]+)""")
+                    .Cast<Match>().Select(s => s.Groups[1].Value).ToList())
+                .Where(a => a.Count > 0)
+                .ToList();
 
             if (literal.Count == 0 && codes.Count == 0)
             {
@@ -384,27 +550,36 @@ public sealed class RoleListRatchetTests
                     failures.Add($"{door.File}:{door.Anchor} القائمةُ \"{list}\" ≠ ما كانَ \"{door.RecordedRoles}\".");
             }
 
-            // تحوَّلَ (أو يُحوَّلُ): حملةُ الرمزِ + الإدارةُ المتجاوزةُ = نفسُ الأيدي.
-            foreach (var code in codes)
+            // تحوَّلَ (أو يُحوَّلُ): حملةُ البابِ + الإدارةُ المتجاوزةُ = نفسُ الأيدي.
+            // سِمةٌ واحدةٌ تجمعُ رمزَيْنِ تعني OR في «HasPermissionAttribute»، وسِمتانِ على
+            // بابٍ واحدٍ تعنيانِ AND، فالاتحادُ داخلَ السمةِ والتقاطعُ بينَ السماتِ. من يقرأُ
+            // الرمزَ الأولَ وحدَهُ يرى بابًا مُغلَقًا على موظفٍ يقرَعُهُ بالرمزِ الثاني.
+            if (codes.Count > 0)
             {
                 // حملةُ الرمزِ هم الأدوارُ التي يذكرُها قالبُ المنحِ لا مفتاحٌ في القاموسِ:
                 // «grants» دورٌ ← أكوادُهُ، فالاتجاهُ معكوسٌ، ومن يقرؤهُ كما يُقرأُ المفتاحُ
                 // يرى بابًا لا يفتحُ لأحدٍ مهما كانَ منحُهُ واسعًا.
-                var holders = grants.Where(kv => kv.Value.Contains(code, StringComparer.Ordinal))
-                    .Select(kv => kv.Key)
-                    .ToHashSet(StringComparer.Ordinal);
+                var holders = HoldersOfTemplateRole(grants, codes[0]);
                 holders.Add("Admin");
+                foreach (var attr in codes.Skip(1))
+                {
+                    var next = HoldersOfTemplateRole(grants, attr);
+                    next.Add("Admin");
+                    holders.IntersectWith(next);
+                }
+
                 if (!SetsEqual(holders, expected))
                 {
                     var extra = holders.Where(r => !expected.Contains(r, StringComparer.Ordinal)).OrderBy(r => r, StringComparer.Ordinal);
                     var lost = expected.Where(r => !holders.Contains(r, StringComparer.Ordinal)).OrderBy(r => r, StringComparer.Ordinal);
-                    failures.Add($"{door.File}:{door.Anchor} رمزُ \"{code}\" يعطي [{string.Join(",", holders)}] بدلَ " +
-                                 $"[{door.RecordedRoles}] — زيادةٌ [{string.Join(",", extra)}] ونقصٌ [{string.Join(",", lost)}].");
+                    failures.Add($"{door.File}:{door.Anchor} رموزُ [{string.Join("] و [", codes.Select(c => string.Join("|", c)))}] " +
+                                 $"تُعطي [{Join(holders)}] بدلَ [{door.RecordedRoles}] — " +
+                                 $"زيادةٌ [{string.Join(",", extra)}] ونقصٌ [{string.Join(",", lost)}].");
                 }
 
                 // البابُ المُغلَقُ برمزٍ يجبُ أن يبقى بيدِ الإدارةِ: لا بوابةٌ تُغلَقُ على مالكِ النظامِ.
                 if (!holders.Contains("Admin", StringComparer.Ordinal))
-                    failures.Add($"{door.File}:{door.Anchor} الإدارةُ لا تعبرُ رمزَ \"{code}\".");
+                    failures.Add($"{door.File}:{door.Anchor} الإدارةُ لا تعبرُ رموزَ البابِ.");
             }
         }
 
@@ -412,20 +587,31 @@ public sealed class RoleListRatchetTests
             "خرقُ مبدأِ التكافؤِ الأمنيِّ:" + Environment.NewLine + string.Join(Environment.NewLine, failures));
     }
 
+    /// <summary>حملةُ سِمةِ «HasPermission»: من يملِكُ رمزًا واحدًا من رموزِها على الأقلِّ.</summary>
+    private static HashSet<string> HoldersOfTemplateRole(
+        Dictionary<string, HashSet<string>> grants, IReadOnlyCollection<string> codes) =>
+        grants.Where(kv => codes.Any(c => kv.Value.Contains(c, StringComparer.Ordinal)))
+            .Select(kv => kv.Key)
+            .ToHashSet(StringComparer.Ordinal);
+
+    private static string Join(IEnumerable<string> values) =>
+        string.Join(",", values.OrderBy(v => v, StringComparer.Ordinal));
+
     /// <summary>
-    /// السجلُّ قرارٌ لا وعدٌ: لكلِّ بابٍ فيه رمزُ الكتالوجِ على حارسِهِ، ولا قائمةَ أدوارٍ
-    /// نصيَّةً على ذلكَ البابِ. بلا هذا الشرطِ يبقى الحارسُ أخضرَ على بابٍ لم يُحوَّلْ بعدُ
-    /// لأنَّ قائمتَهُ النصيَّةَ تساوي نفسَها، فيُقرَأُ السجلُّ نجاحًا وهو انتظارٌ.
+    /// السجلُّ قرارٌ لا وعدٌ: لكلِّ بابٍ رمزُ الكتالوجِ على حارسِهِ بحرفيَّةِ سِمتِهِ — رمزًا
+    /// كانَ أو رمزَيْنِ بمعنى OR — ولا قائمةَ أدوارٍ نصيَّةٍ على ذلكَ البابِ. بلا هذا الشرطِ
+    /// يبقى الحارسُ أخضرَ على بابٍ لم يُحوَّلْ بعدُ لأنَّ قائمتَهُ النصيَّةَ تساوي نفسَها،
+    /// فيُقرَأُ السجلُّ نجاحًا وهو انتظارٌ.
     /// </summary>
     [Fact]
-    public void ConversionLedger_EveryDoor_IsGuardedByItsCodeAlone()
+    public void ConversionLedger_EveryDoor_IsGuardedByItsCodesAlone()
     {
         foreach (var door in LedgerDoors)
         {
             var block = GuardBlock(door.File, door.Anchor);
             var where = $"{door.File}:{door.Anchor}";
 
-            OrdinalText.Has($"[HasPermission(\"{door.Code}\")]", block, where);
+            OrdinalText.Has(door.AttributeText, block, where);
             OrdinalText.Lacks("[Authorize(Roles =", block, where);
         }
     }
@@ -482,8 +668,9 @@ public sealed class RoleListRatchetTests
             }
 
             var codes = memberAttributes.SelectMany(PermissionCodes).ToList();
-            if (!codes.Contains(door.Code, StringComparer.Ordinal))
-                failures.Add($"{where} الرمزُ «{door.Code}» ليس في الحاجزِ المحوَّلِ، والواقعُ [{string.Join(",", codes)}].");
+            var uncompiled = door.Codes.Where(c => !codes.Contains(c, StringComparer.Ordinal)).ToList();
+            if (uncompiled.Count > 0)
+                failures.Add($"{where} الرموزُ [{string.Join(",", uncompiled)}] ليست في الحاجزِ المحوَّلِ، والواقعُ [{string.Join(",", codes)}].");
 
             // على البابِ نفسِهِ لا يجوزُ أن يبقى نصُّ أدوارٍ: الازدواجُ يعني أنَّ الرمزَ
             // زينةٌ وأنَّ القائمةَ هي الحاكمةُ، فتعودُ الشاشةُ عمياءَ عن قرارِ المنحِ.
@@ -492,15 +679,23 @@ public sealed class RoleListRatchetTests
                 failures.Add($"{where} قائمةُ أدوارٍ نصيَّةٌ باقيةٌ على البابِ المحوَّلِ: [{string.Join(",", roles)}].");
 
             // الحارسُ الأولُ (سياسةٌ أو قائمةٌ على الصنفِ) يمنعُ توكنَ بوابةِ العميلِ قبلَ
-            // أن يُسألَ الكتالوجُ، وهو شرطُ بقاءِ عقدِ «Client» كما كانَ في #368.
+            // أن يُسألَ الكتالوجُ، وهو شرطُ بقاءِ عقدِ «Client» كما كانَ في #368. أمَّا إذا
+            // لم يكنْ فالوجهُ الثالثُ كافٍ هنا لا التفافٌ: البابُ نفسُهُ يقفُ عليهِ رمزٌ،
+            // و«HasPermissionAttribute» يردُّ «Type=client» بـForbidResult قبلَ سؤالِ
+            // الكتالوجِ — مقيسٌ في «CodeGuard_Alone_RefusesTheClientPortalBeforeTheCatalog»
+            // و«ConvertedDoorParityTests». و«InvoicesController» هو البابُ الذي لا يملكُ
+            // الأولَ ولا الثانيَ لأنَّ صنفَهُ «[Authorize]» مجرَّدٌ عمدًا: فسادُ السياسةِ
+            // عليهِ يقطعُ بوابةَ العميلِ وينقضُ شرطَ المالكِ «لا تغيّرْ عقودَ العميلِ».
             var typeGuards = CustomAttributeData.GetCustomAttributes(type)
                 .SelectMany(a => PermissionCodes(a).Concat(AuthorizeRoles(a).Select(r => r ?? ""))).ToList();
             var staffPolicy = CustomAttributeData.GetCustomAttributes(type)
                 .Any(a => a.AttributeType == typeof(AuthorizeAttribute) &&
                           a.NamedArguments.Any(n => n.MemberName == nameof(AuthorizeAttribute.Policy) &&
                                                    string.Equals(n.TypedValue.Value as string, "Staff", StringComparison.Ordinal)));
-            if (!staffPolicy && !typeGuards.Any(g => !string.IsNullOrEmpty(g)))
-                failures.Add($"{where} الصنفُ {type.Name} بلا سياسةِ «Staff» ولا حارسٍ: بابُ العميلِ يسبقُ الكتالوجَ.");
+            if (!staffPolicy && !typeGuards.Any(g => !string.IsNullOrEmpty(g)) &&
+                !codes.Contains(door.Code, StringComparer.Ordinal))
+                failures.Add($"{where} الصنفُ {type.Name} بلا سياسةِ «Staff» ولا حارسٍ، والبابُ بلا رمزٍ: " +
+                             "بابُ العميلِ يسبقُ الكتالوجَ.");
         }
 
         Assert.True(failures.Count == 0,
@@ -509,22 +704,76 @@ public sealed class RoleListRatchetTests
     }
 
     /// <summary>
-    /// كلُّ بابٍ في السجلِّ يقفُ خلفَ سياسةِ «Staff» أو خلفِ حاجزِ الأدوارِ النصيِّ: رمزٌ
-    /// وحدهُ لا يمنعُ توكنَ بوابةِ العميلِ إن نُسِيَ الحاجزُ الأصليُّ، والجرسُ في #368
-    /// أُغلِقَ على هذا الترتيبِ نفسِهِ (سياسةٌ ثم رمزٌ).
+    /// كلُّ بابٍ في السجلِّ يقفُ خلفَ حاجزٍ يردُّ توكنَ بوابةِ العميلِ قبلَ أن يُسألَ
+    /// الكتالوجُ، بأحدِ ثلاثةِ وجوهٍ: سياسةُ «Staff» على الصنفِ، أو قائمةُ أدوارٍ على الصنفِ
+    /// لا تسمّي «Client»، أو رمزُ البابِ نفسُهُ لأنَّ «HasPermissionAttribute» يُرجِعُ
+    /// ForbidResult على توكنِ العميلِ أولَ سطرٍ — مقيسٌ وحدَهُ في
+    /// «CodeGuard_Alone_RefusesTheClientPortalBeforeTheCatalog» أسفلَ هذا.
+    ///
+    /// الوجهُ الثالثُ ضروريٌّ لا التفافٌ: «InvoicesController» لا يملكُ الأولَ ولا الثانيَ
+    /// لأنَّ صنفَهُ يحملُ «[Authorize]» مجرَّدًا عمدًا — باباهُ في «د١» يخدمانِ العميلَ
+    /// نفسَهُ، فسياسةُ «Staff» عليهِ تقطعُ بوابةَ العميلِ وتُنقِضُ شرطَ المالكِ «لا تغيّرْ
+    /// عقودَ العميلِ». والحارسُ المحوَّلُ هناك «invoices.create» و«invoices.pay»، وهما
+    /// رمزٌ على البابِ يردُّ «Type=client» بلا لمسِ الكتالوجِ.
     /// </summary>
     [Fact]
-    public void ConversionLedger_EveryFile_StillRefusesTheClientPortal()
+    public void ConversionLedger_EveryDoor_StillRefusesTheClientPortal()
     {
-        foreach (var file in LedgerDoors.Select(d => d.File).Distinct(StringComparer.Ordinal))
-        {
-            var block = GuardBlock(file, ClassAnchor(Path.GetFileNameWithoutExtension(file)));
-            var hasStaffPolicy = block.Contains("[Authorize(Policy = \"Staff\")]", StringComparison.Ordinal);
-            var hasRoleList = Regex.IsMatch(block, @"\[Authorize\(\s*Roles\s*=\s*""");
+        var failures = new List<string>();
 
-            Assert.True(hasStaffPolicy || hasRoleList,
-                $"{file} لا سياسةَ «Staff» على الصنفِ ولا قائمةَ أدوارٍ: بابُ العميلِ مفتوحٌ قبلَ أن يُسألَ الكتالوجُ.");
+        foreach (var door in LedgerDoors)
+        {
+            var where = $"{door.File}:{door.Anchor}";
+            var classBlock = GuardBlock(door.File, ClassAnchor(Path.GetFileNameWithoutExtension(door.File)));
+            var staffPolicy = classBlock.Contains("[Authorize(Policy = \"Staff\")]", StringComparison.Ordinal);
+            var classRoles = Regex.Matches(classBlock, @"\[Authorize\(\s*Roles\s*=\s*""([^""]*)""")
+                .Select(m => Roles(m.Groups[1].Value))
+                .ToList();
+            var classRefusesClient = classRoles.Count > 0 &&
+                                     classRoles.All(r => !r.Contains("Client", StringComparer.Ordinal));
+
+            if (staffPolicy || classRefusesClient) continue;
+
+            // لا حاجزَ على الصنفِ يردُّ العميلَ: فالرمزُ على البابِ هو الحاجزُ، وهو مقرونٌ
+            // ببصمتِهِ النصيَّةِ هنا وإلا كانَ الوجهُ الثالثُ وعدًا لا دليلًا.
+            var block = GuardBlock(door.File, door.Anchor);
+            if (!block.Contains(door.AttributeText, StringComparison.Ordinal))
+                failures.Add($"{where} لا سياسةُ «Staff» على الصنفِ ولا قائمةُ أدوارَ تسمّي العميلَ ولا رمزٌ على البابِ: " +
+                             "بوابةُ العميلِ تصلُ إلى الكتالوجِ.");
         }
+
+        Assert.True(failures.Count == 0,
+            "بابٌ محوَّلٌ أوشكَ أن يفتحَ عقدَ «Client»:" + Environment.NewLine +
+            string.Join(Environment.NewLine, failures));
+    }
+
+    /// <summary>
+    /// الشاهدُ على الوجهِ الثالثِ: الحاجزُ يردُّ توكنَ العميلِ بنفسِهِ، بلا قاعدةٍ ولا كتالوجٍ
+    /// ولا «RequestServices» — فالعينُ التي تعتمدُ عليهِ في الحارسِ السابقِ يجبُ أن تراهُ
+    /// يعملَ، وإلا كانَ استبدالُ سياسةِ الصنفِ بالرمزِ ثغرةً صامتةً.
+    /// </summary>
+    [Theory]
+    [InlineData("invoices.create")]
+    [InlineData("settlements.manage")]
+    [InlineData("clients.merge")]
+    public async Task CodeGuard_Alone_RefusesTheClientPortalBeforeTheCatalog(string code)
+    {
+        var http = new DefaultHttpContext();
+        http.User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        {
+            new Claim(ClaimTypes.NameIdentifier, "1"),
+            new Claim(ClaimTypes.Role, "Admin"),
+            new Claim("Type", "client"),
+        }, "TestAuth"));
+
+        var context = new ActionContext(http, new RouteData(), new ActionDescriptor());
+        var filter = new AuthorizationFilterContext(context, new List<IFilterMetadata>());
+
+        // لا scope ولا قاعدةَ: الطلبُ يُرفَضُ قبلَ أن تُمَسَّ أيُّ خدمةٍ، فلو سُئِلَ
+        // الكتالوجُ لانفجرَ هذا الاختبارُ بدلَ أن ينجحَ — وهذا هو المطلوبُ.
+        await new HasPermissionAttribute(code).OnAuthorizationAsync(filter);
+
+        Assert.IsType<ForbidResult>(filter.Result);
     }
 
     // ==================== الأداةُ ====================

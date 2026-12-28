@@ -72,7 +72,7 @@ public sealed class CustodyContractTests
     }
 
     [Fact]
-    public void SettlementEndpoints_RequireSettlePermissionAndKeepUndoAdminAccountant()
+    public void SettlementEndpoints_RequireSettlePermissionAndGuardUndoWithTheCode()
     {
         var controller = Code("Controllers", "SettlementsController.cs");
 
@@ -83,8 +83,11 @@ public sealed class CustodyContractTests
         var undoAt = controller.IndexOf("[HttpPost(\"{id}/undo\")]", StringComparison.Ordinal);
         Assert.True(undoAt > 0, "لم يُعثر على منفذِ التراجع.");
         var undo = controller[undoAt..(undoAt + 280)];
-        Assert.Contains("[Authorize(Roles = \"Admin,Accountant\")]", undo, StringComparison.Ordinal);
+        // الدفعَةُ 4ب من #15 نقلتِ الحاكمَ من نصِّ الأدوارِ إلى الرمزِ: «settlements.manage»
+        // يحملُهُ Admin وAccountant، وهو نفسُ من كانَ في القائمةِ المحذوفةِ. القرينُ مقيسٌ
+        // حيًّا في «ConvertedDoorParityTests»، والبابُ مسجَّلٌ في «RoleListRatchetTests».
         Assert.Contains("[HasPermission(\"settlements.manage\")]", undo, StringComparison.Ordinal);
+        Assert.DoesNotContain("[Authorize(Roles = \"Admin,Accountant\")]", undo, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -236,7 +239,7 @@ public sealed class CustodyContractTests
     }
 
     [Fact]
-    public void HandoverEndpoints_KeepApprovalRejectionAndAdvanceForAdminAndAccountant()
+    public void HandoverEndpoints_GuardApprovalRejectionAndAdvanceWithTheCode()
     {
         var controller = Code("Controllers", "SettlementsController.cs");
 
@@ -246,13 +249,15 @@ public sealed class CustodyContractTests
         Assert.Contains("[HasPermission(\"cashboxes.settle\", \"cashboxes.manage\")]", request, StringComparison.Ordinal);
         Assert.Contains("RequestHandoverAsync(dto, CurrentUserId, IsSupervisor)", request, StringComparison.Ordinal);
 
+        // الثلاثةُ أبوابُ في سجلِّ التحويلِ: الرمزُ صارَ الحاكمَ بعدَ 4ب، ومن يحملُهُ
+        // هو Admin وAccountant — نفسُ القائمةِ النصيَّةِ التي حُذِفَتْ، لا توسيعَ.
         foreach (var route in new[] { "\"{id}/approve\"", "\"{id}/reject\"", "\"advance\"" })
         {
             var at = controller.IndexOf($"[HttpPost({route})]", StringComparison.Ordinal);
             Assert.True(at > 0, $"لم يُعثر على منفذ {route}.");
             var slice = controller[at..(at + 260)];
-            Assert.Contains("[Authorize(Roles = \"Admin,Accountant\")]", slice, StringComparison.Ordinal);
             Assert.Contains("[HasPermission(\"settlements.manage\")]", slice, StringComparison.Ordinal);
+            Assert.DoesNotContain("[Authorize(Roles", slice, StringComparison.Ordinal);
         }
 
         Assert.Contains("ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);

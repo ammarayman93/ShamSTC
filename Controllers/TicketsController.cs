@@ -38,6 +38,9 @@ namespace ISPSystem.backend.Controllers
             string.Equals(User.FindFirstValue("Type"), "client", StringComparison.OrdinalIgnoreCase);
 
         [HttpGet]
+        // كانَ البابُ مفتوحاً لكلِّ توكنٍ — وبوابةُ العميلِ لا تمرُّ منهُ (تسألُ
+        // «/tickets/client» لا هذا)، فرمزَا الصفحةِ في قائمةِ التنقّلِ هما حاجزُها الآنَ.
+        [HasPermission("tickets.view", "tickets.manage")]
         public async Task<IActionResult> GetAll([FromQuery] int? clientId, [FromQuery] string status)
         {
             try
@@ -186,7 +189,11 @@ namespace ISPSystem.backend.Controllers
         }
 
         [HttpPut("{id}/status")]
+        // «tickets.manage» أوسعُ من البابِ (يملِكُها الموظفُ أيضاً)، فبقيتِ القائمةُ
+        // النصّيّةُ حاجزاً ثانياً فوقَ الرمزِ: التلاقي يُخرجُ الدعمَ والإدارةَ كما اليومَ،
+        // والرمزُ يخرجُ من عدادِ البابِ المفتوحِ على كلِّ يدٍ.
         [Authorize(Roles = "Admin,Support")]
+        [HasPermission("tickets.manage")]
         public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateTicketStatusDto dto)
         {
             try

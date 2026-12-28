@@ -102,7 +102,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> Create([FromBody] CreateCashBoxDto dto)
         {
@@ -137,7 +136,6 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateCashBoxDto dto)
         {
@@ -185,7 +183,6 @@ namespace ISPSystem.Controllers
 
         /// <summary>حركة يدوية وارد/صادر</summary>
         [HttpPost("movement")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> ManualMovement([FromBody] ManualCashMovementDto dto)
         {
@@ -224,7 +221,6 @@ namespace ISPSystem.Controllers
 
         /// <summary>تحويل بين صندوقين</summary>
         [HttpPost("transfer")]
-        [Authorize(Roles = "Admin,Accountant")]
         [HasPermission("cashboxes.manage")]
         public async Task<IActionResult> Transfer([FromBody] CashBoxTransferDto dto)
         {

@@ -296,8 +296,11 @@ namespace ISPSystem.Controllers
             }));
         }
 
+        // خمسةُ أبوابٍ كانتْ «Admin» نصاً: لا دورَ في الكتالوجِ يملكُ «branches.manage»
+        // اليومَ، فالإدارةُ وحدَها تمرُّ بتجاوزِها — والشاشةُ التي تعرضُ الأزرارَ لغيرِها
+        // كاذبةٌ من قبلُ، وتُصحَّحُ في طورِ الواجهةِ لا بتوسيعِ البابِ.
         [HttpPost]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("branches.manage")]
         public async Task<IActionResult> CreateBranch([FromBody] BranchRequest req)
         {
             if (req == null) return BadRequest(ApiResponse<string>.Fail("الطلب فارغ"));
@@ -329,7 +332,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("branches.manage")]
         public async Task<IActionResult> UpdateBranch(int id, [FromBody] BranchRequest req)
         {
             if (req == null) return BadRequest(ApiResponse<string>.Fail("الطلب فارغ"));
@@ -365,7 +368,7 @@ namespace ISPSystem.Controllers
         /// فيبقى الفرع في السجل التاريخي ولا يظهر في المنتقيات الجديدة.
         /// </summary>
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("branches.manage")]
         public async Task<IActionResult> DeleteBranch(int id)
         {
             var branch = await _context.Branches.FirstOrDefaultAsync(b => b.Id == id);
@@ -394,7 +397,7 @@ namespace ISPSystem.Controllers
         /// أصلاً، فلا يعيد توزيع من عيّنه موظف.
         /// </summary>
         [HttpPost("{id}/link-clients")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("branches.manage")]
         public async Task<IActionResult> LinkClients(int id, [FromBody] LinkClientsRequest req)
         {
             var branch = await _context.Branches.FirstOrDefaultAsync(b => b.Id == id);
@@ -426,7 +429,7 @@ namespace ISPSystem.Controllers
         /// Region؛ الفرع هو ما يجعل «أبراج فرع صحنايا» سؤالاً له جواب.
         /// </summary>
         [HttpPost("{id}/link-towers")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("branches.manage")]
         public async Task<IActionResult> LinkTowers(int id, [FromBody] LinkTowersRequest req)
         {
             var branch = await _context.Branches.FirstOrDefaultAsync(b => b.Id == id);

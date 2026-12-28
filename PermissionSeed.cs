@@ -324,6 +324,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "warehouses.view", "stock.view", "stock.movements", "stock.transfer",
                 // رفع السرعة يُباع في النافذة مثل التجديد، لكن فصل جلسة حيّة ليس قرارها.
                 "radius.view", "radius.boost", "ipam.view",
+                // النافذةُ تكتبُ عرضَ السعرِ وتُحوّلُهُ فاتورةً: كانتْ قائمتُهُ النصّيّةُ
+                // «Admin,Accountant,Employee» فصارَ الرمزُ حارسَهُ، والمنحُ هنا تكافؤٌ
+                // لا هديّةٌ — من كانَ يقرعُ البابَ يقرعُهُ، ولا بابٌ انفتحَ لهُ جديدًا.
+                "quotations.manage",
                 // من يقبض في النافذة يردّ عهدتَه في نهاية اليوم؛ والتصفيةُ لا تفتح
                 // صندوقاً ولا تُصادق على عهدة زميل — ذلك للمشرف.
                 "cashboxes.settle",
@@ -339,7 +343,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "clients.password.view", "clients.password.reset",
                 "clients.verify", "clients.duplicates",
                 "plans.view", "mikrotik.view",
-                "subscriptions.view",
+                // الدعمُ يُفعّلُ الاشتراكَ ويُصحّحُ تاريخَ انتهائهِ: قائمتاهُ النصيّتانِ
+                // كانتاِ «Admin,Support,SalesPerson,Employee» و«Admin,Support»، فالتحويلُ
+                // إلى الرمزينِ يُبقي الأيدِيَ هي هي ولا يزيدُ عليها بابًا.
+                "subscriptions.view", "subscriptions.create", "subscriptions.edit",
                 "tickets.view", "tickets.manage",
                 "requests.view", "requests.manage",
                 // النافذةُ هي التي ترحّب بالمشترك الجديد وتقرّر أنه أُرسلت له رسالة الانتهاء.
@@ -367,6 +374,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "payments.view", "payments.view.all", "payments.create",
                 "cashboxes.view", "cashboxes.manage", "cashboxes.settle",
                 "settlements.view",
+                // اعتمادُ تسليمِ العهدةِ ورفضُهُ والتقدّمُ بها والتراجعُ عنها كانت أربعةَ
+                // أبوابٍ بـ«Admin,Accountant»: المحاسبُ يوقّعُ عليها في نهايةِ اليومَ،
+                // فالرمزُ يقرّ لهُ بما كانَ لهُ نصًّا ولا يفتحُ لهُ سطرًا جديدًا.
+                "settlements.manage",
                 "quotations.view", "quotations.manage",
                 "expenses.view", "expenses.create",
                 "sales.view", "sales.manage",
@@ -410,7 +421,11 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             // مقصودٌ لا توليدٌ: الجرسُ وحدَهُ — لا اللوحةُ ولا دفترٌ ولا عمودُ مالٍ —
             // لأنَّ تحويلَ الحاجزِ إلى رمزٍ يجبُ أن يُبقيَ اليدَ التي تمرُّ اليومَ هي هي،
             // ولا يفتحَ لها باباً لم تكن تعرفُ أنهُ مفتوحٌ.
-            ["SalesPerson"] = new[] { "dashboard.notifications" },
+            // الاستثناءُ الثانيُّ مسجَّلٌ لا مُستنبَطٌ: بابُ «POST /api/subscriptions» كانَ
+            // نصَّهُ «Admin,Support,SalesPerson,Employee» يسمّي موظفَ المبيعاتِ صراحةً،
+            // فمنعُ الرمزِ عنهُ يُخرِجُ يداً كانتْ داخلَةً. لا منحَ لهُ على قالبٍ ولا على
+            // بابٍ لم يسمِّهِ، ولا على «subscriptions.edit» لأنَّهُ لم يكنْ في قائمتِهِ.
+            ["SalesPerson"] = new[] { "dashboard.notifications", "subscriptions.create" },
         };
 
         /// <summary>

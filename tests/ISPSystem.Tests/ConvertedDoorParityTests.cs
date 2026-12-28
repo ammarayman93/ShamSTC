@@ -24,14 +24,15 @@ using Xunit;
 namespace ISPSystem.Tests;
 
 /// <summary>
-/// التكافؤُ الحيُّ لأبوابِ 4أ-2 (المرحلةُ 4أ من #15): الحارسُ النصيُّ يقرَأُ الشجرةَ، وهذا
-/// يقرَأُ البابَ نفسَهُ بعدَ أن بناهُ الكتالوجُ. الأدوارُ السبعةُ تُقرَعُ بها الأبوابُ
-/// الثلاثةَ عشرَ جميعًا، فلا بابٌ يُعلَنُ محوَّلًا وسلوكُهُ لم يُقسْ عليه.
+/// التكافؤُ الحيُّ لأبوابِ السجلِّ (المرحلةُ 4أ ثمَّ 4ب فالطورُ ٥ من #15): الحارسُ النصيُّ
+/// يقرَأُ الشجرةَ، وهذا يقرَأُ البابَ نفسَهُ بعدَ أن بناهُ الكتالوجُ. الأدوارُ السبعةُ تُقرَعُ بها
+/// الأبوابُ الأربعةُ والأربعونَ جميعًا، فلا بابٌ يُعلَنُ محوَّلًا وسلوكُهُ لم يُقسْ عليه.
 ///
 /// المقيسُ أربعةُ أمورٍ، والقرارُ كلُّهُ في «RoleListRatchetTests.LedgerDoors» لا في نسخةٍ
 /// ثانيةٍ هنا: ١) منحُ القاعدةِ الحيَّةِ لكلِّ رمزٍ = الأدوارُ المسجَّلةُ ناقصةَ الإدارةِ،
-/// فلا اتساعَ ولا تضييقَ. ٢) لكلِّ بابٍ × دورٍ: مَن كانَ يقرَعُ يعبرُ، ومَن لم يكن يُرفَضُ
-/// ب٤٠٣ تسمي الرمزَ. ٣) عقدُ العميلِ لم يتأثرْ: مجهولٌ ← ٤٠١، وتوكنُ بوابةٍ ← رفضٌ قبلَ
+/// فلا اتساعَ ولا تضييقَ — والبابُ ذو الرمزينِ يُقاسُ باتحادِ رمزيهِ لا برمزِهِ وحدَهُ،
+/// لأنَّ «OR» في السمةِ هو البابُ. ٢) لكلِّ بابٍ × دورٍ: مَن كانَ يقرَعُ يعبرُ، ومَن لم يكن يُرفَضُ
+/// ب٤٠٣ تسمي رموزَ بابِهِ. ٣) عقدُ العميلِ لم يتأثرْ: مجهولٌ ← ٤٠١، وتوكنُ بوابةٍ ← رفضٌ قبلَ
 /// الكتالوجِ ولو كانتِ البطاقةُ بطاقةَ إدارةٍ. ٤) البابُ صارَ بيدِ شاشةِ الصلاحياتِ: «لا»
 /// فرديةٌ تُغلِقُهُ عمّن منحتْهُ إيّاهُ القالبُ، و«نعم» فرديةٌ تفتحُهُ لمَن لا قالبَ لهُ.
 ///
@@ -48,8 +49,14 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     private static readonly string[] ProbedRoles =
         { "Admin", "Employee", "Support", "Accountant", "Technician", "SalesPerson", "Supervisor" };
 
-    /// <summary>سطورُ المنحِ الخمسةِ قوالبَ يومَ القياسِ؛ زيادتُها اتساعٌ لا يراهُ أحدٌ.</summary>
-    private const int SeedGrantRows = 117;
+    /// <summary>
+    /// سطرُ المنحِ الخمسةُ قوالبَ يومَ القياسِ؛ زيادتُهُ اتساعٌ لا يراهُ أحدٌ. الرقمُ
+    /// انتقلَ من ١١٧ إلى ١٢٢ بدفعَةِ 4ب وحدَها: خمسُ منحٍ تُغلِقُ أبوابًا كانتْ نصًّا
+    /// («quotations.manage» للموظفِ، و«subscriptions.create/edit» للدعمِ،
+    /// و«settlements.manage» للمحاسبِ، و«subscriptions.create» لموظفِ المبيعاتِ
+    /// استثناءً مسجَّلًا لا توليدًا) — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ.
+    /// </summary>
+    private const int SeedGrantRows = 122;
 
     private static ServerVersion _serverVersion;
 
@@ -118,7 +125,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(13, doors.Length);
+        Assert.Equal(44, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;
@@ -134,7 +141,9 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             .Sum(kv => kv.Value.Count);
         Assert.Equal(SeedGrantRows, templateRows);
 
-        foreach (var code in doors.Select(d => d.Code).Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal))
+        // الأبوابُ ذاتُ الرمزِ الواحدِ: حملةُ الرمزِ في القاعدةِ هم أصحابُ البابِ المسجَّلونَ.
+        foreach (var code in doors.Where(d => d.Also is null).SelectMany(d => d.Codes)
+                     .Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal))
         {
             var holders = live
                 .Where(kv => kv.Value.Contains(code, StringComparer.OrdinalIgnoreCase))
@@ -146,6 +155,21 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             if (!holders.SetEquals(expected))
                 failures.Add($"رمزُ «{code}» في القاعدةِ بيدِ [{Join(holders)}] بدلَ [{Join(expected)}] — " +
                              "سجلُّ التحويلِ يسمّي أصحابًا غيرَ أصحابِ البابِ.");
+        }
+
+        // الأبوابُ ذاتُ الرمزينِ (OR): لا يُشتَقُّ أصحابُ الرمزِ الواحدِ من السجلِّ لأنَّ
+        // القائمةَ المسجَّلةَ تجمعُ الرمزَيْنِ، فلا يُقاسُ إلا اتحادُهُما.
+        foreach (var door in doors.Where(d => d.Also is not null))
+        {
+            var holders = live
+                .Where(kv => door.Codes.Any(c => kv.Value.Contains(c, StringComparer.OrdinalIgnoreCase)))
+                .Select(kv => kv.Key)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            var expected = RecordedOwners(door);
+            if (!holders.SetEquals(expected))
+                failures.Add($"بابُ «{door.File}:{door.Anchor}» برمزيهِ [{string.Join("|", door.Codes)}] في القاعدةِ " +
+                             $"بيدِ [{Join(holders)}] بدلَ [{Join(expected)}] — unionٌ لا يساوي أصحابَ القائمةِ القديمةِ.");
         }
 
         // ===== ٢) البابُ لكلِّ دورٍ =====
@@ -163,7 +187,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             foreach (var role in ProbedRoles)
             {
                 gateCalls++;
-                var result = await GateAsync(users[role], role, door.Code);
+                var result = await GateAsync(users[role], role, "employee", door.Codes);
                 var wasAllowed = string.Equals(role, "Admin", StringComparison.Ordinal) ||
                                  recorded.Contains(role, StringComparer.Ordinal);
 
@@ -172,15 +196,22 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
                 if (!wasAllowed && result is ObjectResult rejection)
                 {
                     if (rejection.StatusCode != 403)
+                    {
                         failures.Add($"{where} دورُ «{role}»: رفضٌ برمزِ {rejection.StatusCode} لا ٤٠٣.");
-                    else if (!Ordinally(JsonSerializer.Serialize(rejection.Value), door.Code))
-                        failures.Add($"{where} دورُ «{role}»: ٤٠٣ لا تسمي الرمزَ «{door.Code}» فلا تُدرَكُ في الشاشةِ.");
+                    }
+                    else
+                    {
+                        var payload = JsonSerializer.Serialize(rejection.Value);
+                        var unnamed = door.Codes.Where(c => !Ordinally(payload, c)).ToList();
+                        if (unnamed.Count > 0)
+                            failures.Add($"{where} دورُ «{role}»: ٤٠٣ لا تسمي [{Join(unnamed)}] فلا تُدرَكُ في الشاشةِ.");
+                    }
 
                     continue;
                 }
 
                 failures.Add($"{where} دورُ «{role}»: كانَ «{(wasAllowed ? "يدخلُ" : "يُرفَضُ")}" +
-                             $"» والبابُ اليومَ {Describe(result)} — {door.RecordedRoles} ← «{door.Code}».");
+                             $"» والبابُ اليومَ {Describe(result)} — {door.RecordedRoles} ← [{Join(door.Codes)}].");
             }
         }
 
@@ -191,13 +222,13 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             var where = $"{door.File}:{door.Anchor}";
 
             gateCalls += 2;
-            var anonymous = await GateAsync(null, null, door.Code);
+            var anonymous = await GateAsync(null, null, "employee", door.Codes);
             if (anonymous is not UnauthorizedResult)
                 failures.Add($"{where} بلا هويَّةٍ: الجوابُ {Describe(anonymous)} لا ٤٠١.");
 
-            var portal = await GateAsync(users["Admin"], "Admin", door.Code, type: "client");
+            var portal = await GateAsync(users["Admin"], "Admin", "client", door.Codes);
             if (portal is not ForbidResult)
-                failures.Add($"{where} توكنُ بوابةِ العميلِ عبرَ إلى «{door.Code}» بجوابِ {Describe(portal)}: " +
+                failures.Add($"{where} توكنُ بوابةِ العميلِ عبرَ إلى [{Join(door.Codes)}] بجوابِ {Describe(portal)}: " +
                              "عقدُ «Client» انقلبَ، والحاجزُ الأولُ نزَعَ أو أُجِّلَ.");
         }
 
@@ -205,12 +236,12 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
 
         // (أ) Employee يقرَعُ «stock.transfer» بالقالبِ، فتُرفَعُ عنهُ بيدِ الإدارةِ.
         var transfer = doors.First(d => string.Equals(d.Code, "stock.transfer", StringComparison.Ordinal));
-        Assert.True(await GateAsync(users["Employee"], "Employee", transfer.Code) is null,
+        Assert.True(await GateAsync(users["Employee"], "Employee", "employee", transfer.Codes) is null,
             "المنحُ القالبِيُّ لم يمرَّ أصلاً، فقياسُ الفرديِّ بلا معنى.");
 
         await DenyAsync(users["Employee"], transfer.Code);
         gateCalls++;
-        var denied = await GateAsync(users["Employee"], "Employee", transfer.Code);
+        var denied = await GateAsync(users["Employee"], "Employee", "employee", transfer.Codes);
         if (denied is not ObjectResult { StatusCode: 403 })
             failures.Add($"فرديٌّ: «لا» على «{transfer.Code}» لم تُغلِقِ البابَ عن Employee " +
                          $"({Describe(denied)}) — الرمزُ ما زالَ نصَّ دورٍ لا صلاحيةً.");
@@ -218,11 +249,11 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
         // (ب) Supervisor لا قالبَ لهُ، فمنحُهُ الرمزَ من الشاشةِ يفتحُ بابًا واحدًا لا غيرَهُ.
         await GrantAsync(users["Supervisor"], "reports.view");
         gateCalls++;
-        if (await GateAsync(users["Supervisor"], "Supervisor", "reports.view") is not null)
+        if (await GateAsync(users["Supervisor"], "Supervisor", "employee", "reports.view") is not null)
             failures.Add("فرديٌّ: «نعم» على «reports.view» لم تفتحِ البابَ للمشرفِ — الشاشةُ لا تُمنِحُ شيئًا.");
 
         gateCalls++;
-        if (await GateAsync(users["Supervisor"], "Supervisor", "backup.manage") is not ObjectResult)
+        if (await GateAsync(users["Supervisor"], "Supervisor", "employee", "backup.manage") is not ObjectResult)
             failures.Add("فرديٌّ: منحُ «reports.view» تسرَّبَ إلى «backup.manage» — الرمزُ لم يعدْ مستقلًّا.");
 
         Assert.True(failures.Count == 0,
@@ -234,7 +265,9 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
 
     private AppDbContext Context() => new(_options, _secrets);
 
-    /// <summary>الأدوارُ التي سجلَها السجلُّ لهذا الرمزِ، بلا الإدارةِ فإنّها تتجاوزُ الفحصَ.</summary>
+    /// <summary>
+    /// الأدوارُ التي سجلَها السجلُّ لهذا الرمزِ، بلا الإدارةِ فإنّها تتجاوزُ الفحصَ.
+    /// </summary>
     private static HashSet<string> HoldersOfRecordedRoles(string code) =>
         RoleListRatchetTests.LedgerDoors
             .Where(d => string.Equals(d.Code, code, StringComparison.Ordinal))
@@ -242,8 +275,18 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             .Where(r => !string.Equals(r, "Admin", StringComparison.Ordinal))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// أصحابُ بابٍ برمزَيْنِ: القائمةُ المسجَّلةُ هي الوحدةُ المقاسةُ، لأنَّ «OR» في السمةِ
+    /// يجعلُ الرمزَ الواحدَ أوسعَ أو أضيقَ من البابِ — لا يُشتَقُّ من الرمزِ بل يُجمَعُ منها.
+    /// </summary>
+    private static HashSet<string> RecordedOwners(RoleListRatchetTests.Door door) =>
+        door.RecordedRoles
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(r => !string.Equals(r, "Admin", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>البابُ كما يقرؤُهُ الطلبُ الداخلُ: الحاجزُ الحقيقيُّ فوقَ محقّقٍ يسألُ القاعدةَ.</summary>
-    private async Task<IActionResult> GateAsync(int? userId, string role, string code, string type = "employee")
+    private async Task<IActionResult> GateAsync(int? userId, string role, string type, params string[] codes)
     {
         using var scope = _provider.CreateScope();
         var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
@@ -259,7 +302,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
 
         var context = new ActionContext(http, new RouteData(), new ActionDescriptor());
         var filter = new AuthorizationFilterContext(context, new List<IFilterMetadata>());
-        await new HasPermissionAttribute(code).OnAuthorizationAsync(filter);
+        await new HasPermissionAttribute(codes).OnAuthorizationAsync(filter);
         return filter.Result;
     }
 

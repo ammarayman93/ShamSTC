@@ -287,15 +287,19 @@ public sealed class StaffRoleWriteGuardTests
     /// إلى منحٍ في الحسابِ النهائيِّ، وحجمُ كلِّ قالبٍ على حدةٍ، بينما يقيسُ هذا بصمةَ
     /// الأسماءِ والرموزِ معاً — تبدّلُ رمزٍ واحدٍ داخلَ قالبٍ دونَ تغييرِ عددِهِ قرارُ صلاحياتٍ
     /// لا زخرفٌ، والطورُ كلُّهُ «دونَ تغييرِ المنحِ الحاليةِ».
-    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٢٧: مئةٌ وسبعةَ عشرَ منحاً في خمسةِ قوالبَ.
+    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٢٨ بعدَ دفعَةِ 4ب: مئةٌ واثنانِ وعشرونَ منحاً في
+    /// خمسةِ قوالبَ، خمسُها زيادةُ هذا الطورِ وحدَهُ («quotations.manage» للموظفِ،
+    /// «subscriptions.create/edit» للدعمِ، «settlements.manage» للمحاسبِ،
+    /// «subscriptions.create» لموظفِ المبيعاتِ) — كلُّها تُغلِقُ باباً كانَ نصَّ الدورِ،
+    /// ولا واحدَ منها يفتحُ باباً لم يكنْ مفتوحاً. تُعادُ حسابُها بـ«qa/seed-digest.py».
     /// </summary>
     [Fact]
     public void SeededGrants_AreFrozen_AtTheMeasuredDigest()
     {
         var grants = SeededGrants().OrderBy(g => g, StringComparer.Ordinal).ToList();
 
-        Assert.Equal(117, grants.Count);
-        Assert.Equal("998eecaa29ce44ac", Digest(grants));
+        Assert.Equal(122, grants.Count);
+        Assert.Equal("1d60252586e5108b", Digest(grants));
 
         // والعدُّ لكلِّ قالبٍ مسمّىً، فبصمةٌ وحدهُ تُخفي تبادلَ منحٍ بينَ دورينِ لا يراهُ أحدٌ.
         var perTemplate = grants.GroupBy(g => g.Split('|')[0])
@@ -303,8 +307,8 @@ public sealed class StaffRoleWriteGuardTests
         Assert.Equal(
             new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["Employee"] = 30, ["Support"] = 29, ["Accountant"] = 50,
-                ["Technician"] = 7, ["SalesPerson"] = 1,
+                ["Employee"] = 31, ["Support"] = 31, ["Accountant"] = 51,
+                ["Technician"] = 7, ["SalesPerson"] = 2,
             }.OrderBy(k => k.Key, StringComparer.Ordinal),
             perTemplate.OrderBy(k => k.Key, StringComparer.Ordinal));
 

@@ -128,11 +128,14 @@ public sealed class BellPermissionTests : IAsyncLifetime
 
     /// <summary>
     /// من يقرَعُ الجرسَ الآنَ: خمسةُ قوالبَ، والإدارةُ سادسٌ بالتجاوزِ. لا سادسَ في
-    /// المنحِ ولا رابعَ في القوالبِ — و«موظفُ المبيعاتِ» الذي كانَ في اللائحةِ النصّيةِ
-    /// القديمةِ لا يأخذُ من الكتالوجِ غيرَ الجرسِ: لا اللوحةَ ولا دفتراً.
+    /// المنحِ ولا رابعَ في القوالبِ — و«موظفُ المبيعاتِ» لا يأخذُ من الكتالوجِ غيرَ
+    /// الجرسِ واستثناءٍ واحدٍ مسجَّلٍ هو «subscriptions.create»، لأنَّ القائمةَ النصيَّةَ
+    /// التي حوَّلَها الحاجزُ سمَّتْهُ صراحةً «Admin,Support,SalesPerson,Employee» (سطرُ
+    /// «SubscriptionsController.Create» في سجلِّ التحويلِ). لا اللوحةَ ولا دفتراً ولا
+    /// باباً ثالثاً: سطرٌ رابعٌ في يدِهِ يُلزِمُ صاحبَهُ أن يُسمِّيَ البابَ هنا.
     /// </summary>
     [MySqlFact]
-    public async Task Grants_AreExactlyTheApprovedRoles_AndSalesPersonHoldsTheBellOnly()
+    public async Task Grants_AreExactlyTheApprovedRoles_AndSalesPersonHoldsTheBellAndTheNamedDoor()
     {
         await using var db = Context();
         var roles = await RolesHoldingAsync(db, BellCode);
@@ -141,7 +144,9 @@ public sealed class BellPermissionTests : IAsyncLifetime
             roles.OrderBy(r => r, StringComparer.Ordinal));
 
         var salesCodes = await CodesOfAsync(db, "SalesPerson");
-        Assert.Equal(new[] { BellCode }, salesCodes);
+        Assert.Equal(
+            new[] { BellCode, "subscriptions.create" }.OrderBy(c => c, StringComparer.Ordinal),
+            salesCodes.OrderBy(c => c, StringComparer.Ordinal));
         Assert.DoesNotContain(PageCode, salesCodes, StringComparer.Ordinal);
     }
 
