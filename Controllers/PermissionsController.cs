@@ -17,11 +17,13 @@ namespace ISPSystem.Controllers
     {
         private readonly PermissionService _permissions;
         private readonly BranchScopeService _branches;
+        private readonly AuditService _audit;
 
-        public PermissionsController(PermissionService permissions, BranchScopeService branches)
+        public PermissionsController(PermissionService permissions, BranchScopeService branches, AuditService audit)
         {
             _permissions = permissions;
             _branches = branches;
+            _audit = audit;
         }
 
         private int? CurrentUserId
@@ -139,6 +141,52 @@ namespace ISPSystem.Controllers
             var codes = await _permissions.GetRolePermissionCodesAsync(role);
             return Ok(ApiResponse<object>.Ok(new { role, permissions = codes }));
         }
+
+        /// <summary>
+        /// تحريرُ قالبِ دورٍ في الكتالوجِ: الكتابةُ بيدِ الإدارةِ وحدَها، بالحاجزَينِ معاً.
+        ///
+        /// لماذا لا يُترَكُ لحاملِ «users.manage»؟ لأنَّ قالبَ الدورِ يسريَ على كلِّ من
+        /// يحملُهُ لا على صاحبِهِ وحدَهُ: موظفٌ بالرمزِ كانَ يستطيعُ أن يكتبَ لنفسِهِ دوراً
+        /// فيه «users.manage» فيصيرَ مانحاً ثم مديراً في طلبينِ — يدٌ يمنحُ الصلاحياتِ
+        /// بيدٍ يحملُها، وهوَ السببُ نفسُهُ الذي حَصَرَ كتابةَ تخصيصاتِ الموظفِ بالإدارةِ
+        /// في «SetUserPermissions» أعلاه. القراءةُ بقيَتْ كما هي لأنَّ لا شيءَ يتبدَّلُ فيها.
+        ///
+        /// السطرُ الذي لا يُترَكُ بصمتٍ: كلُّ كتابةٍ تُنسَبُ في سجلِّ الأمانِ مع قائمتِها
+        /// وعددِ الأيدي التي أُسقِطَتْ قوائمُها، فمن نزَعَ صلاحيةً ثم أنكرَ يجبُ أن يوجدَ
+        /// سطرٌ يقولُ متى ومَن وبكم.
+        /// </summary>
+        [HttpPut("roles/{role}")]
+        [HasPermission("users.manage")]
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> SetRolePermissions(string role, [FromBody] SetRolePermissionsDto dto)
+        {
+            try
+            {
+                var dropped = await _permissions.SetRoleTemplateAsync(role, dto?.Permissions);
+                var stored = await _permissions.GetRolePermissionCodesAsync(role);
+
+                await _audit.LogSecurity("RoleTemplateWrite", "Success",
+                    $"دور={role} عدد={stored.Count} أُلغيت={dropped} رموز={string.Join(",", stored.OrderBy(c => c, StringComparer.Ordinal))}",
+                    entity: "RolePermissions");
+
+                return Ok(ApiResponse<object>.Ok(new { role, permissions = stored, invalidatedUsers = dropped },
+                    "سَرَى القالبُ في الطلبِ التالي"));
+            }
+            catch (InvalidOperationException ex)
+            {
+                // «LogRejection» لا «LogSecurity»: الرفضُ قد يقعُ بعدَ كتابةٍ على المتتبِّعِ،
+                // وحفظُ السطرِ حينَها يُعيدُ إدراجَ ما رُفِض — سطرُ تدقيقٍ بريءٍ وصلاحياتٌ شبحية.
+                await _audit.LogRejection("RoleTemplateWrite", "RolePermissions", 0,
+                    $"دور={role} رفضٌ: {ex.Message}");
+                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+            }
+        }
+    }
+
+    public class SetRolePermissionsDto
+    {
+        /// <summary>قائمةُ الرمزِ الكاملةِ بعدَ التحريرِ، لا الفرقَ: فارغةٌ = لا منحَ للدورِ.</summary>
+        public List<string> Permissions { get; set; }
     }
 
     public class SetUserPermissionsDto

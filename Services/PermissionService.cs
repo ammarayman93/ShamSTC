@@ -176,6 +176,105 @@ namespace ISPSystem.Services
             _cache.Remove($"perm:user:{userId}");
         }
 
+        /// <summary>
+        /// يُسقطُ قائمةَ الصلاحياتِ المحسوبةَ لكلِّ حاملٍ للدورِ، ويُرجِعُ عددَهُم.
+        ///
+        /// لِمَ بالجولةِ على حامليِ الدورِ لا بمفتاحٍ بالدورِ؟ لأنَّ المفتاحَ الحاليَّ
+        /// بالمستخدمِ («perm:user:{Id}») هو ما يقرَأُهُ حارسُ الطلبِ، ولو أُضيفَ مفتاحٌ
+        /// ثانٍ للدورِ لَبقيتْ كلُّ قائمةٍ محسوبةٍ على المستخدمِ شاهدةً على قالبٍ قد مضى:
+        /// ذاكرتُنا محلّيةٌ لكلِّ نسخةٍ من التطبيقِ، فلا رسالةَ تبلغُ الجارةَ، وعمرُ
+        /// المفتاحِ خمسُ دقائقَ يعني أنَّ صلاحيةً نزَعَها المديرُ تُستعملُ ثمانياً وتسعينَ
+        /// مرةً قبلَ أن تُنزَعَ. القائمةُ صغيرةٌ (موظفو الشركةِ لا مشتركوها)، فالجولةُ
+        /// أرخصُ من انتظارٍ لا يُسمّى.
+        ///
+        /// والمطابقةُ في الذاكرةِ لا في SQL لأنَّ تسويةَ القرصِ أعمى عندها طرفانِ من
+        /// ثلاثةِ أطرافٍ: «utf8mb4_unicode_ci» تُساوي الحروفَ وتتغاضى عن المسافاتِ
+        /// الأخيرةِ ولا تتغاضى عن البادئةِ، فسؤالٌ «Support» لا يردُّ صفَّ « Support»،
+        /// وذاكِ الصفُّ هو بالضبطِ ما وجدَهُ الاستطلاعُ في الإنتاجِ. «Signed» يجمعُ
+        /// الطرفينِ معاً، فما يقرؤُهُ الحارسُ من الورقةِ هو ما يُسقَطُ من ذاكرتِهِ.
+        /// </summary>
+        public async Task<int> InvalidateRoleAsync(string role)
+        {
+            var approved = StaffRoles.Signed(role);
+            if (approved.Length == 0) return 0;
+
+            var holders = await _context.Users.AsNoTracking()
+                .Select(u => new { u.Id, u.Role })
+                .ToListAsync();
+
+            var dropped = 0;
+            foreach (var h in holders)
+            {
+                if (!string.Equals(StaffRoles.Signed(h.Role), approved, StringComparison.Ordinal)) continue;
+                _cache.Remove($"perm:user:{h.Id}");
+                dropped++;
+            }
+            return dropped;
+        }
+
+        /// <summary>
+        /// كتابةُ قالبِ دورٍ في الكتالوجِ: استبدالٌ لا إضافةٌ، فيسريَ القرارُ في الطلبِ
+        /// التالي لا بعدَ نشرٍ. هذا هو المِصرَّفُ الذي كانَ مفقوداً: كاتبُ
+        /// «RolePermissions» الوحيدُ قبلَهُ هو «PermissionSeed.SyncRolePermissions»
+        /// الإضافيُّ، فتحريرُ قالبِ دورٍ كانَ قرارَ إعداداتٍ في الشاشةِ وقرارَ نشرٍ في
+        /// الواقعِ — وهوَ قلبُ فجوةِ «لا أستطيعُ أن أقولَ لهذا المحاسبِ لا يقرأُ
+        /// التقارير».
+        ///
+        /// ثلاثةُ أحكامٍ قبلَ أيِّ سطرٍ، لأنَّ كلَّ خطأٍ هنا صلاحياتٌ بيدِ مَن لا يملكُها:
+        /// ١) الدورُ من الكتالوجِ فقط: صفٌّ بـ«Supervisor» لا يقرؤُهُ قالبٌ ولا بابٌ،
+        ///    فيبقى مكتوباً في القرصِ لا يسألُهُ أحدٌ، والشاشةُ تعدُّهُ دوراً.
+        /// ٢) الإدارةُ مرفوضةٌ: «EffectiveAsync» يتجاوزُ الكتالوجَ كلَّهُ للمديرِ، فما
+        ///    يُكتبُ لـ«Admin» كذبٌ على الشاشةِ لا قيدٌ في الطلبِ — ومَن ظنَّ أنَّهُ حصرَ
+        ///    المديرَ بقائمةٍ حصرَهُ بوهمٍ.
+        /// ٣) الرمزُ من الكتالوجِ فقط، والرمزُ المجهولُ رفضٌ لا تجاهلٌ: التخصيصُ الفرديُّ
+        ///    يتحمَّلُ تجاهلَ الخطإِ لأنَّ ضررَهُ صفحةٌ فيها خانةٌ زائدة، أمّا قالبُ الدورِ
+        ///    فضررُ أنَّهُ يُصدَّق: مديرٌ يرسلُ «clients.revew» يظنُّ أنَّهُ منحَها،
+        ///    والموظفُ لا يفتحُ باباً.
+        ///
+        /// حدٌّ لا يُزالُ بالكِودِ: «SyncRolePermissions» إضافيٌّ، فتدويرُ الحاويةِ يعيدُ
+        /// كلَّ منحٍ نزعتَهُ من الكتالوجِ. التحريرُ يسري فورَهُ ويبقى حتى أولِ إقلاعٍ بعدَ
+        /// النشرِ، وهذا حكمُ هذهِ البوابةِ لا عيبُها، ويُسمَّى في سجلِّ التدقيقِ وفي
+        /// «docs/authorization.md» لا في تعليقٍ داخليٍّ.
+        /// </summary>
+        /// <returns>عددُ الأيدي التي أُسقطَتْ قوائمُها.</returns>
+        public async Task<int> SetRoleTemplateAsync(string role, IReadOnlyCollection<string> codes)
+        {
+            if (codes == null)
+                throw new InvalidOperationException("لا قائمةَ: الكتابةُ بلا مجموعةِ رموزٍ قرارٌ لا قرارَ لهُ، فارسلِ القائمةَ ولو فارغةً.");
+
+            if (!StaffRoles.TryCanonical(role, out var approved))
+                throw new InvalidOperationException($"دورٌ خارجَ الكتالوجِ: {StaffRoles.Quoted(role)}. لا قالبَ يُكتبُ لاسمٍ لا يسألُهُ بابٌ.");
+
+            if (IsAdminRole(approved))
+                throw new InvalidOperationException("الإدارةُ تتجاوزُ الكتالوجَ كلَّهُ، فلا قالبَ لها يُقرَأُ ولا قيدَ يُكتبُ عليها من هنا.");
+
+            var byCode = await _context.Permissions
+                .ToDictionaryAsync(p => p.Code.Trim(), p => p.Id, StringComparer.OrdinalIgnoreCase);
+
+            var wanted = new List<string>();
+            var unknown = new List<string>();
+            foreach (var raw in codes)
+            {
+                var code = (raw ?? "").Trim();
+                if (code.Length == 0 || wanted.Contains(code, StringComparer.OrdinalIgnoreCase)) continue;
+                if (!byCode.ContainsKey(code)) unknown.Add(code);
+                else wanted.Add(code);
+            }
+
+            if (unknown.Count > 0)
+                throw new InvalidOperationException("رموزٌ خارجَ الكتالوجِ: " + string.Join("، ", unknown) +
+                    ". لا تُمنَحُ صلاحياتٌ لا تعريفَ لها، ولا تُتجاهَلُ في صمتٍ.");
+
+            var stale = await _context.RolePermissions.Where(r => r.Role == approved).ToListAsync();
+            _context.RolePermissions.RemoveRange(stale);
+            foreach (var code in wanted)
+                _context.RolePermissions.Add(new RolePermission { Role = approved, PermissionId = byCode[code] });
+
+            await _context.SaveChangesAsync();
+
+            return await InvalidateRoleAsync(approved);
+        }
+
         /// <summary>تعيين تخصيصات المستخدم (يستبدل السابقة)</summary>
         public async Task SetUserPermissionsAsync(int userId, IEnumerable<UserPermissionItem> items)
         {

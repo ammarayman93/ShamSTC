@@ -287,6 +287,11 @@ namespace ISPSystem.Services{
             await _context.SaveChangesAsync();
             await _audit.Log("Delete", "User", user.Id);
             _branches.Invalidate(id);
+
+            // نطاقُ المركزِ يُسقَطُ ولا تُسقَطُ قائمةُ الصلاحياتِ: الصفُّ ماتَ لكنَّ
+            // «perm:user:{Id}» يعيشُ خمسَ دقائقَ يقرَأُها حارسُ الطلبِ لمن يَحمِلُ رقمَهُ،
+            // فتُغلَقُ البطاقةُ ويُترَكُ الدفترُ مفتوحاً خمسَ دقائقَ بيدِ مَن لا بطاقةَ لهُ.
+            _permissions.InvalidateUser(id);
             return true;
         }
 

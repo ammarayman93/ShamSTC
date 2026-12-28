@@ -46,8 +46,12 @@ public sealed class RoleListRatchetTests
     /// أربعةٍ وأربعينَ ملفًا. كانت مئةٌ وخمسًا وثلاثينَ في خمسةٍ وأربعينَ، فنقصَت ثلاثَ
     /// عشرةَ قائمةً بابًا واحدًا لكلَّ تحويلٍ بلا زيادةٍ ولا نقصانٍ. الثابتُ نفسُهُ جزءٌ من
     /// الإثباتِ لأنَّ مجموعَ الجدولِ يُقاسُ عليهِ، فلا يُقلَبُ جدولٌ كاملٌ بخطإِ نسخةٍ ولصقٍ.
+    ///
+    /// والزيادةُ الوحيدةُ بعدَ ذلكَ القياسِ بابٌ جديدٌ لا تحويلٌ: «PUT roles/{role}» في الطورِ
+    /// السابعِ — قالبُ الدورِ صارَ يُكتَبُ من الشاشةِ، فحُصِرَ بالإدارةِ بحاجزَينِ كما حُصِرَ
+    /// منحُ الموظفِ، لأنَّ يدًا تحملُ «users.manage» كانتْ تكتبُ لنفسِها دورًا فيه كلُّ شيءٍ.
     /// </summary>
-    private const int LiteralRoleListsTotal = 122;
+    private const int LiteralRoleListsTotal = 123;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
@@ -84,7 +88,7 @@ public sealed class RoleListRatchetTests
         ["DeviceControlController.cs"] = 1,
         ["LedgerImportController.cs"] = 1,
         ["NetworkInventoryController.cs"] = 1,
-        ["PermissionsController.cs"] = 1,
+        ["PermissionsController.cs"] = 2,
         ["PtpLinksController.cs"] = 1,
         ["ResellersController.cs"] = 1,
         ["SalesController.cs"] = 1,
@@ -173,13 +177,15 @@ public sealed class RoleListRatchetTests
     // ==================== ٢) الأبوابُ المحميَّةُ ====================
 
     /// <summary>
-    /// يدٌ يمنحُ الصلاحياتِ بيدٍ تحملُها: هذانِ بابانِ مزدوجا الحرسِ بالعمدِ (رمزُ
-    /// «users.manage» + سمةُ الإدارةِ)، لأنَّ موظفًا بالرمزِ كانَ يستطيعُ أن يمنحَ
-    /// نفسَهُ أيَّ كودٍ في الكتالوجِ. لا يمسُّهُما تحويلٌ ولا «تنظيفٌ».
+    /// يدٌ يمنحُ الصلاحياتِ بيدٍ تحملُها: هذهِ الأبوابُ الثلاثةُ مزدوجةُ الحرسِ بالعمدِ (رمزُ
+    /// «users.manage» + سمةُ الإدارةِ)، لأنَّ موظفًا بالرمزِ كانَ يستطيعُ أن يمنحَ نفسَهُ أيَّ
+    /// كودٍ في الكتالوجِ — ومن يكتبُ قالبَ دورٍ يكتبُهُ لكلِّ حاملٍ لا لصاحبِهِ وحدَهُ.
+    /// لا يمسُّها تحويلٌ ولا «تنظيفٌ».
     /// </summary>
     [Theory]
     [InlineData("UsersController.cs", "Create", "users.manage")]
     [InlineData("PermissionsController.cs", "SetUserPermissions", "users.manage")]
+    [InlineData("PermissionsController.cs", "SetRolePermissions", "users.manage")]
     public void DoubleGuardedDoors_KeepBothTheCodeAndTheAdminClaim(string file, string action, string code)
     {
         var block = GuardBlock(file, MethodAnchor(action));
