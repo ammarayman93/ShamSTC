@@ -1454,10 +1454,13 @@ const handleResetPasswordConfirm = async () => {
                     </ListItemIcon>
                     <ListItemText>تواريخ الاشتراك</ListItemText>
                 </MenuItem>
+                {isAdmin && (
+                    // الجوابُ كلمةُ مرورٍ نصّاً وبابُهُ «Admin» نصّاً، والرمزُ أوسعُ منهُ: للموظفِ قائمةُ صلاحياتٍ لا طريقٌ.
                     <MenuItem onClick={handleViewPassword}>
                         <ListItemIcon><VisibilityIcon fontSize="small" /></ListItemIcon>
                         <ListItemText>عرض كلمة المرور</ListItemText>
                     </MenuItem>
+                )}
 
                 <MenuItem onClick={handleRenewClick}>
                     <ListItemIcon>

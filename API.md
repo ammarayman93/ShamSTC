@@ -491,3 +491,34 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
 **يبقى على العلّةِ نفسِها موضعانِ** لا يملِكُهُما جسمُ اللوحةِ: «تنتهي خلال ثلاثة أيام»
 (`OpsBoard.tsx:258`، عدُّهُ من `/ops/today` عندَ `:57`) و«تنتهي خلال ٣ أيام» (`Towers.tsx:191`،
 من `/network/towers/{id}/report` عندَ `:120`) — إصلاحُهما عقدٌ على جوابيهِما لا تصحيحُ شاشةٍ.
+
+## ١٥) خمسُ أبوابَ يمنحُها الكتالوجُ ويقطعُها «Admin» النصّيُّ — البندُ #421، 2026-12-29
+
+الحاجزُ الصنفيُّ `[Authorize(Roles = "Admin")]` فوقَ `[HasPermission]` يعني **وَأءً لا أو**:
+مَن مُنِحَ الرمزَ في قائمةِ صلاحياتِهِ ثم طرقَ البابَ يُردُّ 403. القرارُ المطبَّقُ هنا لا يمسُّ
+منحاً ولا حاجزاً — `PermissionSeed` و`Authorize` و`HasPermission` لم تتغيّر؛ الذي تغيّرَ
+السطحُ المرئيُّ، لأنَّ سؤالَ البابِ أمانٌ لا راحةٌ.
+
+| # | البابُ | الرمزُ | حالُ الخادمِ | حالُ الشاشةِ |
+|---|---|---|---|---|
+| ١ | `PUT /api/clients/{id}/speed` (`ClientsController.cs:1555-1558`) | `clients.speed` | كما هو (أ): «Admin» + الرمزُ | `canChangeSpeed = isAdmin` في `Clients.tsx:217`، والعنصرُ محجوبٌ عندَ `:1490` |
+| ٢ | `POST /api/subscriptions/normalize-expiry-time` (`SubscriptionsController.cs:245-248`) | `subscriptions.edit` | كما هو — لا تغييرَ منحَ ولا حواجزَ | (د): بطاقةُ «لحظةُ قطعِ الاشتراكِ» بصندوقَيْها (`Settings.tsx:329` عدٌّ و`:343` تنفيذٌ) داخلَ `{isAdmin && …}` عندَ `:1077` |
+| ٣ | `POST /api/cash-boxes/reconcile-ledger` (`CashBoxesController.cs:66-69`) | `cashboxes.manage` | كما هو (أ) | **منفذٌ بلا شاشةٍ**: لا نداءَ لهُ في `frontend/src` كلِّه، فالسبيلُ إلى 403 سطرُ `curl` لا زرٌّ |
+| ٤ | `POST /api/cash-boxes/audit-balances` (`CashBoxesController.cs:87-90`) | `cashboxes.manage` | كما هو (أ) | محجوبٌ قبلَ البندِ: زرُّ «تدقيقُ الأرصدةِ» في `CashBoxes.tsx:466` داخلَ `{isAdmin && …}`، والنداءُ عندَ `:308` |
+| ٥ | `GET /api/clients/{id}/password` (`ClientsController.cs:2025-2027`) | `clients.password.view` | كما هو — الرمزُ أوسعُ من البابِ قصداً (القائمةُ تقرأُهُ) | (د): عنصرُ «عرضُ كلمةِ المرورِ» في `Clients.tsx:1457` داخلَ `{isAdmin && …}`؛ وشاشةُ الأسرارِ مغلقةٌ على المديرِ أصلاً (`Secrets.tsx:337`) |
+
+**لماذا الحجبُ في ٢ و٥ لا فتحُ البابِ**: البطاقةُ في ٢ تكتبُ في تواريخِ الاشتراكِ لكلِّ
+المركزِ، والجوابُ في ٥ كلمةُ مرورٍ نصّاً — إظهارُ زرٍّ يوعِدُ ثم يردُّهُ الخادمُ يجعلُ 403
+حالةَ استخدامٍ يوميةً بدلَ أن تكونَ حالةَ تهديدٍ، ويُوهِمُ بأنَّ منحَ الرمزِ يفتحُ شيئاً.
+الحاجزُ الصنفيُّ يبقى هو الحقيقةَ، والشاشةُ تقولُها ولا تُجَرِّبُها.
+
+**لماذا بقيَ ١ و٣ و٤ بلا تعديلٍ**: ١ محجوبٌ في الشاشةِ من قبلُ؛ و٣ لا طريقَ لهُ من الواجهةِ
+فلا شيءَ يُحدَجُ؛ و٤ محجوبٌ من قبلُ. والفرقُ بينَ ٣ و٤ هو ما يمنعُ قراءةَ البندِ كلِّهِ كتجميلٍ:
+رمزٌ واحدٌ (`cashboxes.manage`) لبابَينِ، أحدهُما منفذُ صيانةٍ بلا شاشةٍ والآخرُ زرٌّ ظاهرٌ.
+
+البواباتُ: `SettingsDrive.test.tsx` — «hides the rewrite card from a hand that is not the
+manager» يثبتُ أنَّ البطاقةَ وزرَّيْها ونداءَ `apply:false` غائبةٌ عن غيرِ المديرِ وأنَّ نصَّ
+الشرحِ فوقَها باقٍ (فالحجبُ عن الطريقِ لا عن المعرفةِ)؛ و`Clients.test.tsx` — «hides the
+reveal entry from an employee who is not the manager» يثبتُ غيابَ العنصرِ وعدمَ النداءِ،
+و«reveals the password to the manager through the same entry» يثبتُ أنَّ الحجبَ لم يكسرِ
+الطريقَ المشروعَ. البابُ ١ لهُ شاهدهُ السابقُ في الملفِ نفسِه («hides the speed action…»).
