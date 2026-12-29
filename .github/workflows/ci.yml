@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 60
     services:
       # بيئةُ الاختبارِ المعزولةُ نفسها لكنْ على حاويةٍ: الأعلامُ منقولةٌ من
-      # qa/isolated_mysql.py:68-74 لأنَّ قياسَ تلكَ الآلةِ أثبتَ أنَّ السقوفَ
+      # qa/isolated_mysql.py:329-335 لأنَّ قياسَ تلكَ الآلةِ أثبتَ أنَّ السقوفَ
       # الافتراضيةَ تُجوّعُ redo فتتحوّلُ الدوراتُ الثقيلةُ إلى فشلِ مهلةٍ لا إلى خطأِ كودٍ.
       mysql:
         image: mysql:8.0
@@ -70,6 +70,11 @@ jobs:
       - name: db tier — against the service container
         env:
           QA_MYSQL_EXTERNAL: "Server=127.0.0.1;Port=3306;Uid=root;Pwd=;Connect Timeout=60"
+          # وعاءُ الخدمةِ يُعلَّمُ بمتغيّرٍ صريحٍ، لا يُحجَبُ عن الحاجزِ (#423):
+          # run-tests.sh يقرأُ الاثنينِ معاً — السلسلةُ هنا كافيةٌ، وQA_EXTERNAL_OWNED
+          # هو إقرارُ المشغِّلِ بأنَّ هذا الخادمَ رَمِيٌّ لهذهِ الوظيفةِ وحدَها.
+          # بدونِ الإقرارِ تخرجُ البوابةُ بـ2 بدلَ أن تكتبَ في خادمٍ لا تملِكُهُ.
+          QA_EXTERNAL_OWNED: "1"
         run: bash qa/run-tests.sh db
 
       - name: test logs

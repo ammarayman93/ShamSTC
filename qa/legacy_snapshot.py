@@ -8,6 +8,9 @@
 على هيئةٍ قريبةٍ من نسخةِ إنتاجٍ مستعادة: 93 جدولاً وأعمدةٌ ناقصة، لا بياناتِ مشتركين.
 
 الأمرُ لا يلمسُ أيَّ خادمٍ خارجَ الحلقةِ المغلقة، ولا يقرأ صفاً واحداً من المصدر.
+وفوقَ الحلقةِ برهانُ ملكيةٍ: لا CREATE ولا DROP قبلَ أن تُرى علامةُ isolated_mysql.py
+(shamstc_qa_owner_…) حيّةً داخلَ الخادمِ نفسِه، فحلقةٌ مغلقةٌ واحدةٌ لا تمنعُ شجرةَ
+عملٍ من كتابةِ لقطةٍ على قاعدةِ شجرةٍ أخرى — وهذا هو ثقبُ #423 بعينِه.
 """
 
 import os
@@ -41,6 +44,35 @@ def require_loopback(conn, label):
     if host not in LOOPBACK:
         sys.exit(f"مرفوضٌ: {label} تشيرُ إلى مضيفٍ غيرِ حلقيّ «{host}».")
     return p
+
+
+OWNER_RE = re.compile(r"^shamstc_qa_owner_[0-9a-f]{8,32}$")
+
+
+def admin_conn(conn):
+    p = parse(conn)
+    return "Server=%s;Port=%s;Uid=%s;Pwd=%s" % (
+        p.get("server", ""), p.get("port", "3306"), p.get("uid", "root"), p.get("pwd", ""))
+
+
+def require_owned(conn, label):
+    """الحاجزُ الثاني بعدَ الحلقةِ المغلقةِ: لا تُنشَأُ قاعدةٌ ولا تُسقَطُ على خادمٍ لم
+    تُثبَتْ ملكيتُهُ حيّاً. علامةُ qa/ (shamstc_qa_owner_…) يكتبُها isolated_mysql.py داخلَ
+    الخادمِ، فرؤيتُها هناك برهانٌ من الفمِ لا من الورقةِ — بدونِهِ تكفي حلقةٌ مغلقةٌ واحدةٌ
+    لتكتبَ شجرةُ عملٍ على قاعدةِ شجرةٍ أخرى، وهو عينُ ما صنعتَهُ #423.
+    """
+    marker = (os.environ.get("SHAMSTC_QA_OWNER_DB") or "").strip()
+    if not marker:
+        sys.exit(f"مرفوضٌ: {label} بلا SHAMSTC_QA_OWNER_DB — qa/run-tests.sh لا يُصدِّرُ"
+                 " سلسلةَ اتصالٍ قبلَ برهانِ الملكيةِ، فمَنْ ضبطَ هذهِ البيئةَ لم يمرَّ"
+                 " بالبوابةِ.")
+    if not OWNER_RE.match(marker):
+        sys.exit(f"مرفوضٌ: علامةُ الملكيةِ «{marker}» ليستْ على شكلِ shamstc_qa_owner_<hex>.")
+    if not scalar(conn, f"SHOW DATABASES LIKE '{marker}'"):
+        p = parse(conn)
+        sys.exit(f"مرفوضٌ: الخادمُ الحيُّ على {p['server']}:{p.get('port', '3306')} لا يحملُ"
+                 f" علامةَ الملكيةِ {marker}: هذهِ سلسلةُ اتصالٍ بخادمٍ غيرِ خادمِ البرهانِ.")
+    return marker
 
 
 def run(args, conn, stdin_file=None, capture=False):
@@ -85,11 +117,12 @@ def load_dump(source_conn):
 def build(source_conn, test_conn):
     tables_text, origin = load_dump(source_conn)
     require_loopback(test_conn, "الخادمُ المعزول")
+    require_owned(test_conn, "لقطةُ المخططِ القديمِ")
     tables = re.findall(r"^CREATE TABLE `([a-zA-Z0-9_]+)`", tables_text, re.M)
     if "radiodevices" not in [t.lower() for t in tables]:
         sys.exit("المصدرُ لا يبدو قاعدةَ المشروع: جدولُ الراديو غائبٌ عن التفريغ.")
 
-    admin = f"Server={parse(test_conn)['server']};Port={parse(test_conn).get('port', '3306')};Uid=root;Pwd="
+    admin = admin_conn(test_conn)
     drop(test_conn)
     if run(["-e", f"CREATE DATABASE `{SNAP_DB}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"], admin).returncode:
         sys.exit("تعذّرَ إنشاءُ قاعدةِ اللقطة.")
@@ -117,20 +150,23 @@ def build(source_conn, test_conn):
 
 def drop(conn):
     require_loopback(conn, "الخادمُ المعزول")
-    p = parse(conn)
-    admin = f"Server={p['server']};Port={p.get('port', '3306')};Uid=root;Pwd="
+    require_owned(conn, "إسقاطُ اللقطةِ")
+    admin = admin_conn(conn)
     run(["-e", f"DROP DATABASE IF EXISTS `{SNAP_DB}`"], admin)
     print(f"أسقطتُ اللقطةَ {SNAP_DB} إن كانت موجودة.")
 
 
 def status(conn):
-    p = require_loopback(conn, "الخادمُ المعزول")
-    n = scalar(f"Server={p['server']};Port={p.get('port', '3306')};Uid=root;Pwd=",
-               f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{SNAP_DB}'")
-    lifecycle = scalar(f"Server={p['server']};Port={p.get('port', '3306')};Uid=root;Pwd=",
+    require_loopback(conn, "الخادمُ المعزول")
+    admin = admin_conn(conn)
+    n = scalar(admin, f"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='{SNAP_DB}'")
+    lifecycle = scalar(admin,
                        f"SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='{SNAP_DB}'"
                        " AND TABLE_NAME='radiodevices' AND COLUMN_NAME='Lifecycle'")
-    print(f"لقطةٌ: جداولُ={n or 0} وعمودُ Lifecycle={'موجودٌ (مُرقّى)' if lifecycle == '1' else 'غائبٌ (قديم)'}")
+    marker = (os.environ.get("SHAMSTC_QA_OWNER_DB") or "").strip()
+    owned = bool(marker) and OWNER_RE.match(marker) and scalar(admin, f"SHOW DATABASES LIKE '{marker}'")
+    print(f"لقطةٌ: جداولُ={n or 0} وعمودُ Lifecycle={'موجودٌ (مُرقّى)' if lifecycle == '1' else 'غائبٌ (قديم)'}"
+          f" والملكيةُ={'مثبوتةٌ بالعلامةِ' if owned else 'غيرُ مثبوتةٍ — لا بناءَ ولا إسقاطَ'}")
 
 
 def main():
