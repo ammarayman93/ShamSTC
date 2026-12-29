@@ -537,6 +537,8 @@ namespace ISPSystem.Data
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.LineTotal).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.ExchangeRate).HasPrecision(18, 4);
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.PriceSyp).HasPrecision(18, 2);
+            // التكلفةُ تُجمَّدُ بالسعرِ نفسِهِ: بطاقةٌ تتغيَّرُ غداً والصادرُ اليومَ باقٍ.
+            modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.UnitCostSyp).HasPrecision(18, 2);
             modelBuilder.Entity<SalesInvoiceItem>()
                 .HasOne(i => i.SalesInvoice)
                 .WithMany(p => p.Items)

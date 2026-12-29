@@ -190,6 +190,8 @@ namespace ISPSystem.Services
                     {
                         // الصادر من الرفّ المُسمّى لا من سواه: لو نُقصت بطاقةٌ صحيحة
                         // وبقي الرفّ ممتلئاً لكذب أحدهما على الجرد القادم.
+                        // والثمنُ لا يُلصَقُ هنا: البطاقةُ قد تتغيَّرُ قبلَ أنْ يُختمَ
+                        // المستندُ، فلقطةُ السطرِ أدناه هي مالكةُ الرقمِ الوحيدَةُ.
                         var movements = await _stock.PostAsync(new StockPosting
                         {
                             Product = product,
@@ -197,7 +199,6 @@ namespace ISPSystem.Services
                             Direction = "Out",
                             Quantity = qty,
                             ReferenceType = "SalesInvoice",
-                            UnitCost = product.CostPrice,
                             Notes = $"بند فاتورة مبيعات {clientName}",
                             UserId = userId,
                             EnforceAvailability = true,
@@ -257,10 +258,41 @@ namespace ISPSystem.Services
                 // لقطةُ كلِّ سطرٍ من سعرِ المستندِ نفسِهِ: رأسٌ وسطورُهُ رقماً واحداً يومَ
                 // التوقيعِ، فلو أُعيدَ حسابُ السطرِ عندَ القراءةِ لتحرَّكَ ما وُقِّعَ بمجرَّدِ
                 // دخولِ سعرِ صباحٍ جديدٍ، وقرأَ الميزانُ فاتورةً لم يرها أحدٌ.
+                var issuedFor = issuedByLine.GroupBy(x => x.Item)
+                    .ToDictionary(g => g.Key, g => g.SelectMany(x => x.Movements).ToList());
                 foreach (var signed in items)
                 {
                     signed.ExchangeRate = money.Rate;
                     signed.PriceSyp = GoodsPricing.ToBase(signed.UnitPrice, currency, rate);
+
+                    // التكلفةُ تُجمَّدُ معَ السعرِ لا بعدَهُ: بطاقةٌ تُسعَّرُ صباحَ الغدِ لا
+                    // تُبدِّلُ ما خرجَ من الرفِّ اليومَ، وقيدُ 5101 الذي يقرَأُ البطاقةَ
+                    // الحيّةَ يعيدُ كتابةَ ربحِ ماضٍ لم يره أحدٌ. صفْرُ البطاقةِ «غيرُ
+                    // مدوَّنٍ» لا «مجاناً»، فيُترَكُ فارغاً ويُعلَنُ لا يُمَّلُ رقماً.
+                    var card = products[signed.ProductId];
+                    if (card.CostPrice > 0m)
+                    {
+                        signed.UnitCostSyp = GoodsPricing.ToBase(card.CostPrice,
+                            GoodsPricing.Effective(card.PriceCurrency), rate);
+                        signed.CostSource = "Card";
+                    }
+                    else
+                    {
+                        signed.UnitCostSyp = null;
+                        signed.CostSource = "Unpriced";
+                    }
+
+                    // وسجلُّ الرفِّ نفسِهِ يحملُ اللقطةَ لا البطاقةَ: من قرَأَ الحركةَ بعدَ
+                    // شهرٍ يجبُ أنْ يجدَ ثمنَ يومِ الخروجِ لا ثمنَ بطاقةٍ أُعيدَ تسعيرُها،
+                    // والصادرُ المجهولُ يبقى مجهولاً في السجلِّ لا صِفراً يُقرأُ ثمنَ شراءٍ.
+                    if (issuedFor.TryGetValue(signed, out var lineMovements))
+                    {
+                        // الحركةُ بعملةِ البطاقةِ، واللقطةُ الليريّةُ مأخوذةٌ من هذا الرقمِ
+                        // بعينِهِ بسعرِ المستندِ: ردُّهُ إلى الليرةِ ثمَّ عودتُهُ قرصٌ بينَ
+                        // رقمَيْنِ لا يسألُ عنهُما أحدٌ، والمجهولُ يبقى مجهولاً في السجلِّ.
+                        var movementCost = card.CostPrice > 0m ? card.CostPrice : (decimal?)null;
+                        foreach (var movement in lineMovements) movement.UnitCost = movementCost;
+                    }
                 }
 
                 var status = string.IsNullOrWhiteSpace(dto.PaymentStatus) ? "Paid" : dto.PaymentStatus;
@@ -363,21 +395,24 @@ namespace ISPSystem.Services
                             "SalesInvoice", invoice.Id, "4101", note, invoice.Date);
                 }
 
-                // تكلفة البضاعة المباعة: مدين 5101 | دائن 1201، بسعر تكلفة كل صنف الحالي
+                // تكلفة البضاعة المباعة: مدين 5101 | دائن 1201، من لقطةِ السطرِ لا من
+                // البطاقةِ الحيّةِ — ما خرجَ من الرفِّ كُتِبَ مرّةً واحدةً.
+                var costedLines = items.Count(i => i.UnitCostSyp.HasValue);
+                var unpricedLines = items.Count - costedLines;
+                invoice.CostingStatus = unpricedLines > 0 ? "CostPending" : "Confirmed";
                 try
                 {
                     var cogsReference = $"AUTO-COGS-{invoice.Id}";
                     if (!await _context.JournalEntries.AnyAsync(e => e.ReferenceNumber == cogsReference))
                     {
-                        var productIds = items.Select(i => i.ProductId).Distinct().ToList();
-                        var costs = await _context.Products
-                            .Where(p => productIds.Contains(p.Id))
-                            .ToDictionaryAsync(p => p.Id, p => p.CostPrice);
-                        // التكلفةُ من البطاقة بعملةِ المستند، والدفترُ ليرة: 5101 بلا
-                        // تحويلٍ كان يقرأ مئةَ دولارٍ مئةَ ليرة.
-                        var cogs = GoodsPricing.ToBase(
-                            Math.Round(items.Sum(i => i.Quantity * costs.GetValueOrDefault(i.ProductId)), 2),
-                            money.Currency, money.Rate);
+                        // السطرُ بلا لقطةٍ لا يدخلُ القيدَ: صفرٌ مكتوبٌ مكانَ مجهولٍ يُنقصُ
+                        // التكلفةَ ويُعلي ربحاً لا شاهدَ لهُ، والفرجُ في تسويةٍ تُدخِلُ
+                        // ثمنَ الشراءِ لا في اختراعِهِ هُنا. والتقريبُ قاعدةُ المالِ الواحدةِ
+                        // (نصفُ القرشِ إلى الأعلى) لا قاعدةُ .NET الافتراضيةُ إلى الزوجي،
+                        // ففرقُ قرشٍ بينَ السطرِ والدفترِ يسألُهُ الميزانُ ولا يشرحُهُ أحدٌ.
+                        var cogs = InvoiceCurrency.Round(items
+                            .Where(i => i.UnitCostSyp.HasValue)
+                            .Sum(i => i.Quantity * i.UnitCostSyp.Value));
                         if (cogs > 0)
                         {
                             await _accounting.PostJournalEntryAsync(
@@ -394,9 +429,13 @@ namespace ISPSystem.Services
                     // الفاتورةُ صحيحةٌ فلا تُلغى لأنَّ الدفترَ تعذَّرَ، لكنَّ الشاهدَ لا
                     // يُكتبُ بيدِ الطلبِ: إدخالٌ مباشرٌ بلا سببٍ ولا حالةٍ لا يعدُّهُ
                     // عدّادُ الفشلِ في شاشةِ السجلِّ، ولو أخطأَ لكانَ أجهضَ الفاتورةَ (#279).
+                    // والحالةُ تُخبَرُ لا تُكتَمُ: «نجحتِ الفاتورةُ» مع قيدٍ لم يُرحَّلْ
+                    // مالٌ خرجَ من الرفِّ بلا دفترٍ، وهي أوّلُ ما يسألُهُ الميزانُ.
+                    invoice.CostingStatus = "JournalPending";
                     await _audit.Log("JournalMirrorFailed", "SalesInvoiceCOGS", invoice.Id,
                         $"تكلفةُ مبيعاتِ الفاتورةِ لم تُرحَّلْ إلى دفترِ القيدِ: {ex.Message}", "Failed");
                 }
+                await _context.SaveChangesAsync();
 
                 await tx.CommitAsync();
                 savedId = invoice.Id;
@@ -437,6 +476,11 @@ namespace ISPSystem.Services
 
                         // البضاعة ترجع إلى الرفّ الذي خرجت منه بحركةٍ معاكسة، لا بتعديل
                         // الرقم في البطاقة: الفاتورة الملغاة تبقى مقروءة في السجل.
+                        // والعائدُ بثمنِ ما خرجَ لا بثمنِ البطاقةِ اليومَ: لو رجعتِ المِتراتُ
+                        // بتكلفةٍ أُعيدَ تسعيرُها بعدَ البيعِ عادَ الرفُّ برقمٍ لا يساوي ما
+                        // نُقِصَ منهُ، فبقيَ في وعاءِ المتوسطِ فارقٌ لا يشرحُهُ مستندٌ.
+                        // ومن لا لقطةَ لسطرِهِ (قديمٌ قبلَ الأعمدةِ، أو بطاقةٌ بلا ثمنٍ)
+                        // يبقى مجهولاً في السجلِّ: بطاقةُ اليومِ رقمٌ آخرُ لا شاهدَ لهُ هنا.
                         await _stock.PostAsync(new StockPosting
                         {
                             Product = product,
@@ -445,7 +489,10 @@ namespace ISPSystem.Services
                             Quantity = q,
                             ReferenceType = "SalesInvoiceCancel",
                             ReferenceId = invoice.Id,
-                            UnitCost = product.CostPrice,
+                            UnitCost = line.UnitCostSyp.HasValue
+                                ? GoodsPricing.PriceFromLira(line.UnitCostSyp.Value,
+                                    GoodsPricing.Effective(product.PriceCurrency), invoice.ExchangeRate)
+                                : (decimal?)null,
                             Notes = $"إلغاء فاتورة مبيعات {invoice.InvoiceNumber}",
                             UserId = userId,
                             EnforceAvailability = false,
@@ -475,6 +522,10 @@ namespace ISPSystem.Services
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "فشل عكس قيد تكلفة الفاتورة {InvoiceId}", invoice.Id);
+                    // الرفُّ رجعَ والقيدُ لم ينعكِس: 5101 يبقى مديناً بتكلفةٍ على الرفِّ،
+                    // والشاشةُ التي لا تسألُ إلا البطاقةَ تراه ربحاً ناقصاً بلا سببٍ.
+                    await _audit.Log("JournalMirrorFailed", "SalesInvoiceCOGS", invoice.Id,
+                        $"عكسُ قيدِ تكلفةِ الفاتورةِ لم يُرحَّلْ إلى دفترِ القيدِ: {ex.Message}", "Failed");
                 }
 
                 _context.SalesInvoices.Remove(invoice);
@@ -551,6 +602,7 @@ namespace ISPSystem.Services
             WarehouseName = i.Warehouse?.Name,
             BranchId = i.BranchId,
             Notes = i.Notes,
+            CostingStatus = i.CostingStatus,
             CreatedAt = i.CreatedAt,
             Items = i.Items?.Select(x => new SalesInvoiceItemDetailDto
             {
@@ -562,7 +614,9 @@ namespace ISPSystem.Services
                 UnitPrice = x.UnitPrice,
                 LineTotal = x.LineTotal,
                 ExchangeRate = x.ExchangeRate,
-                PriceSyp = x.PriceSyp
+                PriceSyp = x.PriceSyp,
+                UnitCostSyp = x.UnitCostSyp,
+                CostSource = x.CostSource
             }).ToList() ?? new List<SalesInvoiceItemDetailDto>()
         };
     }

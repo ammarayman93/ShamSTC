@@ -97,15 +97,20 @@ public sealed class CardLiraColumnGuardTests
         Assert.Contains("PriceManualOverride", source, StringComparison.Ordinal);
     }
 
-    /// <summary>اليرقانِ الحسابيانِ لهما بابٌ واحدٌ في الشيفرةِ الحيّةِ:
-    /// `ShelfPriceLira` عندَ قراءةِ البطاقةِ (سطرانِ: تكلفةٌ وبيعٌ)، و`PriceFromLira`
-    /// عندَ كتابةِ اليدِ (سطرانِ). مسلكٌ ثانٍ — تقريرٌ أو مُجَمِّعُ تسعيرٍ — يحسبُ الليرةَ
-    /// بسعرِ لحظةٍ غيرِ التي رأَتها الشاشةُ، فيبقى رقمانِ مختلفانِ باسمٍ واحدٍ.</summary>
+    /// <summary>اليرقانِ الحسابيانِ لهما أبوابٌ معدودةٌ بأسمائِها في الشيفرةِ الحيّةِ:
+    /// `ShelfPriceLira` عندَ قراءةِ البطاقةِ (سطرانِ في `MaterialService`)، و`PriceFromLira`
+    /// عندَ كتابةِ اليدِ (سطرانِ في `MaterialService`) وعندَ ردِّ لقطةٍ مُجمَّدةٍ إلى عملةِ
+    /// البطاقةِ (سطرٌ في `SalesInvoiceService` على مسارِ الإلغاءِ). البابانِ لا سيّانِ عندَ
+    /// الحارسِ، لكنَّهما مختلفانِ عندَ الحسابِ: بابُ البطاقةِ يقرَأُ سوقَ اللحظةِ، وبابُ
+    /// الفاتورةِ يقرَأُ سعرَ المستندِ المخزونَ معَهُ — فلا يُفتحُ ثالثٌ بسكونةٍ. مسلكٌ جديدٌ
+    /// يحسبُ الليرةَ بسعرِ لحظةٍ غيرِ التي رأَتها الشاشةُ، فيبقى رقمانِ مختلفانِ باسمٍ واحدٍ.</summary>
     [Fact]
-    public void TheLiraHelpersHaveExactlyOneCallSiteEach()
+    public void TheLiraHelpersHaveCountedDoorsEach()
     {
-        AssertHelpersCalledFromOneFile("ShelfPriceLira(", "Services/MaterialService.cs", 2);
-        AssertHelpersCalledFromOneFile("PriceFromLira(", "Services/MaterialService.cs", 2);
+        AssertLiraHelperDoors("ShelfPriceLira(", ("Services/MaterialService.cs", 2));
+        AssertLiraHelperDoors("PriceFromLira(",
+            ("Services/MaterialService.cs", 2),
+            ("Services/SalesInvoiceService.cs", 1));
     }
 
     /// <summary>بابُ اليدِ الليريّةِ هو تحديثُ البطاقةِ لا إنشاؤُها: البطاقةُ الجديدةُ تُسعَّرُ
@@ -293,24 +298,29 @@ public sealed class CardLiraColumnGuardTests
             new SecretProtector(new EphemeralDataProtectionProvider(), NullLogger<SecretProtector>.Instance));
     }
 
-    /// <summary>موضعُ استعمالٍ واحدٌ للنداءِ في الشيفرةِ الحيّةِ، وسطرانِ فيهِ: النداءُ
+    /// <summary>الأبوابُ مسمّاةٌ عدداً وموضعاً: كلُّ ملفٍ ينادي النداءَ يُذكَرُ معَ عددِ
+    /// أسطرِهِ، فلا يفتحُ طورٌ باباً رابعَ بزيادةِ رقمٍ في قائمةٍ ولا بسكونةٍ. النداءُ
     /// يُحسَبُ مُوصلاً بـ`GoodsPricing.` فلا يُحسَبَ تعريفُهُ في Helpers نداءً، والاختباراتُ
     /// مستثناةٌ لأنَّ دعاءَها قياسٌ لا مسلكُ تشغيلٍ.</summary>
-    private static void AssertHelpersCalledFromOneFile(string helper, string expectedRelativePath, int expectedCalls)
+    private static void AssertLiraHelperDoors(string helper, params (string File, int Calls)[] doors)
     {
         var root = RepositoryRoot();
         var pattern = Regex.Escape("GoodsPricing." + helper);
-        var hits = Directory
+        var found = Directory
             .GetFiles(root, "*.cs", SearchOption.AllDirectories)
             .Where(IsProjectSource)
-            .Select(file => (file, count: Regex.Matches(File.ReadAllText(file), pattern).Count))
-            .Where(h => h.count > 0)
+            .Select(file => (path: Normalize(file.Substring(root.Length).TrimStart('/', '\\')),
+                             calls: Regex.Matches(File.ReadAllText(file), pattern).Count))
+            .Where(h => h.calls > 0)
+            .OrderBy(h => h.path, StringComparer.Ordinal)
             .ToList();
 
-        var hit = Assert.Single(hits);
-        var relative = Normalize(hit.file.Substring(root.Length).TrimStart('/', '\\'));
-        Assert.Equal(Normalize(expectedRelativePath), relative);
-        Assert.Equal(expectedCalls, hit.count);
+        var expected = doors
+            .Select(d => (path: Normalize(d.File), calls: d.Calls))
+            .OrderBy(d => d.path, StringComparer.Ordinal)
+            .ToList();
+
+        Assert.Equal(expected, found);
     }
 
     private static string Normalize(string path) => path.Replace('\\', '/');

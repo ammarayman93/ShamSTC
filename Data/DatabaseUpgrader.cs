@@ -2258,6 +2258,19 @@ namespace ISPSystem.Data
                 AddLineSnapshotColumns("SalesInvoiceItems");
                 AddLineSnapshotColumns("PurchaseInvoiceItems");
 
+                // ===== تكلفةٌ مُجمَّدةٌ على السطرِ لا قراءةٌ من البطاقةِ =====
+                // قيدُ 5101 كان يقرَأُ CostPrice لحظةَ الحفظِ، فبطاقةٌ تُعادُ تسعيرُها
+                // بعدَ يومٍ تُلغي ما كُتِبَ في الدفترِ: نفسُ الفاتورةِ تُقلِّبُ ربحَ الفترةِ
+                // بينَ قراءةٍ وقراءةٍ. لقطةُ السطرِ تجعلُ الصادرَ رقمٌ واحدٌ كُتِبَ مرَّةً،
+                // ووسمُ المصدرِ يفرِّقُ «بطاقةٌ بلا ثمنٍ» عن «ثمنُها صفرٌ» — والثانيةُ
+                // تُبرِّئُ ربحاً لا شاهدَ لهُ، وهو ما يمنعُهُ إغلاقُ الفترةِ.
+                if (TableExists("SalesInvoiceItems") && !ColumnExists("SalesInvoiceItems", "UnitCostSyp"))
+                    Exec("ALTER TABLE `SalesInvoiceItems` ADD COLUMN UnitCostSyp DECIMAL(18,2) NULL");
+                if (TableExists("SalesInvoiceItems") && !ColumnExists("SalesInvoiceItems", "CostSource"))
+                    Exec("ALTER TABLE `SalesInvoiceItems` ADD COLUMN CostSource VARCHAR(16) NULL");
+                if (TableExists("SalesInvoices") && !ColumnExists("SalesInvoices", "CostingStatus"))
+                    Exec("ALTER TABLE `SalesInvoices` ADD COLUMN CostingStatus VARCHAR(16) NULL");
+
                 // وسمُ اليدِ على البطاقةِ: سعرٌ كتبَهُ الموظّفُ بيدِهِ لا يُولَدُ من ضربٍ
                 // جارٍ، فلا يعيدُهُ تسجيلُ سعرِ يومٍ جديدٍ إلى حسابٍ. null = لم تَمسّهُ يدٌ
                 // (حالةُ كلِّ بطاقةٍ قبلَ هذا العمودِ)، ولا تُوسَمُ القديمةُ تلقائياً لأنَّ

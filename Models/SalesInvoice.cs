@@ -72,6 +72,16 @@ namespace ISPSystem.Models
         public Branch Branch { get; set; }
 
         public string Notes { get; set; }
+
+        /// <summary>
+        /// حالةُ قيدِ التكلفةِ: Confirmed (كلُّ سطرٍ بمُكلِّفٍ وقيدُهُ في الدفترِ)،
+        /// CostPending (سطرٌ بلا تكلفةٍ مدوَّنةٍ فالربحُ ناقصُ شاهدٍ)، JournalPending
+        /// (الفاتورةُ صحَّ والقيدُ تعذَّرَ — مالٌ خرجَ من الرفِّ بلا دفترٍ). الفراغُ في
+        /// القديمةِ يعني «لم تُسألْ»، فلا تُعادُ كتابتُها ولم تُعلَمْ مُخالفةً.
+        /// </summary>
+        [MaxLength(16)]
+        public string CostingStatus { get; set; }
+
         public int? CreatedBy { get; set; }
         public DateTime CreatedAt { get; set; } = DateTime.Now;
 
@@ -106,5 +116,18 @@ namespace ISPSystem.Models
         /// المجموعُ `LineTotal` في عددِ الوحداتِ، والقيمةُ الواحديةُ وحدَها ما يدخلُ
         /// المتوسطَ المرجَّحَ. تُجمَّدُ ولا تُعادُ قيمتُها بتغيّرِ السوقِ.</summary>
         public decimal? PriceSyp { get; set; }
+
+        /// <summary>
+        /// تكلفةُ الوحدةِ بالليرة لحظةَ الخروجِ من الرفِّ. البطاقةُ تتغيَّرُ والصادرُ لا
+        /// يتغيَّرُ: من قرَأَ التكلفةَ وقتَ القيدِ لا وقتَ البيعِ عدَّ بضاعةً خرجتْ بأمسِها
+        /// بثمنِ اليومِ، فأرباحُ الفترةِ قراءةٌ في سوقٍ لم يقعْ فيهِ بيعٌ. null = لا تكلفةَ
+        /// مؤكَّدةَ لهذا السطرِ (بطاقةٌ بلا ثمنِ شراءٍ)، والفراغُ يُعلَنُ ولا يُمَّلُ صفراً.
+        /// </summary>
+        public decimal? UnitCostSyp { get; set; }
+
+        /// <summary>من أين جاءَ رقمُ التكلفةِ: Card = بطاقةٌ مسعَّرةٌ لحظةَ الترحيلِ،
+        /// Unpriced = لا تكلفةَ مدوَّنةَ، فلا يدخلُ السطرُ قيدَ 5101 ولا يبرِّرُ ربحاً.</summary>
+        [MaxLength(16)]
+        public string CostSource { get; set; }
     }
 }

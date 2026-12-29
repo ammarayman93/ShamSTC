@@ -101,6 +101,11 @@ namespace ISPSystem.DTOs
         public string WarehouseName { get; set; }
         public int? BranchId { get; set; }
         public string Notes { get; set; }
+
+        /// <summary>Confirmed | CostPending | JournalPending — وnullptr معنى «لم تُسألْ»
+        /// للفواتيرِ القديمةِ، فلا تُعلَمُ مُخالفةً ولم يُختَرَعْ لهُا قيدٌ.</summary>
+        public string CostingStatus { get; set; }
+
         public DateTime CreatedAt { get; set; }
         public List<SalesInvoiceItemDetailDto> Items { get; set; }
     }
@@ -122,5 +127,12 @@ namespace ISPSystem.DTOs
         /// <summary>سعرُ الوحدةِ بالليرة كما جُمِّدَ يومَ الفاتورةِ؛ المجموعُ الليرِيُّ
         /// يُقرأُ من الرأسِ لا من جمعِ السطورِ، لأنَّ الضريبةَ والخصمَ على الرأسِ.</summary>
         public decimal? PriceSyp { get; set; }
+
+        /// <summary>تكلفةُ الوحدةِ بالليرة لحظةَ الخروجِ من الرفِّ — لا تكلفةُ البطاقةِ
+        /// اليومَ. null = لا لقطةَ لهُ، والشاشةُ تسألُ عنها ولا تُخمِّنُ صفراً.</summary>
+        public decimal? UnitCostSyp { get; set; }
+
+        /// <summary>Card | Unpriced — من أينَ جاءَ رقمُ التكلفةِ.</summary>
+        public string CostSource { get; set; }
     }
 }
