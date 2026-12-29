@@ -15,8 +15,9 @@ namespace ISPSystem.Tests;
 /// «لا تكتفِ بإخفاءِ الإشعاراتِ في الواجهةِ، فلتُفرضْ الصلاحياتُ في الخلفيةِ».
 ///
 /// ثلاثةُ أرقامٍ تُثبَتُ هنا:
-/// ١) كلُّ رمزٍ معلَنٍ إمّا قرأَهُ حاجزٌ (سمةُ «HasPermission» في Controllers/، أو ثابتٌ
-///    خدمةٌ تستخدمُهُ في Services/)، أو هو مسجَّلٌ في «سجلٍّ مغلقٍ» يسمّي السببَ والدليلَ.
+/// ١) كلُّ رمزٍ معلَنٍ إمّا قرأَهُ حاجزٌ (سمةُ «HasPermission» في Controllers/، أو ثابتٌ في
+///    Services/ يُمرَّرُ ندبةً لطريقةٍ تسألُ المنحَ في «PermissionService» أو «ActorScopeService»)،
+///    أو هو مسجَّلٌ في «سجلٍّ مغلقٍ» يسمّي السببَ والدليلَ.
 /// ٢) السجلُّ مغلقٌ بالعضويةِ لا بالعدِّ: بابٌ يُفتَحُ فيُخرِجُ رمزَهُ من السجلِّ يُلزَمُ
 ///    بتحديثِ السطرِ، فلا يتكاثرُ «استثناءٌ مؤقتٌ».
 /// ٣) لا رمزٌ يقرؤُهُ حاجزٌ وهو خارجُ الكتالوجِ: حرفٌ زائدٌ في سمةٍ يفتحُ باباً لا تُغلِقُهُ
@@ -131,9 +132,51 @@ public sealed class PermissionCatalogCoverageTests
         {
             Assert.Contains(code, ServiceConstCodes().Keys, StringComparer.Ordinal);
             Assert.True(ServiceConstUsages(code) > 0, $"الثابتُ «{code}» معلنٌ في الخدمةِ ولا يطلبُهُ أحدٌ: الرمزُ ميتٌ.");
+
+            // القارئُ الصارمُ لا يُسقطُ قارئاً حيّاً: الثلاثةُ تُمرَّرُ إلى «SeesAllAsync» و
+            // «NarrowByActorAsync» و«IsVisibleAsync»، فوجودُها هنا هو الدليلُ على أنَّ
+            // التضييقَ أصابَ النصوصَ التي لا تسألُ منحاً ولم يُصبِ البوابَ العاملةَ.
+            Assert.Contains(code, CodesReadByGuards(), StringComparer.Ordinal);
         }
 
         Assert.DoesNotContain("clients.view", ServiceConstCodes().Keys, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// استنباطُ قائمةِ القرّاءِ قد ينكسرُ بصمتٍ فيبدو كلُّ رمزٍ يتيماً. الواقعةُ تسمّي
+    /// الطريقةِ المستنبطةَ وتُثبِتُ عدَّها، فتُفرَّقُ «تغيَّرَ التوقيعُ» عن «انكسرَ الماسحُ».
+    /// </summary>
+    [Fact]
+    public void GrantConsultingApis_AreDerivedFromSignatures_NotFromHunches()
+    {
+        var apis = GrantConsultingApis();
+        Assert.True(apis.Count >= 5,
+            $"لم تُستنبَطْ إلا {apis.Count} طريقةٍ تسألُ المنحَ: تغيَّرَ توقيعُ الخِدماتِ فلا يُثبَتُ قارئٌ بصلاحيةٍ.");
+        foreach (var name in new[] { "HasAsync", "HasAnyAsync", "SeesAllAsync", "IsVisibleAsync", "NarrowByActorAsync" })
+            Assert.Contains(name, apis, StringComparer.Ordinal);
+
+        // ما يأخذُ نصّاً ولا يسألُ منحاً يبقى خارجَ القائمةِ، وإلا عادَ الثقبُ من بابٍ آخرَ.
+        Assert.DoesNotContain("AddWithValue", apis, StringComparer.Ordinal);
+        Assert.DoesNotContain("GetRolePermissionCodesAsync", apis, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// الثقبُ الذي كانَ: «Services/SubscriberImportService.cs:112» يُعرِّفُ اسمَ قفلِ MySQL
+    /// ثابتاً منقّطاً، فكانَ يُحسَبُ قارِئَ صلاحيةٍ ويُغلِفُ يتيماً لو اتّفقَ أن يحملَ اسمَ رمزٍ
+    /// في الكتالوجِ. اليومَ الماسحُ يراهُ ثابتاً ولا يحسبُهُ قارئاً، لأنَّهُ يُمرَّرُ إلى
+    /// «AddWithValue» لا إلى طريقةٍ تسألُ المنحَ.
+    /// </summary>
+    [Fact]
+    public void NonPermissionConst_IsNotCountedAsAGuardReader()
+    {
+        const string lockCode = "shamstc.subscriber_import";
+
+        Assert.True(ServiceConstCodes().TryGetValue(lockCode, out var constName),
+            "لم يرَ الماسحُ ثابتَ القفلِ: تغيَّرَ شكلُ التعريفِ فليتأكّدِ الحارسُ قبلَ الحكمِ.");
+        Assert.Equal("ImportLockName", constName);
+        Assert.True(ServiceConstUsages(lockCode) > 0, "ثابتُ القفلِ مُستعمَلٌ فعلاً — والفرقُ بينَهُ وبينَ القارئِ سؤالُ المنحِ لا الذكرُ في سطرٍ.");
+        Assert.False(UsedAsGrantArgument(constName!, GrantConsultingApis()));
+        Assert.DoesNotContain(lockCode, CodesReadByGuards(), StringComparer.Ordinal);
     }
 
     // ==================== ٣) لا رمزٌ خارجَ الكتالوجِ ====================
@@ -176,11 +219,21 @@ public sealed class PermissionCatalogCoverageTests
             .ToHashSet(StringComparer.Ordinal);
     }
 
-    /// <summary>كلُّ رمزٍ يقرؤُهُ حاجزٌ: سمةُ بابٍ في Controllers/، أو ثابتُ خدمةٍ مستعمَلٌ.</summary>
+    /// <summary>
+    /// كلُّ رمزٍ يقرؤُهُ حاجزٌ: سمةُ بابٍ في Controllers/، أو ثابتُ خدمةٍ يُمرَّرُ ندبةً
+    /// (argument) لطريقةٍ تسألُ المنحَ. لا يكفي أن يُذكَرَ الثابتُ ولا أن يُستعمَلَ:
+    /// «استُعمِلَ» غيرُ «سُئِلَ عنهُ»، واسمُ قفلِ MySQL ثابتٌ منقّطٌ في Services/ كما
+    /// يُرى أدناه في «NonPermissionConst_IsNotCountedAsAGuardReader».
+    /// </summary>
     private static HashSet<string> CodesReadByGuards()
     {
         var read = new HashSet<string>(AttributeCodes(), StringComparer.Ordinal);
-        foreach (var code in ServiceConstCodes().Keys) read.Add(code);
+        var apis = GrantConsultingApis();
+        foreach (var (code, name, _) in ServiceConsts())
+        {
+            if (UsedAsGrantArgument(name, apis)) read.Add(code);
+        }
+
         return read;
     }
 
@@ -205,8 +258,16 @@ public sealed class PermissionCatalogCoverageTests
     private static Dictionary<string, string> ServiceConstCodes()
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (code, name, _) in ServiceConsts()) map[code] = name;
+        return map;
+    }
+
+    /// <summary>ثوابتُ «Services/» المنقّطةُ: (الرمزُ، اسمُ الثابتِ، ملفُّهُ). «PermissionService» مستثناةٌ: هي الحاجزُ لا القارئُ.</summary>
+    private static List<(string Code, string Name, string File)> ServiceConsts()
+    {
+        var found = new List<(string, string, string)>();
         var dir = Path.Combine(RepositoryRoot(), "Services");
-        if (!Directory.Exists(dir)) return map;
+        if (!Directory.Exists(dir)) return found;
 
         foreach (var file in Directory.GetFiles(dir, "*.cs"))
         {
@@ -215,11 +276,91 @@ public sealed class PermissionCatalogCoverageTests
             foreach (Match m in Regex.Matches(code,
                          @"\bconst\s+string\s+(?<name>\w+)\s*=\s*""(?<c>[a-z_][a-z0-9_]*(?:\.[a-z0-9_]+)+)"""))
             {
-                map[m.Groups["c"].Value] = m.Groups["name"].Value;
+                found.Add((m.Groups["c"].Value, m.Groups["name"].Value, Path.GetFileName(file)));
             }
         }
 
-        return map;
+        return found;
+    }
+
+    /// <summary>
+    /// البوابةُ التي تسألُ المنحَ فعلاً، مستنبطةٌ من التواقيعِ لا مكتوبةٌ يدّاً: كلُّ طريقةٍ
+    /// عامةٍ في «PermissionService» أو «ActorScopeService» تأخذُ معاملَ نصٍّ اسمه «code» أو
+    /// «codes» أو «permissionCode» أو «permissionCodes». طريقةٌ جديدةٌ تسألُ المنحَ تدخلُ
+    /// القائمةَ بكتابةِ نفسِها، و«AddWithValue» لا تدخلُها مهما تلقّتْ نصّاً — فاسمُ قفلٍ أو
+    /// مفتاحُ إعدادٍ لا يفتحُ باباً. أمّا «SetRoleTemplateAsync» فتكتبُ المنحَ ولا تسألُها،
+    /// ومعاملُها «IReadOnlyCollection&lt;string&gt; codes» خارجَ القاعدةِ عمداً.
+    /// </summary>
+    private static HashSet<string> GrantConsultingApis()
+    {
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var file in new[] { "PermissionService.cs", "ActorScopeService.cs" })
+        {
+            var path = Path.Combine(RepositoryRoot(), "Services", file);
+            if (!File.Exists(path)) continue;
+
+            var source = StripComments(File.ReadAllText(path));
+            foreach (Match m in Regex.Matches(source,
+                         @"\bpublic\b[^(;{=]*?\b(?<name>\w+)\s*(?:<[^<>]*>)?\s*\((?<params>[^)]*)\)", RegexOptions.Singleline))
+            {
+                if (Regex.IsMatch(m.Groups["params"].Value, @"\bstring(?:\[\])?\s+(?:code|codes|permissionCode|permissionCodes)\b"))
+                    names.Add(m.Groups["name"].Value);
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>هل نُديَ الثابتُ إلى طريقةٍ تسألُ المنحَ في موضعٍ واحدٍ على الأقلِّ؟</summary>
+    private static bool UsedAsGrantArgument(string constName, HashSet<string> apis)
+    {
+        var root = RepositoryRoot();
+        var pattern = new Regex(@"\b" + Regex.Escape(constName) + @"\b");
+        foreach (var search in new[] { "Services", "Controllers", "Helpers", "Middleware" })
+        {
+            var dir = Path.Combine(root, search);
+            if (!Directory.Exists(dir)) continue;
+            foreach (var file in Directory.GetFiles(dir, "*.cs"))
+            {
+                var source = StripComments(File.ReadAllText(file));
+                foreach (Match occ in pattern.Matches(source))
+                {
+                    var lineStart = source.LastIndexOf('\n', occ.Index) + 1;
+                    var lineEnd = source.IndexOf('\n', occ.Index);
+                    if (lineEnd < 0) lineEnd = source.Length;
+                    var line = source.Substring(lineStart, lineEnd - lineStart);
+                    if (line.Contains("const string", StringComparison.Ordinal)) continue;
+                    var callee = EnclosingCallName(source, occ.Index);
+                    if (callee != null && apis.Contains(callee)) return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>اسمُ الطريقةِ التي تُغلقُ القوسَ الذي يسبحُ فيهِ المؤشَّرُ — بالعدِّ الخلفيِّ للأقواسِ.</summary>
+    private static string? EnclosingCallName(string source, int index)
+    {
+        var depth = 0;
+        for (var i = index - 1; i >= 0; i--)
+        {
+            var c = source[i];
+            if (c == ')') depth++;
+            else if (c != '(') continue;
+            else if (depth > 0) depth--;
+            else
+            {
+                var end = i - 1;
+                while (end >= 0 && char.IsWhiteSpace(source[end])) end--;
+                var start = end;
+                while (start >= 0 && (char.IsLetterOrDigit(source[start]) || source[start] == '_')) start--;
+                var name = source.Substring(start + 1, end - start);
+                return name.Length == 0 ? null : name;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>كمُّ مواضعِ استعمالِ اسمِ الثابتِ خارجَ سطرِ تعريفِهِ — «معلَنٌ ولا يُطلَبُ» ميتٌ.</summary>
