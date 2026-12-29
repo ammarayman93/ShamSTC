@@ -14,7 +14,9 @@ namespace ISPSystem.Models
         public string ModelNumber { get; set; }
         public string SerialNumber { get; set; }
 
-        public int Quantity { get; set; }
+        /// <summary>سطرُ الفاتورةِ والرفُّ والسجلُ رقمٌ واحدٌ بعملةٍ واحدةٍ من الكميةِ،
+        /// فالكسرُ هنا ليس زينةً: ٢٫٤ تُكتبُ ٢٫٤ في الثلاثةِ أو لا يُشرَحُ فارقُها.</summary>
+        public decimal Quantity { get; set; }
         public decimal UnitSellPrice { get; set; }
         public decimal Total { get; set; }
 

@@ -7,7 +7,7 @@ namespace ISPSystem.DTOs
         public string SerialNumber { get; set; }
         public decimal CostPrice { get; set; }
         public decimal SellPrice { get; set; }
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
         public string Description { get; set; }
         public int? MinStockAlert { get; set; } = 5;
     }

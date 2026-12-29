@@ -529,16 +529,38 @@ public sealed class RadioUpgradeTests
         return result;
     }
 
+    /// <summary>
+    /// البصمةُ تُقرأُ من القيمةِ لا من حرفِ العمودِ: التوسيعُ من INT إلى DECIMAL(18,3)
+    /// يُبقي الخمسةَ خمسةً ولكنَّهُ يكتبُها «5.000» لا «5»، فمن بصَمَ الحرفَ عدَّ ذلك
+    /// تغيُّراً في البياناتِ فصرخَ حارسُ القديمِ عندَ توسيعٍ لا يُبدِّلُ رقماً. الأُسرُ
+    /// العدديةُ تُقرَأُ لذلكَ بسِجلٍّ عشريٍّ مُثبَّتٍ، ومن تبدَّلَ رقمُهُ تبدَّلت بصمتُهُ؛
+    /// والباقي يبقى على نصِّهِ كما كانَ.
+    /// </summary>
     private static async Task<(long Rows, string Sum)> DigestAsync(
         MySqlConnection connection, string table, string[] columns)
     {
-        var args = string.Join(", ", columns.Select(c => $"IFNULL(CAST(`{c}` AS BINARY), 0x00)"));
+        var numeric = await NumericColumnsAsync(connection, table);
+        var args = string.Join(", ", columns.Select(c => numeric.Contains(c, StringComparer.OrdinalIgnoreCase)
+            ? $"IFNULL(CAST(CAST(`{c}` AS DECIMAL(30,10)) AS BINARY), 0x00)"
+            : $"IFNULL(CAST(`{c}` AS BINARY), 0x00)"));
         var expression = columns.Length == 1 ? args : $"CONCAT_WS(0x1F, {args})";
         await using var command = new MySqlCommand(
             $"SELECT COUNT(*), COALESCE(SUM(CAST(CRC32({expression}) AS UNSIGNED)), 0) FROM `{table}`", connection);
         await using var reader = await command.ExecuteReaderAsync();
         await reader.ReadAsync();
         return (reader.GetInt64(0), Convert.ToString(reader.GetValue(1)));
+    }
+
+    private static async Task<HashSet<string>> NumericColumnsAsync(MySqlConnection connection, string table)
+    {
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var command = new MySqlCommand(@"SELECT column_name FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = @t
+              AND data_type IN ('tinyint','smallint','mediumint','int','bigint','decimal','numeric')", connection);
+        command.Parameters.AddWithValue("t", table);
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) names.Add(reader.GetString(0));
+        return names;
     }
 
     private static async Task<string> ScalarAsync(MySqlConnection connection, string sql)

@@ -149,6 +149,9 @@ namespace ISPSystem.Services
                 decimal subTotal = 0;
                 var products = await LoadProductsAsync(dto.Items.Select(l => l.ProductId));
                 var issued = new List<MaterialMovement>();
+                // سطرٌ وحركاتُهُ: الفهرسُ على السطرِ لا على الرأسِ هو ما يمنعُ تكرارَ
+                // الحركةِ في قاعدةِ البياناتِ، ومعرّفُ السطرِ لا وُجِدَ قبلَ الحفظِ.
+                var issuedByLine = new List<(SalesInvoiceItem Item, List<MaterialMovement> Movements)>();
 
                 foreach (var line in dto.Items)
                 {
@@ -163,39 +166,44 @@ namespace ISPSystem.Services
                     // يُقوَّم بعشرات الأضعاف بصمت.
                     priceCurrencies.Add(product.PriceCurrency);
 
-                    var qtyInt = (int)Math.Round(line.Quantity);
-                    if (product.Quantity < qtyInt)
+                    // الكميةُ تُقرَّبُ إلى اتّساعِ العمودِ لا إلى صحاحٍ: من قُرِّبتْ هنا
+                    // غيرَ ما على السطرِ كُتِبَ الإيرادُ رقماً والصادرُ رقماً آخر.
+                    var qty = Math.Round(line.Quantity, 3);
+                    if (product.Quantity < qty)
                         throw new Exception($"الكمية غير كافية للمادة: {product.Name} (المتوفر {product.Quantity})");
 
-                    var lineTotal = Math.Round(line.Quantity * line.UnitPrice, 2);
+                    var lineTotal = Math.Round(qty * line.UnitPrice, 2);
                     subTotal += lineTotal;
 
-                    items.Add(new SalesInvoiceItem
+                    var item = new SalesInvoiceItem
                     {
                         ProductId = product.Id,
                         ProductName = product.Name,
                         ProductCode = product.Code,
-                        Quantity = line.Quantity,
+                        Quantity = qty,
                         UnitPrice = line.UnitPrice,
                         LineTotal = lineTotal
-                    });
+                    };
+                    items.Add(item);
 
-                    if (qtyInt > 0)
+                    if (qty > 0)
                     {
                         // الصادر من الرفّ المُسمّى لا من سواه: لو نُقصت بطاقةٌ صحيحة
                         // وبقي الرفّ ممتلئاً لكذب أحدهما على الجرد القادم.
-                        issued.AddRange(await _stock.PostAsync(new StockPosting
+                        var movements = await _stock.PostAsync(new StockPosting
                         {
                             Product = product,
                             WarehouseId = warehouseId,
                             Direction = "Out",
-                            Quantity = qtyInt,
+                            Quantity = qty,
                             ReferenceType = "SalesInvoice",
                             UnitCost = product.CostPrice,
                             Notes = $"بند فاتورة مبيعات {clientName}",
                             UserId = userId,
                             EnforceAvailability = true,
-                        }));
+                        });
+                        issued.AddRange(movements);
+                        issuedByLine.Add((item, movements));
                     }
 
                     // توافق مع جدول Sales القديم
@@ -205,7 +213,7 @@ namespace ISPSystem.Services
                         ProductName = product.Name,
                         ModelNumber = product.ModelNumber,
                         SerialNumber = product.SerialNumber,
-                        Quantity = qtyInt,
+                        Quantity = qty,
                         UnitSellPrice = line.UnitPrice,
                         Total = lineTotal,
                         Currency = GoodsPricing.Effective(product.PriceCurrency),
@@ -323,6 +331,8 @@ namespace ISPSystem.Services
                 if (issued.Count > 0)
                 {
                     StockService.StampReference(issued, invoice.Id);
+                    foreach (var (item, movements) in issuedByLine)
+                        StockService.StampSourceLine(movements, item.Id);
                     await _context.SaveChangesAsync();
                 }
 
@@ -422,7 +432,7 @@ namespace ISPSystem.Services
                 {
                     if (products.TryGetValue(line.ProductId, out var product))
                     {
-                        var q = (int)Math.Round(line.Quantity);
+                        var q = Math.Round(line.Quantity, 3);
                         if (q <= 0) continue;
 
                         // البضاعة ترجع إلى الرفّ الذي خرجت منه بحركةٍ معاكسة، لا بتعديل

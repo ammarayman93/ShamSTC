@@ -199,10 +199,16 @@ namespace ISPSystem.Data
 
             modelBuilder.Entity<Product>().Property(p => p.CostPrice).HasPrecision(18, 2);
             modelBuilder.Entity<Product>().Property(p => p.SellPrice).HasPrecision(18, 2);
+            // الرفُّ يُباع بالكسرِ (مِترُ كابلٍ، لفّةُ شريط)، وسطرُ الفاتورةِ decimal(18,3)
+            // من قبلُ: بلا هذا الاتّساعِ تُكتبُ ٢٫٤ على السطرِ و٢ في السجلِ، فيبقى الفرقُ
+            // بينَ الإيرادِ والصادرِ بلا شرحٍ في أوّلِ تسويةٍ تاريخية.
+            modelBuilder.Entity<Product>().Property(p => p.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<Purchase>().Property(p => p.CostPerUnit).HasPrecision(18, 2);
             modelBuilder.Entity<Purchase>().Property(p => p.Total).HasPrecision(18, 2);
+            modelBuilder.Entity<Purchase>().Property(p => p.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<Sale>().Property(s => s.UnitSellPrice).HasPrecision(18, 2);
             modelBuilder.Entity<Sale>().Property(s => s.Total).HasPrecision(18, 2);
+            modelBuilder.Entity<Sale>().Property(s => s.Quantity).HasPrecision(18, 3);
 
             // ===== المستودعات وسجل الحركة =====
             modelBuilder.Entity<Warehouse>().HasIndex(w => w.Code).IsUnique();
@@ -212,6 +218,7 @@ namespace ISPSystem.Data
 
             modelBuilder.Entity<ProductStock>().HasIndex(s => new { s.ProductId, s.WarehouseId }).IsUnique();
             modelBuilder.Entity<ProductStock>().HasIndex(s => s.WarehouseId);
+            modelBuilder.Entity<ProductStock>().Property(s => s.Quantity).HasPrecision(18, 3);
 
             modelBuilder.Entity<MaterialMovement>().HasIndex(m => new { m.ProductId, m.Date });
             modelBuilder.Entity<MaterialMovement>().HasIndex(m => new { m.WarehouseId, m.Date });
@@ -220,6 +227,8 @@ namespace ISPSystem.Data
             modelBuilder.Entity<MaterialMovement>().Property(m => m.ReferenceType).HasMaxLength(40);
             modelBuilder.Entity<MaterialMovement>().Property(m => m.Notes).HasMaxLength(400);
             modelBuilder.Entity<MaterialMovement>().Property(m => m.UnitCost).HasPrecision(18, 2);
+            modelBuilder.Entity<MaterialMovement>().Property(m => m.Quantity).HasPrecision(18, 3);
+            modelBuilder.Entity<MaterialMovement>().Property(m => m.BalanceAfter).HasPrecision(18, 3);
             // السجل لا يُمحى فعلاً جانبياً: حذف مادة أو مستودع من شاشته كان سيمحو تاريخه كله.
             // الحذف يُرفض بصوتٍ مسموع، والخدمة تُعطّل بدل أن تمحو.
             modelBuilder.Entity<MaterialMovement>()

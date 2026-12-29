@@ -37,7 +37,11 @@ namespace ISPSystem.Models
         /// (وهو حالةُ كلِّ بطاقةٍ قبلَ #12)، وقيمةُ false أنَّ المحسوبَ يتبعُ سعرَ اليومِ.
         /// </summary>
         public bool? PriceManualOverride { get; set; }
-        public int Quantity { get; set; }
+        /// <summary>
+        /// الكميةُ عشريةٌ لا صحيحةٌ: سطرُ الفاتورةِ `decimal(18,3)` من قبلُ، فلو بقيتِ
+        /// البطاقةُ عدداً صحيحاً لَتَقارَبَ رقمانِ لا رقمٌ واحدٌ — ٢٫٤ مِترٍ تُباعُ وتُنقَصُ ٢.
+        /// </summary>
+        public decimal Quantity { get; set; }
         public int? MinStockAlert { get; set; } = 5;
 
         public string Description { get; set; }

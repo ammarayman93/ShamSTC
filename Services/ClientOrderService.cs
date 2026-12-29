@@ -234,7 +234,7 @@ namespace ISPSystem.Services
 
             var productIds = o.Items.Where(i => i.ProductId.HasValue).Select(i => i.ProductId.Value).ToList();
             var stock = productIds.Count == 0
-                ? new Dictionary<int, int>()
+                ? new Dictionary<int, decimal>()
                 : await _context.Products.AsNoTracking()
                     .Where(p => productIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Quantity);
 
@@ -265,7 +265,7 @@ namespace ISPSystem.Services
                     Quantity = i.Quantity,
                     UnitPrice = i.UnitPrice,
                     LineTotal = i.LineTotal,
-                    Available = i.ProductId.HasValue ? stock.GetValueOrDefault(i.ProductId.Value) : (int?)null,
+                    Available = i.ProductId.HasValue ? stock.GetValueOrDefault(i.ProductId.Value) : (decimal?)null,
                 }).ToList(),
             };
         }

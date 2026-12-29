@@ -196,7 +196,7 @@ namespace ISPSystem.Services
             using var tx = await _context.Database.BeginTransactionAsync();
             try
             {
-                var removed = 0;
+                decimal removed = 0;
                 if (purchase.Product != null)
                 {
                     // الحذف يعكس الحركة بحركةٍ مقابلة، ولا يمحُو سطر الوارد: السجل

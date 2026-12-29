@@ -27,14 +27,30 @@ namespace ISPSystem.Services
         public string Direction { get; set; } = "In";
 
         /// <summary>مقدار موجب؛ الاتجاه هو ما يفرّق.</summary>
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
 
         public string ReferenceType { get; set; } = "Manual";
         public int? ReferenceId { get; set; }
+
+        /// <summary>
+        /// سطرُ الوثيقةِ الذي كَتَبَ هذه الحركةَ: تكرارُ الترحيلِ لسطرٍ واحدٍ يُرفضُ في
+        /// قاعدةِ البياناتِ لا في الشيفرةِ، لأنَّ إعادةَ تشغيلِ دفعةٍ تاريخيةٍ بعدَ انقطاعٍ
+        /// تُضاعِفُ الرفَّ مرّةً لكلِّ محاولة. السطرُ لا يُعرَفُ إلا بعدَ الحفظِ، فإمّا أن
+        /// يَمُرَّ هُنا أو بعدَها عبرَ <see cref="StampSourceLine"/>.
+        /// </summary>
+        public int? SourceLineId { get; set; }
+
         public decimal? UnitCost { get; set; }
 
         /// <summary>عملةُ التكلفة. null = costingٌ تاريخيٌّ بالليرة، فلا يُعاد تقييمه.</summary>
         public string CostCurrency { get; set; }
+
+        /// <summary>
+        /// تاريخُ الوثيقة الأصلية، للترحيل التاريخي الذي يُدخَل بعد وقوعه. null = الآن.
+        /// CreatedAt يبقى ساعةَ الإدخال: ما وقعَ في 25/11 ودُوِّل في 29/12 يجب أن يُقرأَ
+        /// في السلسلةِ بتاريخِهِ لا بتاريخِ كتابتِهِ، وإلا انكسرَ سؤالُ «رصيدِ كلِّ يومٍ».
+        /// </summary>
+        public DateTime? AsOfDate { get; set; }
 
         public string Notes { get; set; }
         public int? UserId { get; set; }
@@ -126,8 +142,8 @@ namespace ISPSystem.Services
             public string Unit { get; set; }
             public int WarehouseId { get; set; }
             public string Direction { get; set; }
-            public int Quantity { get; set; }
-            public int BalanceAfter { get; set; }
+            public decimal Quantity { get; set; }
+            public decimal BalanceAfter { get; set; }
             public string ReferenceType { get; set; }
             public int? ReferenceId { get; set; }
             public decimal? UnitCost { get; set; }
@@ -148,7 +164,7 @@ namespace ISPSystem.Services
         {
             public int ProductId { get; set; }
             public int WarehouseId { get; set; }
-            public int Net { get; set; }
+            public decimal Net { get; set; }
         }
 
         private static string Label(string referenceType) =>
@@ -167,7 +183,7 @@ namespace ISPSystem.Services
         private class Slice
         {
             public ProductStock Row { get; set; }
-            public int Qty { get; set; }
+            public decimal Qty { get; set; }
         }
 
         // ==================== المستودع الرئيسي ====================
@@ -275,8 +291,8 @@ namespace ISPSystem.Services
             return map;
         }
 
-        private int AllocatedOf(Product product) =>
-            _live.TryGetValue(product, out var map) ? map.Values.Sum(s => s.Quantity) : 0;
+        private decimal AllocatedOf(Product product) =>
+            _live.TryGetValue(product, out var map) ? map.Values.Sum(s => s.Quantity) : 0m;
 
         /// <summary>
         /// الحركة الوحيدة: تُحدِّث أرصدة المستودعات، والبطاقة إن كانت الحركة تمسّ
@@ -386,9 +402,10 @@ namespace ISPSystem.Services
                     BalanceAfter = slice.Row.Quantity,
                     ReferenceType = string.IsNullOrWhiteSpace(p.ReferenceType) ? "Manual" : p.ReferenceType.Trim(),
                     ReferenceId = p.ReferenceId,
+                    SourceLineId = p.SourceLineId,
                     UnitCost = p.UnitCost,
                     CostCurrency = p.CostCurrency ?? Helpers.GoodsPricing.Effective(p.Product?.PriceCurrency),
-                    Date = DateTime.Now,
+                    Date = p.AsOfDate ?? DateTime.Now,
                     Notes = Truncate(p.Notes, 400),
                     CreatedBy = p.UserId,
                     CreatedAt = DateTime.Now,
@@ -405,8 +422,70 @@ namespace ISPSystem.Services
             foreach (var m in movements) m.ReferenceId = referenceId;
         }
 
-        public static int QtyMoved(IEnumerable<MaterialMovement> movements) =>
-            movements?.Sum(m => m.Quantity) ?? 0;
+        /// <summary>سطورُ حركةٍ كتَبَها سطرُ وثيقةٍ واحد — يُختمُ بعدَ الحفظِ لأنَّ معرّفَ
+        /// السطرِ لا يوجدُ قبلَهُ، كما يُختمُ المرجعُ بالرأسِ بعدَ حفظِهِ.</summary>
+        public static void StampSourceLine(IEnumerable<MaterialMovement> movements, int? sourceLineId)
+        {
+            foreach (var m in movements) m.SourceLineId = sourceLineId;
+        }
+
+        public static decimal QtyMoved(IEnumerable<MaterialMovement> movements) =>
+            movements?.Sum(m => m.Quantity) ?? 0m;
+
+        /// <summary>
+        /// إعادةُ ترتيبِ عمودِ الرصيد بعد ترحيلٍ وُقِّعَ بتاريخٍ سابق. BalanceAfter يُحسبُ
+        /// لحظةَ الكتابةِ، فمن دُوِّلَ في 29/12 وُقِّعَ في 25/11 يدخلُ منتصفَ السلسلةِ لا
+        /// آخرَها، فيبقى الرصيدُ الذي تقرأُهُ الشاشةُ مرتّباً بالتاريخِ لا بترتيبِ الإدخال.
+        /// يعيدُ الحسابَ لكلِّ (مادةٍ، مستودعٍ) بترتيبِ (التاريخِ، المعرّفِ) ثم يُرجِعُ
+        /// الموادَ التي لم تعدْ سجلّاتها تُوفِّقُ بطاقتَها — الصدعُ إعلانٌ لا تسكينٌ، لأنَّ
+        /// رصيداً لا يُشرَحُ مصدرُهُ لا يُعتمَدُ، ولأنَّ مُدخِلَ التاريخِ السابق يجب أن يعلمَ
+        /// أنّ حركتَهُ كسرتْ سلسلةً قبل أن يعتمدَ الدفعةَ كلَّها.
+        /// الكائناتُ متتبَّعةٌ فما يُعدَّلُ هنا يكتبُهُ SaveChanges الذي يستدعيهِ المُرسِل.
+        /// </summary>
+        public async Task<List<int>> RestateBalancesAsync(IEnumerable<int> productIds)
+        {
+            var ids = productIds?.Where(id => id > 0).Distinct().ToList() ?? new List<int>();
+            if (ids.Count == 0) return new List<int>();
+
+            var rows = await _context.MaterialMovements
+                .Where(m => ids.Contains(m.ProductId))
+                .OrderBy(m => m.ProductId).ThenBy(m => m.WarehouseId)
+                .ThenBy(m => m.Date).ThenBy(m => m.Id)
+                .ToListAsync();
+
+            var cards = await _context.Products
+                .Where(p => ids.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.Quantity);
+
+            var drifted = new List<int>();
+            var perWarehouse = new Dictionary<int, decimal>();
+            int lastProduct = 0;
+
+            void CloseSeries(int productId)
+            {
+                if (cards.TryGetValue(productId, out var card) && perWarehouse.Values.Sum() != card)
+                    drifted.Add(productId);
+                perWarehouse.Clear();
+            }
+
+            foreach (var m in rows)
+            {
+                if (m.ProductId != lastProduct)
+                {
+                    if (lastProduct != 0) CloseSeries(lastProduct);
+                    lastProduct = m.ProductId;
+                }
+
+                var sign = m.Direction == "In" ? 1 : -1;
+                var balance = (perWarehouse.TryGetValue(m.WarehouseId, out var prev) ? prev : 0) + sign * m.Quantity;
+                perWarehouse[m.WarehouseId] = balance;
+                m.BalanceAfter = balance;
+            }
+
+            if (lastProduct != 0) CloseSeries(lastProduct);
+
+            return drifted;
+        }
 
         /// <summary>
         /// تسوية التوزيع إلى الكمية التي كتبتها البطاقة خارج السجل (استيراد الدفاتر،
@@ -1259,7 +1338,7 @@ namespace ISPSystem.Services
 
             var ids = products.Select(p => p.Id).ToList();
             var allocated = ids.Count == 0
-                ? new Dictionary<int, int>()
+                ? new Dictionary<int, decimal>()
                 : (await _context.ProductStocks.AsNoTracking()
                     .Where(s => ids.Contains(s.ProductId))
                     .GroupBy(s => s.ProductId)
@@ -1371,9 +1450,9 @@ namespace ISPSystem.Services
             }
         }
 
-        private async Task<Dictionary<int, int>> LedgerNetsAsync(List<int> productIds)
+        private async Task<Dictionary<int, decimal>> LedgerNetsAsync(List<int> productIds)
         {
-            if (productIds.Count == 0) return new Dictionary<int, int>();
+            if (productIds.Count == 0) return new Dictionary<int, decimal>();
             var rows = await _context.MaterialMovements.AsNoTracking()
                 .Where(m => productIds.Contains(m.ProductId))
                 .GroupBy(m => m.ProductId)

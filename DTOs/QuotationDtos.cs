@@ -86,7 +86,7 @@ namespace ISPSystem.DTOs
         public decimal LineTotal { get; set; }
 
         /// <summary>المتوفر الآن — يُعرض تنبيهاً، فالتحويل هو الذي يُنقص المخزون.</summary>
-        public int? Available { get; set; }
+        public decimal? Available { get; set; }
     }
 
     public class QuotationDetailDto

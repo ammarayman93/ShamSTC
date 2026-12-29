@@ -159,7 +159,7 @@ public class AverageCostSingleCurrencyTests
 
         // ( عشرةٌ × 40 + أربعةٌ × 5 ) ÷ أربعةَ عشرَ = 30 دولاراً
         Assert.Equal(30m, await db.CardCostAsync(router));
-        Assert.Equal(14, await db.CardQuantityAsync(router));
+        Assert.Equal(14m, await db.CardQuantityAsync(router));
 
         // والسطرُ نفسُهُ يحملُ ليرتَهُ مجمَّدةً: وعاءٌ بالدولارِ ودفترٌ بالليرةِ.
         var line = Assert.Single(created.Items);
@@ -198,9 +198,9 @@ public class AverageCostSingleCurrencyTests
 
         Assert.Equal(0, await context.PurchaseInvoices.CountAsync());
         Assert.Equal(40m, await db.CardCostAsync(router));
-        Assert.Equal(10, await db.CardQuantityAsync(router));
+        Assert.Equal(10m, await db.CardQuantityAsync(router));
         Assert.Equal(100_000m, await db.CardCostAsync(lamp));
-        Assert.Equal(10, await db.CardQuantityAsync(lamp));
+        Assert.Equal(10m, await db.CardQuantityAsync(lamp));
     }
 
     /// <summary>فاتورةٌ ليرِيَةٌ لُغِيَتْ بعدَ أن صارتِ البطاقةُ دولاراتٍ: الليرةُ تُطرَحُ
@@ -247,7 +247,7 @@ public class AverageCostSingleCurrencyTests
 
         // ( عشرونَ × 9٫77 − عشرةٌ × 11٫72 ) ÷ عشرةٌ = 7٫82 ≈ مئةُ ألفِ ليرةٍ ÷ 12٬800 = 7٫81
         Assert.Equal(7.82m, await db.CardCostAsync(lamp));
-        Assert.Equal(10, await db.CardQuantityAsync(lamp));
+        Assert.Equal(10m, await db.CardQuantityAsync(lamp));
     }
 
     /// <summary>سطرٌ دولارٌ وُقِّعَ على سعرٍ ساوَمَهُ صاحبُهُ ( ثلاثةَ عشرَ ألفاً وخمسمئةٍ )
@@ -295,7 +295,7 @@ public class AverageCostSingleCurrencyTests
 
         // ( عشرونَ × 101٬250 − عشرةٌ × 67٬500 ) ÷ عشرةٌ = 135٬000 = الرافدُ الأصليُّ
         Assert.Equal(135_000m, await db.CardCostAsync(router));
-        Assert.Equal(10, await db.CardQuantityAsync(router));
+        Assert.Equal(10m, await db.CardQuantityAsync(router));
     }
 
     /// <summary>لا سوقَ لتاريخِ المستندِ فلا نقضَ: البطاقةُ دولاراتٌ والفاتورةُ ليرةً،
@@ -335,7 +335,7 @@ public class AverageCostSingleCurrencyTests
         }
 
         Assert.Equal(9.77m, await db.CardCostAsync(lamp));
-        Assert.Equal(20, await db.CardQuantityAsync(lamp));
+        Assert.Equal(20m, await db.CardQuantityAsync(lamp));
         Assert.Equal(1, await db.CountAsync($"SELECT COUNT(*) FROM PurchaseInvoices WHERE Id = {invoiceId}"));
     }
 
@@ -372,7 +372,7 @@ public class AverageCostSingleCurrencyTests
             Assert.True(await db.CreateQuickPurchase(context).Delete(purchaseId, userId: null));
 
         Assert.Equal(7.82m, await db.CardCostAsync(lamp));
-        Assert.Equal(10, await db.CardQuantityAsync(lamp));
+        Assert.Equal(10m, await db.CardQuantityAsync(lamp));
     }
 
     // ==================== القاعدةُ العابرةُ (صحنُ الاختبارِ) ====================
@@ -535,8 +535,11 @@ public class AverageCostSingleCurrencyTests
             return decimal.Parse(raw, CultureInfo.InvariantCulture);
         }
 
-        public async Task<int> CardQuantityAsync(int productId) =>
-            (int)await ScalarLongAsync($"SELECT Quantity FROM Products WHERE Id = {productId}");
+        /// <summary>الرفُّ يُقرَأُ كما يُكتبُ: العمودُ decimal(18,3) من بعدُ، فمن قرأَهُ
+        /// صحاحاً انكسرَ عندَ أوّلِ كسرٍ — لا عندَ أوّلِ خطأٍ في المخزونِ.</summary>
+        public async Task<decimal> CardQuantityAsync(int productId) =>
+            decimal.Parse(await ScalarAsync($"SELECT Quantity FROM Products WHERE Id = {productId}"),
+                CultureInfo.InvariantCulture);
 
         public async Task<string> PurchaseCurrencyAsync(int purchaseId) =>
             await ScalarAsync($"SELECT Currency FROM Purchases WHERE Id = {purchaseId}");

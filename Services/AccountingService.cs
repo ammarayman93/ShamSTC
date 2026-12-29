@@ -454,7 +454,7 @@ namespace ISPSystem.Services
         private static bool IsDebitNatured(string code, string type) =>
             code == "1302" ? false : code == "4301" ? true : type is "Asset" or "Expense" or "Cost";
 
-        public static decimal CalculateWeightedAverageCost(int oldQty, decimal oldCost, int newQty, decimal newCost)
+        public static decimal CalculateWeightedAverageCost(decimal oldQty, decimal oldCost, decimal newQty, decimal newCost)
         {
             if (oldQty + newQty <= 0) return newCost;
             return Math.Round(((oldQty * oldCost) + (newQty * newCost)) / (oldQty + newQty), 4);
@@ -470,7 +470,7 @@ namespace ISPSystem.Services
         /// واحدةً، والخطأُ لا يظهرُ حتى يبيعَ أحدٌ بخسارةٍ لا يفسّرها أحدٌ. ولا يُترجَمُ
         /// رقمٌ بلا سوقٍ: الرفضُ سابقٌ على الكتابةِ، فلا يبقى الوعاءُ نصفَ مصحَّحٍ.
         /// </summary>
-        public static void ApplyReceiptCost(Product product, int inQty, decimal unitCost,
+        public static void ApplyReceiptCost(Product product, decimal inQty, decimal unitCost,
             string unitCostCurrency, decimal liraPerUnit)
         {
             if (product == null || inQty <= 0 || unitCost < 0) return;
@@ -502,7 +502,7 @@ namespace ISPSystem.Services
         /// دولاراً تُنقصُهُ إلى السالبِ فلا يتحرَّكُ المتوسطُ إطلاقاً — حركةٌ عُكِسَتْ في
         /// الرفِّ وبقيتْ في البطاقةِ.
         /// </summary>
-        public static void ApplyRemovalCost(Product product, int outQty, decimal unitCost,
+        public static void ApplyRemovalCost(Product product, decimal outQty, decimal unitCost,
             string unitCostCurrency, decimal liraPerUnit)
         {
             if (product == null || outQty <= 0 || product.Quantity <= 0) return;

@@ -1540,7 +1540,7 @@ namespace ISPSystem.Data
                         Id INT AUTO_INCREMENT PRIMARY KEY,
                         ProductId INT NOT NULL,
                         WarehouseId INT NOT NULL,
-                        Quantity INT NOT NULL DEFAULT 0,
+                        Quantity DECIMAL(18,3) NOT NULL DEFAULT 0,
                         UpdatedAt datetime(6) NOT NULL,
                         UNIQUE KEY IX_ProductStocks_ProductId_WarehouseId (ProductId, WarehouseId),
                         KEY IX_ProductStocks_WarehouseId (WarehouseId),
@@ -1558,10 +1558,11 @@ namespace ISPSystem.Data
                         ProductId INT NOT NULL,
                         WarehouseId INT NOT NULL,
                         Direction VARCHAR(8) NOT NULL,
-                        Quantity INT NOT NULL,
-                        BalanceAfter INT NOT NULL,
+                        Quantity DECIMAL(18,3) NOT NULL,
+                        BalanceAfter DECIMAL(18,3) NOT NULL,
                         ReferenceType VARCHAR(40) NULL,
                         ReferenceId INT NULL,
+                        SourceLineId INT NULL,
                         UnitCost DECIMAL(18,2) NULL,
                         Date datetime(6) NOT NULL,
                         Notes VARCHAR(400) NULL,
@@ -2152,6 +2153,91 @@ namespace ISPSystem.Data
                 AddGoodsCurrencyColumn("Purchases", "Currency");
                 AddGoodsCurrencyColumn("ClientOrders", "Currency");
                 AddGoodsCurrencyColumn("Quotations", "Currency");
+
+                // ===== الكميةُ عشريةٌ: الرفُّ يُباع بالكسرِ =====
+                // سطرُ الفاتورةِ decimal(18,3) منذُ وُلِدَ، والرفُّ خلفَهُ INT: ٢٫٤ مِترٍ
+                // تُحاسَبُ في الإيرادِ ٢٫٤ وتُخرَجُ من السجلِ ٢، فينشأُ فارقٌ بينَ ما بِيعَ
+                // وما نقصَ لا يشرحُهُ سطرٌ ولا حركةٌ — وهو أوّلُ ما ينكسرُ في سؤالِ
+                // «رصيدُ كلِّ يومٍ». التوسيعُ إلى DECIMAL(18,3) لا يُبدّلُ رقماً قائماً
+                // (٣٨٠٤ تبقى ٣٨٠٤٫٠٠٠) بل يفتحُ القوسَ للكسرِ، ولا يسري إلا على عمودٍ
+                // نوعُهُ صحيحٌ الآنَ، فمن وسَّعَتِهِ يدٌ قبلُ يُترَكُ وما هو عليه.
+                void WidenQuantityColumn(string table, string column)
+                {
+                    if (!TableExists(table) || !ColumnExists(table, column)) return;
+
+                    cmd.CommandText = @"SELECT DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT
+                        FROM information_schema.columns
+                        WHERE table_schema = DATABASE() AND table_name = @t AND column_name = @c";
+                    cmd.Parameters.Clear();
+                    var tP = cmd.CreateParameter(); tP.ParameterName = "t"; tP.Value = table; cmd.Parameters.Add(tP);
+                    var cP = cmd.CreateParameter(); cP.ParameterName = "c"; cP.Value = column; cmd.Parameters.Add(cP);
+
+                    string dataType, nullable;
+                    object defaultValue;
+                    using (var rdr = cmd.ExecuteReader())
+                    {
+                        if (!rdr.Read()) return;
+                        dataType = rdr.GetValue(0)?.ToString();
+                        nullable = rdr.GetValue(1)?.ToString();
+                        defaultValue = rdr.IsDBNull(2) ? null : rdr.GetValue(2);
+                    }
+
+                    if (dataType != "tinyint" && dataType != "smallint" && dataType != "mediumint"
+                        && dataType != "int" && dataType != "bigint")
+                        return;
+
+                    // الفراغُ يُبقي العمودَ NOT NULL كما كانَ، فالكميةُ لا تُترَكُ بلا رقمٍ
+                    // لأنَّ «لا شيءَ» في السجلِ تُقرَأُ صِفراً في كلِّ معادلةِ تسويةٍ بعدها.
+                    var def = nullable == "YES" ? "NULL" : "NOT NULL";
+                    if (defaultValue != null)
+                        def += $" DEFAULT {(int.TryParse(defaultValue.ToString(), out _) ? defaultValue.ToString() : "'" + defaultValue + "'")}";
+
+                    Exec($"ALTER TABLE `{table}` MODIFY COLUMN `{column}` DECIMAL(18,3) {def}");
+                }
+
+                WidenQuantityColumn("Products", "Quantity");
+                WidenQuantityColumn("ProductStocks", "Quantity");
+                WidenQuantityColumn("MaterialMovements", "Quantity");
+                WidenQuantityColumn("MaterialMovements", "BalanceAfter");
+                WidenQuantityColumn("Sales", "Quantity");
+                WidenQuantityColumn("Purchases", "Quantity");
+
+                if (TableExists("MaterialMovements") && !ColumnExists("MaterialMovements", "SourceLineId"))
+                    Exec("ALTER TABLE `MaterialMovements` ADD COLUMN `SourceLineId` INT NULL");
+
+                // حركةٌ واحدةٌ لكلِّ سطرِ مستندٍ على كلِّ رفٍّ: تكرارُ الترحيلِ هو الخطرُ
+                // الأكبرُ في التسويةِ التاريخية، فإعادةُ استيرادِ ملفٍّ أو ضغطٌ مزدوجٌ كانَ
+                // يكتبُ حركةً ثانيةً باسمِ المرجعِ نفسِهِ فينقصُ المخزونُ مرتينَ بينما
+                // الفاتورةُ نفسُها محميّةٌ برقْمِها الفريد. السطرُ لا الرأسُ هو الحدُّ:
+                // فاتورةٌ فيها المادةُ مرّتينِ سطرانِ مشروعانِ، فمرجعُ الرأسِ وحدَهُ كانَ
+                // يرفضُ فاتورةً صحيحة. NULL يبقى متكرراً بلا حدٍّ في فهرسِ MySQL الفريد،
+                // فتحركاتُ «Manual» والجردُ بلا سطرٍ لا تُقصى. قبلَ الإنشاءِ تُعَدُّ
+                // التكراراتُ: إن وُجِدَت يُسعَّلُ العطلُ ويؤجَّلُ الفهرسُ، فإقلاعُ النظامِ
+                // لا يقفُ على دفترٍ فيه صدعٌ من قبلُ.
+                if (TableExists("MaterialMovements") && !IndexExists("MaterialMovements", "UX_MaterialMovements_Posting"))
+                {
+                    cmd.CommandText = @"SELECT COUNT(*) FROM (
+                        SELECT ReferenceType, ReferenceId, SourceLineId, WarehouseId, Direction
+                        FROM MaterialMovements
+                        WHERE ReferenceId IS NOT NULL AND SourceLineId IS NOT NULL
+                        GROUP BY ReferenceType, ReferenceId, SourceLineId, WarehouseId, Direction
+                        HAVING COUNT(*) > 1) AS dups";
+                    cmd.Parameters.Clear();
+                    var movementDups = Convert.ToInt32(cmd.ExecuteScalar());
+                    if (movementDups == 0)
+                    {
+                        Exec("CREATE UNIQUE INDEX UX_MaterialMovements_Posting ON MaterialMovements " +
+                             "(ReferenceType, ReferenceId, SourceLineId, " +
+                             Indexed("MaterialMovements", "WarehouseId") + ", " +
+                             Indexed("MaterialMovements", "Direction") + ")");
+                    }
+                    else
+                    {
+                        Fail("CREATE UNIQUE INDEX UX_MaterialMovements_Posting skipped",
+                            new InvalidOperationException(
+                                $"{movementDups} سطرُ مستندٍ له أكثرُ من حركةٍ على الرفِّ نفسِهِ في MaterialMovements — الفهرسُ الفريدُ مؤجَّلٌ حتى تُصحَّحَ السجلات"));
+                    }
+                }
 
                 // ===== لقطةُ السطرِ: ما وُقّعَ عليهِ لا ما يوازيهِ اليومُ =====
                 // الرأسُ يحفظُ سعرَ صرفِهِ منذُ فصلِ العملتين، أمّا السطرُ ففارغٌ: بطاقةٌ

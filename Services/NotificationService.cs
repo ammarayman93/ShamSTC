@@ -89,7 +89,7 @@ namespace ISPSystem.Services
     {
         public int ProductId { get; set; }
         public string ProductName { get; set; }
-        public int CurrentStock { get; set; }
+        public decimal CurrentStock { get; set; }
         public int Threshold { get; set; }
     }
 }

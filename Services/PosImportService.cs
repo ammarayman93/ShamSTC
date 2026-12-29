@@ -163,7 +163,7 @@ namespace ISPSystem.Services
                         Barcode = Text(rd, map, "Barcode"),
                         Cost = Number(rd, map, "PurchasePrice", result),
                         Price = Number(rd, map, "SalePrice", result),
-                        Stock = (int)Math.Round(Number(rd, map, "StockQuantity", result)),
+                        Stock = Math.Round(Number(rd, map, "StockQuantity", result), 3),
                         MinAlert = (int?)OptionalNumber(rd, map, "MinAlertLevel", result),
                         Description = Text(rd, map, "Description"),
                         PosId = result.HasImagesTable ? Text(rd, map, "Id") : null,
@@ -537,7 +537,7 @@ namespace ISPSystem.Services
     {
         public int Id;
         public string Name;
-        public int Stock;
+        public decimal Stock;
         public decimal Price;
         public bool Disabled;
     }

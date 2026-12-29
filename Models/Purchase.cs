@@ -11,7 +11,9 @@ namespace ISPSystem.Models
         public string ProductName { get; set; }
         public string ModelNumber { get; set; }
 
-        public int Quantity { get; set; }
+        /// <summary>يجري مع سطرِ فاتورةِ الشراءِ والحركةِ المخزنيةِ رقمٌ واحدٌ، وإلّا
+        /// صارَ الفارقُ بينَ ما دُفِعَ وما دخلَ الرفَّ لا يشرحُهُ سطرٌ.</summary>
+        public decimal Quantity { get; set; }
         public decimal CostPerUnit { get; set; }
         public decimal Total { get; set; }
 

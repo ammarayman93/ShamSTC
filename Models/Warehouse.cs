@@ -45,7 +45,7 @@ namespace ISPSystem.Models
         public int WarehouseId { get; set; }
         public Warehouse Warehouse { get; set; }
 
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
 
         public DateTime UpdatedAt { get; set; } = DateTime.Now;
     }
@@ -69,10 +69,10 @@ namespace ISPSystem.Models
         public string Direction { get; set; }
 
         /// <summary>مقدارٌ موجب دائماً؛ الاتجاه هو ما يفرّقه.</summary>
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
 
         /// <summary>كمية المادة في هذا المستودع بعد الحركة.</summary>
-        public int BalanceAfter { get; set; }
+        public decimal BalanceAfter { get; set; }
 
         /// <summary>
         /// Purchase, PurchaseInvoice, Sale, SalesInvoice, Adjust, Transfer,
@@ -81,6 +81,13 @@ namespace ISPSystem.Models
         public string ReferenceType { get; set; }
 
         public int? ReferenceId { get; set; }
+
+        /// <summary>
+        /// سطرُ الوثيقةِ صاحبِ هذه الحركةِ (سطرُ فاتورةٍ أو سطرُ استيراد). لا مرجعَ الرأسِ
+        /// وحدهُ يمنعُ التكرارَ: فاتورةٌ فيها المادةُ نفسُها مرّتينَ سطرانِ لا حركةٌ واحدةٌ
+        /// مكرّرة، والفاصلُ بينهما هو هذا المعرّفُ لا غير.
+        /// </summary>
+        public int? SourceLineId { get; set; }
 
         /// <summary>تكلفة الوحدة وقت الحركة، لتُقرأ قيمة المخزون لاحقاً بلا تخمين.</summary>
         public decimal? UnitCost { get; set; }

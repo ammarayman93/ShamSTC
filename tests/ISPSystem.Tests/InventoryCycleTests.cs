@@ -212,7 +212,7 @@ public class InventoryCycleTests
                 .OrderBy(m => m.Id)
                 .ToListAsync();
             Assert.Equal(new[] { "Out", "In" }, moved.Select(m => m.Direction));
-            Assert.Equal(new[] { 5, 4 }, moved.Select(m => m.BalanceAfter));
+            Assert.Equal(new[] { 5m, 4m }, moved.Select(m => m.BalanceAfter));
         }
 
         await using (var context = db.CreateContext())
@@ -330,7 +330,7 @@ public class InventoryCycleTests
 
         // صافيُ السجلِ قبلَ الترميمِ هو الشاهدُ الذي يجبُ ألّا يتغيّر: الانحرافُ في الرفِّ
         // وحده، فلا يبرّرُ تحريكُ البطاقةِ أن تدخلَ البضاعةُ أو تخرجَ مرةً أخرى.
-        int netBefore;
+        decimal netBefore;
         await using (var witness = db.CreateContext())
             netBefore = await LedgerNetAsync(witness, productId);
 
@@ -376,7 +376,7 @@ public class InventoryCycleTests
         }
     }
 
-    private static async Task<int> LedgerNetAsync(AppDbContext context, int productId)
+    private static async Task<decimal> LedgerNetAsync(AppDbContext context, int productId)
     {
         var rows = await context.MaterialMovements.AsNoTracking()
             .Where(m => m.ProductId == productId)

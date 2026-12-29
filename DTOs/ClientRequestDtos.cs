@@ -200,7 +200,7 @@ namespace ISPSystem.DTOs
         public decimal LineTotal { get; set; }
 
         /// <summary>المتوفر لحظة العرض، ليعرف الموظف سبب تعذّر التحويل قبل أن يضغط.</summary>
-        public int? Available { get; set; }
+        public decimal? Available { get; set; }
     }
 
     public class InstallationSummaryDto

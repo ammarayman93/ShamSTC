@@ -37,8 +37,8 @@ namespace ISPSystem.DTOs
         [StringLength(8)]
         public string PriceCurrency { get; set; }
 
-        [Range(0, int.MaxValue)]
-        public int Quantity { get; set; }
+        [Range(0, double.MaxValue)]
+        public decimal Quantity { get; set; }
 
         public int? MinStockAlert { get; set; } = 5;
 
@@ -117,7 +117,7 @@ namespace ISPSystem.DTOs
     public class AdjustStockDto
     {
         /// <summary>الكمية الجديدة المطلقة أو الفرق حسب Mode</summary>
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
 
         /// <summary>Set = تعيين | Add = إضافة | Subtract = طرح</summary>
         public string Mode { get; set; } = "Set";
@@ -158,13 +158,13 @@ namespace ISPSystem.DTOs
         /// false = آخرُ سعرٍ كُتِبَ دولارًا صريحًا. null = لم تلمسْهُ يدٌ من قبلُ.</summary>
         public bool? PriceManualOverride { get; set; }
 
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
 
         /// <summary>
         /// رصيدُ المادة على الرفّ المطلوب. يبقى null حين لم تُطلب قائمةٌ بمستودعٍ
         /// بعينه: صفرٌ بلا مستودع يعني «لا شيء في اللاشيء»، والعرضُ يفرّق بينهما.
         /// </summary>
-        public int? WarehouseQuantity { get; set; }
+        public decimal? WarehouseQuantity { get; set; }
 
         public int? MinStockAlert { get; set; }
         public bool IsLowStock { get; set; }
@@ -196,7 +196,7 @@ namespace ISPSystem.DTOs
         public string Name { get; set; }
         public string Barcode { get; set; }
         public decimal SellPrice { get; set; }
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
         public bool IsActive { get; set; }
 
         /// <summary>true = الرقم وُلّد الآن، false = كان مسجَّلاً على البطاقة.</summary>

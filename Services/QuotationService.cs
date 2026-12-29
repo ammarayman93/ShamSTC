@@ -97,7 +97,7 @@ namespace ISPSystem.Services
 
             var ids = q.Items.Where(i => i.ProductId.HasValue).Select(i => i.ProductId.Value).ToList();
             var stock = ids.Count == 0
-                ? new Dictionary<int, int>()
+                ? new Dictionary<int, decimal>()
                 : await _context.Products.AsNoTracking()
                     .Where(p => ids.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Quantity);
 
@@ -327,7 +327,7 @@ namespace ISPSystem.Services
             return true;
         }
 
-        private QuotationDetailDto Map(Quotation q, Dictionary<int, int> stock)
+        private QuotationDetailDto Map(Quotation q, Dictionary<int, decimal> stock)
         {
             return new QuotationDetailDto
             {
@@ -360,7 +360,7 @@ namespace ISPSystem.Services
                     Quantity = i.Quantity,
                     UnitPrice = i.UnitPrice,
                     LineTotal = i.LineTotal,
-                    Available = i.ProductId.HasValue ? stock.GetValueOrDefault(i.ProductId.Value) : (int?)null,
+                    Available = i.ProductId.HasValue ? stock.GetValueOrDefault(i.ProductId.Value) : (decimal?)null,
                 }).ToList(),
             };
         }

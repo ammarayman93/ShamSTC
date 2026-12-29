@@ -153,6 +153,7 @@ namespace ISPSystem.Services
                 decimal subTotal = 0;
                 var products = await LoadProductsAsync(dto.Items.Select(l => l.ProductId));
                 var received = new List<MaterialMovement>();
+                var receivedByLine = new List<(PurchaseInvoiceItem Item, List<MaterialMovement> Movements)>();
 
                 // كلُّ سطرٍ يُحمَّلُ اسمُهُ قبلَ أيِّ حسابٍ: مادةٌ مفقودةٌ تُسمّى مفقودةً،
                 // لا «لا سعرَ صرفٍ» لأنَّ حاجزَ العملةِ قرأَ ما وُجدَ دونَ ما طُلبَ.
@@ -189,40 +190,44 @@ namespace ISPSystem.Services
                 {
                     var product = products[line.ProductId];
 
-                    var lineTotal = Math.Round(line.Quantity * line.UnitCost, 2);
+                    // رقمٌ واحدٌ للكميةِ في السطرِ والإيرادِ والحركةِ، مُقرَّبٌ إلى اتّساعِ
+                    // العمودِ: من قُرِّبَ في مكانٍ غيرَ ما قُرِّبَ في آخرِ صارَ بينَ ما
+                    // دُفِعَ لهُ وما دخلَ الرفَّ فارقٌ لا يشرحُهُ سطرٌ.
+                    var qty = Math.Round(line.Quantity, 3);
+                    var lineTotal = Math.Round(qty * line.UnitCost, 2);
                     subTotal += lineTotal;
 
-                    items.Add(new PurchaseInvoiceItem
+                    var item = new PurchaseInvoiceItem
                     {
                         ProductId = product.Id,
                         ProductName = product.Name,
                         ProductCode = product.Code,
-                        Quantity = line.Quantity,
+                        Quantity = qty,
                         UnitCost = line.UnitCost,
                         LineTotal = lineTotal
-                    });
-
-                    // زيادة المخزون
-                    var qtyInt = (int)Math.Round(line.Quantity);
+                    };
+                    items.Add(item);
 
                     // المتوسط المرجّح يُحسب قبل زيادة الكمية: product.Quantity هو الوزن
                     // القديم، وبعدها يصير الجمع مضاعفاً والوسط مائلاً.
                     // والرقمُ بعملةِ البطاقةِ: المستندُ كلُّهُ على عملتِها (حاجزُها أعلاهَ)
                     // وسعرُهُ هو المُجمَّدُ على السطرِ، فوعاءُ المتوسطِ رقمٌ واحدٌ لا رقمَانِ.
-                    AccountingService.ApplyReceiptCost(product, qtyInt, line.UnitCost, currency, rate);
+                    AccountingService.ApplyReceiptCost(product, qty, line.UnitCost, currency, rate);
 
-                    received.AddRange(await _stock.PostAsync(new StockPosting
+                    var movements = await _stock.PostAsync(new StockPosting
                     {
                         Product = product,
                         WarehouseId = warehouseId,
                         Direction = "In",
-                        Quantity = qtyInt,
+                        Quantity = qty,
                         ReferenceType = "PurchaseInvoice",
                         UnitCost = line.UnitCost,
                         Notes = $"بند فاتورة مشتريات {dto.SupplierName?.Trim()}",
                         UserId = userId,
                         EnforceAvailability = false,
-                    }));
+                    });
+                    received.AddRange(movements);
+                    receivedByLine.Add((item, movements));
 
                     // سجل Purchase القديم للتوافق مع الشاشات القديمة
                     _context.Purchases.Add(new Purchase
@@ -230,7 +235,7 @@ namespace ISPSystem.Services
                         ProductId = product.Id,
                         ProductName = product.Name,
                         ModelNumber = product.ModelNumber,
-                        Quantity = qtyInt,
+                        Quantity = qty,
                         CostPerUnit = line.UnitCost,
                         Total = lineTotal,
                         Supplier = dto.SupplierName,
@@ -325,6 +330,8 @@ namespace ISPSystem.Services
                 if (received.Count > 0)
                 {
                     StockService.StampReference(received, invoice.Id);
+                    foreach (var (item, movements) in receivedByLine)
+                        StockService.StampSourceLine(movements, item.Id);
                     await _context.SaveChangesAsync();
                 }
 
@@ -418,7 +425,7 @@ namespace ISPSystem.Services
                 {
                     if (products.TryGetValue(line.ProductId, out var product))
                     {
-                        var q = (int)Math.Round(line.Quantity);
+                        var q = Math.Round(line.Quantity, 3);
                         if (q <= 0) continue;
 
                         // الحركة المعاكسة لا سطرٌ ناقص من البطاقة: ما رجع فعلياً هو ما

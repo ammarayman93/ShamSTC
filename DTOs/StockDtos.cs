@@ -19,7 +19,9 @@ namespace ISPSystem.DTOs
 
         /// <summary>عدد المواد التي لها رصيد في هذا المستودع.</summary>
         public int ProductCount { get; set; }
-        public int TotalUnits { get; set; }
+
+        /// <summary>مجموع الوحدات على الرفّ — عشريةٌ لأنَّ الرفَّ يُباع بالكسرِ.</summary>
+        public decimal TotalUnits { get; set; }
 
         /// <summary>قيمة المخزون بسعر التكلفة، لتُقرأ من الشاشة لا من تقرير.</summary>
         public decimal StockValue { get; set; }
@@ -53,7 +55,7 @@ namespace ISPSystem.DTOs
     {
         public int WarehouseId { get; set; }
         public string WarehouseName { get; set; }
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
     }
 
     public class StockLineDto
@@ -66,7 +68,7 @@ namespace ISPSystem.DTOs
         public bool HasImage { get; set; }
 
         /// <summary>الكمية في بطاقة المادة — الإجمالي عبر كل المستودعات.</summary>
-        public int Total { get; set; }
+        public decimal Total { get; set; }
 
         public int? MinStockAlert { get; set; }
         public bool IsLowStock { get; set; }
@@ -77,7 +79,7 @@ namespace ISPSystem.DTOs
         public string PriceCurrency { get; set; }
 
         /// <summary>مجموع أرصدة المستودعات. يختلف عن Total عند انحرافٍ لم يُردَم بعد.</summary>
-        public int Allocated { get; set; }
+        public decimal Allocated { get; set; }
 
         public bool HasDrift { get; set; }
         public List<WarehouseQtyDto> Stocks { get; set; } = new();
@@ -95,8 +97,8 @@ namespace ISPSystem.DTOs
         public int WarehouseId { get; set; }
         public string WarehouseName { get; set; }
         public string Direction { get; set; }
-        public int Quantity { get; set; }
-        public int BalanceAfter { get; set; }
+        public decimal Quantity { get; set; }
+        public decimal BalanceAfter { get; set; }
         public string ReferenceType { get; set; }
 
         /// <summary>عربي مختصر يُطبع بدل الرمز التقني.</summary>
@@ -123,7 +125,7 @@ namespace ISPSystem.DTOs
         /// <summary>In | Out</summary>
         public string Direction { get; set; } = "In";
 
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
         public decimal? UnitCost { get; set; }
         public string Notes { get; set; }
     }
@@ -133,7 +135,7 @@ namespace ISPSystem.DTOs
     public class TransferLineDto
     {
         public int ProductId { get; set; }
-        public int Quantity { get; set; }
+        public decimal Quantity { get; set; }
     }
 
     public class TransferStockDto
@@ -161,7 +163,7 @@ namespace ISPSystem.DTOs
 
         /// <summary>عدد الأسطر المنقولة ومجموع الوحدات.</summary>
         public int LineCount { get; set; }
-        public int TotalUnits { get; set; }
+        public decimal TotalUnits { get; set; }
         public List<MovementDto> Movements { get; set; } = new();
     }
 
@@ -174,16 +176,16 @@ namespace ISPSystem.DTOs
         public string ProductName { get; set; }
 
         /// <summary>الكمية في بطاقة المادة — ما تبيعه الشاشة.</summary>
-        public int CardQuantity { get; set; }
+        public decimal CardQuantity { get; set; }
 
         /// <summary>مجموع الأرصدة في المستودعات.</summary>
-        public int Allocated { get; set; }
+        public decimal Allocated { get; set; }
 
         /// <summary>وارد السجل ناقص صادره.</summary>
-        public int LedgerNet { get; set; }
+        public decimal LedgerNet { get; set; }
 
-        public int StockGap { get; set; }
-        public int LedgerGap { get; set; }
+        public decimal StockGap { get; set; }
+        public decimal LedgerGap { get; set; }
     }
 
     public class ReconcileReport

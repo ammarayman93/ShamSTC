@@ -13,7 +13,7 @@ namespace ISPSystem.DTOs
         public string Barcode { get; set; }
         public decimal Cost { get; set; }
         public decimal Price { get; set; }
-        public int Stock { get; set; }
+        public decimal Stock { get; set; }
         public int? MinAlert { get; set; }
         public string Description { get; set; }
 
@@ -22,7 +22,7 @@ namespace ISPSystem.DTOs
         public string Reason { get; set; }
 
         public int? MatchedId { get; set; }
-        public int? OldStock { get; set; }
+        public decimal? OldStock { get; set; }
         public decimal? OldPrice { get; set; }
 
         public int ImageBytes { get; set; }
