@@ -124,7 +124,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(79, doors.Length);
+        Assert.Equal(84, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;

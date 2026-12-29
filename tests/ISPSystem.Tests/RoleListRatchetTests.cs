@@ -91,17 +91,21 @@ public sealed class RoleListRatchetTests
     /// ومزامنةُ NAS) وستةٌ في «MikroTikDiscoveryController» (مسحٌ وفحصٌ وسطرٌ يدويٌّ
     /// وتجاهلٌ وإرجاعٌ وتسجيلٌ). كلُّها كانَ نصَّ «Admin» وحدَهُ، فكلُّ رمزٍ لا قالبَ
     /// لهُ، والمنحُ ثابتٌ على مئةٍ وخمسةٍ وعشرينَ. سبعةٌ وخمسونَ في سبعةٍ وثلاثينَ ملفًا.
+    ///
+    /// ثمَّ م٣ من #422 (٢٠٢٦-١٢-٣٠): خمسةُ أبوابٍ تُلامِسُ الراوترَ مباشرةً — ثلاثةٌ
+    /// لقالبِ التجهيزِ (حفظٌ وحذفٌ ودفعٌ إلى جهازٍ حيٍّ) واثنانِ في «MikroTikController»
+    /// (حذفُ حسابِ مشتركٍ من الراوترِ، وصفُّ سرعةٍ جديدٌ فيه). كانَ كلُّها «Admin» وحدَهُ
+    /// فصارَ خمسةَ رموزٍ لا قالبَ لهُا، والمنحُ ثابتٌ كما هو. اثنانِ وخمسونَ في
+    /// خمسةٍ وثلاثينَ ملفًا (خرجَ «MikroTikProfilesController» من الجدولِ لا من البابِ).
     /// </summary>
-    private const int LiteralRoleListsTotal = 57;
+    private const int LiteralRoleListsTotal = 52;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
         ["ClientsController.cs"] = 8,
-        ["MikroTikController.cs"] = 2,
         ["MaterialsController.cs"] = 4,
         ["ProductsController.cs"] = 3,
-        ["MikroTikProfilesController.cs"] = 3,
         ["FinancialController.cs"] = 1,
         ["ExpensesController.cs"] = 1,
         ["AccountsController.cs"] = 1,
@@ -505,7 +509,8 @@ public sealed class RoleListRatchetTests
 
         // سبعةُ أبوابِ مشتركٍ كانتْ نصَّ «Admin,Support»: رمزٌ جديدٌ لا يملِكُهُ إلا الدعمُ
         // مع الإدارةِ المتجاوزةِ، فلا يدً تُفتَحُ ولا يدً تُخرَجُ. الحذفُ (DeleteUser)
-        // وتعريفُ الباقةِ (AddProfile) بقيا «Admin»: لا قالبَ يملِكُ رمزًا يساويها.
+        // وتعريفُ الباقةِ (AddProfile) بقيا «Admin» يومَها ثمَّ تحوَّلا في م٣ من #422
+        // برمزَينِ لا قالبَ لهُما — لأنَّ محوَ المشتركِ من الراوترِ ليس تصحيحَ بطاقةٍ.
         new("MikroTikController.cs", "method:DisableUser", "Admin,Support", "mikrotik.subscriber.manage"),
         new("MikroTikController.cs", "method:EnableUser", "Admin,Support", "mikrotik.subscriber.manage"),
         new("MikroTikController.cs", "method:AddUser", "Admin,Support", "mikrotik.subscriber.manage"),
@@ -571,12 +576,26 @@ public sealed class RoleListRatchetTests
         new("MikroTikDiscoveryController.cs", "method:Ignore", "Admin", "mikrotik.discovery.ignore"),
         new("MikroTikDiscoveryController.cs", "method:Restore", "Admin", "mikrotik.discovery.restore"),
         new("MikroTikDiscoveryController.cs", "method:Register", "Admin", "mikrotik.discovery.register"),
+
+        // ===== م٣ من #422 (٢٠٢٦-١٢-٣٠): قالبُ التجهيزِ والراوترُ مباشرةً =====
+        //
+        // خمسةُ أبوابٍ كانتِ الإدارةَ وحدَها، فخمسةُ رموزٍ لا قالبَ يملِكُها. القالبُ
+        // ثلاثتُها على حدةٍ لأنَّ الخطرَ فيها ثلاثُ درجاتٍ: الحفظُ نصٌّ في جدولٍ، والحذفُ
+        // سطرٌ يخرجُ، والدفعُ أوامرُ تُنفَّذُ على جهازٍ حيٍّ يجرُّ خلفَهُ مشتركينَ.
+        new("MikroTikProfilesController.cs", "method:Save", "Admin", "mikrotik.profile.save"),
+        new("MikroTikProfilesController.cs", "method:Delete", "Admin", "mikrotik.profile.delete"),
+        new("MikroTikProfilesController.cs", "method:Apply", "Admin", "mikrotik.profile.apply"),
+
+        // حذفُ المشتركِ من الراوترِ أعمقُ من فصلِ جلستِهِ: الفصلُ يُعيدُهُ الطلبُ، والحذفُ
+        // يُمحو السطرَ الذي يقرَأُراهُ RADIUS. وصفُّ السرعةِ يقرِّرُ سقفَ من يقرَأُهُ.
+        new("MikroTikController.cs", "method:DeleteUser", "Admin", "mikrotik.subscriber.delete"),
+        new("MikroTikController.cs", "method:AddProfile", "Admin", "mikrotik.ppp.profile.create"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheSeventyNineApprovedDoors()
+    public void ConversionLedger_IsTheEightyFourApprovedDoors()
     {
-        Assert.Equal(79, LedgerDoors.Length);
+        Assert.Equal(84, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
@@ -588,7 +607,8 @@ public sealed class RoleListRatchetTests
                 "mikrotik.device.tower.adopt", "mikrotik.device.update", "mikrotik.discovery.ignore",
                 "mikrotik.discovery.manual.add", "mikrotik.discovery.probe", "mikrotik.discovery.register",
                 "mikrotik.discovery.restore", "mikrotik.discovery.sweep", "mikrotik.nas.sync",
-                "mikrotik.subscriber.manage",
+                "mikrotik.ppp.profile.create", "mikrotik.profile.apply", "mikrotik.profile.delete",
+                "mikrotik.profile.save", "mikrotik.subscriber.delete", "mikrotik.subscriber.manage",
                 "payments.view", "plans.manage", "purchases.manage", "quotations.manage",
                 "radius.auth.probe", "radius.connection.test", "radius.policy.apply", "radius.policy.view",
                 "radius.reconcile.apply", "radius.reconcile.view", "radius.stale.close", "radius.stale.view",
