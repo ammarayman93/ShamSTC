@@ -97,13 +97,23 @@ public sealed class RoleListRatchetTests
     /// (حذفُ حسابِ مشتركٍ من الراوترِ، وصفُّ سرعةٍ جديدٌ فيه). كانَ كلُّها «Admin» وحدَهُ
     /// فصارَ خمسةَ رموزٍ لا قالبَ لهُا، والمنحُ ثابتٌ كما هو. اثنانِ وخمسونَ في
     /// خمسةٍ وثلاثينَ ملفًا (خرجَ «MikroTikProfilesController» من الجدولِ لا من البابِ).
+    ///
+    /// ثمَّ م٤ من #422 (٢٠٢٦-١٢-٣٠): خمسةُ أبوابَ للعميلِ في «ClientsController» — أربعةٌ
+    /// نصُّها «Admin,Employee» (ترشيحُ المعرّفاتِ، وإسنادُ المركزِ لمجموعةٍ، وتاريخا
+    /// الاشتراكِ، وإصدارُ كلمةِ مرورٍ جديدةٍ) وواحدٌ «Admin» وحدَهُ (الضبطُ اليدويُّ للسرِّ).
+    /// فخمسةُ رموزٍ: أربعةٌ تُمنَحُ لقالبِ الموظفِ وحدَهُ لأنَّهُ كانَ داخلَ البابِ نصًّا،
+    /// وخامسٌ لا قالبَ لهُ. والمنحُ 125 ← 129 سطرًا، زيادةٌ تقابلُ أربعةَ أبوابٍ لا
+    /// بابًا جديدًا. سبعٌ وأربعونَ قائمةً في خمسةٍ وثلاثينَ ملفًا، وبقيَتْ ثلاثُ قوائمَ في
+    /// الملفِ كلُّها مزدوجةَ الحرسِ: Update برمزِ «clients.edit»، وUpdateSpeed برمزِ
+    /// «clients.speed»، وGetPassword برمزِ «clients.password.view» — والقوائمُ الثلاثُ
+    /// أضيقُ من منحِ رمزِها، فتُرِكَتْ حاجزًا ثانيًا يقرَأُهُ «DoubleGuardedDoors».
     /// </summary>
-    private const int LiteralRoleListsTotal = 52;
+    private const int LiteralRoleListsTotal = 47;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
-        ["ClientsController.cs"] = 8,
+        ["ClientsController.cs"] = 3,
         ["MaterialsController.cs"] = 4,
         ["ProductsController.cs"] = 3,
         ["FinancialController.cs"] = 1,
@@ -221,7 +231,7 @@ public sealed class RoleListRatchetTests
     /// (رمزُ «users.manage» + سمةُ الإدارةِ)، لأنَّ موظفًا بالرمزِ كانَ يستطيعُ أن يمنحَ نفسَهُ أيَّ
     /// كودٍ في الكتالوجِ — ومن يكتبُ قالبَ دورٍ يكتبُهُ لكلِّ حاملٍ لا لصاحبِهِ وحدَهُ.
     ///
-    /// والسبعةُ الباقيةُ بقيتْ مزدوجةً لأنَّ القياسَ منعَ حذفَها لا لأنَّ القياسَ لم
+    /// والعشرةُ الباقيةُ بقيتْ مزدوجةً لأنَّ القياسَ منعَ حذفَها لا لأنَّ القياسَ لم
     /// يقرأْها، وهيَ وجهُ السجلِّ المعكوسُ: بابٌ فيهِ رمزٌ وقائمةٌ معًا، والقائمةُ أضيقُ
     /// أو البابُ أوسعُ من قائمةٍ واحدةٍ —
     ///  • «Payments/Pay»: رمزُهُ «payments.create» تحمِلُهُ بوابةٌ في
@@ -240,6 +250,13 @@ public sealed class RoleListRatchetTests
     ///  • «Tickets/UpdateStatus» (الطورُ ٥): قائمةُ البابِ «Admin,Support» و«tickets.manage»
     ///    بيدِ الموظفِ مع الدعمِ لأنَّهُ يخدمُ الشاشةَ كلَّها، فالتحويلُ وحدهُ كانَ يجعلُ
     ///    الموظفَ يُقفلُ تذكرةً لم يكنْ يقفلُها.
+    ///  • «Clients/Update» (م٤ من #422): البابُ «Admin,Employee» و«clients.edit» بيدِ الدعمِ
+    ///    معهُ لأنَّ التعليقَ والتفعيلَ يخدمانِ الشاشةَ نفسَها، فنزْعُ القائمةِ كانَ يفتحُ
+    ///    تعديلَ بطاقةِ المشتركِ ويدًا لم تسمِّها القائمةُ يومَ القرارِ.
+    ///  • «Clients/UpdateSpeed»: البابُ «Admin» وحدَهُ و«clients.speed» في قالبَيِ الموظفِ
+    ///    والدعمِ — التحويلُ وحدهُ كانَ يقلبُ بابَ رفعِ السرعةِ من الإدارةِ إلى النافذةِ.
+    ///  • «Subscriptions/GetAll»: قائمةُ البابِ «Admin,Support,Accountant» و«subscriptions.view»
+    ///    يقرعُ بهِ الموظفُ شاشةَ العميلِ، فنزْعُ القائمةِ كانَ يوسّعُ القراءةَ الرابعةَ.
     /// لا يمسُّها تحويلٌ ولا «تنظيفٌ»، وهيَ خارجَ سجلِّ التحويلِ لأنَّ حارسَ السجلِّ يطلبُ
     /// بابًا بلا قائمةَ، ولأنَّ مصفوفةَ التكافؤِ الحيَّةِ تشتقُّ أصحابَ الرمزِ من قوائمِ
     /// السجلِّ فلو دخلَتْ لانتظرَتْ من القاعدةِ منحًا لا يملكُهُ صاحبُهُ.
@@ -254,6 +271,9 @@ public sealed class RoleListRatchetTests
     [InlineData("CashBoxesController.cs", "AuditBalances", "Admin", "cashboxes.manage")]
     [InlineData("SubscriptionsController.cs", "NormalizeExpiryTime", "Admin", "subscriptions.edit")]
     [InlineData("ClientsController.cs", "GetPassword", "Admin", "clients.password.view")]
+    [InlineData("ClientsController.cs", "Update", "Admin,Employee", "clients.edit")]
+    [InlineData("ClientsController.cs", "UpdateSpeed", "Admin", "clients.speed")]
+    [InlineData("SubscriptionsController.cs", "GetAll", "Admin,Support,Accountant", "subscriptions.view")]
     [InlineData("TicketsController.cs", "UpdateStatus", "Admin,Support", "tickets.manage")]
     public void DoubleGuardedDoors_KeepBothTheCodeAndTheRecordedRoles(string file, string action, string roles, string code)
     {
@@ -321,7 +341,7 @@ public sealed class RoleListRatchetTests
     private static readonly string[] ApprovedTemplates = { "Employee", "Support", "Accountant", "Technician", "SalesPerson" };
 
     /// <summary>
-    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٥ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
+    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٩ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
     /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ ثمانيةُ أسطرٍ لا تاسعَ لها، كلُّها توليدٌ يقابلُ قائمةً
     /// نصيَّةً سقَطَتْ: «quotations.manage» للموظفِ و«settlements.manage» للمحاسبِ و
     /// «subscriptions.create» للدعمِ ولموظفِ المبيعاتِ و«subscriptions.edit» للدعمِ، ثمَّ
@@ -334,10 +354,14 @@ public sealed class RoleListRatchetTests
     /// الجدولُ داخليٌّ لا خاصٍّ لأنَّ ثلاثَ طبقاتٍ أخرى تقيسُ المنحَ نفسَها على قاعدةٍ رميةٍ
     /// («StaffRoleWriteDbTests»، «RoleTemplateWriteDbTests»): رقمٌ واحدٌ للقرارِ، لا خمسةُ
     /// أرقامٍ تتحرَّكُ باليدِ وتتباعدُ في الالتزامِ التاليِ.
+    /// ثمَّ م٤ من #422 (٢٠٢٦-١٢-٣٠): الموظفُ ٣١ ← ٣٥، أربعةُ أسطرٍ لأربعةِ أبوابٍ كانَ نصُّها
+    /// يسمّي الموظفَ حرفيًّا «Admin,Employee» — ترشيحُ المعرّفاتِ، وإسنادُ المركزِ لمجموعةٍ، وتاريخا
+    /// الاشتراكِ، وإصدارُ كلمةِ السرِّ. ولا قالبًا آخرَ نالَ منهُا شيئًا، وأمَّا خامسةُ م٤
+    /// («clients.password.set») فلا قالبَ لها لأنَّ بابَها كانَ «Admin» وحدَهُ.
     /// </summary>
     internal static readonly Dictionary<string, int> GrantCountBaseline = new(StringComparer.Ordinal)
     {
-        ["Employee"] = 31,
+        ["Employee"] = 35,
         ["Support"] = 32,
         ["Accountant"] = 53,
         ["Technician"] = 7,
@@ -590,18 +614,32 @@ public sealed class RoleListRatchetTests
         // يُمحو السطرَ الذي يقرَأُراهُ RADIUS. وصفُّ السرعةِ يقرِّرُ سقفَ من يقرَأُهُ.
         new("MikroTikController.cs", "method:DeleteUser", "Admin", "mikrotik.subscriber.delete"),
         new("MikroTikController.cs", "method:AddProfile", "Admin", "mikrotik.ppp.profile.create"),
+
+        // ===== م٤ من #422 (٢٠٢٦-١٢-٣٠): خمسةُ أبوابَ للعميلِ في النافذةِ =====
+        //
+        // أربعةٌ منها كانتْ نصَّ «Admin,Employee» يسمّي يدَ النافذةِ حرفًا حرفًا، فكلُّ
+        // رمزٍ من أربعتِها مُمنَحٌ لقالبِ الموظفِ وحدَهُ: التوسيعُ ممنوعٌ والتضييقُ مثلُهُ،
+        // فلو تُرِكَتْ بلا منحٍ لخرجَتْ يدٌ كانتْ داخلَ البابِ. أمَّا الخامسُ
+        // («clients.password.set») فبابُهُ كانَ نصَّ «Admin» وحدَهُ، فرمزُهُ لا قالبَ لهُ.
+        new("ClientsController.cs", "method:GetNextIdentifiers", "Admin,Employee", "clients.identifiers.view"),
+        new("ClientsController.cs", "method:BulkAssignBranch", "Admin,Employee", "clients.branch.assign"),
+        new("ClientsController.cs", "method:UpdateSubscriptionDates", "Admin,Employee", "clients.subscription.dates"),
+        new("ClientsController.cs", "method:ResetPassword", "Admin,Employee", "clients.password.issue"),
+        new("ClientsController.cs", "method:SetPassword", "Admin", "clients.password.set"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheEightyFourApprovedDoors()
+    public void ConversionLedger_IsTheEightyNineApprovedDoors()
     {
-        Assert.Equal(84, LedgerDoors.Length);
+        Assert.Equal(89, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
                 "accounts.manage", "backup.manage", "branches.manage", "cashboxes.manage",
-                "clients.activate", "clients.create", "clients.delete", "clients.delete.permanent",
-                "clients.merge", "clients.suspend", "expenses.create", "expenses.manage",
+                "clients.activate", "clients.branch.assign", "clients.create", "clients.delete",
+                "clients.delete.permanent", "clients.identifiers.view", "clients.merge",
+                "clients.password.issue", "clients.password.set", "clients.subscription.dates",
+                "clients.suspend", "expenses.create", "expenses.manage",
                 "invoices.create", "invoices.pay",
                 "mikrotik.device.config.view", "mikrotik.device.create", "mikrotik.device.delete",
                 "mikrotik.device.tower.adopt", "mikrotik.device.update", "mikrotik.discovery.ignore",

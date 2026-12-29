@@ -120,6 +120,11 @@ public sealed class ClientPasswordSyncTests : IAsyncLifetime
         Assert.False(await radius.ChangePassword(user, "91234"));
     }
 
+    /// <summary>
+    /// الضمانُ ثلاثيٌّ بعدَ م٤ من #422: البابُ يقرَأُ «clients.password.set»، ولا قائمةَ
+    /// أدوارٍ على فعلِ الكتابةِ تُزيّنُهُ، ولا قالبَ يملِكُ الرمزَ — فاليدُ الواحدةُ هي
+    /// الإدارةُ المتجاوزةُ، كما كانَ حالُ سطرِ «Admin» الذي حلَّ الرمزُ محلَّهُ.
+    /// </summary>
     [Fact]
     public void TheExactWriteEndpoint_IsAdminOnly_AndNeverEchoesTheSecret()
     {
@@ -131,7 +136,10 @@ public sealed class ClientPasswordSyncTests : IAsyncLifetime
             ? source.IndexOf("\n        [Http", start + 10, StringComparison.Ordinal) - start
             : Math.Min(3000, source.Length - start));
 
-        OrdinalText.Has("[Authorize(Roles = \"Admin\")]", action);
+        OrdinalText.Has("[HasPermission(\"clients.password.set\")]", action);
+        OrdinalText.Lacks("Roles =", action);
+        Assert.DoesNotContain("clients.password.set",
+            RoleListRatchetTests.SeedGrants().Values.SelectMany(codes => codes), StringComparer.Ordinal);
         OrdinalText.Lacks("password = dto.Password", action);
         OrdinalText.Lacks("password = set.NewPassword", action);
         Assert.Contains("radiusUpdated = set.RadiusSynced", action,

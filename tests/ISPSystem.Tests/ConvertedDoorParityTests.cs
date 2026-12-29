@@ -50,12 +50,12 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
         { "Admin", "Employee", "Support", "Accountant", "Technician", "SalesPerson", "Supervisor" };
 
     /// <summary>
-    /// سطرُ المنحِ الخمسةُ قوالبَ يومَ القياسِ؛ زيادتُهُ اتساعٌ لا يراهُ أحدٌ. الرقمُ
-    /// انتقلَ من ١١٧ إلى ١٢٢ بدفعَةِ 4ب وحدَها، ثمَّ إلى ١٢٥ بالدفعةِ الرابعةِ: ثلاثُ منحٍ
-    /// («mikrotik.subscriber.manage» للدعمِ، و«expenses.manage» و«stock.adjust» للمحاسبِ)
-    /// تُغلِقُ أبوابًا كانتْ نصًّا — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ.
+    /// سطرُ المنحِ في القوالبِ الخمسةِ: الرقمُ يُقرَأُ من جدولِ القرارِ في
+    /// «RoleListRatchetTests» لا من نسخةٍ مستقلّةٍ هنا، لأنَّ ثلاثَ طبقاتٍ تقيسُ منحًا
+    /// واحدًا. تحرَّكَ من ١١٧ إلى ١٢٢ (دفعةُ 4ب) ف١٢٥ (الدفعةُ الرابعةُ) ف١٢٩ (م٤ من #422:
+    /// أربعةُ أبوابٍ كانتْ نصَّها يسمّي الموظفَ، فالمنحُ حفظُ يدٍ كانتْ داخلَها لا فتحُها).
     /// </summary>
-    private const int SeedGrantRows = 125;
+    private static readonly int SeedGrantRows = RoleListRatchetTests.SeedGrantTotal;
 
     private static ServerVersion _serverVersion;
 
@@ -124,7 +124,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(84, doors.Length);
+        Assert.Equal(89, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;

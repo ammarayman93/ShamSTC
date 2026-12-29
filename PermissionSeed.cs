@@ -141,6 +141,14 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("clients.activate", "تفعيل العميل", "clients"),
                 P("clients.password.view", "عرض كلمة المرور", "clients"),
                 P("clients.password.reset", "إعادة تعيين كلمة المرور", "clients"),
+                // م٤ من #422: «clients.password.reset» في الكتالوجِ هو سطرُ روابطِ
+                // التفعيلِ، وبيانُهُ بيدِ الدعمِ معَ الموظفِ، أمَّا البابُ الذي يولّدُ
+                // كلمةً جديدةً ويُطلِعُ عليها مرةً واحدةً كانَ نصَّ «Admin,Employee»
+                // وحدَهُما، فلهُ رمزٌ لا يشاركُهُ فيهِ أحدٌ وإلا اتسعَ البابُ ليدٍ لم تكنْ
+                // داخلَةً. والضبطُ بالقيمةِ المكتوبةِ يُلغي سرَّ مشتركٍ لا يعلمُهُ سواهُ،
+                // وكانَ «Admin» وحدَها، فلا قالبَ يملِكُ هذا الرمزَ.
+                P("clients.password.issue", "إصدار كلمة مرور جديدة للعميل وإظهارها مرة", "clients"),
+                P("clients.password.set", "ضبط كلمة مرور المشترك يدويًا", "clients"),
                 P("clients.delete", "حذف عميل", "clients"),
                 P("clients.delete.permanent", "حذف نهائي من RADIUS", "clients"),
                 P("clients.status", "عرض حالة الاتصال", "clients"),
@@ -150,6 +158,14 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // الرجوعُ عن تجديدٍ يمحو فاتورةً ويردَّ قبضاً: لا يُمنحُ لأيِّ دورٍ في
                 // هذهِ القائمةِ، فيبقى بيدِ Admin وحدهِ حتى يُسنَدَ صراحةً من شاشةِ الصلاحياتِ.
                 P("clients.renew.undo", "تراجع عن تجديد اشتراك", "clients"),
+                // م٤ من #422: ثلاثةُ أبوابٍ كانتْ نصَّ «Admin,Employee» — ترشيحُ الاسمِ
+                // والعقدِ التاليينِ (قراءةٌ تلبسُ لباسَ الكتابةِ لأنَّ ما بعدَها POSTٌ
+                // يرفضُ اللقبَ المستعملَ)، وإسنادُ المركزِ لمجموعةٍ، وتصحيحُ تاريخَي
+                // الاشتراكِ. فثلاثةُ رموزٍ تُمنَحُ لقالبِ الموظفِ وحدَهُ: حفظُ يدٍ كانتْ
+                // داخلَةً لا فتحُ يدٍ جديدةٍ، ولا بابٌ انفتحَ لهُ غيرُ ما كانَ مفتوحًا.
+                P("clients.identifiers.view", "ترشيح اسم المستخدم ورقم العقد التاليين", "clients"),
+                P("clients.branch.assign", "إسناد مركز لمجموعة عملاء", "clients"),
+                P("clients.subscription.dates", "تعديل تاريخي بداية الاشتراك ونهايته", "clients"),
 
                 P("subscriptions.view", "عرض الاشتراكات", "subscriptions"),
                 // البطاقةُ تُولَدُ بيدٍ، فمن لا يملكُ الاتساعَ يقرَأُ بطاقاتِهِ وبطاقاتِ
@@ -370,6 +386,11 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "clients.password.view", "clients.password.reset",
                 // من يُدخل العقد يوثّق هويته؛ الدمج قرار إدارة لا موظف نافذة
                 "clients.verify", "clients.duplicates",
+                // م٤ من #422: أربعةُ أسطرٍ تُعادُ كتابتُها رمزًا لا هديّةً — كلُّ بابٍ
+                // منها كانَ يسمّي «Employee» نصًّا، فورثَ الرمزُ يدَهُ. أمَّا «set» فليس
+                // هنا: كانَ «Admin» وحدَها، ومنحُهُ للموظفِ اتساعٌ لم يطلبْهُ أحدٌ.
+                "clients.identifiers.view", "clients.branch.assign",
+                "clients.subscription.dates", "clients.password.issue",
                 "plans.view",
                 "subscriptions.view", "subscriptions.create",
                 "tickets.view", "tickets.manage",
