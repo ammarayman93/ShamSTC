@@ -132,6 +132,10 @@ namespace ISPSystem.Data
         public DbSet<MaterialMovement> MaterialMovements { get; set; }
         public DbSet<MaterialTransfer> MaterialTransfers { get; set; }
 
+        // ورقةُ الجردِ التاريخيةُ: ما عُدَّ يومَ الوقوفِ على الرفِّ، ومصدرُهُ
+        public DbSet<StockCountDocument> StockCountDocuments { get; set; }
+        public DbSet<StockCountLine> StockCountLines { get; set; }
+
         // الدخول والتفعيل: عدّاد القفل لكل اسم حساب + روابط التفعيل لمرة واحدة
         public DbSet<ActivationLink> ActivationLinks { get; set; }
         public DbSet<AuthLockout> AuthLockouts { get; set; }
@@ -229,6 +233,33 @@ namespace ISPSystem.Data
             modelBuilder.Entity<MaterialMovement>().Property(m => m.UnitCost).HasPrecision(18, 2);
             modelBuilder.Entity<MaterialMovement>().Property(m => m.Quantity).HasPrecision(18, 3);
             modelBuilder.Entity<MaterialMovement>().Property(m => m.BalanceAfter).HasPrecision(18, 3);
+
+            // ورقةُ الجردِ: رقمُها شاهدٌ لا زينةٌ، والسطرُ مادةٌ في رفٍّ يُعَدُّ مرّةً واحدةٍ
+            // في الورقةِ — سطرانِ باسمٍ واحدٍ رصيدٌ مزدوجٌ، ورفّانِ لمادةٍ واحدةٍ مشروعانِ.
+            modelBuilder.Entity<StockCountDocument>().HasIndex(d => d.DocumentNumber).IsUnique();
+            modelBuilder.Entity<StockCountDocument>().HasIndex(d => new { d.CountDate, d.Scope });
+            modelBuilder.Entity<StockCountDocument>().Property(d => d.Scope).HasMaxLength(16);
+            modelBuilder.Entity<StockCountDocument>().Property(d => d.Status).HasMaxLength(16);
+            modelBuilder.Entity<StockCountDocument>().Property(d => d.DocumentNumber).HasMaxLength(32);
+            modelBuilder.Entity<StockCountDocument>().Property(d => d.SourceReference).HasMaxLength(96);
+            modelBuilder.Entity<StockCountDocument>()
+                .HasOne(d => d.Warehouse).WithMany()
+                .HasForeignKey(d => d.WarehouseId).OnDelete(DeleteBehavior.SetNull);
+            modelBuilder.Entity<StockCountLine>()
+                .HasIndex(l => new { l.StockCountDocumentId, l.ProductId, l.WarehouseId }).IsUnique();
+            modelBuilder.Entity<StockCountLine>().Property(l => l.Quantity).HasPrecision(18, 3);
+            modelBuilder.Entity<StockCountLine>().Property(l => l.UnitCost).HasPrecision(18, 2);
+            modelBuilder.Entity<StockCountLine>().Property(l => l.CostSource).HasMaxLength(16);
+            modelBuilder.Entity<StockCountLine>()
+                .HasOne(l => l.Document).WithMany(d => d.Lines)
+                .HasForeignKey(l => l.StockCountDocumentId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<StockCountLine>()
+                .HasOne(l => l.Product).WithMany()
+                .HasForeignKey(l => l.ProductId).OnDelete(DeleteBehavior.Restrict);
+            modelBuilder.Entity<StockCountLine>()
+                .HasOne(l => l.Warehouse).WithMany()
+                .HasForeignKey(l => l.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+
             // السجل لا يُمحى فعلاً جانبياً: حذف مادة أو مستودع من شاشته كان سيمحو تاريخه كله.
             // الحذف يُرفض بصوتٍ مسموع، والخدمة تُعطّل بدل أن تمحو.
             modelBuilder.Entity<MaterialMovement>()

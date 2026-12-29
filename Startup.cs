@@ -223,6 +223,7 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.AddScoped<ExpenseService>();
             services.AddScoped<PurchaseInvoiceService>();
             services.AddScoped<SalesInvoiceService>();
+            services.AddScoped<StockCountService>();
             // نطاق المراكز: تُحلّ مرةً واحدة لكل طلب وتُخبَّأ، فتقرأها الخدمات والكنترولرات معاً.
             services.AddScoped<BranchScopeService>();
             // محورُ الفاعلِ: عقدٌ واحدٌ للفواتيرِ والاشتراكاتِ والدفعاتِ، يُبنى على نطاقِ
