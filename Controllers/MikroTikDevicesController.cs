@@ -55,7 +55,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.device.create")]
         public async Task<IActionResult> Create([FromBody] UpsertMikroTikDeviceRequest request)
         {
             var validation = ValidateRequest(request, true);
@@ -75,7 +75,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.device.update")]
         public async Task<IActionResult> Update(int id, [FromBody] UpsertMikroTikDeviceRequest request)
         {
             if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
@@ -97,7 +97,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.device.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
@@ -117,7 +117,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpGet("{id}/configuration")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.device.config.view")]
         public async Task<IActionResult> Configuration(int id, [FromServices] MikroTikService mikroTik)
         {
             Response.Headers["Cache-Control"] = "no-store";
@@ -166,7 +166,7 @@ namespace ISPSystem.Controllers
         /// جلسةً؛ يقرأُ جدولَ الجيرانِ ويُدْمِجُ ما فيهِ في جردِ البرج.
         /// </summary>
         [HttpPost("{id}/scan-tower")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.device.tower.adopt")]
         public async Task<IActionResult> ScanTower(int id)
         {
             if (id <= 0) return BadRequest(ApiResponse<string>.Fail("معرّف الجهاز غير صالح"));
@@ -220,7 +220,7 @@ namespace ISPSystem.Controllers
         /// يكتب في القاعدة فقط، ويُرجع سطراً لكل جهاز حتى لا يُلقّى الفشل بصمت.
         /// </summary>
         [HttpPost("sync-nas")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.nas.sync")]
         public async Task<IActionResult> SyncNas()
         {
             var rows = await _service.SyncNasAll();

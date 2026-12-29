@@ -169,6 +169,25 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // يسمّيهِ. رمزٌ لهذا البابِ وحدَهُ يُبقي اليدَينِ ولا يفتحُ ثالثةً.
                 P("mikrotik.subscriber.manage", "إدارة مشتركي MikroTik", "mikrotik"),
 
+                // م٢ من #422: بطاقةُ السيرفرِ واكتشافُها اثنا عشرَ بابًا كانتِ الإدارةَ
+                // وحدَها، فتُسمَّى برمزٍ لكلِّ بابٍ ولا يُمنَحُ منها قالبٌ: من يملكُ
+                // إنشاءَ البطاقةِ لا يملكُ بالضرورة حذفَها، ومن يقرأُ إعداداتِ الراوترِ
+                // لا يُلحِقُهُ ببرجٍ، وسطرُ NAS المُزامَنُ هو ما يفتحُ بابَ فصلِ الجلسةِ.
+                // قراءةُ الإعداداتِ رمزٌ وحدَها لأنَّ الجوابَ يحملُ اسمَ المستخدمِ في
+                // سطرِ PPP، والباقي كتابةٌ تُغيّرُ هواءً أو جداولَ.
+                P("mikrotik.device.create", "فتح بطاقة سيرفر MikroTik جديد", "mikrotik"),
+                P("mikrotik.device.update", "تعديل بطاقة سيرفر MikroTik", "mikrotik"),
+                P("mikrotik.device.delete", "حذف بطاقة سيرفر MikroTik", "mikrotik"),
+                P("mikrotik.device.config.view", "قراءة إعدادات سيرفر MikroTik الخام", "mikrotik"),
+                P("mikrotik.device.tower.adopt", "إبراج السيرفر وقراءة تجهيزاته إلى جرد البرج", "mikrotik"),
+                P("mikrotik.nas.sync", "مزامنة سجل NAS مع الراوترات", "mikrotik"),
+                P("mikrotik.discovery.sweep", "بدء مسح الشبكة لاكتشاف الأجهزة", "mikrotik"),
+                P("mikrotik.discovery.probe", "فحص عنوان بعينِه قبل تسجيله", "mikrotik"),
+                P("mikrotik.discovery.manual.add", "إضافة جهاز يدويًا إلى قائمة المكتشف", "mikrotik"),
+                P("mikrotik.discovery.ignore", "تجاهل جهاز مكتشف", "mikrotik"),
+                P("mikrotik.discovery.restore", "إرجاع جهاز مكتشف من التجاهل", "mikrotik"),
+                P("mikrotik.discovery.register", "تسجيل جهاز مكتشف كبطاقة سيرفر", "mikrotik"),
+
                 // الراديو حقّان لا واحد: من يقرأ التردد لا يجب أن يطفئ القطاع. الكتابة
                 // مقفولةٌ فوقَ ذلك بمفتاح Radio:Control:Enabled في الإعدادات، فلن
                 // تصل إلى الهواء صلاحيةٌ وحدها.

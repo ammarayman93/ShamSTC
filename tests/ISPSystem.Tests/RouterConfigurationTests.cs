@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using ISPSystem.Controllers;
+using ISPSystem.Helpers;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Xunit;
@@ -96,12 +99,40 @@ public class RouterConfigurationTests
             MikroTikService.ReadConfigurationResponseAsync(stream, CancellationToken.None));
     }
 
+    /// <summary>
+    /// البابُ للإدارةِ وحدَها — والقياسُ على الرمزِ لا على نصِّ الدورِ (م٢ من #422):
+    /// سطرُ «Admin» كانَ يُغلِقُ البابَ على يدٍ واحدةٍ، و«mikrotik.device.config.view»
+    /// يُغلِقُهُ على اليدِ نفسِها لأنَّهُ لا يُمنَحُ لأيِّ قالبٍ والإدارةُ تتجاوزُ. فالضمانُ
+    /// ثلاثيٌّ: الرمزُ على البابِ، ولا قائمةَ أدوارٍ تُزيّنُ البابَ، ولا قالبَ يملِكُ الرمزَ.
+    /// </summary>
     [Fact]
     public void ConfigurationRequiresAdministrator()
     {
         var method = typeof(MikroTikDevicesController).GetMethod("Configuration")!;
-        Assert.Contains(method.GetCustomAttributes(typeof(AuthorizeAttribute), true).Cast<AuthorizeAttribute>(), a => a.Roles == "Admin");
+        var gates = GateCodesOf(method);
+
+        Assert.Equal(new[] { "mikrotik.device.config.view" }, gates);
+
+        Assert.DoesNotContain(CustomAttributeData.GetCustomAttributes(method)
+            .Where(a => a.AttributeType == typeof(AuthorizeAttribute))
+            .SelectMany(a => a.NamedArguments
+                .Where(n => n.MemberName == nameof(AuthorizeAttribute.Roles))
+                .Select(n => (string?) n.TypedValue.Value)),
+            roles => !string.IsNullOrEmpty(roles));
+
+        Assert.DoesNotContain("mikrotik.device.config.view",
+            RoleListRatchetTests.SeedGrants().Values.SelectMany(codes => codes), StringComparer.Ordinal);
     }
+
+    /// <summary>رموزُ «HasPermission» على الفعلِ بترتيبِها في السمةِ، من نسخةِ البناءِ لا من نصِّ الملفِ.</summary>
+    private static List<string> GateCodesOf(MemberInfo member) =>
+        CustomAttributeData.GetCustomAttributes(member)
+            .Where(a => a.AttributeType == typeof(HasPermissionAttribute))
+            .SelectMany(a => a.ConstructorArguments)
+            .SelectMany(arg => arg.Value is ReadOnlyCollection<CustomAttributeTypedArgument> list
+                ? list.Select(i => (string) i.Value!)
+                : new[] { (string) arg.Value! })
+            .ToList();
 
     [Fact]
     public void NeighborsKeepBoardPlatformAndActualInterfaceSeparate()

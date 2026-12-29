@@ -57,7 +57,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("sweep")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.discovery.sweep")]
         public async Task<IActionResult> Sweep()
         {
             try
@@ -76,7 +76,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>فحصُ عنوانٍ قبل التسجيل: هويةٌ وإصدارٌ، وسطرٌ في القائمة إن نجح.</summary>
         [HttpPost("probe")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.discovery.probe")]
         public async Task<IActionResult> Probe([FromBody] ProbeAddressRequest dto)
         {
             try
@@ -98,7 +98,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("manual")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.discovery.manual.add")]
         public async Task<IActionResult> AddManual([FromBody] ManualDeviceRequest dto)
         {
             try
@@ -113,7 +113,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/ignore")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.discovery.ignore")]
         public async Task<IActionResult> Ignore(int id, [FromBody] IgnoreDeviceRequest dto)
         {
             try
@@ -128,7 +128,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/restore")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.discovery.restore")]
         public async Task<IActionResult> Restore(int id)
         {
             try
@@ -147,7 +147,7 @@ namespace ISPSystem.Controllers
         /// «تم» بعد عشرة أوامر لا تخبر الفنيّ أيَّها فشل ولماذا.
         /// </summary>
         [HttpPost("{id}/register")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.discovery.register")]
         public async Task<IActionResult> Register(int id, [FromBody] RegisterDiscoveredDeviceRequest dto)
         {
             try

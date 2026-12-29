@@ -82,19 +82,23 @@ public sealed class RoleListRatchetTests
     ///
     /// ثمَّ م١ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابِ تشخيصِ الراديوس كانتْ كلُّها نصَّ
     /// «Admin» لا يقرَأُ أحدٌ رمزًا على بابِها، فصارتْ ثمانيةَ رموزٍ مسمّاةٍ لا يملِكُها
-    /// قالبٌ — فالمتسوِّقُ في مصفوفةِ التكافؤِ هو الإدارةُ وحدَها قبلَ التحويلِ بعدَهُ،
+    /// قالبٌ — فأصحابُ البابِ في مصفوفةِ التكافؤِ الإدارةُ وحدَها قبلَ التحويلِ وبعدَهُ،
     /// والمنحُ لم يزدْ سطرًا واحدًا. سبعةٌ وستونَ في تسعةٍ وثلاثينَ ملفًا (خرجَ
     /// «RadiusController» من الجدولِ لا من البابِ).
+    ///
+    /// ثمَّ م٢ من #422 (٢٠٢٦-١٢-٣٠): اثنا عشرَ بابًا لبطاقةِ السيرفرِ واكتشافِها — ستةٌ
+    /// في «MikroTikDevicesController» (إنشاءٌ وتعديلٌ وحذفٌ وقراءةُ إعداداتٍ وإبراجٌ
+    /// ومزامنةُ NAS) وستةٌ في «MikroTikDiscoveryController» (مسحٌ وفحصٌ وسطرٌ يدويٌّ
+    /// وتجاهلٌ وإرجاعٌ وتسجيلٌ). كلُّها كانَ نصَّ «Admin» وحدَهُ، فكلُّ رمزٍ لا قالبَ
+    /// لهُ، والمنحُ ثابتٌ على مئةٍ وخمسةٍ وعشرينَ. سبعةٌ وخمسونَ في سبعةٍ وثلاثينَ ملفًا.
     /// </summary>
-    private const int LiteralRoleListsTotal = 69;
+    private const int LiteralRoleListsTotal = 57;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
         ["ClientsController.cs"] = 8,
         ["MikroTikController.cs"] = 2,
-        ["MikroTikDiscoveryController.cs"] = 6,
-        ["MikroTikDevicesController.cs"] = 6,
         ["MaterialsController.cs"] = 4,
         ["ProductsController.cs"] = 3,
         ["MikroTikProfilesController.cs"] = 3,
@@ -543,19 +547,48 @@ public sealed class RoleListRatchetTests
         new("RadiusController.cs", "method:ApplyReconcile", "Admin", "radius.reconcile.apply"),
         new("RadiusController.cs", "method:GetStaleSessions", "Admin", "radius.stale.view"),
         new("RadiusController.cs", "method:CloseStaleSessions", "Admin", "radius.stale.close"),
+
+        // ===== م٢ من #422 (٢٠٢٦-١٢-٣٠): بطاقةُ السيرفرِ واكتشافُها =====
+        //
+        // الاثنا عشرَ كانت نصَّ «Admin» وحدَهُ، فكلُّ رمزٍ منها لا يُمنَحُ قالبًا: اليدُ
+        // الخارجةُ من مصفوفةِ التكافؤِ هي الإدارةُ وحدَها قبلَ التحويلِ وبعدَهُ. الرمزُ
+        // لكلِّ بابٍ لا رمزٌ واحدٌ للاثني عشرَ، لأنَّ البطاقةَ أربعةُ أفعالٍ مختلفةِ
+        // الخطرِ: التعديلُ يغيّرُ عنوانَ API، والحذفُ يُخرِجُ الراوترَ من الجردِ، والإبراجُ
+        // يكتبُ في جدولِ الأبراجِ، ومزامنةُ NAS تُحدِّثُ ما يفصلُ الجلساتِ. وقراءةُ
+        // الإعداداتِ رمزٌ وحدَها لأنَّ الجوابَ يحملُ أسطرَ PPP بأسماءِ مستخدمينَ.
+        new("MikroTikDevicesController.cs", "method:Create", "Admin", "mikrotik.device.create"),
+        new("MikroTikDevicesController.cs", "method:Update", "Admin", "mikrotik.device.update"),
+        new("MikroTikDevicesController.cs", "method:Delete", "Admin", "mikrotik.device.delete"),
+        new("MikroTikDevicesController.cs", "method:Configuration", "Admin", "mikrotik.device.config.view"),
+        new("MikroTikDevicesController.cs", "method:ScanTower", "Admin", "mikrotik.device.tower.adopt"),
+        new("MikroTikDevicesController.cs", "method:SyncNas", "Admin", "mikrotik.nas.sync"),
+
+        // الاكتشافُ كتابةٌ في الجردِ لا قراءةٌ: المسحُ يفتحُ منافذَ على الشبكةِ،
+        // والتسجيلُ يفتحُ وصلةَ API دائمةً على راوتر، والتجاهلُ والإرجاعُ يحرِّكُما.
+        new("MikroTikDiscoveryController.cs", "method:Sweep", "Admin", "mikrotik.discovery.sweep"),
+        new("MikroTikDiscoveryController.cs", "method:Probe", "Admin", "mikrotik.discovery.probe"),
+        new("MikroTikDiscoveryController.cs", "method:AddManual", "Admin", "mikrotik.discovery.manual.add"),
+        new("MikroTikDiscoveryController.cs", "method:Ignore", "Admin", "mikrotik.discovery.ignore"),
+        new("MikroTikDiscoveryController.cs", "method:Restore", "Admin", "mikrotik.discovery.restore"),
+        new("MikroTikDiscoveryController.cs", "method:Register", "Admin", "mikrotik.discovery.register"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheSixtySevenApprovedDoors()
+    public void ConversionLedger_IsTheSeventyNineApprovedDoors()
     {
-        Assert.Equal(67, LedgerDoors.Length);
+        Assert.Equal(79, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
                 "accounts.manage", "backup.manage", "branches.manage", "cashboxes.manage",
                 "clients.activate", "clients.create", "clients.delete", "clients.delete.permanent",
                 "clients.merge", "clients.suspend", "expenses.create", "expenses.manage",
-                "invoices.create", "invoices.pay", "mikrotik.subscriber.manage",
+                "invoices.create", "invoices.pay",
+                "mikrotik.device.config.view", "mikrotik.device.create", "mikrotik.device.delete",
+                "mikrotik.device.tower.adopt", "mikrotik.device.update", "mikrotik.discovery.ignore",
+                "mikrotik.discovery.manual.add", "mikrotik.discovery.probe", "mikrotik.discovery.register",
+                "mikrotik.discovery.restore", "mikrotik.discovery.sweep", "mikrotik.nas.sync",
+                "mikrotik.subscriber.manage",
                 "payments.view", "plans.manage", "purchases.manage", "quotations.manage",
                 "radius.auth.probe", "radius.connection.test", "radius.policy.apply", "radius.policy.view",
                 "radius.reconcile.apply", "radius.reconcile.view", "radius.stale.close", "radius.stale.view",
