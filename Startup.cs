@@ -224,6 +224,9 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.AddScoped<PurchaseInvoiceService>();
             services.AddScoped<SalesInvoiceService>();
             services.AddScoped<StockCountService>();
+            // لوحةُ المطابقةِ: تقرأُ السجلَّ والرفَّ والورقةَ وتُظهرُ الفروقةَ سطرًا سطرًا،
+            // ولا تُغلِقُ شيئاً من نفسِها — الإغلاقُ حركةٌ تكتبُها يدٌ تسمّي ورقَتَها.
+            services.AddScoped<StockSettlementService>();
             // شاهدُ التكلفةِ: كلُّ مسارٍ يكتبُ ثمنَ البطاقةِ يمرّ بهِ، فلا يُسمَّى رقمٌ
             // «مؤكداً» إلاَّ بمَن كتبَهُ وبمستندِهِ. حياتُهُ حياةُ الطلبِ لأنَّهُ يكتبُ في
             // نفسِ سياقِ البطاقةِ التي عُدِّلتْ ولا يسبقُ حفظَها.

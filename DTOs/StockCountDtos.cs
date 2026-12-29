@@ -45,6 +45,12 @@ namespace ISPSystem.DTOs
         public int UnverifiedLines { get; set; }
         public int UnpricedLines { get; set; }
         public decimal TotalUnits { get; set; }
+
+        /// <summary>حصادُ ملفِّ العدِّ حين جاؤُ: كم سطراً قرأَ المحرِّكُ، وكم لبسَ رفًّا،
+        /// وكلُّ ما رُفِضَ سطرُهُ مسمّى. الأعدادُ هنا نتيجةُ قراءةٍ لا دعوى مُرسَلةٍ.</summary>
+        public int FileRows { get; set; }
+        public int FileApplied { get; set; }
+        public List<string> FileNotes { get; set; } = new List<string>();
     }
 
     /// <summary>يومٌ واحدٌ من سلسلةِ الرصيدِ: ما دخلَ وما خرجَ وما بقيَ عندَ المساءِ.</summary>

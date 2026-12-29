@@ -2,13 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
+using System.Reflection;
 using System.Threading.Tasks;
+using ISPSystem.Controllers;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using ISPSystem.Services;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -247,6 +251,575 @@ public class HistoricalStockCountTests
         Assert.Contains(draft.Lines, l => l.Code == RouterCard && l.SourceVerified);
     }
 
+    /// <summary>لوحةُ المطابقةِ تُعرِضُ الثلاثةَ ولا تمزجُها: السجلُّ يقولُ اثنتي عشرةَ،
+    /// والرفُّ إحدى عشرةَ بيدٍ في القاعدةِ، والبطاقةُ اثنتا عشرةَ، والورقةُ غائبةٌ فتُسمّى
+    /// غائبةً. من مزجَ الأرقامَ أعادَ الرفَّ إلى السجلِّ بصمتٍ وسمّاهُ تسويةً.</summary>
+    [MySqlFact]
+    public async Task TheBoardSeparatesLedgerShelfAndSheet()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.ExecuteAsync($"UPDATE ProductStocks SET Quantity = Quantity - 1 WHERE ProductId = " +
+            $"(SELECT Id FROM Products WHERE Code = '{RouterCard}')");
+
+        var board = await db.CreateSettlement().GetDifferencesAsync(CountDate);
+
+        var line = Assert.Single(board.Rows);
+        Assert.Equal(12m, line.LedgerQuantity);
+        Assert.Equal(11m, line.ShelfQuantity);
+        Assert.Equal(12m, line.CardQuantity);
+        Assert.Null(line.CountedQuantity);
+        Assert.Equal(-1m, line.ShelfLedgerGap);
+        Assert.Equal(0m, line.SheetLedgerGap);
+        Assert.Equal("لا ورقةَ، والرفُّ لا يُنتِجُهُ السجلُّ", line.Cause);
+
+        // لا يدَ تُطلَبُ هنا: الفروقةُ بينَ الرفِّ والسجلِّ صدعٌ في المصدرِ لا قرارُ عدٍّ،
+        // فتسويتُها بحركةٍ تُخرِجُ السؤالَ من السجلِّ بدلَ أن تجيبَ عنهُ.
+        Assert.False(line.Actionable);
+        Assert.Equal(1, board.UnexplainedRows);
+        Assert.Equal(0, board.CountedRows);
+        Assert.Equal(1m, board.GapUnits);
+    }
+
+    /// <summary>رفٌّ بكمّيَةٍ ولا حركةَ حولَهُ يُسمّى باسمِهِ: «لا فروقةَ» عليهِ كذبةٌ، لأنَّ
+    /// السجلَّ لا يعلمُ عنهُ شيئاً فيصيرُ الصفرُ رقمينِ متساويينِ لا غيابَ دليلٍ.</summary>
+    [MySqlFact]
+    public async Task AShelfWithNoLedgerIsNamedNotFlattened()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.SeedImportedCardAsync(LampCard, quantity: 5m, cost: 0m, asOf: CountDate);
+
+        // السجلُّ يُمحى من المنصّةِ لا من الشاشةِ: هذا بعينِهِ الرفُّ الذي بقيَ بعدَ ترحيلٍ
+        // لم تُبقِ حركةً تشرحُهُ — البطاقةُ تقرَأُ خمسةً والدفترُ لا يقولُ شيئاً.
+        await db.ExecuteAsync($"DELETE FROM MaterialMovements WHERE ProductId = " +
+            $"(SELECT Id FROM Products WHERE Code = '{LampCard}')");
+
+        var board = await db.CreateSettlement().GetDifferencesAsync(CountDate);
+
+        var naked = board.Rows.Single(r => r.Code == LampCard);
+        Assert.Equal(0m, naked.LedgerQuantity);
+        Assert.Equal(5m, naked.ShelfQuantity);
+        Assert.Equal(5m, naked.CardQuantity);
+        Assert.Equal(5m, naked.ShelfLedgerGap);
+        Assert.Equal("رفٌّ لا سجلَّ لهُ", naked.Cause);
+        Assert.False(naked.Actionable);
+
+        var withLedger = board.Rows.Single(r => r.Code == RouterCard);
+        Assert.Equal("لا ورقةَ جردٍ", withLedger.Cause);
+        Assert.Equal(1, board.UnexplainedRows);
+    }
+
+    /// <summary>الورقةُ حين تُرفَعُ تُغلِقُ سطرَها بيدٍ تسمّي ورقَتَها: حركةُ صادرٍ واحدةٌ
+    /// «تسويةُ جردٍ» لا تعديلُ صفٍّ، والبطاقةُ تمشي معَ الرفِّ، والحركةُ الأصليةُ تبقى كما
+    /// هيَ — لا عكسَ ولا محوَ رقمٍ سابقٍ.</summary>
+    [MySqlFact]
+    public async Task ASheetClosesItsLineWithAWitnessedMovement()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var draft = await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11 موقَّعةٌ");
+        // العدُّ على الورقةِ ثمانيَ قطعٍ: الرقمُ يُصحَّحُ في مسوّدةِ الشاشةِ لا في السجلِّ.
+        draft.Lines[0].CountedQuantity = 8m;
+        await count.ApproveBaselineAsync(draft, userId: null);
+
+        // الساعةُ الماضيَّةُ تُقرَأُ ولا تُغلَقُ: الرفُّ عندَ مساءِ 18/11 اثنتا عشرةَ كما قرَأَهُ
+        // السجلُّ يومَئذٍ، والورقةُ ثمانيَ — الفروقةُ ثابتةٌ لكنَّ اليدَ عليها مرفوضةٌ، لأنَّ
+        // حركةَ اليومِ لا تصلحُ رقمَ الأمسِ بل تُثبِتُ رقمَ اليومِ.
+        var then = await db.CreateSettlement().GetDifferencesAsync(CountDate);
+        var past = Assert.Single(then.Rows);
+        Assert.Equal(8m, past.CountedQuantity);
+        Assert.Equal(12m, past.LedgerQuantity);
+        Assert.Equal(12m, past.LedgerAtSheetDate);
+        Assert.Equal(12m, past.ShelfQuantity);
+        Assert.Equal(-4m, past.SheetLedgerGap);
+        Assert.Equal("الورقةُ لا تُطابِقُ دفترَ مساءِها", past.Cause);
+        Assert.False(past.Actionable);
+
+        var board = await db.CreateSettlement().GetDifferencesAsync();
+        var line = Assert.Single(board.Rows);
+        Assert.Equal(-4m, line.SheetLedgerGap);
+        Assert.True(line.Actionable);
+
+        var productId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = productId,
+            WarehouseId = warehouseId,
+            CountedQuantity = 8m,
+            Reason = $"تسويةٌ على ورقةِ جردٍ {line.CountDocumentNumber}",
+        }, userId: null);
+
+        Assert.Equal(12m, settled.Before);
+        Assert.Equal(8m, settled.After);
+        Assert.Equal(-4m, settled.Delta);
+        Assert.Single(settled.MovementIds);
+
+        Assert.Equal(8m, await db.ShelfQuantityAsync(RouterCard));
+        Assert.Equal(8m, (await db.CardQuantityAsync(RouterCard)));
+        // القياسُ لا يُنسخُ من نصِّ العمودِ: المقياسُ قد يتّسعُ مرّةً أخرى، والرقمُ هوَ
+        // المطلوبُ — حركةٌ خارجةٌ بأربعةٍ لا سطرٌ يُقارَنُ بحرفٍ.
+        var adjust = await db.ScalarAsync(
+            "SELECT CONCAT(Direction, '|', CAST(Quantity AS CHAR)) FROM MaterialMovements " +
+            "WHERE ReferenceType = 'Adjust' ORDER BY Id DESC LIMIT 1");
+        Assert.StartsWith("Out|", adjust, StringComparison.Ordinal);
+        Assert.Equal(4m, decimal.Parse(adjust.Substring(4), CultureInfo.InvariantCulture));
+
+        // الحركةُ تحملُ السببَ الذي كُتِبَ، لا نصَّاً عامًا: من قرَأَ الدفترَ بعدَ سنةٍ يجبُ
+        // أن يجدَ الورقةَ التي أوجبتَهُ.
+        Assert.Equal($"تسويةٌ على ورقةِ جردٍ {line.CountDocumentNumber}", await db.ScalarAsync(
+            "SELECT Notes FROM MaterialMovements WHERE ReferenceType = 'Adjust' ORDER BY Id DESC LIMIT 1"));
+
+        // السطرُ القديمُ لم يُمسَّ: كمّيَتُهُ وتاريخُهُ واتجاهُهُ كما كتبَها الاستيرادُ.
+        var original = await db.MovementRowAsync(RouterCard);
+        Assert.Equal(12m, original.Quantity);
+        Assert.Equal("In", original.Direction);
+        Assert.Equal("Import", original.ReferenceType);
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+
+        // المطابقةُ الثانيةُ على الرقمِ نفسِهِ لا تخترعُ حركةً: «تمَّتْ» بلا فرقٍ كذبٌ على الدفترِ.
+        var again = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = productId,
+            WarehouseId = warehouseId,
+            CountedQuantity = 8m,
+            Reason = "محاولةٌ ثانيةٌ على رفٍّ مطابقٍ",
+        }, userId: null);
+        Assert.Empty(again.MovementIds);
+        Assert.Equal(0m, again.Delta);
+        Assert.Equal("الرفُّ يقرَأُ الرقمَ نفسَهُ — لا حركةَ تُكتَبُ", again.Message);
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+
+        // اللوحةُ الحيَّةُ انغلقتْ: السجلُّ والرفُّ والورقةُ قرأوا ثمانيةً، فلا سطراً يبقى
+        // مطالبًا بيدٍ بعدَ أن كُتِبَتْ حركتُها.
+        var closed = await db.CreateSettlement().GetDifferencesAsync();
+        var final = Assert.Single(closed.Rows);
+        Assert.Equal(8m, final.LedgerQuantity);
+        Assert.Equal(8m, final.ShelfQuantity);
+        Assert.Equal("لا فروقةَ", final.Cause);
+        Assert.False(final.Actionable);
+        Assert.Equal(0, closed.GappedRows);
+        Assert.Equal(0, closed.UnexplainedRows);
+
+        // أمّا عندَ مساءِ 18/11 فتبقى الفروقةُ مُعلَنةً: الحركةُ التي كُتِبَتِ اليومَ لا
+        // تُبدِّلُ ما كانَ، والماضي يُقرَأُ كما وقَعَ لا كما أُصِّلَ بعدَهُ.
+        var history = await db.CreateSettlement().GetDifferencesAsync(CountDate);
+        var stillOpen = Assert.Single(history.Rows);
+        Assert.Equal(-4m, stillOpen.SheetLedgerGap);
+        Assert.Equal("الورقةُ لا تُطابِقُ دفترَ مساءِها", stillOpen.Cause);
+        Assert.False(stillOpen.Actionable);
+        Assert.Equal(1, history.GappedRows);
+    }
+
+    /// <summary>الصادرُ بعدَ الورقةِ تحرَّكَ في الرفِّ وفي الدفترِ معاً، فلا يُعادُ عدُّه
+    /// فروقةً: من قارنَ ورقةَ 18/11 بسجلِّ اليومِ طلبَ ردَّ ما بيعَ إلى الرفِّ، وهوَ عينُ
+    /// العدِّ المزدوجِ الذي تجيءُ الورقةُ لتمنعَهُ.</summary>
+    [MySqlFact]
+    public async Task ALaterMovementIsNotReCountedAsASheetDiscrepancy()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        var routerId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+
+        var count = db.CreateCount();
+        await count.ApproveBaselineAsync(await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11 موقَّعةٌ"),
+            userId: null);
+        await db.PostOutAsync(routerId, warehouseId, 5m, new DateTime(2026, 11, 25));
+
+        var board = await db.CreateSettlement().GetDifferencesAsync();
+        var line = Assert.Single(board.Rows);
+        Assert.Equal(7m, line.LedgerQuantity);
+        Assert.Equal(7m, line.ShelfQuantity);
+        Assert.Equal(12m, line.CountedQuantity);
+        Assert.Equal(12m, line.LedgerAtSheetDate);
+        Assert.Equal(0m, line.SheetLedgerGap);
+        Assert.Equal("لا فروقةَ", line.Cause);
+        Assert.False(line.Actionable);
+        Assert.Equal(0, board.GappedRows);
+        Assert.Equal(0, board.UnattributedRows);
+    }
+
+    /// <summary>شكلُ البياناتِ الحيّةِ في التكليفِ: الملفُّ دُخِلَ 30/11 وهوَ يصوِّرُ رفَّ
+    /// 18/11، فلا تُقرَأُ حركتُهُ حركةً بعدَ العدِّ. نسبتُها إلى الورقةِ هيَ ما يُسقطُها عن
+    /// التسريةِ، ومن سرّاها ضاعَفَ المخزونَ ضعفَينِ في لوحةٍ واحدةٍ.</summary>
+    [MySqlFact]
+    public async Task ABaselineEnteredAfterTheCountDayIsNotCountedTwice()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: new DateTime(2026, 11, 30));
+        var routerId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+
+        var count = db.CreateCount();
+        var draft = await count.AnalyzeBaselineAsync(CountDate, "نسخةُ ShamTechPOS 30/11");
+        await count.ApproveBaselineAsync(draft, userId: null);
+        await db.PostOutAsync(routerId, warehouseId, 4m, new DateTime(2026, 12, 20));
+
+        var line = Assert.Single((await db.CreateSettlement().GetDifferencesAsync()).Rows);
+        Assert.Equal(8m, line.ShelfQuantity);
+        Assert.Equal(12m, line.LedgerAtSheetDate);
+        Assert.Equal(0m, line.SheetLedgerGap);
+        Assert.Equal("لا فروقةَ", line.Cause);
+        Assert.False(line.Actionable);
+        // الحركتانِ باقيتانِ كما كُتِبَتا: لا عكسَ ولا إعادةَ نسبةٍ من طريقِ القراءةِ.
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+        Assert.Equal("Approved", await db.ScalarAsync("SELECT Status FROM StockCountDocuments ORDER BY Id DESC LIMIT 1"));
+    }
+
+    /// <summary>استيرادٌ ثانٍ لم تُنسَبْ ورقَتَهُ: اللوحةُ تسمّي السؤالَ ولا تطلُبُ يدًا تُغلِقُهُ
+    /// بحركةٍ. عكسُ ذلكَ يجعلُ المطابقةَ اليدويّةَ الباقيةَ عملًا مستقلًّا (الضابطُ ٦) تُبادُ
+    /// بنقرةِ «تسويةٍ» تُثبِتُ رقمًا لا يعرفُ أحدٌ من أينَ جاءَ.</summary>
+    [MySqlFact]
+    public async Task AnUnattributedImportAfterTheSheetDemandsAttributionNotAMovement()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        await count.ApproveBaselineAsync(await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11 موقَّعةٌ"),
+            userId: null);
+        await db.SeedMoreImportAsync(RouterCard, 5m, new DateTime(2026, 12, 5));
+
+        var board = await db.CreateSettlement().GetDifferencesAsync();
+        var line = Assert.Single(board.Rows);
+        Assert.Equal(17m, line.ShelfQuantity);
+        Assert.Equal(12m, line.CountedQuantity);
+        Assert.Equal(StockSettlementService.UnattributedImportCause, line.Cause);
+        Assert.False(line.Actionable);
+        Assert.Equal(1, board.UnattributedRows);
+        // الاستيرادانِ باقيانِ بحجمِهِما: اللوحةُ تسمّي السؤالَ ولا تُمحِيهِ بحركةٍ.
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+    }
+
+    /// <summary>الشهادةُ لا تُؤخَذُ ممَّنْ يطلبُ الاعتمادَ: مسودّةٌ مرسولةٌ يدويًا تُنكرُ
+    /// وجودَ سطرٍ بلا مصدرٍ، وتحملُ ثمنًا لم تسألْ عنهُ بطاقةٌ، وتُنسِبُ رصيدًا لا حركةَ لهُ.
+    /// المحرِّكُ يعيدُ القراءةَ من السجلِّ، والورقةُ لا تُكتَبُ إلا بما شهدَ عليهِ الدفترُ.</summary>
+    [MySqlFact]
+    public async Task AHandWrittenDraftCannotGrantWhatTheServerNeverVerified()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.ExecuteAsync($"UPDATE ProductStocks SET Quantity = Quantity - 1 WHERE ProductId = " +
+            $"(SELECT Id FROM Products WHERE Code = '{RouterCard}')");
+
+        var forged = new StockCountDraftDto
+        {
+            CountDate = CountDate,
+            SourceReference = "ورقةٌ لا شاهدَ لها",
+            UnverifiedLines = 0,
+            VerifiedLines = 1,
+        };
+        forged.Lines.Add(new StockCountDraftLineDto
+        {
+            ProductId = await db.CardIdAsync(RouterCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 12m,
+            SourceVerified = true,
+            CostSource = "Card",
+            UnitCost = 999m,
+        });
+
+        var error = await Assert.ThrowsAsync<Exception>(() =>
+            db.CreateCount().ApproveBaselineAsync(forged, userId: null));
+
+        Assert.Contains("بلا مصدرٍ مُفسَّرٍ", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+        Assert.Equal(0, await db.CountAsync("StockCountLines"));
+    }
+
+    /// <summary>سطرٌ لا حركةَ لهُ في هذا الرفِّ، وثمنٌ مُرسَلٌ معَ الطلبِ، وتاريخُ عدٍّ لم
+    /// يأتِ: ثلاثةُ أبوابٍ تُغلَقُ بالاسمِ، فلا يدخلُ الميزانَ رقمٌ لا يُعرَفُ من أينَ جاؤُ.</summary>
+    [MySqlFact]
+    public async Task ADraftLineIsWitnessedAgainstTheLedgerBeforeItIsStored()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        var productId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+
+        var unknownWarehouse = new StockCountDraftDto
+        {
+            CountDate = CountDate,
+            SourceReference = "ورقةُ 18/11 موقَّعةٌ",
+        };
+        unknownWarehouse.Lines.Add(new StockCountDraftLineDto
+        {
+            ProductId = productId, WarehouseId = warehouseId + 77, CountedQuantity = 12m,
+        });
+        var orphan = await Assert.ThrowsAsync<Exception>(() =>
+            db.CreateCount().ApproveBaselineAsync(unknownWarehouse, userId: null));
+        Assert.Contains("لا حركةَ استيرادٍ", orphan.Message, StringComparison.Ordinal);
+
+        var future = new StockCountDraftDto
+        {
+            CountDate = DateTime.Today.AddDays(3),
+            SourceReference = "ورقةٌ من الغدِ",
+        };
+        future.Lines.Add(new StockCountDraftLineDto
+        {
+            ProductId = productId, WarehouseId = warehouseId, CountedQuantity = 12m,
+        });
+        var ahead = await Assert.ThrowsAsync<Exception>(() =>
+            db.CreateCount().ApproveBaselineAsync(future, userId: null));
+        Assert.Contains("لم يأتِ بعدُ", ahead.Message, StringComparison.Ordinal);
+
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+
+        // الثمنُ من البطاقةِ لا من الجسدِ المُرسَلِ: 999 في الطلبِ لا تدخلُ الورقةَ،
+        // والعدُّ وحدَهُ ما يقبلُ التصحيحَ بيدٍ.
+        var cheap = new StockCountDraftDto { CountDate = CountDate, SourceReference = "ورقةُ 18/11 موقَّعةٌ" };
+        cheap.Lines.Add(new StockCountDraftLineDto
+        {
+            ProductId = productId, WarehouseId = warehouseId, CountedQuantity = 8m,
+            CostSource = "Card", UnitCost = 999m,
+        });
+        var documentId = await db.CreateCount().ApproveBaselineAsync(cheap, userId: null);
+
+        Assert.Equal("30.00", await db.ScalarAsync(
+            $"SELECT CAST(UnitCost AS CHAR) FROM StockCountLines WHERE StockCountDocumentId = {documentId}"));
+        Assert.Equal("Card", await db.ScalarAsync(
+            $"SELECT CostSource FROM StockCountLines WHERE StockCountDocumentId = {documentId}"));
+        Assert.Equal(1, await db.CountAsync("StockCountLines"));
+    }
+
+    /// <summary>ورقةُ العدِّ مئةٌ واثنتا عشرةَ مادةً لا تُعَدُّ حقلًا حقلًا: الملفُّ يملأُ
+    /// الرقمَ والدفترُ يمنحُ الشهادةَ، والبابُ كلُّهُ قراءةٌ — لا مستندَ ولا نسبةَ ولا حركةَ
+    /// قبلَ أن يقرَأَ بشرٌ ما فُعِلَ بالملفِّ سطراً سطراً.</summary>
+    [MySqlFact]
+    public async Task ASheetFileIsPreviewedAgainstTheLedgerAndWritesNothing()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var sheet = StockCountSheetParser.Parse("count-18-11.csv",
+            Csv($"الرمز,الكمية\r\n{RouterCard},10\r\n"));
+        var draft = await db.CreateCount().ApplySheetAsync(CountDate, "ورقةُ العدِّ 18/11", sheet);
+
+        var line = Assert.Single(draft.Lines);
+        Assert.Equal(10m, line.CountedQuantity);
+        Assert.Equal(12m, line.ShelfQuantity);
+        Assert.True(line.SourceVerified);
+        Assert.Equal(1, draft.FileRows);
+        Assert.Equal(1, draft.FileApplied);
+
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+        Assert.Equal(0, await db.CountAsync("StockCountLines"));
+        Assert.Equal(1, await db.CountAsync("MaterialMovements"));
+        Assert.Equal(12m, await db.ShelfQuantityAsync(RouterCard));
+    }
+
+    /// <summary>رمزٌ في الملفِّ لا رفَّ لهُ حركةُ استيرادٍ: سطرٌ يُسمّى بالاسمِ ولا يُختلَعُ
+    /// لهُ مكانٌ في الورقةِ، فعددٌ بلا شاهدٍ هوَ السؤالُ الذي جاءَ الجردُ ليجيبَ عنهُ.</summary>
+    [MySqlFact]
+    public async Task ASheetRowWithoutAShelfIsNamedNotInvented()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var sheet = StockCountSheetParser.Parse("count.csv",
+            Csv($"الرمز,الكمية\r\nZZ-GHOST,7\r\n{RouterCard},10\r\n"));
+        var draft = await db.CreateCount().ApplySheetAsync(CountDate, "ورقةُ العدِّ 18/11", sheet);
+
+        Assert.Equal(2, draft.FileRows);
+        Assert.Equal(1, draft.FileApplied);
+        Assert.Single(draft.Lines);
+        Assert.Equal(10m, draft.Lines[0].CountedQuantity);
+        Assert.Contains(draft.FileNotes, note => note.Contains("ZZ-GHOST", StringComparison.Ordinal)
+            && note.Contains("لا رفَّ لهُ حركةُ استيرادٍ", StringComparison.Ordinal));
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+    }
+
+    /// <summary>الرمزُ نفسُهُ مرّتينِ في ورقةٍ واحدةٍ: الأولُ يُقرَأُ والثانيُ خطأٌ مسمّى.
+    /// جمعُ السطرينِ رفٌّ واحدٌ يضاعفُ المخزونَ، وتجاهلُ الثاني صمتٌ حيثُ يجبُ السؤالُ.</summary>
+    [MySqlFact]
+    public async Task ADuplicateCodeInOneSheetIsNotCountedTwice()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var sheet = StockCountSheetParser.Parse("count.csv",
+            Csv($"الرمز,الكمية\r\n{RouterCard},10\r\n{RouterCard},4\r\n"));
+        var draft = await db.CreateCount().ApplySheetAsync(CountDate, "ورقةُ العدِّ 18/11", sheet);
+
+        Assert.Equal(1, draft.FileApplied);
+        Assert.Equal(10m, Assert.Single(draft.Lines).CountedQuantity);
+        Assert.Equal(10m, draft.TotalUnits);
+        Assert.Contains(draft.FileNotes, note => note.Contains("مرّتينِ", StringComparison.Ordinal));
+    }
+
+    /// <summary>الثمنُ ليسَ من ورقةِ العدِّ: عمودُ السعرِ يُعلَنُ متجاهَلًا، والاعتمادُ بعدَ
+    /// ذلكَ يأخذُ ثمنَ البطاقةِ بسندِهِ — فلا يصيرُ تخمينٌ في خليّةٍ شاهدًا في الميزانِ.</summary>
+    [MySqlFact]
+    public async Task ASheetPriceColumnIsAnnouncedAndNeverStored()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var sheet = StockCountSheetParser.Parse("count.csv",
+            Csv($"الرمز,الكمية,سعر الشراء\r\n{RouterCard},10,999.50\r\n"));
+        var draft = await db.CreateCount().ApplySheetAsync(CountDate, "ورقةُ العدِّ 18/11", sheet);
+
+        Assert.Contains(draft.FileNotes, note => note.Contains("لا تُثَمِّنُ", StringComparison.Ordinal));
+        Assert.Equal(30m, draft.Lines[0].UnitCost);
+        Assert.Equal(10m, draft.Lines[0].CountedQuantity);
+
+        await db.CreateCount().ApproveBaselineAsync(draft, userId: null);
+        Assert.Equal("30.00", await db.ScalarAsync(
+            "SELECT CAST(UnitCost AS CHAR) FROM StockCountLines LIMIT 1"));
+    }
+
+    /// <summary>الملفُّ من Excel كما يسلّمُهُ صاحبُهُ لا نصٌّ يُلصَقُ: القارئُ واحدٌ والعقدُ
+    /// واحدٌ، فلو انقلبتِ الأعمدةُ في الخلاءِ لانقلبتِ الورقةُ بصمتٍ.</summary>
+    [MySqlFact]
+    public async Task AnXlsxSheetFillsTheDraftByTheSameContract()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        using var package = new OfficeOpenXml.ExcelPackage();
+        var page = package.Workbook.Worksheets.Add("الجرد");
+        page.Cells[1, 1].Value = "الرمز";
+        page.Cells[1, 2].Value = "الكمية";
+        page.Cells[2, 1].Value = RouterCard;
+        page.Cells[2, 2].Value = 7.5m;
+
+        var draft = await db.CreateCount().ApplySheetAsync(CountDate, "ورقةُ Excel",
+            StockCountSheetParser.Parse("count.xlsx", package.GetAsByteArray()));
+
+        Assert.Equal(1, draft.FileApplied);
+        Assert.Equal(7.5m, Assert.Single(draft.Lines).CountedQuantity);
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+    }
+
+    /// <summary>عددُ الملفِّ إذا وُقِّعَ يترُكُ فجوتَهُ على اللوحةِ: عشرةٌ في الورقةِ وثنتا
+    /// عشرةَ في الدفترِ سؤالٌ مفتوحٌ بيدٍ تسمّي سببَها، لا رقمٌ يُمحى ليطابقَ.</summary>
+    [MySqlFact]
+    public async Task AFileCountLeavesItsGapOnTheBoardForAHumanHand()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var draft = await count.ApplySheetAsync(CountDate, "ملفُّ الجردِ",
+            StockCountSheetParser.Parse("count.csv", Csv($"الرمز,الكمية\r\n{RouterCard},10\r\n")));
+        await count.ApproveBaselineAsync(draft, userId: null);
+
+        var board = await db.CreateSettlement().GetDifferencesAsync();
+        var line = Assert.Single(board.Rows);
+        Assert.Equal(10m, line.CountedQuantity);
+        Assert.Equal(12m, line.LedgerAtSheetDate);
+        Assert.Equal(-2m, line.SheetLedgerGap);
+        Assert.Equal("الورقةُ لا تُطابِقُ دفترَ مساءِها", line.Cause);
+        Assert.True(line.Actionable);
+        Assert.Equal(1, await db.CountAsync("MaterialMovements"));
+    }
+
+    /// <summary>ثلاثةُ أبوابَ أمامَ ملفٍّ لا يُقرَأُ: رمزٌ بلا كمّيَةٍ، وصيغةٌ قديمةٌ، وعددٌ
+    /// بأرقامٍ عربيةٍ. الأولانِ يُعلَنُ عنهما بالاسمِ لأنَّ الملفَّ الناقصَ سؤالٌ لا خطأُ
+    /// مشغّلٍ، والثالثُ قراءةٌ لأنَّ خليةً منسوخةً قد تحملُ «١٢» لا «12».</summary>
+    [Fact]
+    public void TheSheetReaderNamesWhatItRefusedToRead()
+    {
+        var noCode = Assert.Throws<ArgumentException>(() =>
+            StockCountSheetParser.Parse("count.csv", Csv("الاسم,الكمية\r\nراوترٌ,10\r\n")));
+        Assert.Contains("الرمزُ", noCode.Message, StringComparison.Ordinal);
+
+        var legacy = Assert.Throws<ArgumentException>(() =>
+            StockCountSheetParser.Parse("count.xls", Csv("الرمز,الكمية\r\nR-1,10\r\n")));
+        Assert.Contains(".xls", legacy.Message, StringComparison.Ordinal);
+
+        var arabicDigits = StockCountSheetParser.Parse("count.csv",
+            Csv("الرمز,الكمية\r\nR-1,١٢٫٥\r\n"));
+        Assert.Equal(12.5m, Assert.Single(arabicDigits.Rows).Quantity);
+        Assert.Null(Assert.Single(arabicDigits.Rows).Error);
+    }
+
+    /// <summary>ملفٌّ نصّيٌّ كما يُصدِّرُهُ المكتبُ بالعربيةِ: UTF-8 بلا وسومٍ، وفواصلُ لاتينيةٌ.</summary>
+    private static byte[] Csv(string text) => System.Text.Encoding.UTF8.GetBytes(text);
+
+    /// <summary>بابٌ لا يُغلِقُ سطرًا بلا سببٍ: الفروقةُ تُغلَقُ بورقةٍ تُسمّى، ومن حفظَ
+    /// الرقمَ بلا شاهدٍ أستحدثَ تاريخًا لا تسويةً.</summary>
+    [MySqlFact]
+    public async Task AGappedLineIsRefusedUntilItsWitnessIsNamed()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        var productId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+
+        var error = await Assert.ThrowsAsync<Exception>(() => db.CreateSettlement().SettleAsync(
+            new StockSettleRequestDto
+            {
+                ProductId = productId, WarehouseId = warehouseId, CountedQuantity = 9m, Reason = "   ",
+            }, userId: null));
+        Assert.Contains("بلا سببٍ مسمّى", error.Message, StringComparison.Ordinal);
+        Assert.Equal(12m, await db.ShelfQuantityAsync(RouterCard));
+        Assert.Equal(1, await db.CountAsync("MaterialMovements"));
+    }
+
+    /// <summary>لا بابَ للاعتمادِ الجمليِّ: كلُّ منفذِ كتابةٍ يأخذُ سطرًا واحدًا بسببٍ واحدٍ،
+    /// ولا مُرسَلٌ يحملُ قائمةَ فروقاتٍ تُوقَّعُ بنقرةٍ. الحارسُ يقرأُ التوقيعَ لا الشاشةَ،
+    /// فلو فُتِحَ بابُ «اعتمدِ الكلَّ» لاحقًا حمُرَ هنا قبلَ أن يحمُرَ في الميزانِ.</summary>
+    [Fact]
+    public void TheSettlementDoorsAreSingleLineAndGuarded()
+    {
+        var writes = typeof(StockSettlementController)
+            .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+            .Where(m => m.GetCustomAttributes(typeof(HttpPostAttribute), inherit: false).Any())
+            .ToList();
+
+        Assert.NotEmpty(writes);
+        foreach (var method in writes)
+        {
+            var codes = method.GetCustomAttributes(typeof(HasPermissionAttribute), inherit: false)
+                .Cast<HasPermissionAttribute>()
+                .SelectMany(permCodes)
+                .ToList();
+            Assert.Contains("stock.adjust", codes);
+
+            // المُرسَلُ هوَ النموذجُ الذي تحملُهُ الشاشةُ؛ التاريخُ والنصُّ والمعرّفُ
+            // معاملاتٌ في المسارِ لا جسدُ الطلبِ، فلا تُحسَبُ أبواباً جمليّةً. والملفُّ
+            // المرفوعُ حاملٌ لا جسدٌ: لو أُحصِيَ كعقدِ طلبٍ لانقلبَ بابُ المسودّةِ بابَ
+            // قائمةِ سطورٍ، ومنعَ الانعكاسُ أن يرى النموذجَ الحقيقيَّ خلفَهُ.
+            var body = method.GetParameters()
+                .Select(p => p.ParameterType)
+                .FirstOrDefault(t => t.Namespace != null
+                    && !t.Namespace.StartsWith("System", StringComparison.Ordinal)
+                    && !t.Namespace.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal))
+                ?? typeof(void);
+
+            if (body != typeof(void))
+            {
+                Assert.True(body.Name.EndsWith("Dto", StringComparison.Ordinal),
+                    $"{method.Name}: لا يُغلَقُ سطرٌ بلا نموذجٍ مسمّى");
+            }
+
+            // قائمةُ سطورٍ تُرسَلُ للكتابةِ = اعتمادٌ جمليٌّ بغيرِ اسمِهِ، وورقةُ الجردِ
+            // هيَ الحالةُ الوحيدةُ لأنَّ كلَّ سطرٍ فِيها مُسمّى المصدرُ قبلَ الإرسالِ.
+            var lists = body.GetProperties(BindingFlags.Public | BindingFlags.Instance)
+                .Where(p => p.PropertyType.IsGenericType
+                    && p.PropertyType.GetGenericTypeDefinition() == typeof(List<>))
+                .Select(p => p.Name)
+                .ToList();
+            Assert.True(lists.Count == 0 || body == typeof(StockCountDraftDto),
+                $"{body.Name}: منفذُ كتابةٍ يأخذُ قائمةَ سطورٍ");
+        }
+
+        // بابُ التسويةِ نفسُهُ سطرٌ واحدٌ: مادةٌ ورفٌّ ورقمٌ وسببٌ — لا أكثرَ.
+        var settle = typeof(StockSettleRequestDto).GetProperties().Select(p => p.Name).OrderBy(n => n);
+        Assert.Equal(new[] { "CountedQuantity", "ProductId", "Reason", "WarehouseId" }, settle);
+    }
+
+    /// <summary>الرموزُ خاصّةٌ بلا عامِلٍ عامٍّ، فتُقرَأُ بالانعكاسِ لا بالمِناداةِ.</summary>
+    private static IEnumerable<string> permCodes(HasPermissionAttribute attribute) =>
+        (string[])typeof(HasPermissionAttribute)
+            .GetField("_codes", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .GetValue(attribute)!;
+
     /// <summary>العقدُ مسمّىٌ حرفياً لا منسوخٌ من أحدِ الطرفَينِ: لو قُسَّ النموذجُ مقابلَ
     /// المرقّعِ لانقلبَ الحاجزُ شاهداً زوراً يُبرِّئُ نفسَهُ حين يتغيّرُ الطرفانِ معاً — وهوَ ما
     /// حدثَ بالتمامِ في هذهِ الورقةِ، إذ مرَّ أخضرَ على «DEFAULT 0» لا يبنيهِ النموذجُ لأنَّ
@@ -293,6 +866,115 @@ public class HistoricalStockCountTests
             Assert.Equal(rule, await modeled.DeleteRuleAsync(table, column));
             Assert.Equal(rule, await upgraded.DeleteRuleAsync(table, column));
         }
+    }
+
+    /// <summary>
+    /// التسويةُ حركةٌ في الرفِّ وقيدٌ في الدفترِ، لا حركةٌ وحدَها: مخزونٌ يهبطُ بلا مقابلٍ
+    /// يُخرجُ الميزانَ من يدينِ تلمسانِ بعضَهما، وربحُ العامِ لا يُلمَسُ لأنَّ أحداً لم يبعْ.
+    /// القيمةُ تُقرَأُ من لقطةِ ثمنِ الحركةِ لا من بطاقةٍ قد تُبدَّلُ بعدَ التوقيعِ، ومن لا
+    /// ثمنَ لهُ يُعلَنُ بلا قيدٍ ولا يُختلَعُ لهُ رقمٌ.
+    /// </summary>
+    [MySqlFact]
+    public async Task ASettledShelfBooksItsValueOnTheCountDifferenceAccount()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var draft = await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11 موقَّعةٌ");
+        draft.Lines[0].CountedQuantity = 8m;
+        await count.ApproveBaselineAsync(draft, userId: null);
+
+        var line = Assert.Single((await db.CreateSettlement().GetDifferencesAsync()).Rows);
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(RouterCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 8m,
+            Reason = $"تسويةٌ على ورقةِ جردٍ {line.CountDocumentNumber}",
+        }, userId: null);
+
+        Assert.Equal("Posted", settled.JournalStatus);
+        Assert.Equal(120m, settled.JournalAmount);
+        Assert.Contains("فروقاتِ الجردِ", settled.Message, StringComparison.Ordinal);
+
+        var posted = await PostedAsync(db, settled.JournalReference);
+        // أربعُ قطعٍ خرجَت بثمنِ ثلاثينَ: فروقاتُ الجردِ مدينٌ والمخزونُ دائنٌ، لا تكلفةُ بيعٍ.
+        Assert.Equal((120m, 0m), posted["1501"]);
+        Assert.Equal((0m, 120m), posted["1201"]);
+        Assert.False(posted.ContainsKey("5101"));
+
+        // الدفترُ يقرَأُ الحركةَ نفسَها لا نسختَها: لا قيدٌ ثانٍ للسطرِ نفسِهِ.
+        Assert.Equal("1", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
+
+        // القيدُ يسمِّي حالَ ثمنِهِ في بيانِهِ: بطاقةٌ لا شاهدَ لرقمِها تُكتبُ في الدفترِ
+        // بلا شهادةٍ، فلو خرجَ القيدُ صامتاً قرأَهُ المحاسبُ رقمًا مؤكداً وهوَ ليسَ لهُ أصلٌ.
+        var description = await db.ScalarAsync(
+            "SELECT Description FROM JournalEntries WHERE ReferenceNumber = '" + settled.JournalReference + "'") ?? "";
+        Assert.Contains("يقينُ الثمنِ: مجهولةٍ", description, StringComparison.Ordinal);
+    }
+
+    [MySqlFact]
+    public async Task ASettlementThatFillsTheShelfReturnsTheEntryToItsOtherSide()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(RouterCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 15m,
+            Reason = "ورقةُ عدٍّ زادتِ الرفَّ بقطعةٍ بعدَ الجردِ",
+        }, userId: null);
+
+        Assert.Equal(3m, settled.Delta);
+        Assert.Equal("Posted", settled.JournalStatus);
+        var posted = await PostedAsync(db, settled.JournalReference);
+        Assert.Equal((90m, 0m), posted["1201"]);
+        Assert.Equal((0m, 90m), posted["1501"]);
+    }
+
+    [MySqlFact]
+    public async Task AnUnpricedSettlementMovesTheShelfAndRefusesToInventALedgerNumber()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(LampCard, quantity: 5m, cost: 0m, asOf: CountDate);
+
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(LampCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 3m,
+            Reason = "ورقةُ عدٍّ بلا ثمنٍ مدوَّنٍ على البطاقةِ",
+        }, userId: null);
+
+        // الإشارةُ معنىً لا زينةٌ: سالبٌ نقصَ الرفُّ، فلو قُلبَت لقرأَ الدفترُ العكسَ.
+        Assert.Equal(-2m, settled.Delta);
+        Assert.Equal("Skipped", settled.JournalStatus);
+        Assert.Contains("لا يُختلَعُ", settled.Message, StringComparison.Ordinal);
+        Assert.Equal("0", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
+        // الرفُّ تحرَّكَ مع ذلكَ: المطاردةُ المحاسبيّةُ لا تعاقبُ العدَّ بتعليقِهِ.
+        Assert.Equal(3m, await db.ShelfQuantityAsync(LampCard));
+    }
+
+    private async Task<Dictionary<string, (decimal Debit, decimal Credit)>> PostedAsync(
+        CountPlate db, string reference)
+    {
+        await using var context = db.CreateContext();
+        var rows = await context.JournalEntryLines.AsNoTracking()
+            .Where(l => l.JournalEntry.ReferenceNumber == reference)
+            .Join(context.Accounts, l => l.AccountId, a => a.Id, (l, a) =>
+                new { a.Code, l.Debit, l.Credit })
+            .ToListAsync();
+
+        var map = new Dictionary<string, (decimal Debit, decimal Credit)>();
+        foreach (var row in rows)
+        {
+            var found = map.TryGetValue(row.Code, out var acc) ? acc : (0m, 0m);
+            map[row.Code] = (found.Item1 + row.Debit, found.Item2 + row.Credit);
+        }
+        return map;
     }
 
     private sealed class MySqlFactAttribute : FactAttribute
@@ -352,6 +1034,9 @@ public class HistoricalStockCountTests
             {
                 await using var context = plate.CreateContext();
                 await context.Database.EnsureCreatedAsync();
+                // دليلُ الحساباتِ يُزرَعُ كما يُزرَعُ عندَ الإقلاعِ: بلا 1201 و1501 يسقطُ
+                // قيدُ التسويةِ على الحسابِ المجهولِ، فيُقرأُ عطلُ المنطقِ عطلَ بيئةٍ.
+                await new AccountingService(context).InitializeDefaultChartOfAccountsAsync();
                 return plate;
             }
             catch
@@ -377,6 +1062,14 @@ public class HistoricalStockCountTests
             return new StockCountService(context, CreateAudit(context));
         }
 
+        public StockSettlementService CreateSettlement()
+        {
+            var context = CreateContext();
+            return new StockSettlementService(context, CreateStock(context),
+                CreateBranches(context), CreateAudit(context), new AccountingService(context),
+                NullLogger<StockSettlementService>.Instance);
+        }
+
         /// <summary>بطاقةٌ دخلَتِ الرفَّ باسمِ الاستيرادِ: الطريقُ الشرعيُّ وحدَهُ، لأنَّ صِفراً
         /// يُكتَبُ في ProductStocks بيدِهِ رصيدٌ لا حركةَ لهُ — وهوَ ما تجيءُ الورقةُ
         /// لتكشفَهُ لا لتُعيدَهُ.</summary>
@@ -399,6 +1092,21 @@ public class HistoricalStockCountTests
 
             await ExecuteAsync($"UPDATE MaterialMovements SET Date = '{asOf:yyyy-MM-dd HH:mm:ss}' " +
                 $"WHERE ProductId = {product.Id} AND ReferenceType = 'Import'");
+        }
+
+        /// <summary>ملفٌّ ثانٍ دخلَ بعدَ الورقةِ: البطاقةُ تزيدُ والرفُّ يمشي معَها بحركةِ
+        /// استيرادٍ لا صاحبَ لها — وهوَ سؤالُ النسبةِ الباقيةِ عملًا مستقلًّا، لا فروقةُ عدٍّ.</summary>
+        public async Task SeedMoreImportAsync(string code, decimal quantity, DateTime asOf)
+        {
+            await using var context = CreateContext();
+            var product = await context.Products.SingleAsync(p => p.Code == code);
+            product.Quantity += quantity;
+            await CreateStock(context).AlignToAsync(product, null, "Import",
+                "ملفُّ ShamTechPOS ثانٍ", null, adoptLegacy: false);
+            await context.SaveChangesAsync();
+
+            await ExecuteAsync($"UPDATE MaterialMovements SET Date = '{asOf:yyyy-MM-dd HH:mm:ss}' " +
+                $"WHERE ProductId = {product.Id} AND ReferenceType = 'Import' AND ReferenceId IS NULL");
         }
 
         public async Task PostOutAsync(int productId, int warehouseId, decimal quantity, DateTime asOf)
@@ -436,6 +1144,12 @@ public class HistoricalStockCountTests
             await using var context = CreateContext();
             var id = await CardIdAsync(code);
             return await context.ProductStocks.Where(s => s.ProductId == id).SumAsync(s => s.Quantity);
+        }
+
+        public async Task<decimal> CardQuantityAsync(string code)
+        {
+            await using var context = CreateContext();
+            return await context.Products.Where(p => p.Code == code).Select(p => p.Quantity).SingleAsync();
         }
 
         public async Task<(decimal Quantity, DateTime Date, string Direction, string ReferenceType,

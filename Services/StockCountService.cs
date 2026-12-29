@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.DTOs;
+using ISPSystem.Helpers;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -100,30 +101,146 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// عددُ الملفِّ يُعايَنُ ولا يُصدَّقُ: الكمّيَةُ تُؤخَذُ من ورقةِ العدِّ، والشهادةُ
+        /// تُقرَأُ من الدفترِ. سطرٌ في الملفِّ لا رفَّ لهُ حركةُ استيرادٍ يُعلَنُ ولا يُختلَعُ
+        /// لهُ سطرٌ، لأنَّ رصيدًا بلا مصدرٍ هوَ السؤالُ الذي جاءَ الجردُ ليجيبَ عنهُ لا
+        /// ليدخلَ الميزانَ. لا كتابةَ هنا: المُخرَجُ مسودَةٌ يوقِّعُها بشرٌ بعدَ أن يقرَأَها.
+        /// </summary>
+        public async Task<StockCountDraftDto> ApplySheetAsync(DateTime countDate, string sourceReference,
+            StockCountSheet sheet)
+        {
+            var draft = await AnalyzeBaselineAsync(countDate, sourceReference);
+            if (sheet == null) return draft;
+
+            foreach (var note in sheet.Notes) AddNote(draft, note);
+
+            var byCode = draft.Lines
+                .Where(l => !string.IsNullOrWhiteSpace(l.Code))
+                .GroupBy(l => l.Code.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var row in sheet.Rows)
+            {
+                var code = (row.Code ?? "").Trim();
+                if (!string.IsNullOrWhiteSpace(row.Error))
+                {
+                    AddNote(draft, $"سطرُ {row.Row}: {row.Error}");
+                    continue;
+                }
+                if (!seen.Add(code))
+                {
+                    AddNote(draft, $"سطرُ {row.Row}: الرمزُ «{code}» مرّتينِ في الورقةِ — " +
+                        "الأولُ يُقرَأُ وثانيهُ لا يُجمَعُ معهُ، فضعفُ رفٍّ رقمٌ لا عددانِ.");
+                    continue;
+                }
+                if (!byCode.TryGetValue(code, out var matches))
+                {
+                    AddNote(draft, $"سطرُ {row.Row}: «{code}» لا رفَّ لهُ حركةُ استيرادٍ في الدفترِ — " +
+                        "عددٌ بلا شاهدٍ لا يدخلُ الورقةَ، فإمّا أن تُصحَّحَ الكتابةُ وإمّا أن تُثبَتَ المادةُ أولًا.");
+                    continue;
+                }
+                if (row.Quantity < 0m)
+                {
+                    AddNote(draft, $"سطرُ {row.Row}: كمّيَةٌ سالبةٌ على «{code}» — الرفُّ لا يُعَدُّ دونَ صفرٍ.");
+                    continue;
+                }
+
+                var target = matches.Count == 1 ? matches[0] : MatchWarehouse(matches, row.WarehouseName);
+                if (target == null)
+                {
+                    AddNote(draft, $"سطرُ {row.Row}: «{code}» في {matches.Count} رفوفٍ والمستودعُ غيرُ مسمّى " +
+                        "في الورقةِ — لا يُقسَمُ عددٌ على رفّينِ.");
+                    continue;
+                }
+
+                target.CountedQuantity = row.Quantity;
+                draft.FileApplied++;
+            }
+
+            draft.FileRows = sheet.Rows.Count;
+            draft.TotalUnits = draft.Lines.Sum(l => l.CountedQuantity);
+            return draft;
+        }
+
+        /// <summary>الرفُّ يُسمّى باسمِهِ أو ببعضِهِ: «المستودع الرئيسي» و«الرئيسي» رفٌّ واحدٌ،
+        /// فإنْ بقيَ السطرُ مبهمًا رُجِعَ إلى صاحبِهِ لا إلى تخمينٍ.</summary>
+        private static StockCountDraftLineDto MatchWarehouse(List<StockCountDraftLineDto> matches,
+            string warehouseName)
+        {
+            var wanted = (warehouseName ?? "").Trim();
+            if (wanted.Length == 0) return null;
+            var hit = matches.FirstOrDefault(l => string.Equals((l.WarehouseName ?? "").Trim(), wanted,
+                StringComparison.OrdinalIgnoreCase));
+            return hit ?? matches.FirstOrDefault(l => (l.WarehouseName ?? "")
+                .Contains(wanted, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private const int MaxFileNotes = 40;
+
+        private static void AddNote(StockCountDraftDto draft, string text)
+        {
+            if (draft.FileNotes.Count >= MaxFileNotes)
+            {
+                if (draft.FileNotes.Count == MaxFileNotes)
+                    draft.FileNotes.Add("الورقةُ أطولُ من أن تُعرَضَ كلُّ ملاحظاتِها؛ ما سُجِّلَ من أسطرٍ موثَّقٌ.");
+                return;
+            }
+            draft.FileNotes.Add(text);
+        }
+
+        /// <summary>
         /// اعتمادُ الورقةِ: سطورٌ مُفسَّرةُ المصدرِ فقط، وربطٌ بحركةٍ لم يكن لها صاحبٌ.
         /// الرفضُ لا التجاهلُ: سطرٌ واحدٌ بلا شاهدٍ يمنعُ الورقةَ كلَّها، لأنَّ نصفَ تسويةٍ
         /// معتمدةٍ أخطرُ من تسويةٍ معلَّقةٍ — الأولُ يدخلُ الميزانَ والثانيةُ تدخلُ السؤالَ.
+        ///
+        /// الشهادةُ تُعادُ قراءتُها من السجلِّ هنا، ولا تُؤخَذُ من المُرسَلِ: لو صدَّقَ
+        /// المحرِّكُ «سطورٌ بلا مصدرٍ: صفرٌ» الذي كتبَهُ المتصفّحُ لانقلبَ الحاجزُ بابًا،
+        /// ودخلَ الميزانَ رصيدٌ لم يَرَهُ أحدٌ. الرقمُ الذي يقبلُ التعديلَ هوَ العدُّ وحدَهُ.
         /// </summary>
         public async Task<int> ApproveBaselineAsync(StockCountDraftDto draft, int? userId)
         {
             if (draft == null) throw new ArgumentNullException(nameof(draft));
             if (draft.Lines.Count == 0)
                 throw new Exception("لا سطرَ في ورقةِ الجردِ — لا رصيدٌ يُعتمَدُ بلا كمّيَةٍ.");
-            if (draft.UnverifiedLines > 0)
-                throw new Exception($"لا تُعتمَدُ ورقةٌ وفيها {draft.UnverifiedLines} سطراً بلا مصدرٍ مُفسَّرٍ.");
+            if (draft.CountDate.Date > DateTime.Today)
+                throw new Exception("لا تُعتمَدُ ورقةُ جردٍ بتاريخِ عدٍّ لم يأتِ بعدُ.");
+            if (string.IsNullOrWhiteSpace(draft.SourceReference))
+                throw new Exception("لا تُعتمَدُ ورقةٌ بلا مصدرٍ يُسمِّي الرقمَ: ملفٌ أو نسخةٌ احتياطيةٌ أو ورقةٌ موقَّعةٌ.");
 
-            var unpriced = draft.Lines.Count(l => l.CostSource != "Card");
+            var witnessed = await AnalyzeBaselineAsync(draft.CountDate, draft.SourceReference.Trim());
+            if (witnessed.UnverifiedLines > 0)
+                throw new Exception($"لا تُعتمَدُ ورقةٌ وفيها {witnessed.UnverifiedLines} سطراً بلا مصدرٍ مُفسَّرٍ.");
+
+            var byKey = new Dictionary<(int, int), StockCountDraftLineDto>();
+            foreach (var line in witnessed.Lines)
+                byKey[(line.ProductId, line.WarehouseId)] = line;
+
+            var seen = new HashSet<(int, int)>();
+            foreach (var line in draft.Lines)
+            {
+                if (line.CountedQuantity < 0m)
+                    throw new Exception($"لا كمّيَةَ عدٍّ سالبةً على «{line.Name}» — الرفُّ لا يُعَدُّ بأقلَّ من صفرٍ.");
+                if (!seen.Add((line.ProductId, line.WarehouseId)))
+                    throw new Exception("سطرانِ لمادةٍ واحدةٍ في رفٍّ واحدٍ: رصيدٌ يُعتمَدُ مرّتينِ في ورقةٍ واحدةٍ.");
+                if (!byKey.TryGetValue((line.ProductId, line.WarehouseId), out var origin))
+                    throw new Exception($"لا حركةَ استيرادٍ لـ«{line.Name}» في هذا الرفِّ تُنسَبُ إليهِ الورقةُ — " +
+                        "رصيدٌ لا مصدرَ لهُ لا يُعتمَدُ.");
+            }
+
+            var unpriced = draft.Lines.Count(l => byKey[(l.ProductId, l.WarehouseId)].CostSource != "Card");
+            var totalUnits = draft.Lines.Sum(l => l.CountedQuantity);
             var document = new StockCountDocument
             {
                 DocumentNumber = $"CNT-{draft.CountDate:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
                 CountDate = draft.CountDate.Date,
                 EnteredAt = DateTime.Now,
                 Scope = BaselineScope,
-                SourceReference = draft.SourceReference,
+                SourceReference = draft.SourceReference.Trim(),
                 Status = "Approved",
                 ApprovedBy = userId,
                 ApprovedAt = DateTime.Now,
-                Notes = $"سطورٌ: {draft.Lines.Count}، وحداتٌ: {draft.TotalUnits}، " +
+                Notes = $"سطورٌ: {draft.Lines.Count}، وحداتٌ: {totalUnits}، " +
                         $"بلا ثمنٍ مدوَّنٍ: {unpriced}",
             };
             _context.StockCountDocuments.Add(document);
@@ -131,15 +248,18 @@ namespace ISPSystem.Services
 
             foreach (var line in draft.Lines)
             {
+                // الثمنُ من البطاقةِ ساعةَ الاعتمادِ لا من الطلبِ: رقمُ وحدةٍ جاؤُ في
+                // الجسدِ المُرسَلِ يزيِّنُ الميزانَ بشاهدٍ لا يملكُهُ أحدٌ.
+                var origin = byKey[(line.ProductId, line.WarehouseId)];
                 _context.StockCountLines.Add(new StockCountLine
                 {
                     StockCountDocumentId = document.Id,
                     ProductId = line.ProductId,
                     WarehouseId = line.WarehouseId,
                     Quantity = line.CountedQuantity,
-                    UnitCost = line.UnitCost,
-                    CostSource = line.CostSource,
-                    SourceVerified = true,
+                    UnitCost = origin.UnitCost,
+                    CostSource = origin.CostSource,
+                    SourceVerified = origin.SourceVerified,
                 });
             }
             await _context.SaveChangesAsync();
@@ -148,7 +268,8 @@ namespace ISPSystem.Services
 
             await _audit.Log("StockCountApproved", "StockCountDocument", document.Id,
                 $"ورقةُ جردٍ {document.DocumentNumber} بتاريخِ عدٍّ {draft.CountDate:yyyy-MM-dd}: " +
-                $"{draft.Lines.Count} سطراً و{linked} حركةً منسوبةً، مصدرُها {draft.SourceReference}.");
+                $"{draft.Lines.Count} سطراً و{linked} حركةً منسوبةً، مصدرُها {document.SourceReference}. " +
+                $"دقَّقَها المحرِّكُ من السجلِّ لا من الطلبِ ({witnessed.Lines.Count} سطراً مُفسَّرًا).");
 
             return document.Id;
         }

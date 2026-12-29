@@ -76,6 +76,7 @@ const Branches = lazy(() => import('./pages/Branches'));
 const Warehouses = lazy(() => import('./pages/Warehouses'));
 const StockBoard = lazy(() => import('./pages/StockBoard'));
 const StockMovements = lazy(() => import('./pages/StockMovements'));
+const StockReconciliation = lazy(() => import('./pages/StockReconciliation'));
 // أصناف Tailwind هنا ميتة (لا @tailwind في أي ملف CSS)، فالحلّاف كان يظهر شاشة فارغة
 const LoadingFallback = () => (
     <Box height="100vh" display="flex" flexDirection="column" alignItems="center" justifyContent="center" gap={2}>
@@ -159,6 +160,7 @@ function App() {
                                 <Route path="warehouses" element={<Suspense fallback={<LoadingFallback />}><Warehouses /></Suspense>} />
                                 <Route path="stock" element={<Suspense fallback={<LoadingFallback />}><StockBoard /></Suspense>} />
                                 <Route path="stock-movements" element={<Suspense fallback={<LoadingFallback />}><StockMovements /></Suspense>} />
+                                <Route path="stock-reconciliation" element={<Suspense fallback={<LoadingFallback />}><StockReconciliation /></Suspense>} />
                                 <Route path="purchases" element={<Suspense fallback={<LoadingFallback />}><Purchases /></Suspense>} />
                                 <Route path="sales" element={<Suspense fallback={<LoadingFallback />}><Sales /></Suspense>} />
                                 <Route path="invoices" element={<Suspense fallback={<LoadingFallback />}><Invoices /></Suspense>} />

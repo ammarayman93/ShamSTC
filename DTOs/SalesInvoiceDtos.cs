@@ -33,7 +33,11 @@ namespace ISPSystem.DTOs
 
         /// <summary>عملة الصندوق الذي يُسوَّى فيه المبلغ، منفصلة عن عملة الفاتورة.</summary>
         public string SettlementCurrency { get; set; }
-        public decimal SettlementRate { get; set; }
+
+        /// <summary>البيعُ النقديُّ بالليرة لا سعرَ تسويةٍ له: الشاشةُ تُرسِلُ فراغاً والخادمُ
+        /// يأخذُ سعرَ يومِه. رقمٌ لا يقبلُ الفراغَ كان يرفضُ الفاتورةَ في بابِ الطلبِ لا في
+        /// الدفترِ، فتُغلَقُ أقومُ عمليةٍ في المتجرِ بأجرأِ ما فيها.</summary>
+        public decimal? SettlementRate { get; set; }
         public string PaymentChannel { get; set; }
         public string PaymentReference { get; set; }
         public int? CashBoxId { get; set; }

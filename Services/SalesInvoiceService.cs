@@ -322,8 +322,8 @@ namespace ISPSystem.Services
                 var settleCurrency = InvoiceCurrency.Normalize(box?.Currency ?? askedSettle ?? currency);
                 var settleRate = settleCurrency == money.Currency
                     ? money.Rate
-                    : (dto.SettlementRate > 0
-                        ? dto.SettlementRate
+                    : (dto.SettlementRate is > 0
+                        ? dto.SettlementRate.Value
                         : await _accounting.LatestRateAsync(settleCurrency, moment));
                 var settleAmount = paid > 0
                     ? CurrencyConverter.Convert(paid, money.Currency, money.Rate, settleCurrency, settleRate)

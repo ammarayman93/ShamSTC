@@ -216,4 +216,142 @@ namespace ISPSystem.DTOs
         public List<DriftLine> Sample { get; set; } = new();
         public string Message { get; set; }
     }
+
+    // ==================== مطابقةُ الجردِ التاريخيةُ ====================
+
+    /// <summary>
+    /// سطرُ المطابقةِ: مادةٌ في رفٍّ بعينِهِ، وأرقامُهُ الثلاثةُ تُعرَضُ ولا تُمزَجُ —
+    /// ما يقولُهُ السجلُّ، وما يقرؤُهُ الرفُّ، وما كتبَهُ العادُّ على الورقةِ.
+    /// الفروقةُ رقمٌ وسببٌ مسمّى، لا صفرٌ يُسكَّتُ بهِ سؤالٌ.
+    /// </summary>
+    public class StockSettlementLineDto
+    {
+        public int ProductId { get; set; }
+        public string Code { get; set; }
+        public string Name { get; set; }
+        public string Unit { get; set; }
+
+        public int WarehouseId { get; set; }
+        public string WarehouseName { get; set; }
+
+        /// <summary>واردُ السجلِّ ناقصُ صادرِهِ إلى مساءِ اليومِ المطلوبِ.</summary>
+        public decimal LedgerQuantity { get; set; }
+
+        /// <summary>رفُّ المادةِ في هذا المستودعِ عندَ مساءِ اليومِ المطلوبِ: رقمُ الصفِّ
+        /// اليومَ ناقصُ ما تحرَّكَ بعدَهُ. الساعةُ واحدةٌ للمصادرِ الثلاثةِ، ومن مزَجَ
+        /// «الآنَ» بـ«يومَئذٍ» قرَأَ فروقةً لا وجودَ لها.</summary>
+        public decimal ShelfQuantity { get; set; }
+
+        /// <summary>بطاقةُ المادةِ عندَ مساءِ اليومِ نفسِهِ — إجماليُ المستودعاتِ يُعرَضُ
+        /// ولا يُصدَّقُ، لأنَّ البطاقةَ رقمٌ واحدٌ عن رفوفٍ عدّةٍ.</summary>
+        public decimal CardQuantity { get; set; }
+
+        /// <summary>فارغٌ = لا ورقةَ جردٍ معتمدةً تذكُرُ هذه المادةَ في هذا الرفِّ.</summary>
+        public decimal? CountedQuantity { get; set; }
+
+        public DateTime? CountDate { get; set; }
+        public string CountDocumentNumber { get; set; }
+
+        /// <summary>ما كانَ الدفترُ يقرَأُهُ عندَ مساءِ يومِ العدِّ نفسِهِ: حركاتُ ما قبلَ
+        /// الورقةِ زائدَ ما نُسِبَ إليها من حركاتٍ دُخِلَتْ بعدَها. بلا هذا الرقمِ تُقارَنُ
+        /// الورقةُ بساعةٍ أخرى، فتُعدُّ مبيعاتُ الأسابيعِ فروقةً وتُغلَقُ بيدٍ ضاعَفَتِ المخزونَ.</summary>
+        public decimal? LedgerAtSheetDate { get; set; }
+
+        public decimal ShelfLedgerGap { get; set; }
+
+        /// <summary>الورقةُ ناقصَ دفترَ مساءِها، بعدَ طرحِ ما صُحِّحَ لها من تسوياتٍ:
+        /// هذهِ الفروقةُ هيَ التي تنتظرُ يدًا، وتنغلقُ حينَ تُكتَبُ حركتُها.</summary>
+        public decimal SheetLedgerGap { get; set; }
+
+        /// <summary>رفٌّ زادَهُ استيرادٌ لم تُنسَبْ ورقَتَهُ: لا يُغلَقُ بحركةٍ، لأنَّ السؤالَ
+        /// عن المصدرِ لا عن العدِّ — تُترَكُ سطرًا ظاهرًا حتى تُطابَقَ يدويًّا.</summary>
+        public bool UnattributedImport { get; set; }
+
+        /// <summary>وسمُ البطاقةِ (Confirmed أو Estimated أو Unknown): الرفُّ يُقيَّمُ بثمنٍ
+        /// يقينُهُ يقينُ بطاقةِها، فلا يُعرَضُ مجهولُ الثمنِ قيمةً في الميزانِ.</summary>
+        public string CostConfidence { get; set; }
+
+        /// <summary>اسمُ الفروقةِ، و«لا فروقةَ» تعني تساوياً حقيقيًّا لا غيابَ بياناتٍ.</summary>
+        public string Cause { get; set; }
+
+        /// <summary>true فقط حينَ يمكن لموظفٍ أن يُغلِقَ السطرَ بحركةٍ موثَّقةٍ: بطاقةٌ
+        /// معطَّلةٌ أو سطرٌ متساوٍ لا يُغلَقانِ بيدٍ، وفجوةُ يومٍ ماضٍ لا تُسَدُّ بحركةِ
+        /// اليومِ — تُترَكُ تُقرَأُ في المسارِ وتُغلَقُ بورقةِ عدٍّ بتاريخِها.</summary>
+        public bool Actionable { get; set; }
+    }
+
+    /// <summary>لوحةُ المطابقةِ: سطرٌ لكلِّ (مادةٍ، رفٍّ) له رقمٌ في أيِّ مصدرٍ من الثلاثةِ.</summary>
+    public class StockSettlementDto
+    {
+        public DateTime AsOf { get; set; }
+
+        public List<StockSettlementLineDto> Rows { get; set; } = new();
+
+        public int GappedRows { get; set; }
+
+        /// <summary>سطورٌ رفُّها لا يُنتِجُهُ سجلُّها: أخطرُ من الفروقةِ العدديّةِ لأنَّ
+        /// شرحَ الرقمِ مفقودٌ كلّيًّا، فلا تُغلَقُ بتسويةٍ بل بتوثيقِ مصدرٍ.</summary>
+        public int UnexplainedRows { get; set; }
+
+        /// <summary>سطورٌ عليها استيرادٌ دُخِلَ بعدَ يومِ العدِّ ولم تُنسَبْ إلى ورقتهِ:
+        /// لا تُغلَقُ بحركةٍ، فنسبتُها هيَ المطابقةُ اليدويّةُ الباقيةُ عملًا مستقلًّا.</summary>
+        public int UnattributedRows { get; set; }
+
+        public int CountedRows { get; set; }
+
+        /// <summary>كميّةُ الرفوفِ مجموعةً: لا تُنطَقُ قيمةً ما دمَتِ البطاقاتُ مجهولةَ الثمنِ.</summary>
+        public decimal ShelfUnits { get; set; }
+
+        public decimal LedgerUnits { get; set; }
+
+        /// <summary>وحداتٌ عليها فروقةٌ لم تُغلَقْ: العددُ الذي يرونَهُ قبلَ أن يُقالَ «تمَّتْ».</summary>
+        public decimal GapUnits { get; set; }
+
+        /// <summary>هل أُوقِفَ العرضُ عندَ سقفٍ — السطورُ خلفَ السقفِ لم تُعرَضْ فروقتُها.</summary>
+        public bool CapReached { get; set; }
+    }
+
+    /// <summary>إغلاقُ سطرٍ واحدٍ: لا دفعةَ ولا موافقةً جملةً، فالتسويةُ قرارٌ على رفٍّ بعينِهِ.</summary>
+    public class StockSettleRequestDto
+    {
+        public int ProductId { get; set; }
+        public int WarehouseId { get; set; }
+
+        /// <summary>ما يقرِّرُ الموظفُ أنَّ الرفَّ يحملُهُ — ولا تُشتَقُّ الشاشةُ الرقمَ من
+        /// الفروقةِ المعروضةِ، لأنَّ عرضَ الفرقِ ليسَ حكماً بأنَّهُ صوابٌ.</summary>
+        public decimal CountedQuantity { get; set; }
+
+        /// <summary>السببُ المسمّى: رقمُ ورقةِ الجردِ أو المستندُ الذي يُرفَعُ إليهِ القرارُ.
+        /// بلا سببٍ لا تُغلَقُ فروقةٌ، فالسجلُّ يقرأُهُ لاحقًا شاهدًا لا زينةً.</summary>
+        public string Reason { get; set; }
+    }
+
+    /// <summary>ما كتبَتْهُ التسويةُ فعليًّا: حركةٌ أو حركاتٌ قليلةٌ، أو لا شيءَ مع سببٍ مسمّى.</summary>
+    public class StockSettleResultDto
+    {
+        public int ProductId { get; set; }
+        public string Code { get; set; }
+        public int WarehouseId { get; set; }
+        public string WarehouseName { get; set; }
+
+        public decimal Before { get; set; }
+        public decimal After { get; set; }
+        public decimal Delta { get; set; }
+
+        /// <summary>معرّفاتُ الحركاتِ المكتوبةِ: فارغةٌ تعني «لم تُكتَبْ حركةٌ» لا «فشَلَ الطلبُ».</summary>
+        public List<int> MovementIds { get; set; } = new();
+
+        /// <summary>
+        /// حالَةُ القيدِ إلى جوارِ الحركةِ: «Posted» كُتِبَ بمقابلِهِ، و«Skipped» تحرَّكَ الرفُّ
+        /// وثمنُهُ مجهولٌ فلا رقمَ يُختلَعُ للدفترِ، و«Failed» الحركةُ نافذةٌ والدفترُ أبى.
+        /// الحالاتُ الثلاثُ تُعرَضُ على الشاشةِ، لأنَّ مخزوناً هبطَ بلا شاهدٍ في الدفترِ أوّلُ
+        /// ما يسألُهُ الميزانُ ولا يجيبُهُ أحدٌ.
+        /// </summary>
+        public string JournalStatus { get; set; }
+
+        public string JournalReference { get; set; }
+        public decimal? JournalAmount { get; set; }
+
+        public string Message { get; set; }
+    }
 }

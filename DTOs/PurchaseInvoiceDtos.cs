@@ -44,7 +44,10 @@ namespace ISPSystem.DTOs
 
         /// <summary>عملة الصندوق الذي يُسوَّى فيه المبلغ، منفصلة عن عملة الفاتورة.</summary>
         public string SettlementCurrency { get; set; }
-        public decimal SettlementRate { get; set; }
+
+        /// <summary>الشراءُ النقديُّ بالليرة بلا سعرِ تسويةٍ يُرسَل: الفراغُ «استخدمْ سعرَ
+        /// اليومِ» لا «رقمٌ غيرُ مقروءٍ»، فالفاتورةُ تُرفَضُ في الطلبِ لا في الدفترِ.</summary>
+        public decimal? SettlementRate { get; set; }
 
         /// <summary>Cash | ShamCash | Bank | Card</summary>
         public string PaymentChannel { get; set; }
