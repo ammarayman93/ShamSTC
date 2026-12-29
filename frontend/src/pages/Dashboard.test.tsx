@@ -28,12 +28,16 @@ const AXIS_CHIP = /^المحور/;
 
 const refusalChip = 'التحديثُ الدوريُ موقوفٌ';
 
-const body = (axis: string | null) => ({
+const body = (axis: string | null, expiryWindow?: string) => ({
     data: {
         success: true,
         data: {
             ...(axis ? { axis } : {}),
-            clients: { total: 40, active: 25, online: 7, expiringToday: 2, expiringSoon: 5, expired: 3 },
+            clients: {
+                total: 40, active: 25, online: 7, expiringToday: 2, expiringSoon: 5,
+                ...(expiryWindow ? { expiringSoonWindow: expiryWindow } : {}),
+                expired: 3,
+            },
             financial: { todayRevenue: 0, monthRevenue: 1200, monthExpenses: 0, monthProfit: 1200, overdueInvoices: 4 },
         },
     },
@@ -161,5 +165,24 @@ describe('لوحةُ التحكمِ بمحورِها', () => {
         // الرحلةُ الثانيةُ وصلتْ بعدَ الثالثةِ: لو تُبِّعَ العنوانُ لَقالَ «عملي أنا»
         // لأرقامٍ من دفترِ المركزِ.
         expect(screen.getByText(AXIS_CHIP)).toHaveTextContent('كلُّ مركزي');
+    });
+
+    it('نافذةُ الانقضاءِ تُسمَّى بما عادَ من الجوابِ', async () => {
+        // العدُّ في الخادمِ من `expiry_days`، فلو بقيَتِ التسميةُ مكتوبةً على الشاشةِ
+        // قرأَ الموظفُ «٣ أيامٍ» لاشتراكاتٍ عُدَّتْ من خمسةٍ.
+        api.get.mockResolvedValue(body('branch', '٥ أيام'));
+
+        render(<Dashboard />);
+
+        const pill = await screen.findByText('ينتهي خلال ٥ أيام');
+        expect(pill).toBeInTheDocument();
+        expect(screen.queryByText(/خلال 3/)).toBeNull();
+    });
+
+    it('جوابٌ بلا نافذةٍ مسمّاةٍ لا يخترعُ رقماً على الشاشةِ', async () => {
+        render(<Dashboard />);
+
+        expect(await screen.findByText('ينتهي قريباً')).toBeInTheDocument();
+        expect(screen.queryByText(/خلال\s*[٣3]/)).toBeNull();
     });
 });

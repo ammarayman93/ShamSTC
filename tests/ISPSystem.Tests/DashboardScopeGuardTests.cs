@@ -566,6 +566,38 @@ public sealed class DashboardScopeGuardTests
     }
 
     /// <summary>
+    /// نافذةُ «ينتهي خلال» رقمٌ في الإعداداتِ لا في الشاشةِ: كانت اللوحةُ تسمّي ثلاثةً
+    /// ثابتةً بينما العدُّ في الخادمِ من `expiry_days`، فتُعرَضُ نافذةُ سبعةٍ بثلاثةٍ —
+    /// رقمٌ على الشاشةِ لا مصدرَ لهُ، وهو ما منعَهُ أمرُ العملِ في المحورِ.
+    ///
+    /// الطرفانِ يُثبَتانِ معاً: الجوابُ يسمّي النافذةَ بصيغةِ Days() التي يلفظُ بها
+    /// الجرسُ (لا صيغةً ثانيةً تختصُّ بالشاشةِ)، والشاشةُ تقرأُ الحقلَ ولا تكتبُ رقماً
+    /// في تسميةِ العدّادِ. وحينَ لا يُسمّي الجوابُ شيئاً تسمّيهِ الشاشةُ «قريباً» —
+    /// فالغيامُ أصدقُ من عددٍ مختلَقٍ.
+    /// </summary>
+    [Fact]
+    public void ExpiringSoonWindow_IsNamedByThePayload_NotInventedOnScreen()
+    {
+        var controller = ReadRaw("Controllers/DashboardController.cs");
+        var screen = ReadRaw("frontend/src/pages/Dashboard.tsx");
+
+        // المصدرُ: الإعدادُ لا الحرفُ، والصيغةُ واحدةٌ للجرسِ واللوحةِ.
+        Assert.Contains("var expiryDays = await _settings.ExpiryWarningDaysAsync();", controller,
+            StringComparison.Ordinal);
+        Assert.Contains("expiringSoonWindow = Days(expiryDays)", controller, StringComparison.Ordinal);
+        Assert.Equal(2, Occurrences(controller, "Days(expiryDays)"));
+
+        // الشاشةُ: الحقلُ مسمًّى في العقدِ ومقروءٌ في التسميةِ.
+        Assert.Contains("expiringSoonWindow?: string;", screen, StringComparison.Ordinal);
+        Assert.Contains("c.expiringSoonWindow", screen, StringComparison.Ordinal);
+        Assert.Contains("ينتهي قريباً", screen, StringComparison.Ordinal);
+
+        // ولا نافذةَ مكتوبةَ اليدِ في نصِّ الصفحةِ: ثلاثةٌ كانت الرقمَ، وصفرُها شاهدٌ.
+        Assert.DoesNotContain("خلال 3", screen, StringComparison.Ordinal);
+        Assert.DoesNotContain("خلال ٣", screen, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// الحاجزُ يسبقُ الكتابةَ أو لا يسبقُها: وجودُهُ في الجسمِ وحدَهُ لا يعني أنَّ الرفضَ
     /// يقعُ قبلَ الأثرِ، فمَن يقرَأُهُ بعدَ الحفظِ يظنُّ البابَ مغلقاً وهو مخلِّفٌ نصفَ
     /// معاملةٍ في دفترٍ لا يملِكُهُ.

@@ -47,6 +47,8 @@ interface DashboardData {
     online: number;
     expiringToday: number;
     expiringSoon: number;
+    /** عبارةُ النافذة كما عدَّ بها الخادمُ («٥ أيام» / «يومين») — لا تُختَرَعُ على الشاشةِ. */
+    expiringSoonWindow?: string;
     expired: number;
   };
   financial?: {
@@ -257,6 +259,12 @@ export default function Dashboard() {
     expired: 0,
   };
 
+  // تسميةُ العدّادِ كانت رقماً تكتبُهُ الشاشةُ، بينما العدُّ في الخادمِ من `expiry_days`
+  // الذي يديرُهُ المديرُ: نافذةٌ سبعةٌ تُعرَضُ بثلاثةٍ. فالبندُ يُسمَّى بما عادَ به
+  // الجوابُ، وحينَ لا يسمّيهِ الجوابُ يُسمَّى «قريباً» — لا بنافذةٍ مختَرَعةٍ.
+  const soonWindow = typeof c.expiringSoonWindow === 'string' ? c.expiringSoonWindow.trim() : '';
+  const soonLabel = soonWindow ? `ينتهي خلال ${soonWindow}` : 'ينتهي قريباً';
+
   const monthRevenue = data?.financial?.monthRevenue ?? 0;
   const overdueInvoices = data?.financial?.overdueInvoices ?? 0;
   const requested: AxisKind = mine ? 'mine' : 'branch';
@@ -405,10 +413,10 @@ export default function Dashboard() {
               tone="warning"
             />
             <StatPill
-              label="ينتهي خلال 3 أيام"
+              label={soonLabel}
               value={c.expiringSoon}
-              icon={<WifiIcon />}
-              tone="info"
+              icon={<ReceiptIcon />}
+              tone="warning"
             />
             <StatPill
               label="منتهي الاشتراك"
