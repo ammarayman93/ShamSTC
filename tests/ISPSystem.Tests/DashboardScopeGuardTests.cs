@@ -30,6 +30,9 @@ public sealed class DashboardScopeGuardTests
     private static readonly Dictionary<string, string> NamedExceptions = new(StringComparer.Ordinal)
     {
         ["Products"] = "رفٌّ واحدٌ في القاعدةِ بلا مركزٍ",
+        // جدولُ الأسماءِ لا دفترُ مالٍ ولا رفٌّ: القراءةُ الوحيدةُ في اللوحةِ ربطٌ داخلَ
+        // استعلامٍ محصورٍ سلفاً، وصورتُها مرصودةٌ بالحارسِ الذي بعدَها لا هنا.
+        ["Users"] = "اسمُ الفاعلِ يُقرَأُ من صفٍّ",
     };
 
     private static readonly string[] ScopeMarkers =
@@ -451,7 +454,8 @@ public sealed class DashboardScopeGuardTests
     /// وكانَ كلُّها يجمعُ «كلَّ ما في مركزِي» فلا يطابقُ رقمَها سطرٌ في قائمةٍ تحتَها.
     /// الحارسُ يطلبُ الرمزَينِ في جسمِ البابِ، ويطلبُ معهما القرارَ المعاكسَ مكتوباً:
     /// عدّاداتُ الاشتراكاتِ والمصروفاتُ تبقى على المركزِ عمداً — الأوّلُ حالةُ خدمةٍ لا
-    /// سطرُ دفترٍ، والثانيُ لا عمودَ يدٍ لهُ ولا رمزَ كتالوجٍ، فحصرُهُ اختراعُ شرطٍ.
+    /// سطرُ دفترٍ، والثانيُ يملِكُ عمودَ اليدِ لكن لا رمزَ اتساعٍ في الكتالوجِ، فحصرُهُ
+    /// يخلِّفُ سطراً لا يملِكُ المالكُ إظهارَهُ.
     /// </summary>
     [Fact]
     public void MoneyBoards_AggregateFromTheNarrowedLedger_NotTheRawTable()
@@ -459,10 +463,12 @@ public sealed class DashboardScopeGuardTests
         var financial = MethodBody(Read("Controllers/FinancialController.cs"), "GetFinancialDashboard");
         Assert.Contains("ActorScopeService.PaymentsAll", financial, StringComparison.Ordinal);
         Assert.Contains("ActorScopeService.InvoicesAll", financial, StringComparison.Ordinal);
-        // والمصروفاتُ لا تُحصَرُ بيدٍ لأنَّ العمودَ غيرُ موجودٍ: القرارُ يبقى مكتوباً في
-        // الملفِ لا في بالِ مَن كتبَهُ، وإلا قرأَهُ لاحقٌ ثغرةً ونسبةً إلى النسيانِ.
+        // والمصروفاتُ لا تُحصَرُ بيدٍ مع أنَّ العمودَ موجودٌ: لا واسطةَ اتساعٍ لهُ،
+        // والقرارُ يبقى مكتوباً في الملفِ لا في بالِ مَن كتبَهُ، وإلا قرأَهُ لاحقٌ
+        // ثغرةً فنسبَهُ إلى النسيانِ لا إلى الاختيارِ.
         Assert.Contains(".Filter(_context.Expenses", financial, StringComparison.Ordinal);
-        Assert.Contains("لا عمودَ «مَن أدخلَ»", ReadRaw("Controllers/FinancialController.cs"),
+        Assert.Contains("«expenses.view.all» في الكتالوجِ يوسّعُ الدفترَ",
+            ReadRaw("Controllers/FinancialController.cs"),
             StringComparison.Ordinal);
 
         var dash = MethodBody(Read("Controllers/DashboardController.cs"), "GetDashboard");
@@ -486,6 +492,80 @@ public sealed class DashboardScopeGuardTests
     }
 
     /// <summary>
+    /// محوَرُ «عملي أنا» (بندُ المالكِ ٦): شرطٌ على ثلاثةِ دفاترَ لها يدٌ معلَنةٌ، لا على
+    /// اللوحةِ كلِّها. المعيارُ الذي يُقيَسُ هنا ليس الرقمَ بل ثباتُهُ: قسمٌ لا فاعلَ لهُ
+    /// يتبدّلُ مع المفتاحِ يعني رقمٌ بلا سببٍ، وهذا بعينِهِ ما نهى عنهُ أمرُ العملِ.
+    /// والشقُّ الثاني من الإثباتِ أنَّ المحورَ عرضٌ لا صلاحيةٌ: لا قدحَ رمزٍ في تعريفِهِ
+    /// ولا واسطةَ اتساعٍ تُستأذَنُ، لأنَّهُ يشتدُّ فوقَ ما يملِكُهُ صاحبُ الجلسةِ أصلاً —
+    /// فلو قرأَ رمزاً لكانَ منحٌ جديدٌ في الكتالوجِ يوسّعُ «يدِي»، وهو سؤالٌ لا يُجابُ.
+    /// </summary>
+    [Fact]
+    public void PersonalAxis_NarrowsExactlyTheRegistersHavingAHand()
+    {
+        var raw = ReadRaw("Controllers/DashboardController.cs");
+        var dash = MethodBody(Read("Controllers/DashboardController.cs"), "GetDashboard");
+
+        // المفتاحُ واحدٌ، ولكلِّ دفترٍ عمودُهُ لا اسمٌ عامٌّ — ولا رابعَ لهُ.
+        Assert.Contains("NarrowToHands(subs, scope.UserId, s => s.ActivatedByUserId)", dash,
+            StringComparison.Ordinal);
+        Assert.Contains("NarrowToHands(pays, scope.UserId, p => p.CreatedByUserId)", dash,
+            StringComparison.Ordinal);
+        Assert.Contains("NarrowToHands(invoices, scope.UserId, i => i.CreatedByUserId)", dash,
+            StringComparison.Ordinal);
+        Assert.Equal(3, Occurrences(dash, "NarrowToHands("));
+
+        // والأقسامُ التي لا يدَ لسطرِها لا تُذكَرُ مع المحورِ: العملاءُ (لا مسارَ إنشاءٍ
+        // يوسمُ Client.CreatedBy) والمتصلونَ (العلبةُ تُوقّعُ جلستَها) والمصروفاتُ
+        // (العمودُ موجودٌ لكن لا رمزَ اتساعٍ لهُ) — مسُّها رقمٌ يتقلّبُ بلا صاحبٍ.
+        foreach (var (set, statement) in TableReads(dash))
+        {
+            if (set is not ("Clients" or "Expenses")) continue;
+            Assert.DoesNotContain("NarrowToHands", statement, StringComparison.Ordinal);
+        }
+
+        // بلا هويّةِ موظفٍ لا «يدِي» فارغةٌ تُعرَضُ: رفضٌ صريحٌ، والجوابُ يسمّي محوَرَهُ.
+        Assert.Contains("if (mine && scope.UserId == null)", raw, StringComparison.Ordinal);
+        Assert.Contains("axis = mine ? \"mine\" : \"branch\"", raw, StringComparison.Ordinal);
+        Assert.Contains("محوَرُ «عملي أنا» يطلبُ هويّةَ موظفٍ", raw, StringComparison.Ordinal);
+
+        // والواسطةُ نفسُها لا تسألُ الكتالوجَ: لا رمزَ ولا دورَ في جسمِها.
+        var hands = MethodBody(StripComments(Read("Services/ActorScopeService.cs")), "NarrowToHands<T>");
+        Assert.DoesNotContain("SeesAllAsync", hands, StringComparison.Ordinal);
+        Assert.DoesNotContain("view.all", hands, StringComparison.Ordinal);
+        Assert.Contains("Expression.Constant(me, typeof(int?))", hands, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// «مَن فعَّلَ» بندٌ في البطاقةِ لا سؤالٌ بعدَها: قراءتانِ فقط على جدولِ الأسماءِ في
+    /// اللوحةِ، كلتاهُما ربطٌ داخلَ استعلامٍ خرجَ من واسطةِ المركزِ، ولا رحلةٌ ثالثةٌ
+    /// تُحمِلُ الأسماءَ إلى الذاكرةِ — فالسقفُ المقيسُ أحدَ عشرَ جولةً ينكسرُ برحلةٍ واحدةٍ.
+    /// الحارسُ يُثبِتُ الإسقاطاتِ حرفيّاً لا اسمَ الجدولِ وحدَهُ: الاستثناءُ في
+    /// NamedExceptions يسمَحُ بقراءةٍ على Users، فلا بدَّ من قيدٍ على ما تُقرِئُهُ.
+    /// </summary>
+    [Fact]
+    public void ActivatorName_IsProjectedInsideTheScopedQuery_NotAReload()
+    {
+        var raw = ReadRaw("Controllers/DashboardController.cs");
+        var dash = MethodBody(Read("Controllers/DashboardController.cs"), "GetDashboard");
+
+        Assert.Equal(2, Occurrences(dash, "_context.Users"));
+        Assert.Equal(2, Occurrences(dash,
+            "u.FullName != \"\" && u.FullName != null ? u.FullName : u.Username"));
+        // لا قائمةَ مستخدمينَ تُحمَلُ دفعةً واحدةً بعدَ اللائحةِ كما في شاشةِ السنداتِ.
+        Assert.DoesNotContain("_context.Users.AsNoTracking()", dash, StringComparison.Ordinal);
+
+        // والاسمُ يصلُ إلى اللائحتينِ معاً: الأولى من الاستعلامِ، والثانيةُ محمولةٌ من
+        // صفِّها، والعمودُ معلَنٌ في عقديِ النقلِ لا في بالِ الكاتبِ.
+        Assert.Contains("ActivatedBy = s.ActivatedBy", dash, StringComparison.Ordinal);
+        Assert.Equal(2, Occurrences(raw, "public string ActivatedBy { get; set; }"));
+
+        // والسببُ المكتوبُ باقٍ في الملفِ: زوالُهُ يُسقِطُ الاستثناءَ لا الشيفرةَ.
+        // القطعةُ من سطرٍ واحدٍ عمدًا: التعليقُ ملفوفٌ على أسطرٍ في الملفِ، فمقطعٌ
+        // يمتدُّ فوقَ لفَّةِ السطرِ لا يجدُهُ الماسحُ وإن بقيَ السببُ مكتوباً.
+        Assert.Contains("اسمُ الفاعلِ يُقرَأُ من صفٍّ", raw, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// الحاجزُ يسبقُ الكتابةَ أو لا يسبقُها: وجودُهُ في الجسمِ وحدَهُ لا يعني أنَّ الرفضَ
     /// يقعُ قبلَ الأثرِ، فمَن يقرَأُهُ بعدَ الحفظِ يظنُّ البابَ مغلقاً وهو مخلِّفٌ نصفَ
     /// معاملةٍ في دفترٍ لا يملِكُهُ.
@@ -504,6 +584,20 @@ public sealed class DashboardScopeGuardTests
     }
 
     // ==================== أدواتُ القراءةِ ====================
+
+    /// <summary>العدُّ لا الوجودُ: «يُذكرُ مرّةً» و«يُذكرُ مرّتينِ» قرارانِ مختلفانِ،
+    /// والسقفُ المقيسُ ينكسرُ بالزائدِ لا بالموجودِ.</summary>
+    private static int Occurrences(string text, string needle)
+    {
+        var count = 0;
+        var at = 0;
+        while ((at = text.IndexOf(needle, at, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            at += needle.Length;
+        }
+        return count;
+    }
 
     private static List<(string Set, string Statement)> TableReads(string body)
     {

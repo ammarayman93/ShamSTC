@@ -67,7 +67,9 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        // الحذفُ يُسقطُ فاتورةَ شراءٍ من الدفترِ، فهو للمحاسبِ وحدهُ وإنْ شارَكَهُ الموظفُ
+        // في الإنشاءِ: البابانِ رمزٌ واحدٌ لكلِّ يدٍ كانتْ تقرَعُهُما.
+        [HasPermission("purchases.manage")]
         public async Task<IActionResult> Delete(int id)
         {
             try

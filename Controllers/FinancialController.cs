@@ -157,10 +157,12 @@ namespace ISPSystem.backend.Controllers
                 .Select(g => new { Month = g.Key, Amount = g.Sum(p => p.Amount) })
                 .ToListAsync();
 
-            // المصروفاتُ تُجمَعُ من مركزِهِ لا من يدِهِ: لا عمودَ «مَن أدخلَ» في جدولِ
-            // سنداتِ الصرفِ ولا رمزَ كتالوجٍ لحصرِها، فحصرُها بلا عمودٍ يعني اختراعَ
-            // شرطٍ لا يُترجَمُ إلى SQL. القرارُ مكتوبٌ لا سهوٌ: بابُ السندِ محروسٌ برمزِ
-            // كتالوجٍ ودورَينِ (Admin/Accountant) في أعلى الشاشةِ لا بيدِ المُدخِلِ.
+            // المصروفاتُ تُجمَعُ من مركزِهِ لا من يدِهِ، والسببُ ليس غيابَ العمودِ:
+            // «Expense.CreatedBy» موجودٌ ويوقّعُهُ مسارُ التسجيلِ، لكن لا رمزَ
+            // «expenses.view.all» في الكتالوجِ يوسّعُ الدفترَ، فحصرُها بيدٍ بلا واسطةٍ
+            // يعني سطراً مخفيّاً لا يملِكُ المالكُ إظهارَهُ ولا يُترجَمُ إلى قرارِ منحٍ.
+            // القرارُ مكتوبٌ لا سهوٌ: البابُ محروسٌ برمزِ البوابةِ («reports.financial»)
+            // لا بيدِ المُدخِلِ، والعمودُ باقٍ للشاشةِ تسمّيهُ من دونِ أن يحكمَ بهِ.
             var expenseByMonth = await _branches
                 .Filter(_context.Expenses.AsNoTracking()
                     .Where(e => e.Date >= startOfYear && e.Date < startOfNextYear),
@@ -351,7 +353,7 @@ namespace ISPSystem.backend.Controllers
 
         // 🔄 تعديل بيانات سند صرف
         [HttpPut("expense/{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("expenses.manage")]
         public async Task<IActionResult> UpdateExpense(int id, [FromBody] CreateExpenseDto dto)
         {
             if (dto == null)

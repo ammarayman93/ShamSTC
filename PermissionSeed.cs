@@ -164,6 +164,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("plans.manage", "إدارة الباقات", "plans"),
                 P("mikrotik.view", "عرض أجهزة MikroTik", "mikrotik"),
                 P("mikrotik.manage", "إدارة أجهزة MikroTik", "mikrotik"),
+                // الأجهزةُ تُعرَّفُ بيدِ الإدارةِ، أمَّا سطرُ المشتركِ — إنشاءً وتعديلاً
+                // وسرعةً وحظراً وفصلاً — فعملُ الدعمِ اليوميُّ الذي كانَ نصُّ الأدوارِ
+                // يسمّيهِ. رمزٌ لهذا البابِ وحدَهُ يُبقي اليدَينِ ولا يفتحُ ثالثةً.
+                P("mikrotik.subscriber.manage", "إدارة مشتركي MikroTik", "mikrotik"),
 
                 // الراديو حقّان لا واحد: من يقرأ التردد لا يجب أن يطفئ القطاع. الكتابة
                 // مقفولةٌ فوقَ ذلك بمفتاح Radio:Control:Enabled في الإعدادات، فلن
@@ -229,6 +233,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("cashboxes.settle", "تصفية العهدة الشخصية إلى الصندوق الرئيسي", "accounting"),
                 P("expenses.view", "عرض المصاريف", "accounting"),
                 P("expenses.create", "تسجيل مصروف", "accounting"),
+                // التسجيلُ قرارُ النافذةِ، أمَّا تصحيحُ السطرِ وحذفُهُ فقرارُ الدفترِ:
+                // كانت «Admin,Accountant» تسمّي المحاسبَ على البابَينِ، والرمزُ يقرُّ لهُ
+                // بما كانَ لهُ نصًّا ولا يزيدهُ بابًا.
+                P("expenses.manage", "تعديل المصاريف وحذفها", "accounting"),
                 P("sales.view", "عرض المبيعات", "accounting"),
                 P("sales.manage", "إدارة المبيعات", "accounting"),
                 P("purchases.view", "عرض المشتريات", "accounting"),
@@ -255,6 +263,9 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("stock.view", "لوحة الأرصدة", "stock"),
                 P("stock.movements", "سجل حركة المادة", "stock"),
                 P("stock.transfer", "التحويل بين المستودعات", "stock"),
+                // الحركةُ اليدويةُ تُخرِجُ الرصيدَ عن سببٍ، والتراجعُ عن التحويلِ يمحو
+                // حركةً وقعتْ: بابانِ كانا نصَّ «Admin,Accountant» فرمزٌ واحدٌ لهما.
+                P("stock.adjust", "الحركة اليدوية والتراجع عن التحويل", "stock"),
                 P("stock.reconcile", "ميزان الأرصدة والترميم", "stock"),
 
                 P("tickets.view", "عرض التذاكر", "support"),
@@ -342,7 +353,10 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "clients.suspend", "clients.activate", "clients.status",
                 "clients.password.view", "clients.password.reset",
                 "clients.verify", "clients.duplicates",
-                "plans.view", "mikrotik.view",
+                // الدعمُ يقرأُ قائمةَ الأجهزةِ ويفصلُ مشتركًا على يدِهِ: سبعةُ أبوابٍ كانتْ
+                // نصَّ «Admin,Support» في المتحكِّمِ، فليستِ القراءةُ كالكتابةِ ورمزُ
+                // المشتركِ لا يمسُّ تعريفَ الجهازِ ولا الباقةَ.
+                "plans.view", "mikrotik.view", "mikrotik.subscriber.manage",
                 // الدعمُ يُفعّلُ الاشتراكَ ويُصحّحُ تاريخَ انتهائهِ: قائمتاهُ النصيّتانِ
                 // كانتاِ «Admin,Support,SalesPerson,Employee» و«Admin,Support»، فالتحويلُ
                 // إلى الرمزينِ يُبقي الأيدِيَ هي هي ولا يزيدُ عليها بابًا.
@@ -379,11 +393,15 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // فالرمزُ يقرّ لهُ بما كانَ لهُ نصًّا ولا يفتحُ لهُ سطرًا جديدًا.
                 "settlements.manage",
                 "quotations.view", "quotations.manage",
-                "expenses.view", "expenses.create",
+                // التسجيلُ كانَ للنافذةِ مع المحاسبِ، والتصحيحُ والحذفُ للمحاسبِ وحدَهُ:
+                // رمزٌ ثالثٌ يفصلُ القرارَينِ بدلَ قائمةٍ واحدةٍ تسمّي يدينِ.
+                "expenses.view", "expenses.create", "expenses.manage",
                 "sales.view", "sales.manage",
                 "purchases.view", "purchases.manage",
                 "warehouses.view", "warehouses.manage",
-                "stock.view", "stock.movements", "stock.transfer",
+                // التسويةُ اليدويةُ والتراجعُ عن التحويلِ كانا نصَّ «Admin,Accountant»،
+                // فالمنحُ هنا يقرُّ بما كانَ ولا يفتحُ للمحاسبِ ميزانَ الترميمِ.
+                "stock.view", "stock.movements", "stock.transfer", "stock.adjust",
                 // الترميم يُعيد كتابة أرصدةً بمئات الأسطر: قرار إدارة لا محاسب،
                 // ومنفذ /api/stock/reconcile مقفول على Admin كذلك.
                 "accounts.view", "accounts.manage",

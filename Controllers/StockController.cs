@@ -102,7 +102,9 @@ namespace ISPSystem.Controllers
 
         /// <summary>حركة يدوية وارد/صادر — للجرّة التالفة والعهد والهدية، لا للفواتير.</summary>
         [HttpPost("movement")]
-        [Authorize(Roles = "Admin,Accountant")]
+        // الحركةُ بلا سببٍ من فاتورةٍ أو تحويلٍ تُخرِجُ الرصيدَ عمّا يفسّرُهُ، فهي بيدِ
+        // الدفترِ وحدَهُ لا بيدِ النافذةِ التي تُصدرُ التحويلَ بـ«stock.transfer».
+        [HasPermission("stock.adjust")]
         public async Task<IActionResult> ManualMovement([FromBody] ManualStockDto dto)
         {
             try
@@ -160,7 +162,7 @@ namespace ISPSystem.Controllers
         /// التراجع بحركاتٍ معاكسة لا بمحو الأصل، فالسجل يُقرأ بعد التراجع ويُفهم.
         /// </summary>
         [HttpPost("transfers/{id}/undo")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("stock.adjust")]
         public async Task<IActionResult> UndoTransfer(int id)
         {
             try

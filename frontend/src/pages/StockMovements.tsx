@@ -71,7 +71,8 @@ const REFERENCES: Array<[string, string]> = [
 export default function StockMovements() {
   const ask = useConfirm();
   const { isAdmin, hasPermission } = useAuth();
-  const canUndo = isAdmin || hasPermission('stock.transfer');
+  // التراجعُ حركةٌ يدويةٌ معاكسةٌ لا إنشاءُ تحويلٍ، فبابُهُ «stock.adjust» لا «stock.transfer».
+  const canUndo = isAdmin || hasPermission('stock.adjust');
 
   const [tab, setTab] = useState(0);
   const [warehouses, setWarehouses] = useState<Array<{ id: number; name: string }>>([]);

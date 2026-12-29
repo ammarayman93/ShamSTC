@@ -77,7 +77,8 @@ interface ReconcileReport {
 export default function StockBoard() {
   const ask = useConfirm();
   const { isAdmin, hasPermission } = useAuth();
-  const canMove = isAdmin || hasPermission('stock.movements');
+  // الحركةُ اليدويةُ بابٌ وحدهُ («stock.adjust»): من يقرأُ الحركاتِ لا يديرُ أرصدةَ الرفوفِ.
+  const canMove = isAdmin || hasPermission('stock.adjust');
   const canTransfer = isAdmin || hasPermission('stock.transfer');
 
   const [lines, setLines] = useState<StockLine[]>([]);

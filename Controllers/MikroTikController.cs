@@ -125,7 +125,9 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("disable/{username}")]
-        [Authorize(Roles = "Admin,Support")]
+        // سطرُ المشتركِ بيدِ الدعمِ مع الإدارةِ سبعةَ أبوابٍ، وتعريفُ الجهازِ والباقةِ
+        // للإدارةِ وحدَها: رمزُ المشتركِ يسمّي ما كانَ نصًّا يسمّي الأيدِيَ نفسَها.
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> DisableUser(string username, [FromQuery] int? deviceId = null)
         {
             var validation = ValidateSubscriberRequest(username, deviceId);
@@ -161,7 +163,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("enable/{username}")]
-        [Authorize(Roles = "Admin,Support")]
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> EnableUser(string username, [FromQuery] int? deviceId = null)
         {
             var validation = ValidateSubscriberRequest(username, deviceId);
@@ -215,7 +217,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("user")]
-        [Authorize(Roles = "Admin,Support")]
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> AddUser([FromBody] AddUserRequest request)
         {
             if (request == null)
@@ -257,7 +259,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("user/{username}/speed")]
-        [Authorize(Roles = "Admin,Support")]
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> UpdateUserSpeed(string username, [FromBody] UpdateSpeedRequest request, [FromQuery] int? deviceId = null)
         {
             if (request == null)
@@ -303,7 +305,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("block/{address}")]
-        [Authorize(Roles = "Admin,Support")]
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> BlockAddress(string address, [FromQuery] string comment = "Blocked by ISP System", [FromQuery] int? deviceId = null)
         {
             var validation = NetworkInputValidation.AddressListAddress(address)
@@ -330,7 +332,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("block/{address}")]
-        [Authorize(Roles = "Admin,Support")]
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> UnblockAddress(string address, [FromQuery] int? deviceId = null)
         {
             var validation = NetworkInputValidation.AddressListAddress(address)
@@ -400,7 +402,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>فصل جلسة نشطة (Kick)</summary>
         [HttpPost("kick/{username}")]
-        [Authorize(Roles = "Admin,Support")]
+        [HasPermission("mikrotik.subscriber.manage")]
         public async Task<IActionResult> KickUser(string username, [FromQuery] int? deviceId = null)
         {
             var validation = ValidateSubscriberRequest(username, deviceId);

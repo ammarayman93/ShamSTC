@@ -42,7 +42,7 @@ namespace ISPSystem.Controllers
 
         [HttpGet]
         [HasPermission("dashboard.view")]
-        public async Task<IActionResult> GetDashboard()
+        public async Task<IActionResult> GetDashboard(bool mine = false)
         {
             try
             {
@@ -57,6 +57,14 @@ namespace ISPSystem.Controllers
                 var expiryDays = await _settings.ExpiryWarningDaysAsync();
                 var expiringWindowEnd = SystemSettingService.ExpiryWindowEnd(now, expiryDays);
                 var scope = await _branches.CurrentAsync();
+
+                // «عملي أنا» محوَرٌ عرضٍ لا صلاحيةٌ: لا يوسّعُ سطراً واحداً، بل يشتدُّ فوقَ
+                // ما يملِكُهُ صاحبُ الجلسةِ أصلاً. وبلا هويّةِ موظفٍ لا معنى لهُ، فإما أن
+                // يُجابَ عن سؤالٍ حقيقيٍّ أو يُرفَضَ صراحةً — لا أن تُعرَضَ أرقامُ المركزِ
+                // بعنوانِ «يدِي» فيظنَّ القارئُ أنَّ لا عملَ لهُ.
+                if (mine && scope.UserId == null)
+                    return BadRequest(ApiResponse<string>.Fail(
+                        "محوَرُ «عملي أنا» يطلبُ هويّةَ موظفٍ في الطلبِ، وهذا الطلبُ لا يحملُها"));
 
                 // 1. عدد المتصلين: جلسات PPP الفعلية من كل الراوترات. لا
                 // تُضاف حسابات radacct إلا عند تعذر الوصول إلى كل الراوترات.
@@ -78,22 +86,32 @@ namespace ISPSystem.Controllers
                 // الجلسة تُنسَب لصاحب الحساب لا للراوتر: المُقيَّد يعدّ مَن في مراكزه.
                 // أسماءُ مراكزِه تُحمَّل مرةً واحدة وتُقابل في الذاكرة — لا قائمةَ
                 // أسماءٍ مضمَّنة في نصّ الاستعلام يُبطل الخطة.
+                // وهي خارجَ محوَرِ «عملي أنا» أيضاً: العلبةُ تُوقّعُ جلستَها لا الموظفُ،
+                // فلا يدَ مُعلَنةً لسطرِ radacct يُنسَبُ إليها، فلو تحرّكَ هذا الرقمُ مع
+                // المفتاحِ لكانَ تحرّكَ بلا صاحب.
                 var onlineClients = onlineNames.Count;
                 if (!scope.Unrestricted && onlineNames.Count > 0)
                 {
                     var ids = scope.BranchIds;
-                    var mine = new System.Collections.Generic.HashSet<string>(
+                    var mineUsernames = new System.Collections.Generic.HashSet<string>(
                         await _context.Clients.AsNoTracking()
                             .Where(c => c.BranchId != null && ids.Contains(c.BranchId.Value))
                             .Select(c => c.Username).ToListAsync(),
                         System.StringComparer.OrdinalIgnoreCase);
-                    onlineClients = onlineNames.Count(n => mine.Contains(n));
+                    onlineClients = onlineNames.Count(n => mineUsernames.Contains(n));
                 }
 
                 // 2. إحصائيات العملاء
                 var totalClients = await _branches.Filter(_context.Clients, scope, c => c.BranchId).CountAsync();
 
                 var subs = _branches.FilterByClient(_context.Subscriptions.AsNoTracking(), scope, s => s.ClientId);
+
+                // محورُ «عملي أنا» شرطٌ على ما لهُ يدٌ معروفةٌ: البطاقةُ تحملُ «مَن فعّلَ»،
+                // وأمّا إجماليُّ العملاءِ والمتصلونَ فلا فاعلَ مُعلَناً لهُما (Client.CreatedBy
+                // لا يوسمُهُ مسارُ إنشاءٍ، والجلسةُ تصنعُها العلبةُ لا موظفٌ)، فيبقَيانِ على
+                // المركزِ لا يتحرّكانِ بينَ قيمتَي المفتاحِ — والفرقُ بينَ «لا فاعلَ» و«فاعِلٌ
+                // لم يُحمَلْ» هو ما يمنعُ رقماً يتبدّلُ بلا سبب.
+                if (mine) subs = _actors.NarrowToHands(subs, scope.UserId, s => s.ActivatedByUserId);
 
                 // أرقامُ الاشتراكاتِ الأربعةُ من قراءةٍ واحدةٍ لا أربع: كلُّ رقمٍ كانَ
                 // يمسحُ الجدولَ نفسَهُ بشرطٍ، فيدفعُ الموظّفُ ثمنَ أربعةِ أسئلةٍ في كلِّ
@@ -139,6 +157,7 @@ namespace ISPSystem.Controllers
                 var pays = await _actors.NarrowByActorAsync(
                     _branches.FilterByClient(_context.Payments.AsNoTracking(), scope, p => p.ClientId),
                     scope, ActorScopeService.PaymentsAll, p => p.CreatedByUserId);
+                if (mine) pays = _actors.NarrowToHands(pays, scope.UserId, p => p.CreatedByUserId);
 
                 // الشهرُ نطاقٌ لا دالةٌ على العمود: MONTH(Date)=6 يمنعُ MySQL من استعمالِ
                 // فهرسِ التاريخِ، والنطاقُ [أولُ الشهرِ، أولُ التالي) سؤالٌ على الفهرس،
@@ -156,6 +175,10 @@ namespace ISPSystem.Controllers
                 var todayRevenue = revenue?.Today ?? 0m;
                 var monthRevenue = revenue?.Month ?? 0m;
 
+                // المصروفاتُ خارجَ المحوَرِ كلَيهِ: سطرُ الصرفِ يحملُ يدَ مُدخِلِهِ فعلاً
+                // («Expense.CreatedBy» في Services/ExpenseService.cs:89)، لكن لا رمزَ اتساعٍ
+                // لهُ في الكتالوجِ — لا «expenses.view.all» — فحصرُها بيدٍ بلا واسطةِ صلاحيةٍ
+                // يبتدعُ محوراً لا يُراجَعُ، وبابُ السندِ محروسٌ برمزِ الكتالوجِ ودورَينِ.
                 var monthExpenses = await _branches.Filter(_context.Expenses.AsNoTracking(), scope, e => e.BranchId)
                     .Where(e => e.Date >= monthStart && e.Date < monthEnd)
                     .SumAsync(e => (decimal?)(e.BaseAmount ?? e.Amount)) ?? 0m;
@@ -166,6 +189,7 @@ namespace ISPSystem.Controllers
                 var invoices = await _actors.NarrowByActorAsync(
                     _branches.FilterByClient(_context.Invoices.AsNoTracking(), scope, i => i.ClientId),
                     scope, ActorScopeService.InvoicesAll, i => i.CreatedByUserId);
+                if (mine) invoices = _actors.NarrowToHands(invoices, scope.UserId, i => i.CreatedByUserId);
 
                 var invoiceStats = await invoices
                     .Where(i => !i.IsPaid)
@@ -183,6 +207,11 @@ namespace ISPSystem.Controllers
                 var overdueAmount = invoiceStats?.OverdueAmount ?? 0m;
 
                 // 6. قوائم
+                // «مَن فعَّلَ» بندٌ في اللائحةِ لا سؤالٌ بعدها: اسمُ الفاعلِ يُقرَأُ من صفٍّ
+                // محصورٍ سلفاً — من «subs» الخارجةِ من واسطةِ المركزِ — داخلَ الاستعلامِ
+                // نفسِهِ، فلا رحلةٌ ثانيةٌ تكسرُ السقفَ المقيسَ ولا جدولُ المستخدمينَ يُفتَحُ
+                // بسؤالٍ مستقلٍّ عنهُ. والفاقدُ (NULL قبلَ العمودِ أو من المؤقّتِ)
+                // يُترَكُ فارغاً لا «النظامُ»: فراغٌ صادقٌ خيرٌ من نسبةٍ لم تُعلَم.
                 var expiredList = await subs
                     .Include(s => s.Client)
                     .Include(s => s.Plan)
@@ -195,7 +224,11 @@ namespace ISPSystem.Controllers
                         Username = s.Client != null ? s.Client.Username : "",
                         Phone = s.Client != null ? s.Client.Phone : "",
                         PlanName = s.Plan != null ? s.Plan.Name : "",
-                        EndDate = s.EndDate
+                        EndDate = s.EndDate,
+                        ActivatedBy = s.ActivatedByUserId == null ? null
+                            : _context.Users.Where(u => u.Id == s.ActivatedByUserId)
+                                .Select(u => u.FullName != "" && u.FullName != null ? u.FullName : u.Username)
+                                .FirstOrDefault()
                     })
                     .ToListAsync();
 
@@ -211,7 +244,11 @@ namespace ISPSystem.Controllers
                         Username = s.Client != null ? s.Client.Username : "",
                         Phone = s.Client != null ? s.Client.Phone : "",
                         PlanName = s.Plan != null ? s.Plan.Name : "",
-                        EndDate = s.EndDate
+                        EndDate = s.EndDate,
+                        ActivatedBy = s.ActivatedByUserId == null ? null
+                            : _context.Users.Where(u => u.Id == s.ActivatedByUserId)
+                                .Select(u => u.FullName != "" && u.FullName != null ? u.FullName : u.Username)
+                                .FirstOrDefault()
                     })
                     .ToListAsync();
 
@@ -223,11 +260,15 @@ namespace ISPSystem.Controllers
                     Phone = s.Phone,
                     PlanName = s.PlanName,
                     EndDate = s.EndDate,
-                    DaysRemaining = (int)Math.Ceiling((s.EndDate - now).TotalDays)
+                    DaysRemaining = (int)Math.Ceiling((s.EndDate - now).TotalDays),
+                    ActivatedBy = s.ActivatedBy
                 }).ToList();
 
                 return Ok(ApiResponse<object>.Ok(new
                 {
+                    // الجوابُ يسمّي محوَرَهُ: لوحةٌ تُعرَضُ تحتَ عنوانٍ رقمٌ لا يُعرَفُ من أيِّ
+                    // يدٍ جُمِعَ هي الشاشةُ نفسُها التي يثقُلُ عليها التصحيحُ لاحقاً.
+                    axis = mine ? "mine" : "branch",
                     clients = new
                     {
                         total = totalClients,
@@ -462,6 +503,7 @@ namespace ISPSystem.Controllers
         public string Phone { get; set; }
         public string PlanName { get; set; }
         public DateTime EndDate { get; set; }
+        public string ActivatedBy { get; set; }
     }
 
     public class ExpiringClientDto
@@ -472,5 +514,6 @@ namespace ISPSystem.Controllers
         public string PlanName { get; set; }
         public DateTime EndDate { get; set; }
         public int DaysRemaining { get; set; }
+        public string ActivatedBy { get; set; }
     }
 }

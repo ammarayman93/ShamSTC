@@ -287,10 +287,9 @@ public sealed class StaffRoleWriteGuardTests
     /// إلى منحٍ في الحسابِ النهائيِّ، وحجمُ كلِّ قالبٍ على حدةٍ، بينما يقيسُ هذا بصمةَ
     /// الأسماءِ والرموزِ معاً — تبدّلُ رمزٍ واحدٍ داخلَ قالبٍ دونَ تغييرِ عددِهِ قرارُ صلاحياتٍ
     /// لا زخرفٌ، والطورُ كلُّهُ «دونَ تغييرِ المنحِ الحاليةِ».
-    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٢٨ بعدَ دفعَةِ 4ب: مئةٌ واثنانِ وعشرونَ منحاً في
-    /// خمسةِ قوالبَ، خمسُها زيادةُ هذا الطورِ وحدَهُ («quotations.manage» للموظفِ،
-    /// «subscriptions.create/edit» للدعمِ، «settlements.manage» للمحاسبِ،
-    /// «subscriptions.create» لموظفِ المبيعاتِ) — كلُّها تُغلِقُ باباً كانَ نصَّ الدورِ،
+    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٢٨ بعدَ الدفعةِ الرابعةِ: مئةٌ وخمسٌ وعشرونَ منحاً في
+    /// خمسةِ قوالبَ، ثلاثُها زيادةُ هذهِ الدفعةِ وحدَها («mikrotik.subscriber.manage» للدعمِ،
+    /// و«expenses.manage» و«stock.adjust» للمحاسبِ) — كلُّها تُغلِقُ باباً كانَ نصَّ الدورِ،
     /// ولا واحدَ منها يفتحُ باباً لم يكنْ مفتوحاً. تُعادُ حسابُها بـ«qa/seed-digest.py».
     /// </summary>
     [Fact]
@@ -298,8 +297,8 @@ public sealed class StaffRoleWriteGuardTests
     {
         var grants = SeededGrants().OrderBy(g => g, StringComparer.Ordinal).ToList();
 
-        Assert.Equal(122, grants.Count);
-        Assert.Equal("1d60252586e5108b", Digest(grants));
+        Assert.Equal(125, grants.Count);
+        Assert.Equal("1cab62f4e32320dd", Digest(grants));
 
         // والعدُّ لكلِّ قالبٍ مسمّىً، فبصمةٌ وحدهُ تُخفي تبادلَ منحٍ بينَ دورينِ لا يراهُ أحدٌ.
         var perTemplate = grants.GroupBy(g => g.Split('|')[0])
@@ -307,7 +306,7 @@ public sealed class StaffRoleWriteGuardTests
         Assert.Equal(
             new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["Employee"] = 31, ["Support"] = 31, ["Accountant"] = 51,
+                ["Employee"] = 31, ["Support"] = 32, ["Accountant"] = 53,
                 ["Technician"] = 7, ["SalesPerson"] = 2,
             }.OrderBy(k => k.Key, StringComparer.Ordinal),
             perTemplate.OrderBy(k => k.Key, StringComparer.Ordinal));

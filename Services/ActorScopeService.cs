@@ -114,6 +114,22 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
+        /// محوَرُ «عملي أنا»: سؤالُ الموظفِ عن يدهِ لا عن صلاحيتهِ، فليست فيهِ واسطةُ
+        /// اتساعٍ من الكتالوجِ ولا يُستأذَنُ أحدٌ — الشرطُ يشتدُّ ولا يرتخي، لأنَّهُ بُنِيَ
+        /// فوقَ <see cref="NarrowByActorAsync"/> لا بدلاً منهُ. والفرقُ عن محورِ الصلاحيةِ
+        /// مقصودٌ: هناك «NULL = بلا صاحبٍ فظاهرٌ» كيلا يفرغَ الدفترُ، وهنا السطرُ بلا يدٍ
+        /// ليس عملي، فإدخالُهُ يُبطلُ السؤالَ نفسَهُ. تُترَجَمُ العبارةُ شرطاً في SQL كما
+        /// في الواسطةِ الأُخرى، فلا تدفعُ اللوحةُ رحلةً إضافيةً لتصفّيَ في الذاكرةِ.
+        /// </summary>
+        public IQueryable<T> NarrowToHands<T>(IQueryable<T> query, int? me, Expression<Func<T, int?>> actor)
+        {
+            var outer = actor.Parameters[0];
+            var body = actor.Body;
+            var mine = Expression.Equal(body, Expression.Constant(me, typeof(int?)));
+            return query.Where(Expression.Lambda<Func<T, bool>>(mine, outer));
+        }
+
+        /// <summary>
         /// الجوابُ بلا استثناءٍ: مساراتُ الوصفِ التي تُخفي سطراً ولا ترفضُ الطلبَ
         /// (دفترُ اللقطاتِ مثلاً) تحتاجُ السؤالَ نفسَهُ، والحكمُ يجبُ أن يُقرأَ من
         /// موضعٍ واحدٍ وإلا انفصلَ «ما تراهُ القائمةُ» عن «ما يرفضُهُ السطرُ».

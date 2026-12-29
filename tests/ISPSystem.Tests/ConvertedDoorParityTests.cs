@@ -51,12 +51,11 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
 
     /// <summary>
     /// سطرُ المنحِ الخمسةُ قوالبَ يومَ القياسِ؛ زيادتُهُ اتساعٌ لا يراهُ أحدٌ. الرقمُ
-    /// انتقلَ من ١١٧ إلى ١٢٢ بدفعَةِ 4ب وحدَها: خمسُ منحٍ تُغلِقُ أبوابًا كانتْ نصًّا
-    /// («quotations.manage» للموظفِ، و«subscriptions.create/edit» للدعمِ،
-    /// و«settlements.manage» للمحاسبِ، و«subscriptions.create» لموظفِ المبيعاتِ
-    /// استثناءً مسجَّلًا لا توليدًا) — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ.
+    /// انتقلَ من ١١٧ إلى ١٢٢ بدفعَةِ 4ب وحدَها، ثمَّ إلى ١٢٥ بالدفعةِ الرابعةِ: ثلاثُ منحٍ
+    /// («mikrotik.subscriber.manage» للدعمِ، و«expenses.manage» و«stock.adjust» للمحاسبِ)
+    /// تُغلِقُ أبوابًا كانتْ نصًّا — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ.
     /// </summary>
-    private const int SeedGrantRows = 122;
+    private const int SeedGrantRows = 125;
 
     private static ServerVersion _serverVersion;
 
@@ -125,7 +124,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(44, doors.Length);
+        Assert.Equal(59, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;

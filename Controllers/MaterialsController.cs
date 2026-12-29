@@ -197,7 +197,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/adjust-stock")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("stock.adjust")]
         public async Task<IActionResult> AdjustStock(int id, [FromBody] AdjustStockDto dto)
         {
             try

@@ -124,7 +124,9 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        // التسجيلُ كانَ بيدِ النافذةِ مع المحاسبِ، أمَّا تصحيحُ السطرِ وحذفُهُ فسندٌ في
+        // الدفترِ: «expenses.manage» يسمّي يديِ البابِ كما كانَ النصُّ يسمّيهما.
+        [HasPermission("expenses.manage")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateExpenseDto dto)
         {
             if (dto == null)
@@ -149,7 +151,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("expenses.manage")]
         public async Task<IActionResult> Delete(int id)
         {
             if (!await _expenses.Delete(id))

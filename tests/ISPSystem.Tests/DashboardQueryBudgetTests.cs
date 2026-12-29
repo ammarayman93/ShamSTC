@@ -68,6 +68,22 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
     /// </summary>
     private const int RestrictedDashboardRoundCeiling = 15;
 
+    /// <summary>
+    /// المالكُ في هذهِ الوقائعِ موظفٌ له معرّفٌ لا مجهولٌ: «عملي أنا» سؤالُ يدٍ، ولا يدَ
+    /// بلا صاحبٍ. واسمُهُ ثابتٌ لأنَّ الحارسَ يقرَأُ ما رأتهُ الشاشةُ لا ما وصلَ إليهِ
+    /// الوصلةُ — «مَن فعَّلَ» عمودُ نقلٍ في اللائحةِ.
+    /// </summary>
+    private const string OwnerName = "مالكُ القياسِ";
+
+    /// <summary>
+    /// لوحةُ المالكِ بمعرّفٍ حقيقيٍّ لا تسيرُ على سقفٍ غيرَ سقفِ اللوحةِ: قراءةُ صفِّ
+    /// الموظفِ في النطاقِ يدفعُها صاحبُ المعرّفِ كما يدفعُها القياسُ بلا هويّةٍ (مسارُ
+    /// المشرفِ يسألُ مركزَ بيتِهِ على كلِّ حالٍ)، فبقيَ السقفُ واحداً — وهذا هو الغرضُ من
+    /// الحارسِ: لو أضافَ المحورُ رحلةً لكسرَهُ، ولو زادتْ هويّةُ المالكِ جولةً لانفصلَ
+    /// السقفانِ بصراحةٍ بدلَ أن يُتركا رقماً «تقريبيّاً».
+    /// </summary>
+    private const int OwnerDashboardRoundCeiling = DashboardRoundCeiling;
+
     private readonly string _serverConnectionString;
     private readonly string _databaseName;
     private string _connectionString = "";
@@ -77,6 +93,7 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
 
     private int _branchB;
     private int _restrictedUserId;
+    private int _ownerUserId;
 
     public DashboardQueryBudgetTests()
     {
@@ -131,7 +148,7 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
     /// والباقيُ كلُّهُ من القاعدةِ الحقّ.
     /// </summary>
     private async Task<Measurement> MeasureAsync(Func<DashboardController, Task<IActionResult>> call,
-        int userId = 0, string role = "Admin")
+        int userId = 0, string role = "Admin", bool staffIdentity = true)
     {
         var counter = new QueryCounter();
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -157,13 +174,23 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
         await using var provider = services.BuildServiceProvider();
 
         var cache = provider.GetRequiredService<IMemoryCache>();
-        var http = new DefaultHttpContext
-        {
-            User = new ClaimsPrincipal(new ClaimsIdentity(new[]
+        // توكنُ بوابةِ العميلِ يحملُ معرّفَ العميلِ لا الموظفِ: الورقةُ هي التي تُخبِرُ عن
+        // صاحبِها، فلا يُختبَرُ «عملي أنا» بمحاكاةِ طلبٍ بلا توكنٍ بل بطلبٍ وصلَ فعلاً.
+        var claims = staffIdentity
+            ? new[]
             {
                 new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
                 new Claim(ClaimTypes.Role, role),
-            }, "TestAuth"))
+            }
+            : new Claim[]
+            {
+                new Claim(ClaimTypes.NameIdentifier, "77"),
+                new Claim("Type", "client"),
+                new Claim(ClaimTypes.Role, "Client"),
+            };
+        var http = new DefaultHttpContext
+        {
+            User = new ClaimsPrincipal(new ClaimsIdentity(claims, "TestAuth"))
         };
 
         await using var db = new AppDbContext(
@@ -202,10 +229,18 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
     private static object? Unwrap(IActionResult result) => result switch
     {
         OkObjectResult ok => ok.Value is ApiResponse<object> api ? api.Data : ok.Value,
+        // والرسالةُ في جسمِ الرفضِ لا رقمُهُ وحدَهُ: «ردّت ٤٠٠» تُصحِّحُ سبباً وتُخطِئُ
+        // آخرَ، فالحارسُ يسمّي ما قالَهُ البابُ للموظفِ لا ما سَكَتَ عنهُ.
         ObjectResult obj when obj.StatusCode is >= 400 => throw new InvalidOperationException(
-            $"الشاشةُ ردّت بالرمزِ {obj.StatusCode}: خطأٌ في الحسابِ لا سقفٌ في القياس."),
+            $"الشاشةُ ردّت بالرمزِ {obj.StatusCode} برسالةِ «{ReasonOf(obj.Value)}»: "
+            + "خطأٌ في الحسابِ لا سقفٌ في القياس."),
         _ => (result as ObjectResult)?.Value,
     };
+
+    private static string ReasonOf(object? payload) =>
+        payload is ApiResponse<string> fail && !string.IsNullOrWhiteSpace(fail.Message)
+            ? fail.Message
+            : "بلا رسالةٍ";
 
     private sealed record Measurement(int Rounds, QueryCounter Counter, long Ms, string Json)
     {
@@ -252,11 +287,17 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
         Assert.True(m.Rounds <= DashboardRoundCeiling, m.Blame("لوحةُ التحكمِ", DashboardRoundCeiling));
     }
 
+    /// <summary>
+    /// المُقيَّدُ يقرَأُ دفترَ مالِهِ بمحورينِ لا واحدٍ: مركزُهُ أولاً، ثم يدُهُ مع ما بلا
+    /// يدٍ (قرارُ «الفراغُ ظاهرٌ» في «ActorScopeService»). البذرُ يحملُ الأياديَ الثلاثَ
+    /// لأنَّ بلا ذلكَ يمرُّ المحورُ على فراغٍ عامٍّ فيتساوى الصوابُ مع السهوِ.
+    /// </summary>
     [MySqlFact]
     public async Task RestrictedDashboard_CountsOnlyItsOwnBranchAndStaysWithinCeiling()
     {
         var m = await MeasureAsync(c => c.GetDashboard(), _restrictedUserId, "Employee");
-        var expected = await NumbersAsync(new[] { _branchB }, restricted: true);
+        var expected = await NumbersAsync(new[] { _branchB }, restricted: true,
+            actorAxis: true, me: _restrictedUserId);
         using var doc = JsonDocument.Parse(m.Json);
         var clients = doc.RootElement.GetProperty("clients");
 
@@ -264,8 +305,130 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
         Assert.Equal(expected.ExpiringSoon, clients.GetProperty("expiringSoon").GetInt32());
         Assert.Equal(expected.MonthRevenue, doc.RootElement.GetProperty("financial")
             .GetProperty("monthRevenue").GetDecimal());
+
+        // الواقعةُ غيرُ فارغةٍ: لو كانَ كلُّ سندٍ في مركزِهِ بلا يدٍ لساوى الصوابُ المحسوبُ
+        // بلا محورٍ، ومرَّ حذفُ «OR actor IS NULL» أخضرَ.
+        var noActorAxis = await NumbersAsync(new[] { _branchB }, restricted: true);
+        Assert.True(expected.MonthRevenue < noActorAxis.MonthRevenue,
+            $"محورُ الصلاحيةِ لم يُحرّكْ رقماً: {expected.MonthRevenue} مقابل {noActorAxis.MonthRevenue}");
+        Assert.True(expected.MonthRevenue > 0m, $"دفترُ المُقيَّدِ فرغَ: {expected.MonthRevenue}");
+
         Assert.True(m.Rounds <= RestrictedDashboardRoundCeiling,
             m.Blame("لوحةُ المُقيَّدِ", RestrictedDashboardRoundCeiling));
+    }
+
+    /// <summary>
+    /// مفتاحٌ واحدٌ بمحملينِ: القياسُ على هويّتَينِ مختلفتَي الصلاحيةِ، والمطلوبُ فيهِما
+    /// واحدٌ — المحورُ شرطٌ في الاستعلامِ لا سؤالٌ جديدٌ، فلا يزيدُ رحلةً ولا يبدّلُ رقماً
+    /// في قسمٍ لا يدَ لسطرِهِ (العملاءُ، والمتصلونَ، والمصروفاتُ). أمّا ما لهُ يدٌ معلَنةٌ
+    /// فيتبدّلُ قطعاً، وإلا كانَ المفتاحُ زينةً في العنوانِ لا مرشِّحاً في الدفترِ.
+    /// </summary>
+    [MySqlFact]
+    public async Task PersonalAxis_AddsAConditionNotARoundtrip_AndCannotMoveAHandlessSection()
+    {
+        var identities = new (string What, int UserId, string Role, int Ceiling)[]
+        {
+            ("لوحةُ المالكِ", _ownerUserId, "Admin", OwnerDashboardRoundCeiling),
+            ("لوحةُ المُقيَّدِ", _restrictedUserId, "Employee", RestrictedDashboardRoundCeiling),
+        };
+
+        foreach (var (what, userId, role, ceiling) in identities)
+        {
+            var branch = await MeasureAsync(c => c.GetDashboard(false), userId, role);
+            var mine = await MeasureAsync(c => c.GetDashboard(true), userId, role);
+
+            Assert.True(mine.Rounds <= ceiling, mine.Blame(what + " بمحورِ «عملي أنا»", ceiling));
+            Assert.True(branch.Rounds == mine.Rounds,
+                $"{what}: المفتاحُ بدّلَ عددَ الرّحلَاتِ من {branch.Rounds} إلى {mine.Rounds} — "
+                + "والعقدُ أن يزيدَ شرطاً لا سؤالاً:\n" + mine.Counter.DescribeReads());
+
+            using var b = JsonDocument.Parse(branch.Json);
+            using var n = JsonDocument.Parse(mine.Json);
+
+            // الجوابُ يسمّي محورَهُ، والافتتاحُ باقٍ هو «مركزِي» لا «يدِي».
+            Assert.Equal("branch", b.RootElement.GetProperty("axis").GetString());
+            Assert.Equal("mine", n.RootElement.GetProperty("axis").GetString());
+
+            // أقسامٌ بلا فاعلٍ مُعلَنٍ: لا تتحرّكُ، وإلا تحرّكَ رقمٌ بلا سببٍ.
+            Assert.Equal(Clients(b.RootElement, "total"), Clients(n.RootElement, "total"));
+            Assert.Equal(Clients(b.RootElement, "online"), Clients(n.RootElement, "online"));
+            Assert.Equal(Money(b.RootElement, "monthExpenses"), Money(n.RootElement, "monthExpenses"));
+
+            // وأقسامُ اليدِ تتحرّكُ تحرّكاً صادقاً: أقلُّ لا صفرٌ، وإلا أُغلقَ البابُ لا حُصرَ.
+            var handRevenue = Money(n.RootElement, "monthRevenue");
+            var boardRevenue = Money(b.RootElement, "monthRevenue");
+            Assert.True(handRevenue > 0m,
+                $"{what}: محورُ اليدِ أفقرَ الدفترَ حتى صارَ صفرًا، والسقفُ كانَ {boardRevenue}");
+            Assert.True(handRevenue < boardRevenue,
+                $"{what}: إيرادُ «عملي أنا» يساوي إيرادَ المركزِ ({handRevenue}) — المفتاحُ لا يُرشِّحُ.");
+            Assert.True(Clients(n.RootElement, "expiringSoon") < Clients(b.RootElement, "expiringSoon"),
+                $"{what}: عدّادُ الاشتراكاتِ لم يتبدّلْ مع اليدِ.");
+        }
+
+        static int Clients(JsonElement root, string key) =>
+            root.GetProperty("clients").GetProperty(key).GetInt32();
+        static decimal Money(JsonElement root, string key) =>
+            root.GetProperty("financial").GetProperty(key).GetDecimal();
+    }
+
+    /// <summary>
+    /// الأرقامُ تحتَ المفتاحينِ تُحسَبُ من الصفوفِ نفسِها في الذاكرةِ لا من شيفرةِ الشاشةِ:
+    /// الصوابُ المحسوبُ يحملُ اليدَ (يدي وحدَها هنا) والشاشةُ تُجيبُ مثلَهُ عدداً عدداً،
+    /// في الباقاتِ والقوائمِ كما في الخلاصاتِ. و«مَن فعَّلَ» في اللائحةِ القصيرةِ اسمُ
+    /// صاحبِ الجلسةِ لا اسمُ زميلِهِ: المحورُ يصلُ إلى السطرِ لا إلى الرقمِ وحدَهُ.
+    /// </summary>
+    [MySqlFact]
+    public async Task PersonalAxis_MatchesAnIndependentComputationOfTheHandedRows()
+    {
+        var branch = await MeasureAsync(c => c.GetDashboard(false), _ownerUserId, "Admin");
+        var mine = await MeasureAsync(c => c.GetDashboard(true), _ownerUserId, "Admin");
+
+        using var b = JsonDocument.Parse(branch.Json);
+        using var n = JsonDocument.Parse(mine.Json);
+
+        AssertBoard(b.RootElement, await NumbersAsync(null, restricted: false));
+        AssertBoard(n.RootElement, await NumbersAsync(null, restricted: false,
+            handsAxis: true, me: _ownerUserId));
+
+        // اللائحةُ المحصورةُ بخمسَةٍ لا تفلتُ من المحورِ: كلُّ سطرٍ فيها يدُهُ صاحبةُ
+        // الجلسةِ، والاسمُ معها لا بعدَها — وإلا كانَ الحصرُ في العدِّ وحدهُ، وهو نصفُ عقدٍ.
+        var list = n.RootElement.GetProperty("recent").GetProperty("expiredClientsList");
+        Assert.True(list.GetArrayLength() > 0, mine.Json);
+        foreach (var row in list.EnumerateArray())
+            Assert.Equal(OwnerName, row.GetProperty("ActivatedBy").GetString());
+
+        static void AssertBoard(JsonElement root, Numbers expected)
+        {
+            var clients = root.GetProperty("clients");
+            var financial = root.GetProperty("financial");
+            Assert.Equal(expected.TotalClients, clients.GetProperty("total").GetInt32());
+            Assert.Equal(expected.ActiveClients, clients.GetProperty("active").GetInt32());
+            Assert.Equal(expected.ExpiringToday, clients.GetProperty("expiringToday").GetInt32());
+            Assert.Equal(expected.ExpiringSoon, clients.GetProperty("expiringSoon").GetInt32());
+            Assert.Equal(expected.Expired, clients.GetProperty("expired").GetInt32());
+            Assert.Equal(expected.TodayRevenue, financial.GetProperty("todayRevenue").GetDecimal());
+            Assert.Equal(expected.MonthRevenue, financial.GetProperty("monthRevenue").GetDecimal());
+            Assert.Equal(expected.MonthExpenses, financial.GetProperty("monthExpenses").GetDecimal());
+            Assert.Equal(expected.PendingInvoices, financial.GetProperty("pendingInvoices").GetInt32());
+            Assert.Equal(expected.OverdueInvoices, financial.GetProperty("overdueInvoices").GetInt32());
+            Assert.Equal(expected.OverdueAmount, financial.GetProperty("overdueAmount").GetDecimal());
+            Assert.Equal(expected.PlanRows, root.GetProperty("plans").GetArrayLength());
+        }
+    }
+
+    /// <summary>
+    /// بلا هويّةِ موظفٍ لا «يدِي» فارغةٌ تُعرَضُ: رفضٌ يسمّي محورَهُ. البديلُ — صفرٌ في
+    /// بطاقةٍ بعنوانِ «عملي أنا» — يُخبِرُ صاحبَ البوابةِ أنَّ عملَهُ خلا، وهو ليسَ كذلك،
+    /// وإنّما سؤالُهُ لا صاحبَ لهُ في هذه الورقةِ.
+    /// </summary>
+    [MySqlFact]
+    public async Task PersonalAxis_RefusesARequestThatCarriesNoStaffIdentity()
+    {
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            MeasureAsync(c => c.GetDashboard(true), staffIdentity: false));
+
+        Assert.Contains("400", ex.Message, StringComparison.Ordinal);
+        Assert.Contains("محوَرُ «عملي أنا» يطلبُ هويّةَ موظفٍ", ex.Message, StringComparison.Ordinal);
     }
 
     [MySqlFact]
@@ -348,8 +511,16 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
     /// حسابٌ على الصفحةِ كلِّها في الذاكرة. النافذةُ مأخوذةٌ من الإعداداتِ المحفوظةِ لأنَّ
     /// اللوحةَ تقرأُها من هناك، و«now» هو ساعةُ التشغيلِ كما تفعلُ اللوحةُ — لا ساعةُ البذر،
     /// وإلا صارَ الفرقُ بينهما خطأً في الشيفرةِ لا في الاختبار.
+    ///
+    /// «actorAxis» هي محورُ الصلاحيةِ كما يقرّرُهُ الكتالوجُ (سطرٌ بلا يدٍ فظاهرٌ، أو يدي)،
+    /// و«handsAxis» محورُ «عملي أنا» (يدي وحدَها: السطرُ بلا توقيعٍ ليس عملَ أحدٍ). وليسَا
+    /// مفتاحاً واحداً لأنَّ الدفاترَ لا تتساوى: عدّاداتُ الاشتراكاتِ خارجَ الصلاحيةِ في
+    /// الشاشةِ قرارٌ مكتوبٌ، فمسُّها هنا مثلُ مسِّ المصروفاتِ رقمٌ يتحرّكُ بلا صاحبٍ.
+    /// الفراغُ في البذرِ هو الشاهدُ على الفرقِ: من حذفَ «OR actor IS NULL» تحرّكَ رقمُ
+    /// المُقيَّدِ، ومن رحمَ «عملي أنا» الفراغَ تحرّكَ رقمُ المالكِ.
     /// </summary>
-    private async Task<Numbers> NumbersAsync(int[]? branches, bool restricted)
+    private async Task<Numbers> NumbersAsync(int[]? branches, bool restricted,
+        bool actorAxis = false, bool handsAxis = false, int? me = null)
     {
         await using var ctx = new AppDbContext(_plainOptions!, _secrets!);
         var now = DateTime.Now;
@@ -373,10 +544,24 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
 
         bool MineBranch(int? branchId) => !restricted || (branchId.HasValue && branches!.Contains(branchId.Value));
 
-        var scopedSubs = subs.Where(s => Mine(s.ClientId)).ToList();
-        var monthPayments = pays.Where(p => Mine(p.ClientId) && p.Status == "Completed"
-            && p.Date.Year == now.Year && p.Date.Month == now.Month).ToList();
-        var overdue = invoices.Where(i => Mine(i.ClientId) && !i.IsPaid && i.DueDate < now).ToList();
+        // رقمٌ لا يملِكُهُ أيُّ صفٍّ في المستخدمينَ: «يدي» لا تُطابِقُ الفراغَ ولو سُرقَ
+        // الرقمُ نفسُهُ، فلا يمرُّ سطرٌ لأنَّ يدَهُ خاليةٌ فتساوي يدَ معدومٍ.
+        var myHand = me ?? -1;
+
+        bool Hand(int? actor) => handsAxis
+            ? actor == myHand
+            : !actorAxis || actor == null || actor == myHand;
+
+        // الاشتراكاتُ على محورِ اليدِ وحدَها في هذه الشاشةِ (البطاقةُ حالةُ خدمةٍ لا سطرٌ
+        // في دفترٍ): لا «subscriptions.view.all» يوسّعُ عدّادَ اللوحةِ ولا «عملي أنا» يرحمُ
+        // ما بلا توقيعٍ.
+        bool SubHand(int? actor) => !handsAxis || actor == myHand;
+
+        var scopedSubs = subs.Where(s => Mine(s.ClientId) && SubHand(s.ActivatedByUserId)).ToList();
+        var monthPayments = pays.Where(p => Mine(p.ClientId) && Hand(p.CreatedByUserId)
+            && p.Status == "Completed" && p.Date.Year == now.Year && p.Date.Month == now.Month).ToList();
+        var myInvoices = invoices.Where(i => Mine(i.ClientId) && Hand(i.CreatedByUserId)).ToList();
+        var overdue = myInvoices.Where(i => !i.IsPaid && i.DueDate < now).ToList();
 
         return new Numbers(
             TotalClients: clients.Count(c => MineBranch(c.BranchId)),
@@ -389,7 +574,7 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
             MonthRevenue: monthPayments.Sum(p => p.Amount),
             MonthExpenses: expenses.Where(e => MineBranch(e.BranchId)
                 && e.Date.Year == now.Year && e.Date.Month == now.Month).Sum(e => e.BaseAmount ?? e.Amount),
-            PendingInvoices: invoices.Count(i => Mine(i.ClientId) && !i.IsPaid && i.DueDate >= now),
+            PendingInvoices: myInvoices.Count(i => !i.IsPaid && i.DueDate >= now),
             OverdueInvoices: overdue.Count,
             OverdueAmount: overdue.Sum(i => i.Total),
             PlanRows: scopedSubs.Where(s => s.IsActive && plans.ContainsKey(s.PlanId))
@@ -416,7 +601,10 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
             Username = "perf-staff", FullName = "موظّفُ مركزٍ واحد", Role = "Employee",
             BranchId = b.Id, BranchScope = "Assigned"
         };
-        ctx.Users.Add(assigned);
+        // المالكُ صفةٌ لا مجهولٌ: «عملي أنا» يسألُ عن يدٍ في الطلبِ، واليدُ لا تكونُ رقماً
+        // لا ورقةَ لهُ في المستخدمينَ — وإلا كانَ الاسمُ في اللائحةِ فراغاً بلا صاحبٍ.
+        var owner = new User { Username = "perf-owner", FullName = OwnerName, Role = "Admin" };
+        ctx.Users.AddRange(assigned, owner);
 
         var plans = new List<Plan>();
         for (var i = 0; i < 6; i++)
@@ -424,6 +612,20 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
         ctx.Plans.AddRange(plans);
         await ctx.SaveChangesAsync();
         _restrictedUserId = assigned.Id;
+        _ownerUserId = owner.Id;
+
+        // ثلاثُ أيادٍ لا يدٌ واحدةٌ في البذرِ: المالكُ والموظفُ والفراغُ. اللوحةُ تحملُ
+        // محورَينِ متعامدَينِ — صلاحيةٌ تُرخي («NULL = بلا صاحبٍ فظاهرٌ») ويدٌ تشتدُّ
+        // («هذا عملي») — فبلا الثلاثةِ معاً يمرُّ أيُّ شرطٍ على أيُّ بذرٍ أخضرَ.
+        // القوسانِ حولَ «n % 3» ضروريّانِ لا زينةٌ: «switch» يرتبطُ أوثقَ من «%»، فبلاهما
+        // يُقرأُ النصُّ «n % (3 switch …)» وتغدو القيمةُ كلّها null — فيبدو البذرُ سليماً
+        // ويغيبُ الفاعلُ عن كلِّ صفٍّ، وتُقيسُ الشاشةُ محوَراً على جدولٍ لا يدَ فيهِ.
+        static int? Hand(int n, int mine, int other) => (n % 3) switch
+        {
+            0 => mine,
+            1 => other,
+            _ => (int?)null,
+        };
 
         var clients = new List<Client>();
         for (var i = 0; i < ClientCount; i++)
@@ -456,6 +658,10 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
                     PaidAmount = 50_000m,
                     IsActive = n % 3 != 0,
                     Status = n % 3 != 0 ? "Active" : "Expired",
+                    // يدُ المُفعِّلِ على العمودِ لا في بالِ البذرِ: هذا ما يقرَأُهُ
+                    // «subscriptions.view.all» و«عملي أنا» معاً. والأساسُ رقمُ العميلِ لا
+                    // رقمُ الصفِّ، لأنَّ modulo 3 مستعملٌ سلفاً في الحيِّ والمنتهي.
+                    ActivatedByUserId = Hand(i, owner.Id, assigned.Id),
                     StartDate = seedNow.AddDays(-40 - n % 20),
                     EndDate = n switch
                     {
@@ -479,6 +685,9 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
                 Amount = 100m + i,
                 Status = i % 9 == 0 ? "Failed" : "Completed",
                 PaymentMethod = "Cash",
+                // القابِضُ لا المُلغِي: الأساسُ i/3 كي لا تتساوى اليدُ مع نمطِ الفشلِ
+                // (i%9) ولا مع نمطِ التاريخِ (i%4) — وإلا قيسَ المحورُ على صفٍّ واحدٍ.
+                CreatedByUserId = Hand(i / 3, owner.Id, assigned.Id),
                 Date = i switch
                 {
                     _ when i % 4 == 0 => today.AddHours(1 + i % 9),  // اليوم
@@ -502,6 +711,9 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
                 Date = seedNow.AddDays(-i % 30),
                 IsPaid = i % 3 == 0,
                 Status = i % 3 == 0 ? "Paid" : "Pending",
+                // الأساسُ i/2: لا نمطَ 3 في اليدِ يتساوى مع نمطِ السدادِ (i%3) ولا مع
+                // استحقاقِ التأخيرِ (i%2)، فسطرُ المالكِ يبقى فيه المدفوعُ والمتأخرُ معاً.
+                CreatedByUserId = Hand(i / 2, owner.Id, assigned.Id),
                 DueDate = i % 2 == 0 ? seedNow.AddDays(-2) : seedNow.AddDays(9)
             });
         }
