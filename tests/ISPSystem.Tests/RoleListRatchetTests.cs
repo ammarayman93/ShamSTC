@@ -79,15 +79,20 @@ public sealed class RoleListRatchetTests
     /// وسبعونَ في أربعينَ ملفًا (خرجَ «StockController» من الجدولِ لا من البابِ: بقيَ
     /// «Reconcile» برمزِهِ). الأشكالُ الاثنا عشرَ كما هي، لكنَّ «Admin,Support» بقيَ منها
     /// واحدًا فقط — تذكرةُ الدعمِ المزدوجةُ الحرسِ — و«Admin,Accountant» خمسةٌ.
+    ///
+    /// ثمَّ م١ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابِ تشخيصِ الراديوس كانتْ كلُّها نصَّ
+    /// «Admin» لا يقرَأُ أحدٌ رمزًا على بابِها، فصارتْ ثمانيةَ رموزٍ مسمّاةٍ لا يملِكُها
+    /// قالبٌ — فالمتسوِّقُ في مصفوفةِ التكافؤِ هو الإدارةُ وحدَها قبلَ التحويلِ بعدَهُ،
+    /// والمنحُ لم يزدْ سطرًا واحدًا. سبعةٌ وستونَ في تسعةٍ وثلاثينَ ملفًا (خرجَ
+    /// «RadiusController» من الجدولِ لا من البابِ).
     /// </summary>
-    private const int LiteralRoleListsTotal = 77;
+    private const int LiteralRoleListsTotal = 69;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
         ["ClientsController.cs"] = 8,
         ["MikroTikController.cs"] = 2,
-        ["RadiusController.cs"] = 8,
         ["MikroTikDiscoveryController.cs"] = 6,
         ["MikroTikDevicesController.cs"] = 6,
         ["MaterialsController.cs"] = 4,
@@ -522,12 +527,28 @@ public sealed class RoleListRatchetTests
         // الرمزِ للموظفِ يفتحُ لهُ الحذفَ معهُ، وهو بابٌ لم يقرعْهُ قطُّ.
         new("PurchaseInvoicesController.cs", "method:Delete", "Admin,Accountant", "purchases.manage"),
         new("SalesInvoicesController.cs", "method:Delete", "Admin,Accountant", "sales.manage"),
+
+        // ===== م١ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابِ تشخيصِ الراديوس =====
+        //
+        // كلها كانت نصَّ «Admin» وحدهُ، فكلُّ رمزٍ منها لا يُمنَحُ لأيِّ قالبٍ: أصحابُ
+        // البابِ بعدَ التحويلِ هم حملةُ الرمزِ (لا أحدَ) + الإدارةُ المتجاوزةُ = الإدارةُ
+        // وحدَها، وهوَ ما تقيسُهُ مصفوفةُ التكافؤِ لا هذا الشرحُ. الرمزُ مُسمًّى لكلِّ بابٍ
+        // لا رمزٌ واحدٌ للثمانيةِ، لأنَّ الشاشةَ تُريدُ أن تُعطيَ القراءةَ (مَن اتصلَ الآنَ؟
+        // ما سياسةُ هذا الراوترِ؟) دونَ أن تُعطيَ الكتابةَ التي تُرسِلُ ثلاثَ مئةِ CoA.
+        new("RadiusController.cs", "method:Authenticate", "Admin", "radius.auth.probe"),
+        new("RadiusController.cs", "method:TestConnection", "Admin", "radius.connection.test"),
+        new("RadiusController.cs", "method:GetSessionPolicy", "Admin", "radius.policy.view"),
+        new("RadiusController.cs", "method:ApplySessionPolicy", "Admin", "radius.policy.apply"),
+        new("RadiusController.cs", "method:GetReconcile", "Admin", "radius.reconcile.view"),
+        new("RadiusController.cs", "method:ApplyReconcile", "Admin", "radius.reconcile.apply"),
+        new("RadiusController.cs", "method:GetStaleSessions", "Admin", "radius.stale.view"),
+        new("RadiusController.cs", "method:CloseStaleSessions", "Admin", "radius.stale.close"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheFiftyNineApprovedDoors()
+    public void ConversionLedger_IsTheSixtySevenApprovedDoors()
     {
-        Assert.Equal(59, LedgerDoors.Length);
+        Assert.Equal(67, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
@@ -535,7 +556,10 @@ public sealed class RoleListRatchetTests
                 "clients.activate", "clients.create", "clients.delete", "clients.delete.permanent",
                 "clients.merge", "clients.suspend", "expenses.create", "expenses.manage",
                 "invoices.create", "invoices.pay", "mikrotik.subscriber.manage",
-                "payments.view", "plans.manage", "purchases.manage", "quotations.manage", "reports.view",
+                "payments.view", "plans.manage", "purchases.manage", "quotations.manage",
+                "radius.auth.probe", "radius.connection.test", "radius.policy.apply", "radius.policy.view",
+                "radius.reconcile.apply", "radius.reconcile.view", "radius.stale.close", "radius.stale.view",
+                "reports.view",
                 "sales.manage", "settlements.manage", "stock.adjust", "stock.reconcile", "stock.transfer",
                 "subscriptions.create", "subscriptions.edit", "warehouses.manage",
             },
@@ -892,7 +916,7 @@ public sealed class RoleListRatchetTests
     private static bool SetsEqual(HashSet<string> a, HashSet<string> b) => a.SetEquals(b);
 
     /// <summary>«[\"Role\"] = new[] { \"code\", … }» في قالبِ المنحِ، بلا وسومِ الصنفِ ولا شروحٍ.</summary>
-    private static Dictionary<string, HashSet<string>> SeedGrants()
+    internal static Dictionary<string, HashSet<string>> SeedGrants()
     {
         var source = StripComments(File.ReadAllText(RepoFile("PermissionSeed.cs")));
         var block = Regex.Match(source, @"DesiredRoleGrants\(\)\s*=>\s*new[^{]*\{(?<body>.*)", RegexOptions.Singleline);

@@ -51,7 +51,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("authenticate")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.auth.probe")]
         public async Task<IActionResult> Authenticate([FromBody] RadiusAuthenticateDto dto)
         {
             if (dto == null)
@@ -91,7 +91,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("test")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.connection.test")]
         public async Task<IActionResult> TestConnection()
         {
             // الاسم العشوائي يقصد به رفض: المطلوب إثبات أن السيرفر يردّ على باب 1812
@@ -148,7 +148,7 @@ namespace ISPSystem.Controllers
         /// وأسماءُ البطاقاتِ فيه ليست لموظفٍ أن يقرأ دفترَ جارِه.
         /// </summary>
         [HttpGet("session-policy")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.policy.view")]
         public async Task<IActionResult> GetSessionPolicy([FromQuery] int take = 50)
         {
             if (take is < 1 or > 500)
@@ -162,7 +162,7 @@ namespace ISPSystem.Controllers
         /// من لوحة الجلسات، فالإصلاحُ الصامتُ لمستخدمٍ حيٍّ قرارٌ ليس قرار هذه الشاشة.
         /// </summary>
         [HttpPost("session-policy/apply")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.policy.apply")]
         public async Task<IActionResult> ApplySessionPolicy([FromQuery] int take = 50)
         {
             if (take is < 1 or > 500)
@@ -184,7 +184,7 @@ namespace ISPSystem.Controllers
         /// وليس لموظفِ مركزٍ أن يقرأَ أسماءَ جيرانِه.
         /// </summary>
         [HttpGet("reconcile")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.reconcile.view")]
         public async Task<IActionResult> GetReconcile([FromQuery] int take = 50)
         {
             if (take is < 1 or > 500)
@@ -199,7 +199,7 @@ namespace ISPSystem.Controllers
         /// حتى معَها: من يفتحُ البابَينِ معاً لا يريدُ ثلاثَ مئةِ كتابةٍ في دقيقة.
         /// </summary>
         [HttpPost("reconcile/apply")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.reconcile.apply")]
         public async Task<IActionResult> ApplyReconcile([FromQuery] int take = 50)
         {
             if (take is < 1 or > 500)
@@ -226,7 +226,7 @@ namespace ISPSystem.Controllers
         /// المشتركين وعناوينُهم على مستوىِ الشركةِ كلِّها.
         /// </summary>
         [HttpGet("stale-sessions")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.stale.view")]
         public async Task<IActionResult> GetStaleSessions([FromQuery] int take = 100)
         {
             if (take is < 1 or > StaleSessionPolicy.MaxScanRows)
@@ -248,7 +248,7 @@ namespace ISPSystem.Controllers
         /// في auditlogs لأنَّ كلَّ سطرٍ يُغلَقُ هنا سؤالٌ عن فوترةٍ لا عن صحةِ شاشةٍ.
         /// </summary>
         [HttpPost("stale-sessions/close")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("radius.stale.close")]
         public async Task<IActionResult> CloseStaleSessions([FromQuery] int take = 100)
         {
             if (take is < 1 or > StaleSessionPolicy.MaxScanRows)

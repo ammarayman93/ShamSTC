@@ -185,6 +185,19 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("radius.disconnect", "فصل جلسة مشتركة", "radius"),
                 P("radius.boost", "رفع سرعة مدفوع وإلغاؤه", "radius"),
 
+                // أبوابُ التشخيصِ الثمانيةُ في RadiusController كانت نصَّ «Admin» وحدهُ،
+                // فكلُّ رمزٍ منها لا يملِكُهُ قالبٌ: من يُعطِهِ يُعطِ الإدارةَ لا أكثر.
+                // التفريقُ بين «view» و«apply» مقصودٌ لأنَّ أحدهُما يقرأُ من الراوترِ
+                // والآخرُ يكتبُ فيهِ ثلاثَ مئةِ CoA في الدقيقة.
+                P("radius.auth.probe", "استعلام مصادقة مشترك لدى خادم RADIUS", "radius"),
+                P("radius.connection.test", "اختبار اتصال خادم RADIUS من اللوحة", "radius"),
+                P("radius.policy.view", "عرض سياسة الجلسات المقروءة من الراوترات", "radius"),
+                P("radius.policy.apply", "تطبيق سياسة الجلسات على الراوترات", "radius"),
+                P("radius.reconcile.view", "عرض مطابقة الجلسات بين الراوتر وقاعدة البيانات", "radius"),
+                P("radius.reconcile.apply", "إصلاح جلسات RADIUS اليتيمة من المطابقة", "radius"),
+                P("radius.stale.view", "عرض الجلسات البائتة", "radius"),
+                P("radius.stale.close", "إغلاق الجلسات البائتة", "radius"),
+
                 P("ipam.view", "عرض مجمّعات العناوين", "network"),
                 P("ipam.manage", "إنشاء المجمّعات وتخصيص العناوين", "network"),
                 // لوحة المرور والخريطة قراءةٌ صرفة: لا تفصل أحداً ولا تكتب في RADIUS،

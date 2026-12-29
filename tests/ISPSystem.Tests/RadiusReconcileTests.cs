@@ -423,8 +423,16 @@ namespace ISPSystem.Tests
             var report = EndpointBlock(c, "[HttpGet(\"reconcile\")]");
             var apply = EndpointBlock(c, "[HttpPost(\"reconcile/apply\")]");
 
-            Assert.Contains("[Authorize(Roles = \"Admin\")]", report, StringComparison.Ordinal);
-            Assert.Contains("[Authorize(Roles = \"Admin\")]", apply, StringComparison.Ordinal);
+            // م١ من #422: البابانِ قرأَا رمزَ الكتالوجِ مكانَ نصِّ الأدوارِ، فشرطُ «بيدِ
+            // الإدارةِ وحدَها» يُثبَتُ بالسمةِ على البابِ وبأنَّ الرمزَ لا يملِكُهُ قالبٌ —
+            // وإلا كانَ التحويلُ اتساعًا لا مساواةً، وهو ما تمنعُهُ مصفوفةُ التكافؤِ أيضًا.
+            Assert.Contains("[HasPermission(\"radius.reconcile.view\")]", report, StringComparison.Ordinal);
+            Assert.Contains("[HasPermission(\"radius.reconcile.apply\")]", apply, StringComparison.Ordinal);
+            Assert.DoesNotContain("Roles =", report, StringComparison.Ordinal);
+            Assert.DoesNotContain("Roles =", apply, StringComparison.Ordinal);
+            var templates = RoleListRatchetTests.SeedGrants();
+            foreach (var code in new[] { "radius.reconcile.view", "radius.reconcile.apply" })
+                Assert.DoesNotContain(code, templates.Values.SelectMany(c3 => c3), StringComparer.Ordinal);
             Assert.Contains("ReconcileAsync(false, take)", report, StringComparison.Ordinal);
             Assert.Contains("ReconcileAsync(true, take)", apply, StringComparison.Ordinal);
 
