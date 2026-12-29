@@ -80,6 +80,10 @@ export default function StockBoard() {
   // الحركةُ اليدويةُ بابٌ وحدهُ («stock.adjust»): من يقرأُ الحركاتِ لا يديرُ أرصدةَ الرفوفِ.
   const canMove = isAdmin || hasPermission('stock.adjust');
   const canTransfer = isAdmin || hasPermission('stock.transfer');
+  // الميزانُ بابٌ برمزِهِ لا بالعضويةِ: /api/stock/reconcile محكومٌ بـ «stock.reconcile»،
+  // فبوّابةُ isAdmin وحدها تُظهرُ زراً يردُّ الخادمُ على صاحبِهِ ٤٠٣، والعكسُ يُخفي قراءةً
+  // يملِكُها موظفٌ. الرمزُ لا في قالبِ دورٍ اليومَ (المحاسبُ مُستثًى عمداً)، فلا اتساعَ.
+  const canReconcile = isAdmin || hasPermission('stock.reconcile');
 
   const [lines, setLines] = useState<StockLine[]>([]);
   const [warehouses, setWarehouses] = useState<BoardWarehouse[]>([]);
@@ -262,7 +266,7 @@ export default function StockBoard() {
         </Box>
         <Box display="flex" gap={1} flexWrap="wrap">
           <IconButton onClick={load}><RefreshIcon /></IconButton>
-          {isAdmin && (
+          {canReconcile && (
             <Button variant="outlined" startIcon={checking ? <CircularProgress size={18} /> : <FactCheck />}
               onClick={() => reconcile(false)} disabled={checking}>فحص الميزان</Button>
           )}
@@ -320,7 +324,7 @@ export default function StockBoard() {
             </Table>
           )}
           {report.message && <Typography variant="caption" display="block" mt={0.5}>{report.message}</Typography>}
-          {!report.applied && report.drifted > 0 && isAdmin && (
+          {!report.applied && report.drifted > 0 && canReconcile && (
             <Button size="small" variant="contained" sx={{ mt: 1 }} onClick={() => reconcile(true)} disabled={checking}>
               ترميم الآن
             </Button>
