@@ -27,14 +27,16 @@ namespace ISPSystem.backend.Controllers
         private readonly ExpenseService _expenses;
         private readonly BranchScopeService _branches;
         private readonly ActorScopeService _actors;
+        private readonly GoodsMarginService _margin;
 
         public FinancialController(AppDbContext context, ExpenseService expenses, BranchScopeService branches,
-            ActorScopeService actors)
+            ActorScopeService actors, GoodsMarginService margin)
         {
             _context = context;
             _expenses = expenses;
             _branches = branches;
             _actors = actors;
+            _margin = margin;
         }
 
         // من أدخل السند؟ بلا هذا يُسجَّل المصروف مجهول المُدخِل
@@ -186,7 +188,10 @@ namespace ISPSystem.backend.Controllers
                     Month = HrService.MonthNameAr(i),
                     Revenue = revenue,
                     Expenses = expenses,
-                    Profit = revenue - expenses
+                    // العمودُ فائضٌ نقديٌّ لا ربحٌ: تكلفةُ ما خرجَ من الرفوفِ لا تُعرَفُ
+                    // من هذينِ الرقمينِ، ومن سمّاهُ ربحاً أقرأَ المخطَّطَ مالاً ناقصاً
+                    // بضاعةً ولم يسمِّ النقصَ.
+                    Surplus = revenue - expenses
                 });
             }
 
@@ -204,6 +209,12 @@ namespace ISPSystem.backend.Controllers
                 })
                 .ToListAsync();
 
+            // هامشُ البضاعةِ يُسألُ في نفسِ النطاقِ: رقمٌ في بطاقةٍ عليا لا يطابقُ
+            // الأسطُرَ تحتَها هوَ الرقمُ الذي يخطوُ على الميزانِ أوَّلَ ما يخطوُ عليهِ.
+            // والفرجُ بينَ «مؤكَّدٍ» و«معلَّقٍ» لا يملِكُهُ هذا البابُ وحدَهُ، فلهُ
+            // تقريرُهُ الكاملُ على «/api/reports/goods-margin» — وما هنا بطاقةٌ تسمّي.
+            var margin = await _margin.SummarizeAsync(startOfMonth, now, scope);
+
             var result = new FinancialDashboardDto
             {
                 TodayRevenue = todayRevenue,
@@ -214,9 +225,16 @@ namespace ISPSystem.backend.Controllers
                 TodayExpenses = todayExpenses,
                 MonthExpenses = monthExpenses,
                 TotalExpenses = totalExpenses,
-                TodayProfit = todayRevenue - todayExpenses,
-                MonthProfit = monthRevenue - monthExpenses,
-                TotalProfit = totalRevenue - totalExpenses,
+                // الاسمُ يسمّي مصدرَ الرقمِ: تحصيلٌ في دفترِ الدفعاتِ ناقصَ مصروفاتٍ
+                // مسجَّلةٍ — لا ربحُ بضاعةٍ ولا ربحُ اشتراكٍ. ومَن قرَأَ «ربحاً» هنا
+                // حسَبَ ثمنَ ما خرجَ من الرفِّ صفراً لم يقلْهُ أحدٌ.
+                TodaySurplus = todayRevenue - todayExpenses,
+                MonthSurplus = monthRevenue - monthExpenses,
+                TotalSurplus = totalRevenue - totalExpenses,
+                MonthMarginConfirmedSyp = margin.MarginConfirmedSyp,
+                MonthMarginPendingSyp = margin.MarginPendingSyp,
+                MonthMarginUnpricedLines = margin.MarginUnknownLines,
+                GoodsMarginIsFinal = margin.IsFinal,
                 TotalInvoices = totalInvoices,
                 PaidInvoices = paidInvoices,
                 UnpaidInvoices = unpaidInvoices,
@@ -316,7 +334,10 @@ namespace ISPSystem.backend.Controllers
                 {
                     TotalRevenue = revenue,
                     TotalExpenses = expenseTotal,
-                    NetProfit = revenue - expenseTotal,
+                    // الكشفُ المطبوعُ يُوقَّعُ ويُحفَظُ في ملفٍ: الرقمُ فائضٌ نقديٌّ
+                    // (تحصيلٌ ناقصَ مصروفاتٍ) لا ربحٌ، وتكلفةُ ما خرجَ من الرفِّ ليست
+                    // فيهِ — ومن قرَأَ «ربحاً» في دفترٍ مطبوعٍ بنى عليهِ قراراً لا شاهدَ لهُ.
+                    NetSurplus = revenue - expenseTotal,
                     TotalInvoices = invoices.Count,
                     PaidInvoices = invoices.Count(i => i.IsPaid),
                     OverdueInvoices = invoices.Count(i => !i.IsPaid && i.DueDate < nowForOverdue)

@@ -14,13 +14,17 @@ namespace ISPSystem.Services
         private readonly AppDbContext _context;
         private readonly StockService _stock;
         private readonly BranchScopeService _branches;
+        private readonly CostProvenanceService _cost;
 
-        public PurchaseService(AppDbContext context, StockService stock, BranchScopeService branches)
+        public PurchaseService(AppDbContext context, StockService stock, BranchScopeService branches,
+            CostProvenanceService cost)
         {
             _context = context;
             _stock = stock;
             _branches = branches;
+            _cost = cost;
         }
+
 
         /// <summary>
         /// الشراء لا يملك عميلاً، صاحبه الرفُّ الذي استلم البضاعة: فاتورةٌ نزلت في رفٍّ
@@ -86,8 +90,9 @@ namespace ISPSystem.Services
             try
             {
                 Product product;
+                var createdNewProduct = !dto.ProductId.HasValue || dto.ProductId.Value <= 0;
 
-                if (dto.ProductId.HasValue && dto.ProductId > 0)
+                if (!createdNewProduct)
                 {
                     product = await _context.Products.FindAsync(dto.ProductId.Value);
                     if (product == null)
@@ -141,8 +146,38 @@ namespace ISPSystem.Services
                 // وهذهِ الشاشةُ لا تسألُ عن عملةٍ: رقمُها بعملةِ البطاقةِ التي وُسِمَ بها
                 // السجلُّ أسفَلَهُ، فلا ترجمةَ لرقمٍ هو هو ولا سوقَ يُسأَلُ لهُ.
                 if (dto.UpdateProductCostPrice)
-                    AccountingService.ApplyReceiptCost(product, dto.Quantity, dto.CostPerUnit,
+                {
+                    var costBefore = product.CostPrice;
+                    var costBasis = AccountingService.ApplyReceiptCost(product, dto.Quantity, dto.CostPerUnit,
                         product.PriceCurrency, 1m);
+                    // شاشةٌ لا تُلزِمُ برقمِ فاتورةٍ: اليقينُ دعوى ورقةٍ مسمّاةٍ لا دعوى
+                    // مورِّدٍ معروفٍ، فاسمُ المورِّدِ يُذكَرُ شاهدَ سياقٍ وبلا رقمِ فاتورةٍ
+                    // يبقى الرقمُ تقديريًّا يعملُ عليهِ الدفترُ ولا يُبنى عليهِ ربحٌ نهائيٌّ.
+                    if (costBasis != CostWriteBasis.Rejected)
+                    {
+                        var document = string.IsNullOrWhiteSpace(dto.InvoiceNumber)
+                            ? null : dto.InvoiceNumber.Trim();
+                        var reference = CostProvenanceService.FirstNonBlank(document, dto.Supplier);
+                        await _cost.RecordAsync(product, costBefore,
+                            document == null ? CostConfidence.Estimated : CostConfidence.Confirmed,
+                            "Purchase", reference, costBasis, userId,
+                            note: $"شراءُ شاشةِ البطاقةِ {dto.Quantity:0.00###} من «{product.Name}»");
+                    }
+                }
+                else if (createdNewProduct && product.CostPrice > 0m)
+                {
+                    // بطاقةٌ وُلدتْ من هذا الشراءِ ثمنُها رقمُ السطرِ، ولو لم يُمَسَّ
+                    // الوعاءُ: «لا تُحدِّثِ التكلفةَ» على شاشةِ شراءٍ مادةً جديدةً تعني
+                    // «الثمنُ هو ثمنُ الشراءِ»، وبلا شاهدٍ هنا تُقرَأُ البطاقةُ مجهولةً
+                    // بينما مستندُها في نفسِ الطلبِ.
+                    var document = string.IsNullOrWhiteSpace(dto.InvoiceNumber)
+                        ? null : dto.InvoiceNumber.Trim();
+                    var reference = CostProvenanceService.FirstNonBlank(document, dto.Supplier);
+                    await _cost.RecordAsync(product, null,
+                        document == null ? CostConfidence.Estimated : CostConfidence.Confirmed,
+                        "Purchase", reference, CostWriteBasis.Direct, userId,
+                        note: $"بطاقةٌ وُلدتْ من شراءٍ {dto.Quantity:0.00###} من «{product.Name}»");
+                }
 
                 _context.Purchases.Add(purchase);
                 await _context.SaveChangesAsync();
@@ -225,9 +260,19 @@ namespace ISPSystem.Services
                     {
                         var liraPerUnit = await AccountingService.TranslationRateAsync(_context,
                             purchase.Currency, purchase.Product.PriceCurrency, null, purchase.Date);
-                        AccountingService.ApplyRemovalCost(purchase.Product, removed, purchase.CostPerUnit,
+                        var costBefore = purchase.Product.CostPrice;
+                        var costBasis = AccountingService.ApplyRemovalCost(purchase.Product, removed, purchase.CostPerUnit,
                             purchase.Currency, liraPerUnit);
+                        // حذفُ سطرِ شراءٍ يمسُّ البطاقةَ، واللمسُ يُشهَدُ عليهِ كالكتمِ:
+                        // أيُّ رقمٍ بقيَ؟ ومَن أمرَ بالعكسِ؟ واليقينُ لا يرقى بالمحوِ.
+                        if (costBasis != CostWriteBasis.Rejected)
+                            await _cost.RecordAsync(purchase.Product, costBefore,
+                                purchase.Product.CostConfidence, "Reversal",
+                                CostProvenanceService.FirstNonBlank(purchase.InvoiceNumber, purchase.Supplier),
+                                costBasis, userId,
+                                note: $"عكسُ مشترياتٍ {removed:0.00###} من «{purchase.ProductName}»");
                     }
+
                 }
 
                 _context.Purchases.Remove(purchase);

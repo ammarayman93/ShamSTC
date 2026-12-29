@@ -46,11 +46,17 @@ export default function LedgerReports() {
     const [income, setIncome] = useState<{
         revenues: StatementRow[]; expenses: StatementRow[];
         totalRevenue: number; totalExpenses: number; netIncome: number; netIncomeLabel?: string;
+        // اليقينُ يُطلَبُ معَ الرقمِ: صافيٌ بُنيَ على تكلفةٍ لم تُوقَّعْ بطاقتُها ليس
+        // حكماً نهائياً، والسطرُ الذي لا ثمنَ لهُ أبداً خرجَ من الرفِّ بلا تكلفةٍ في الدفترِ.
+        netIncomeIsFinal?: boolean; costAssuranceNote?: string | null;
+        costConfirmedSyp?: number; costPendingSyp?: number;
+        unpricedSalesLines?: number; unpricedSalesRevenueSyp?: number;
     } | null>(null);
     const [sheet, setSheet] = useState<{
         assets: SheetRow[]; liabilities: SheetRow[]; equity: SheetRow[];
         totalAssets: number; totalLiabilities: number; totalEquity: number;
         yearToDateNetIncome: number; totalLiabilitiesAndEquity: number; isBalanced: boolean;
+        yearToDateNetIncomeIsFinal?: boolean; yearToDateAssuranceNote?: string | null;
     } | null>(null);
 
     const [page, setPage] = useState(0);
@@ -290,6 +296,7 @@ export default function LedgerReports() {
                                     {income?.netIncomeLabel || 'صافي'} {lira(Math.abs(income?.netIncome ?? 0))}
                                 </Typography>
                             </Stack>
+                            <Assurance note={income?.costAssuranceNote} isFinal={income?.netIncomeIsFinal} confirmed={income?.costConfirmedSyp} pending={income?.costPendingSyp} />
                         </Paper>
                     </Grid>
                 </Grid>
@@ -316,10 +323,29 @@ export default function LedgerReports() {
                             sx={{ mt: 1 }}
                             label={`خصوم + حقوق = ${lira(sheet?.totalLiabilitiesAndEquity)} مقابل أصول ${lira(sheet?.totalAssets)}`}
                         />
+                        <Assurance note={sheet?.yearToDateAssuranceNote} isFinal={sheet?.yearToDateNetIncomeIsFinal} />
                     </Grid>
                 </Grid>
             )}
         </Box>
+    );
+}
+
+// طباعةُ اليقينِ لا تُخفَى عندَ الإخراجِ الورقيّ: ورقةٌ تُوقَّعُ وتُحفظُ يجبُ أن تحملَ
+// تحذيرَها معها، وإلّا صارَ الصافيُ المبدئيُّ حكماً نهائياً بمجرّدِ خروجِهِ من الطابعةِ.
+function Assurance({ note, isFinal, confirmed, pending }: {
+    note?: string | null; isFinal?: boolean; confirmed?: number; pending?: number;
+}) {
+    if (isFinal === undefined || isFinal) return null;
+    return (
+        <Alert severity="warning" sx={{ mt: 1.5 }}>
+            <Typography variant="body2" fontWeight={700}>{note || 'صافي مبدئيٌّ — تكلفة بعض الأسطر غير مؤكدة.'}</Typography>
+            {(confirmed !== undefined || pending !== undefined) && (
+                <Typography variant="body2" sx={{ mt: 0.5 }}>
+                    تكلفة مؤكدة: <b>{lira(confirmed ?? 0)}</b> — تكلفة معلّقة: <b>{lira(pending ?? 0)}</b>
+                </Typography>
+            )}
+        </Alert>
     );
 }
 

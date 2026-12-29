@@ -36,16 +36,21 @@ namespace ISPSystem.Services
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
         private readonly StockService _stock;
+        // ملفُ POS هوَ أصلُ أكثرِ الأرقامِ في البطاقاتِ اليومَ: إن لم يُشهَدْ عليهِ عندَ
+        // الكتابةِ بقيَ كلُّ ربحٍ مبنيٍّ عليهِ رقماً بلا مصدرٍ — وهوَ عينُ ما علَّقَ 2026.
+        private readonly CostProvenanceService _cost;
 
-        public PosImportService(AppDbContext context, AuditService audit, StockService stock)
+        public PosImportService(AppDbContext context, AuditService audit, StockService stock,
+            CostProvenanceService cost)
         {
             _context = context;
             _audit = audit;
             _stock = stock;
+            _cost = cost;
         }
 
         public async Task<PosImportResult> ImportAsync(Stream upload, string sourceName,
-            bool apply, bool updateMatched)
+            bool apply, bool updateMatched, int? userId = null)
         {
             var result = new PosImportResult { SourceName = sourceName };
             BackupTempFiles.SweepStale();
@@ -82,7 +87,7 @@ namespace ISPSystem.Services
                     if (apply)
                     {
                         LoadImages(conn, result);
-                        await ApplyAsync(result);
+                        await ApplyAsync(result, userId);
                     }
                     else
                     {
@@ -351,7 +356,7 @@ namespace ISPSystem.Services
                     $"{result.Unpriced} مادة بلا سعر بيع من أصل {result.WillCreate + result.WillUpdate} — تظهر في المتجر بصفر. عبّئ الأسعار من «بطاقة المادة» قبل فتح المتجر للعملاء.");
         }
 
-        private async Task ApplyAsync(PosImportResult result)
+        private async Task ApplyAsync(PosImportResult result, int? userId)
         {
             var inventoryAccountId = await _context.Accounts
                 .Where(a => a.Code == "1-1-3").Select(a => (int?)a.Id).FirstOrDefaultAsync();
@@ -376,6 +381,10 @@ namespace ISPSystem.Services
             {
                 var pending = 0;
                 var touched = new List<Product>();
+                // «قبلَ كمَ كانَ؟» تُسألُ هنا لا بعدَ الحفظِ: بعدَهُ صارَ الرقمُ القديمُ
+                // في ذاكرةِ المتتبِّعِ هوَ الجديدَ، والشاهدُ الذي لا يعرفُ ما بدَّلَ شهادةٌ
+                // على شيءٍ لا يُعرَفُ.
+                var revalued = new List<(Product Product, decimal? CostBefore)>();
                 foreach (var row in result.PosRows.Where(r => r.Action == "create" || r.Action == "update"))
                 {
                     Product product;
@@ -407,7 +416,10 @@ namespace ISPSystem.Services
 
                     product.Name = row.Name;
                     if (!string.IsNullOrWhiteSpace(row.Barcode)) product.Barcode = row.Barcode.Trim();
+                    var costBefore = row.Action == "update" ? product.CostPrice : (decimal?)null;
                     product.CostPrice = row.Cost;
+                    if (costBefore == null ? product.CostPrice > 0m : costBefore.Value != product.CostPrice)
+                        revalued.Add((product, costBefore));
                     product.SellPrice = row.Price;
                     product.Quantity = row.Stock;
                     if (row.MinAlert.HasValue) product.MinStockAlert = row.MinAlert;
@@ -424,6 +436,14 @@ namespace ISPSystem.Services
                 }
 
                 await _context.SaveChangesAsync();
+
+                // الملفُ شاهدٌ باسمِهِ لا يدٌ مجهولةٌ: رقمٌ دخلَ البطاقةَ من ملفٍ يُذكَرُ
+                // معهُ اسمُهُ والفاعلُ والساعةُ، ويبقى «تقديرياً» لأنَّ دفترَ النظامِ
+                // القديمِ ليسَ فاتورةَ شراءٍ — اليقينُ دعوى مستندٍ لا دعوى رقمٍ.
+                foreach (var (product, before) in revalued)
+                    await _cost.RecordAsync(product, before, CostConfidence.Estimated, "Import",
+                        result.SourceName, CostWriteBasis.Direct, userId,
+                        note: "استيرادُ ملفِ POS", save: false, audit: false);
 
                 // الملف هو صاحب الرقم هنا: البطاقة كُتبت بكمية النظام القديم، فتُبنى
                 // لها حركة «استيراد» بدل أن يبقى الرصيد بلا مصدر في السجل.

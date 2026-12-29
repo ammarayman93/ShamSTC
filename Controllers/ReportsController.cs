@@ -2,7 +2,9 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ISPSystem.Data;
+using ISPSystem.DTOs;
 using ISPSystem.Helpers;
+using ISPSystem.Models;
 using ISPSystem.Services;
 using System;
 using System.Globalization;
@@ -21,11 +23,13 @@ namespace ISPSystem.backend.Controllers
     {
         private readonly AppDbContext _context;
         private readonly BranchScopeService _branches;
+        private readonly GoodsMarginService _margin;
 
-        public ReportsController(AppDbContext context, BranchScopeService branches)
+        public ReportsController(AppDbContext context, BranchScopeService branches, GoodsMarginService margin)
         {
             _context = context;
             _branches = branches;
+            _margin = margin;
         }
 
         // 📊 تقرير الاشتراكات وحساب معدلات التجديد
@@ -232,25 +236,78 @@ namespace ISPSystem.backend.Controllers
             // قيمةُ المخزونِ تُجمَعُ داخلَ كلِّ عملةِ رفٍّ لا عبرَها: مضربُ الكميةِ في
             // CostPrice يساوي ما تَساويهُ بطاقةُ المادة، وخلطُ دولارٍ بليرةٍ فيهِ
             // يُقيّمُ الرفَّ بأرقامٍ لا بسعرٍ واحد.
-            var stockValueRaw = visibleShelves == null
+            //
+            // ويقينُ الثمنِ شطرٌ من الرقمِ لا زينةٌ تحتَهُ: ثلاثمئةُ قطعةٍ ببطاقاتٍ لها
+            // فواتيرُ لا تُجمَعُ معَ مثلِها بأرقامٍ كتبَتْها يدٌ بلا مستندٍ أو لم تسألْها
+            // بطاقةٌ قطُّ، ومن مزجَها في خانةٍ واحدةٍ عرضَ «قيمةَ مخزونٍ» يوقِّعُ عليها
+            // المحاسبُ وهو لا يدري أيُّ نصفٍ منها لم يُوقَّعْ عليهِ بعدُ. والمادةُ بلا
+            // ثمنِ شراءٍ لا تُقيَّمُ مجاناً: قيمتُها في الدفترِ صفرٌ وفي الواقعِ رقمٌ مجهولٌ،
+            // فتُعلَنُ بوحداتِها وعدَدِ أسطرِها فلا تغرقُ في المجموعِ ولا تختفي منهُ.
+            var valueRaw = visibleShelves == null
                 ? await _context.Products.AsNoTracking()
-                    .GroupBy(p => p.PriceCurrency)
-                    .Select(g => new { Currency = g.Key, Value = g.Sum(p => (decimal?)p.Quantity * p.CostPrice) })
+                    .Select(p => new
+                    {
+                        Currency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
+                        Bucket = p.CostPrice <= 0m ? GoodsMarginService.Unpriced
+                            : p.CostConfidence == CostConfidence.Confirmed ? GoodsMarginService.Confirmed
+                            : p.CostConfidence == CostConfidence.Estimated ? GoodsMarginService.Estimated
+                            : GoodsMarginService.Unverified,
+                        Units = p.Quantity,
+                        Value = p.Quantity * p.CostPrice
+                    })
+                    .GroupBy(x => new { x.Currency, x.Bucket })
+                    .Select(g => new { g.Key.Currency, g.Key.Bucket,
+                        Units = g.Sum(x => x.Units), Value = g.Sum(x => x.Value) })
                     .ToListAsync()
                 : await _context.ProductStocks.AsNoTracking()
                     .Where(st => visibleShelves.Contains(st.WarehouseId))
-                    .GroupBy(st => st.Product.PriceCurrency)
-                    .Select(g => new { Currency = g.Key, Value = g.Sum(st => (decimal?)st.Quantity * st.Product.CostPrice) })
+                    .Select(st => new
+                    {
+                        Currency = st.Product.PriceCurrency == null || st.Product.PriceCurrency == "" ? InvoiceCurrency.Base : st.Product.PriceCurrency,
+                        Bucket = st.Product.CostPrice <= 0m ? GoodsMarginService.Unpriced
+                            : st.Product.CostConfidence == CostConfidence.Confirmed ? GoodsMarginService.Confirmed
+                            : st.Product.CostConfidence == CostConfidence.Estimated ? GoodsMarginService.Estimated
+                            : GoodsMarginService.Unverified,
+                        Units = st.Quantity,
+                        Value = st.Quantity * st.Product.CostPrice
+                    })
+                    .GroupBy(x => new { x.Currency, x.Bucket })
+                    .Select(g => new { g.Key.Currency, g.Key.Bucket,
+                        Units = g.Sum(x => x.Units), Value = g.Sum(x => x.Value) })
                     .ToListAsync();
 
-            var stockValueByCurrency = stockValueRaw
+            // عدٌّ واحدٌ للموادِ التي لا ثمنَ لها: على البطاقةِ موادٌ، وعلى الرفوفِ أسطرٌ
+            // للِّمادةِ الواحدةِ في أكثرَ من رفٍّ — والرقمُ المزعومُ «موادَ» يجبُ أن يعدَّ
+            // الموادَ لا السطورَ، وإلا ضاعفَ التقريرُ صفةَ النقصِ بتكرارِ المكانِ.
+            var unpricedMaterials = visibleShelves == null
+                ? await _context.Products.AsNoTracking().CountAsync(p => p.CostPrice <= 0m)
+                : await _context.ProductStocks.AsNoTracking()
+                    .Where(st => visibleShelves.Contains(st.WarehouseId) && st.Product.CostPrice <= 0m)
+                    .Select(st => st.ProductId).Distinct().CountAsync();
+
+            var stockValueByCurrency = valueRaw
+                .GroupBy(x => x.Currency)
+                .Select(g => new
+                {
+                    currency = g.Key,
+                    confirmed = InvoiceCurrency.Round(g.Where(x => x.Bucket == GoodsMarginService.Confirmed).Sum(x => x.Value)),
+                    estimated = InvoiceCurrency.Round(g.Where(x => x.Bucket == GoodsMarginService.Estimated).Sum(x => x.Value)),
+                    unverified = InvoiceCurrency.Round(g.Where(x => x.Bucket == GoodsMarginService.Unverified).Sum(x => x.Value)),
+                    unpricedUnits = g.Where(x => x.Bucket == GoodsMarginService.Unpriced).Sum(x => x.Units),
+                    unpricedLines = g.Count(x => x.Bucket == GoodsMarginService.Unpriced)
+                })
                 .Select(x => new
                 {
-                    Currency = string.IsNullOrEmpty(x.Currency) ? InvoiceCurrency.Base : x.Currency,
-                    Value = x.Value ?? 0m
+                    x.currency,
+                    x.confirmed,
+                    x.estimated,
+                    x.unverified,
+                    // المجموعُ ما لهُ رقمٌ مكتوبٌ فقط: المعلَّقُ باقٍ باسمِهِ ولا يُجمَلُ
+                    // بيقينٍ، والمجهولُ ثمنُهُ خارجَ الرقمِ لا صفراً فيهِ.
+                    total = InvoiceCurrency.Round(x.confirmed + x.estimated + x.unverified),
+                    x.unpricedUnits,
+                    x.unpricedLines
                 })
-                .GroupBy(x => x.Currency)
-                .Select(g => new { currency = g.Key, total = g.Sum(x => x.Value) })
                 .OrderBy(x => x.currency)
                 .ToList();
 
@@ -259,9 +316,26 @@ namespace ISPSystem.backend.Controllers
                 Period = new { Start = start, End = end },
                 TopProducts = topProducts,
                 LowStockProducts = lowStockProducts,
-                StockValueByCurrency = stockValueByCurrency
+                StockValueByCurrency = stockValueByCurrency,
+                UnpricedMaterials = unpricedMaterials
             }));
         }
+
+        // 🧾 ربحُ البضاعةِ بحسبِ يقينِ ثمنِها: لا رقمٌ واحدٌ يُوقَّعُ عليهِ وفي الفترةِ
+        // سطرٌ بثمنٍ لم تُوقَّعْ بطاقَةُ صاحبِهِ. الإيرادُ والتكلفةُ والهامشُ ثلاثُ خاناتٍ
+        // لكلِّ صنفِ يقينٍ، و«IsFinal» تُعرَضُ معَ سببِها لا معَ الرقمِ وحدَهُ.
+        [HttpGet("goods-margin")]
+        [HasPermission("reports.financial")]
+        public async Task<IActionResult> GetGoodsMarginReport([FromQuery] DateTime? startDate,
+            [FromQuery] DateTime? endDate)
+        {
+            var start = BusinessDates.From(startDate, DateTime.Now.AddMonths(-1));
+            var end = BusinessDates.Until(endDate, DateTime.Now);
+            var margin = await _margin.SummarizeAsync(start, end);
+
+            return Ok(ApiResponse<GoodsMarginDto>.Ok(margin));
+        }
+
 
         // 💵 تصدير التقرير المالي إلى Excel / CSV مع دعم كامل ومضمون للغة العربية
         [HttpGet("export/financial")]

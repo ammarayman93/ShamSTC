@@ -334,7 +334,8 @@ public sealed class AbsentFieldSaveTests : IAsyncLifetime
         new(context,
             new StockService(context, new BranchScopeService(context,
                 new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())),
-            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()));
+            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()),
+            CostWitnessKit.For(context));
 
     private async Task<int> AddPlanAsync(string name, string? description, int sortOrder)
     {

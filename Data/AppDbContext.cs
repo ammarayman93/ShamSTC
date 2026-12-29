@@ -136,6 +136,11 @@ namespace ISPSystem.Data
         public DbSet<StockCountDocument> StockCountDocuments { get; set; }
         public DbSet<StockCountLine> StockCountLines { get; set; }
 
+        // شاهدُ التكلفةِ: مَن كتبَ الرقمَ ومتى ومن أينَ وبأيِّ يقينٍ — سجلٌّ يُزادُ عليهِ
+        // ولا يُعدَّلُ، لأنَّ اليقينَ اللاحقَ لا يَمحُو ما بُنِيَ على اليقينِ السابقِ.
+        public DbSet<CostChangeEntry> CostChangeEntries { get; set; }
+
+
         // الدخول والتفعيل: عدّاد القفل لكل اسم حساب + روابط التفعيل لمرة واحدة
         public DbSet<ActivationLink> ActivationLinks { get; set; }
         public DbSet<AuthLockout> AuthLockouts { get; set; }
@@ -207,6 +212,12 @@ namespace ISPSystem.Data
             // من قبلُ: بلا هذا الاتّساعِ تُكتبُ ٢٫٤ على السطرِ و٢ في السجلِ، فيبقى الفرقُ
             // بينَ الإيرادِ والصادرِ بلا شرحٍ في أوّلِ تسويةٍ تاريخية.
             modelBuilder.Entity<Product>().Property(p => p.Quantity).HasPrecision(18, 3);
+            // يقينُ الثمنِ كلمةٌ قصيرةٌ من ثلاثٍ، ومستندُهُ سطرٌ لا فقرَةٌ: الاتّساعُ مكتوبٌ
+            // هنا وفي المرقِّعِ واحدٌ، لأنَّ عموداً اتّساعُهُ في النموذجِ غيرُ اتّساعِهِ على
+            // القاعدةِ القديمةِ يُقرَأُ على معزولةٍ ويُملى على حيّةٍ بقراءتينِ لا قراءةٍ.
+            modelBuilder.Entity<Product>().Property(p => p.CostConfidence).HasMaxLength(16);
+            modelBuilder.Entity<Product>().Property(p => p.CostBasis).HasMaxLength(96);
+            modelBuilder.Entity<Product>().HasIndex(p => p.CostConfidence);
             modelBuilder.Entity<Purchase>().Property(p => p.CostPerUnit).HasPrecision(18, 2);
             modelBuilder.Entity<Purchase>().Property(p => p.Total).HasPrecision(18, 2);
             modelBuilder.Entity<Purchase>().Property(p => p.Quantity).HasPrecision(18, 3);
@@ -259,6 +270,22 @@ namespace ISPSystem.Data
             modelBuilder.Entity<StockCountLine>()
                 .HasOne(l => l.Warehouse).WithMany()
                 .HasForeignKey(l => l.WarehouseId).OnDelete(DeleteBehavior.Restrict);
+
+            // شاهدُ التكلفةِ: يُقرَأُ معَ البطاقةِ مرتَّباً على ساعتِهِ — ثلاثُ كتاباتٍ في
+            // دقيقةٍ (فاتورةٌ ثمَّ حذفٌ ثمَّ إعادةُ إدخالٍ) قصَةٌ بترتيبِها لا مجموعةُ أرقامٍ.
+            // والربطُ بالتقييدِ: حذفُ مادةٍ لا يسعُ أن يُمحِيَ تاريخَ مَن وسمَ ثمنَها.
+            modelBuilder.Entity<CostChangeEntry>().HasIndex(e => new { e.ProductId, e.At });
+            modelBuilder.Entity<CostChangeEntry>().HasIndex(e => e.Confidence);
+            modelBuilder.Entity<CostChangeEntry>().Property(e => e.Confidence).HasMaxLength(16);
+            modelBuilder.Entity<CostChangeEntry>().Property(e => e.Source).HasMaxLength(16);
+            modelBuilder.Entity<CostChangeEntry>().Property(e => e.SourceReference).HasMaxLength(96);
+            modelBuilder.Entity<CostChangeEntry>().Property(e => e.ActorName).HasMaxLength(80);
+            modelBuilder.Entity<CostChangeEntry>().Property(e => e.CostBefore).HasPrecision(18, 2);
+            modelBuilder.Entity<CostChangeEntry>().Property(e => e.CostAfter).HasPrecision(18, 2);
+            modelBuilder.Entity<CostChangeEntry>()
+                .HasOne(e => e.Product).WithMany()
+                .HasForeignKey(e => e.ProductId).OnDelete(DeleteBehavior.Restrict);
+
 
             // السجل لا يُمحى فعلاً جانبياً: حذف مادة أو مستودع من شاشته كان سيمحو تاريخه كله.
             // الحذف يُرفض بصوتٍ مسموع، والخدمة تُعطّل بدل أن تمحو.
@@ -570,6 +597,9 @@ namespace ISPSystem.Data
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.PriceSyp).HasPrecision(18, 2);
             // التكلفةُ تُجمَّدُ بالسعرِ نفسِهِ: بطاقةٌ تتغيَّرُ غداً والصادرُ اليومَ باقٍ.
             modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.UnitCostSyp).HasPrecision(18, 2);
+            // اليقينُ يُجمَّدُ معَ الرقمِ لا بعدَهُ: البطاقةُ تُوسَمُ أو تُنقَضُ بعدَ البيعِ،
+            // والفراغُ سطرٌ لم تُسألْ بطاقَةُ ثمنِهِ — وربحُهُ معلَّقٌ لا مؤكَّدٌ.
+            modelBuilder.Entity<SalesInvoiceItem>().Property(p => p.UnitCostConfidence).HasMaxLength(16);
             modelBuilder.Entity<SalesInvoiceItem>()
                 .HasOne(i => i.SalesInvoice)
                 .WithMany(p => p.Items)

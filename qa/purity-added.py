@@ -34,10 +34,11 @@ for line in diff.splitlines():
         added.append((fname, line[1:]))
 
 for path in subprocess.run(
-    ["git", "ls-files", "--others", "--exclude-standard", "tests", "Controllers", "Services"],
+    ["git", "ls-files", "--others", "--exclude-standard",
+     "tests", "Controllers", "Services", "DTOs", "Models", "Helpers", "frontend/src"],
     cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
 ).stdout.splitlines():
-    if not path.endswith(".cs"):
+    if not path.endswith((".cs", ".ts", ".tsx")):
         continue
     with open(f"{ROOT}/{path}", encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):

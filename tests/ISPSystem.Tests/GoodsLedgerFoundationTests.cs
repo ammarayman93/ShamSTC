@@ -464,11 +464,12 @@ public sealed class GoodsLedgerFoundationTests
                 NullLogger<CashBoxService>.Instance, CreateAudit(context));
 
         public MaterialService CreateMaterials(AppDbContext context) =>
-            new(context, CreateStock(context), CreateBranches(context));
+            new(context, CreateStock(context), CreateBranches(context), CostWitnessKit.For(context));
 
         public PurchaseInvoiceService CreatePurchaseInvoices(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),
-                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context));
+                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context),
+                CostWitnessKit.For(context));
 
         public SalesInvoiceService CreateSalesInvoices(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),

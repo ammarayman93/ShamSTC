@@ -426,8 +426,8 @@ public class InventoryCycleTests
         }
 
         // التعطيلُ بابٌ ذو وجهين: ما لم تلمسهُ يدٌ يُمحى فعلاً، فلا تتراكم في قوائمِ
-        // الجردِ موادُ لم تُنشأ لها حركةٌ ولا فاتورةٌ قطّ.
-        var freshId = await db.AddMaterialAsync("كابلٌ لم يُستعمل", cost: 5m, sell: 9m);
+        // الجردِ موادُ لم تُنشأ لها حركةٌ ولا فاتورةٌ ولا ثمنٌ قطّ.
+        var freshId = await db.AddMaterialAsync("كابلٌ لم يُستعمل", cost: 0m, sell: 9m);
         await using (var context = db.CreateContext())
             Assert.True(await db.CreateMaterials(context).Delete(freshId));
 
@@ -435,6 +435,20 @@ public class InventoryCycleTests
         {
             Assert.Null(await after.Products.FirstOrDefaultAsync(p => p.Id == freshId));
             Assert.Equal(0, await after.MaterialMovements.CountAsync(m => m.ProductId == freshId));
+        }
+
+        // ورقَةٌ لم تخرجْ من رفٍّ لكنها سُجِّلَ ثمنُها: السجلُّ يسمِّي اليدَ والتاريخَ،
+        // فمحوُ البطاقةِ يترُكُ شاهدةً تتدلّى على رقمٍ لا بطاقةَ لهُ. العلةُ ليست الحركةَ
+        // بل الشاهدَ، لذا تُعطَّلُ كما تُعطَّلُ ذاتُ الحركةِ.
+        var pricedId = await db.AddMaterialAsync("راوترٌ بثمنٍ لم يبعْ", cost: 40m, sell: 100m);
+        await using (var context = db.CreateContext())
+            Assert.True(await db.CreateMaterials(context).Delete(pricedId));
+
+        await using (var after = db.CreateContext())
+        {
+            var keptPriced = await after.Products.SingleAsync(p => p.Id == pricedId);
+            Assert.False(keptPriced.IsActive);
+            Assert.Equal(1, await after.CostChangeEntries.CountAsync(e => e.ProductId == pricedId));
         }
     }
 
@@ -520,11 +534,12 @@ public class InventoryCycleTests
                 NullLogger<CashBoxService>.Instance, CreateAudit(context));
 
         public MaterialService CreateMaterials(AppDbContext context) =>
-            new(context, CreateStock(context), CreateBranches(context));
+            new(context, CreateStock(context), CreateBranches(context), CostWitnessKit.For(context));
 
         public PurchaseInvoiceService CreatePurchaseInvoices(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),
-                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context));
+                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context),
+                CostWitnessKit.For(context));
 
         public SalesInvoiceService CreateSalesInvoices(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),

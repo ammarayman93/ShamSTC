@@ -20,10 +20,11 @@ namespace ISPSystem.Services
         private readonly ILogger<PurchaseInvoiceService> _logger;
         private readonly BranchScopeService _branches;
         private readonly AuditService _audit;
+        private readonly CostProvenanceService _cost;
 
         public PurchaseInvoiceService(AppDbContext context, CashBoxService cashBoxes,
             StockService stock, AccountingService accounting, ILogger<PurchaseInvoiceService> logger,
-            BranchScopeService branches, AuditService audit)
+            BranchScopeService branches, AuditService audit, CostProvenanceService cost)
         {
             _context = context;
             _cashBoxes = cashBoxes;
@@ -32,7 +33,9 @@ namespace ISPSystem.Services
             _logger = logger;
             _branches = branches;
             _audit = audit;
+            _cost = cost;
         }
+
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20, int? branchId = null)
         {
@@ -212,7 +215,16 @@ namespace ISPSystem.Services
                     // القديم، وبعدها يصير الجمع مضاعفاً والوسط مائلاً.
                     // والرقمُ بعملةِ البطاقةِ: المستندُ كلُّهُ على عملتِها (حاجزُها أعلاهَ)
                     // وسعرُهُ هو المُجمَّدُ على السطرِ، فوعاءُ المتوسطِ رقمٌ واحدٌ لا رقمَانِ.
-                    AccountingService.ApplyReceiptCost(product, qty, line.UnitCost, currency, rate);
+                    var costBefore = product.CostPrice;
+                    var costBasis = AccountingService.ApplyReceiptCost(product, qty, line.UnitCost, currency, rate);
+                    // الشاهدُ معَ الرقمِ لا بعدَهُ: فاتورةٌ كتبتْ بطاقةً ولا سجلَّ يقولُ
+                    // مَن ومتى وأيّ مستندٍ شهادةٌ ناقصةٌ، ومن مزجَ وعاءً لا مستندَ لهُ
+                    // بمتوسطٍ بقيَ الوعاءُ بأضعفِ رقمَيهِ لا بأقواهما.
+                    if (costBasis != CostWriteBasis.Rejected)
+                        await _cost.RecordAsync(product, costBefore, CostConfidence.Confirmed,
+                            "Purchase", invoiceNumber, costBasis, userId,
+                            note: $"سطرُ شراءٍ {qty:0.00###} من «{product.Name}»");
+
 
                     var movements = await _stock.PostAsync(new StockPosting
                     {
@@ -457,9 +469,18 @@ namespace ISPSystem.Services
                         {
                             var liraPerUnit = await AccountingService.TranslationRateAsync(_context,
                                 invoice.Currency, product.PriceCurrency, line.ExchangeRate, invoice.Date);
-                            AccountingService.ApplyRemovalCost(product, removed, line.UnitCost,
+                            var costBefore = product.CostPrice;
+                            var costBasis = AccountingService.ApplyRemovalCost(product, removed, line.UnitCost,
                                 invoice.Currency, liraPerUnit);
+                            // العكسُ كتابةٌ في البطاقةِ له شاهدٌ كالإثباتِ: بطاقةٌ تغيَّرَ
+                            // ثمنُها لأنَّ مستنداً لُغِيَ تسألُ أيُّ رقمٍ بقيَ ولماذا —
+                            // والعكسُ لا يرقى باليقينِ أبداً، فمحوُ فاتورةٍ ليس إثباتاً.
+                            if (costBasis != CostWriteBasis.Rejected)
+                                await _cost.RecordAsync(product, costBefore, product.CostConfidence,
+                                    "Reversal", invoice.InvoiceNumber, costBasis, userId,
+                                    note: $"عكسُ سطرِ شراءٍ {removed:0.00###} من «{product.Name}»");
                         }
+
                     }
                 }
 

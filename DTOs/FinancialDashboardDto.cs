@@ -16,10 +16,29 @@ namespace ISPSystem.DTOs
         public decimal MonthExpenses { get; set; }
         public decimal TotalExpenses { get; set; }
 
-        // الأرباح
-        public decimal TodayProfit { get; set; }
-        public decimal MonthProfit { get; set; }
-        public decimal TotalProfit { get; set; }
+        // الفائضُ النقديُّ: تحصيلٌ مطبوعٌ في دفترِ الدفعاتِ ناقصَ مصروفاتٍ مسجَّلةٍ.
+        // لا «ربحٌ» في هذا الاسمِ: تكلفةُ البضاعةِ التي خرجتْ من الرفوفِ لا تدخلُهُ،
+        // ولا ربحُ الاشتراكاتِ يُعرَفُ من هذا البابِ — فمن سمّاهُ ربحاً جمعَ دفترينِ
+        // وسكِتَ عن ثالثِهِما، وهوَ ما منعتْهُ هذه الشاشةُ.
+        public decimal TodaySurplus { get; set; }
+        public decimal MonthSurplus { get; set; }
+        public decimal TotalSurplus { get; set; }
+
+        /// <summary>هامشُ بضاعةِ هذا الشهرِ ممّا لهُ ثمنٌ موقَّعٌ بمستندٍ — لا يدخلُهُ
+        /// سطرٌ بتقديرٍ ولا بجهالةٍ، فالرقمُ هنا قرارٌ لا قراءةٌ أولى.</summary>
+        public decimal MonthMarginConfirmedSyp { get; set; }
+
+        /// <summary>هامشٌ حسابُهُ صحيحٌ وثمنُ بضاعَتِهِ لم يُوقَّعْ بعدَ: يُعرَضُ وحدهُ
+        /// ولا يُجمَعُ معَ المؤكَّدِ في خانةٍ واحدةٍ تُوقَّعُ عليهِا الشاشةُ.</summary>
+        public decimal MonthMarginPendingSyp { get; set; }
+
+        /// <summary>سطورٌ بيعتْ وبطاقتُها بلا ثمنِ شراءٍ: هامشُها مجهولُ العددِ، فلا
+        /// «GoodsMarginIsFinal» معها، ولا ربحٌ نهائيٌّ يُعرَضُ في غيبتِها.</summary>
+        public int MonthMarginUnpricedLines { get; set; }
+
+        /// <summary>true حينَ كلُّ سطرٍ في الشهرِ خرجَ بثمنٍ لهُ مستندٌ. false تعني أنَّ
+        /// ما فوقَها قراءةٌ أوليّةٌ لا ميزانٌ، وتُعرَضُ على الشاشةِ بهذا المعنى.</summary>
+        public bool GoodsMarginIsFinal { get; set; }
 
         // الفواتير
         public int TotalInvoices { get; set; }
@@ -42,7 +61,10 @@ namespace ISPSystem.DTOs
         public string Month { get; set; }
         public decimal Revenue { get; set; }
         public decimal Expenses { get; set; }
-        public decimal Profit { get; set; }
+
+        /// <summary>فائضُ الشهرِ النقديُّ (تحصيلٌ ناقصَ مصروفاتٍ) لا ربحُهُ: تكلفةُ
+        /// البضاعةِ خارجَ هذا العمودِ، والاسمُ يسمّي ما في الرقمِ لا ما يُشبيهُهُ.</summary>
+        public decimal Surplus { get; set; }
     }
 
     public class CategoryExpenseDto

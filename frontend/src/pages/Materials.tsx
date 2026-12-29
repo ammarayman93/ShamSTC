@@ -4,7 +4,7 @@ import {
   Table, TableHead, TableRow, TableCell, TableBody, Chip, IconButton,
   Dialog, DialogTitle, DialogContent, DialogActions, MenuItem, InputAdornment,
   LinearProgress, FormControlLabel, Checkbox, Tooltip, Menu, Card, CardActionArea,
-  ButtonGroup,
+  ButtonGroup, ToggleButton, ToggleButtonGroup,
 } from '@mui/material';
 import {
   Add, Refresh, Search, Edit, WarningAmber, UploadFile, QrCode2, Print, AutoFixHigh,
@@ -41,6 +41,10 @@ interface Material {
   costPriceSyp?: number | null;
   sellPriceSyp?: number | null;
   priceManualOverride?: boolean | null;
+  // يقينُ الثمنِ وشاهدُهُ: الخادمُ يُرجعُ «Unknown» بدلَ الفراغِ، فلا تُقرأَ بطاقةٌ قديمةٌ
+  // «مؤكدةً» لمجرَّدِ أنَّ أحداً لم يسألْها من قبلُ.
+  costConfidence?: string | null;
+  costBasis?: string | null;
   quantity: number;
   warehouseQuantity?: number | null;
   minStockAlert?: number;
@@ -106,6 +110,16 @@ const emptyForm = {
   barcode: '', costPrice: '', sellPrice: '', quantity: '0',
   minStockAlert: '5', description: '', priceCurrency: 'USD',
   costPriceSyp: '', sellPriceSyp: '',
+  // الفراغُ «لا تُبدِّلْ» لا «اجعلْها مؤكدةً»: بطاقةٌ جديدةٌ بلا سؤالٍ تُوسَمُ تقديراً
+  // في الخادمِ، ولا تُرقى يدوياً إلا بورقةٍ يُسمِّيها الموظّفُ.
+  costConfidence: '', costReference: '',
+};
+
+// اليقينُ ثلاثٌ لا ثنتانِ، والاسمُ على الشاشةِ يسمّي الورقةَ لا الرقمَ فقط.
+const COST_CERTAINTY: Record<string, { label: string; note: string; color: 'success' | 'warning' | 'default' }> = {
+  Confirmed: { label: 'مؤكدةٌ بمستندٍ', note: 'رقمٌ خلفَهُ ورقةٌ تُسمَّى: فاتورةُ موردٍ أو جردٌ موقَّعٌ', color: 'success' },
+  Estimated: { label: 'تقديريةٌ', note: 'رقمٌ يُعمَلُ عليهِ ولا يُبنى عليهِ ربحٌ نهائيٌّ', color: 'warning' },
+  Unknown: { label: 'مجهولةٌ', note: 'لا ثمنَ موثَّقاً: الرفُّ يبقى قيمتُهُ معلَّقةً ولا تُحسَبُ مجاناً', color: 'default' },
 };
 
 export default function Materials() {
@@ -285,6 +299,10 @@ export default function Materials() {
       // المحسوبُ كما هو لأصبحَ كلُّ فتحِ بطاقةٍ يداً كتبتْ سعرَها من جديد.
       costPriceSyp: '',
       sellPriceSyp: '',
+      // اليقينُ المحفوظُ يُعرَضُ كما هوَ، والشاهدُ لا يُعبَّأُ في الخانةِ: من رأى
+      // «فاتورةَ موردٍ ١٢» مكتوبةً له أنْ يظنَّ أنَّها تشهدُ لرقمٍ جديدٍ هو لم يقرأْها.
+      costConfidence: m.costConfidence || 'Unknown',
+      costReference: '',
     });
     setDialogOpen(true);
     setImagePreview('');
@@ -327,6 +345,10 @@ export default function Materials() {
         minStockAlert: Number(form.minStockAlert) || 5,
         description: form.description || null,
         priceCurrency: form.priceCurrency,
+        // اليقينُ يُرسَلُ معَ الرقمِ لا بعدَهُ: رقمٌ يصلُ بلا وسمٍ يقرَأُهُ الدفترُ
+        // مجهولاً، ومن وسَمَهُ «مؤكدةً» بلا ورقةٍ يردُّهُ الخادمُ لا تُلمَّلُ لهُ واحدةٌ.
+        costConfidence: form.costConfidence || null,
+        costSourceReference: form.costReference.trim() || null,
       };
       // البطاقةُ القائمةُ وحدها تقبلُ يدَ الليرةِ (UpdateMaterialDto)، فالمادةُ الجديدةُ
       // تُسعَّرُ بعملةِها ثم تُعادُ البطاقةُ لتلمسَ الليرةَ.
@@ -738,7 +760,7 @@ export default function Materials() {
                   <TableCell>{m.category || '—'}</TableCell>
                   <TableCell>{m.unit || 'قطعة'}</TableCell>
                   <TableCell align="right">
-                    <PriceMirror price={m.costPrice} currency={m.priceCurrency} liraValue={m.costPriceSyp} />
+                    <CostTrust m={m} />
                   </TableCell>
                   <TableCell align="right">
                     <PriceMirror
@@ -885,6 +907,47 @@ export default function Materials() {
                   />
                 </Grid>
               </>
+            )}
+            {/* يقينُ الثمنِ ليسَ زينةً تحتَ الرقمِ: البطاقةُ التي تُقرَأُ «مؤكدةً» يدخلُ
+                هامشُها في ربحٍ يُوقَّعُ عليهِ، والتي تُقرَأُ «تقديريةً» يبقى ربحُها معلَّقاً.
+                ولا ترقيةَ تلقائيّةً — من فتحَ بطاقةً قديمةً وحفظَها كما هيَ لا يوقّعُ على
+                رقمٍ لم يسمْ مصدرَهُ، ومن أرَادَ التوقيعَ سمَّى الورقةَ بخانتِها. */}
+            <Grid item xs={12}>
+              <Box sx={{ display: 'flex', gap: 1.5, alignItems: 'center', flexWrap: 'wrap' }}>
+                <Typography variant="body2" color="text.secondary" sx={{ fontWeight: 700 }}>
+                  يقينُ ثمنِ الشراءِ
+                </Typography>
+                <ToggleButtonGroup
+                  size="small"
+                  exclusive
+                  value={form.costConfidence || null}
+                  onChange={(_, next) => setForm({ ...form, costConfidence: next || '' })}
+                >
+                  {Object.entries(COST_CERTAINTY).map(([key, meta]) => (
+                    <ToggleButton key={key} value={key} color={meta.color === 'default' ? 'standard' : meta.color}>
+                      {meta.label}
+                    </ToggleButton>
+                  ))}
+                </ToggleButtonGroup>
+                {editing?.costBasis && (
+                  <Chip size="small" variant="outlined" label={`المحفوظُ: ${editing.costBasis}`} />
+                )}
+              </Box>
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.5 }}>
+                {COST_CERTAINTY[form.costConfidence]?.note
+                  || 'لا وسمَ مُرسَلٌ: يبقى اليقينُ كما هوَ على البطاقةِ، والفراغُ «لا تُبدِّلْ» لا «اجعلْها مؤكدةً»'}
+              </Typography>
+            </Grid>
+            {form.costConfidence === 'Confirmed' && (
+              <Grid item xs={12}>
+                <TextField
+                  fullWidth label="المستندُ الذي يقومُ عليهِ الرقمُ" value={form.costReference}
+                  onChange={(e) => setForm({ ...form, costReference: e.target.value })}
+                  placeholder="رقمُ فاتورةِ موردٍ، أو ورقةُ جردٍ موقَّعةٌ، أو مصدرٌ مسمّىً"
+                  helperText="بلا هذا الاسمِ يردُّ الخادمُ التأكيدَ: رقمٌ لا ورقةَ خلفَهُ تقديرٌ لا يقينٌ"
+                  error={!form.costReference.trim()}
+                />
+              </Grid>
             )}
             {currencyChanged && (
               <>
@@ -1119,6 +1182,27 @@ export default function Materials() {
           <Button onClick={() => setZoom(null)}>إغلاق</Button>
         </DialogActions>
       </Dialog>
+    </Box>
+  );
+}
+
+// «لا ثمنَ» و«ثمنٌ بلا ورقةٍ» و«ثمنٌ مُوقَّعٌ» ثلاثُ حالاتٍ لا واحدةٌ: رقمٌ في العمودِ
+// وحدَهُ يقرؤُهُ المُشغِّلُ أمراً مفروغاً منهُ، فيمضي عامٌ كاملٌ وربحُهُ مبنيٌّ على
+// بطاقاتٍ لم يسألْها أحدٌ. الوسمُ هنا هو خريطةُ العملِ المتبقِّي، لا زينةَ الجدولِ.
+function CostTrust({ m }: { m: Material }) {
+  const missing = !(Number(m.costPrice) > 0);
+  const certainty = COST_CERTAINTY[m.costConfidence || 'Unknown'];
+  return (
+    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-end' }}>
+      <PriceMirror price={m.costPrice} currency={m.priceCurrency} liraValue={m.costPriceSyp} />
+      <Tooltip title={missing ? 'لا يدخلُ هذا الرفُّ في قيمةٍ مُجمَّعةٍ، ولا يُمَّلُ لهُ صفرٌ' : certainty.note}>
+        <Chip
+          size="small"
+          variant="outlined"
+          color={missing ? 'warning' : certainty.color}
+          label={missing ? 'بلا ثمنِ شراءٍ' : certainty.label}
+        />
+      </Tooltip>
     </Box>
   );
 }

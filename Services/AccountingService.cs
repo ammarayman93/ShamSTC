@@ -470,10 +470,10 @@ namespace ISPSystem.Services
         /// واحدةً، والخطأُ لا يظهرُ حتى يبيعَ أحدٌ بخسارةٍ لا يفسّرها أحدٌ. ولا يُترجَمُ
         /// رقمٌ بلا سوقٍ: الرفضُ سابقٌ على الكتابةِ، فلا يبقى الوعاءُ نصفَ مصحَّحٍ.
         /// </summary>
-        public static void ApplyReceiptCost(Product product, decimal inQty, decimal unitCost,
+        public static CostWriteBasis ApplyReceiptCost(Product product, decimal inQty, decimal unitCost,
             string unitCostCurrency, decimal liraPerUnit)
         {
-            if (product == null || inQty <= 0 || unitCost < 0) return;
+            if (product == null || inQty <= 0 || unitCost < 0) return CostWriteBasis.Rejected;
 
             var cost = Helpers.GoodsPricing.ConvertPrice(unitCost, unitCostCurrency,
                 Helpers.GoodsPricing.Effective(product.PriceCurrency), liraPerUnit);
@@ -486,9 +486,12 @@ namespace ISPSystem.Services
             if (oldQty == 0 || product.CostPrice <= 0)
             {
                 product.CostPrice = cost;
-                return;
+                // الوعاءُ فارغٌ أو بلا ثمنٍ: الرقمُ كلُّهُ من المستندِ، فلا باقٍ يُرجَّحُ
+                // بباقيٍ لا مستندَ لهُ — ومن سواهما «متوسطاً» جوَّزَ يقيناً لم يدخلْ وعاءً.
+                return CostWriteBasis.TookNewPool;
             }
             product.CostPrice = CalculateWeightedAverageCost(oldQty, product.CostPrice, inQty, cost);
+            return CostWriteBasis.Averaged;
         }
 
         /// <summary>
@@ -502,17 +505,20 @@ namespace ISPSystem.Services
         /// دولاراً تُنقصُهُ إلى السالبِ فلا يتحرَّكُ المتوسطُ إطلاقاً — حركةٌ عُكِسَتْ في
         /// الرفِّ وبقيتْ في البطاقةِ.
         /// </summary>
-        public static void ApplyRemovalCost(Product product, decimal outQty, decimal unitCost,
+        public static CostWriteBasis ApplyRemovalCost(Product product, decimal outQty, decimal unitCost,
             string unitCostCurrency, decimal liraPerUnit)
         {
-            if (product == null || outQty <= 0 || product.Quantity <= 0) return;
+            if (product == null || outQty <= 0 || product.Quantity <= 0) return CostWriteBasis.Rejected;
 
             var cost = Helpers.GoodsPricing.ConvertPrice(unitCost, unitCostCurrency,
                 Helpers.GoodsPricing.Effective(product.PriceCurrency), liraPerUnit);
 
             var pooled = (product.Quantity + outQty) * product.CostPrice - outQty * cost;
-            if (pooled <= 0) return;
+            if (pooled <= 0) return CostWriteBasis.Rejected;
             product.CostPrice = Math.Round(pooled / product.Quantity, 4);
+            // وعاءُ البطاقةِ الحاليُّ هوَ صاحبُ الفضلِ هنا، لا فاتورةٌ تُعكَسُ: ومن جعلَ
+            // العكسَ ترقيةً لليقينِ رقى بطاقةً مجهولةً بمجردِ حذفِ مستندٍ عنها.
+            return CostWriteBasis.Averaged;
         }
 
         /// <summary>
@@ -706,6 +712,30 @@ namespace ISPSystem.Services
             decimal totalExpenses = expenses.Sum(e => e.amount);
             decimal netIncome = totalRevenue - totalExpenses;
 
+            // الدفترُ يسألُ عن يقينِ ما فيهِ لا عن مجموعِهِ فقط: 5101 مبنيٌّ على لقطاتِ
+            // السطورِ، ولقطةٌ من بطاقةٍ لم تُسألْ قطُّ رقمٌ لا شاهدَ لهُ، وسطرٌ لا ثمنَ
+            // لبطاقتِهِ لم يدخلِ الدفترَ إطلاقاً — فالصافي فوقَ هذينِ كاملُ العددِ ناقصُ
+            // اليقينِ، وربحٌ يُوقَّعُ عليهِ وهوَ كذلكَ رقمٌ يُحاسبُ صاحبُهُ لا صاحبُ الرقمِ.
+            // والتسميةُ تُخبِرُ بالناقصِ ولا تُجمَلُ: الشاشةُ تقرَأُ الاسمَ كما يقرَأُ
+            // الميزانيُّ سطرَهُ، والفرجُ في البطاقاتِ لا في صيغةِ السؤالِ.
+            var assurance = await GoodsMarginService.SummarizeAsync(_context,
+                _context.SalesInvoices.Where(i => i.Date >= from && i.Date < toExclusive),
+                from, toExclusive.AddTicks(-1));
+
+            var unpricedLines = assurance.MarginUnknownLines;
+            var unsignedLines = assurance.Classes
+                .Where(c => c.Confidence != GoodsMarginService.Confirmed
+                    && c.Confidence != GoodsMarginService.Unpriced)
+                .Sum(c => c.Lines);
+            var incomplete = assurance.HasSales && !assurance.IsFinal;
+
+            var missing = new List<string>();
+            if (unpricedLines > 0) missing.Add($"{unpricedLines} سطرٌ بلا ثمنِ شراءٍ");
+            if (unsignedLines > 0) missing.Add($"{unsignedLines} سطرٌ بثمنٍ لم تُوقَّعْ بطاقتُهُ");
+            var assuranceNote = incomplete
+                ? "صافي مبدئيٌّ لا يُعتمَدُ: " + string.Join(" و", missing)
+                : null;
+
             return new
             {
                 fromDate = from,
@@ -715,7 +745,18 @@ namespace ISPSystem.Services
                 expenses,
                 totalExpenses,
                 netIncome,
-                netIncomeLabel = netIncome >= 0 ? "صافي ربح" : "صافي خسارة"
+                netIncomeLabel = incomplete
+                    ? netIncome >= 0 ? "صافي ربح مبدئي" : "صافي خسارة مبدئية"
+                    : netIncome >= 0 ? "صافي ربح" : "صافي خسارة",
+
+                // false حينَ في الفترةِ سطرٌ بثمنٍ غيرِ موثَّقٍ أو بلا ثمنٍ: لا تُقرَأُ
+                // الأرقامُ فوقَها «نهائيةً» ولا تُوقَّعُ ميزانيّةٌ وهيَ كذلكَ.
+                netIncomeIsFinal = !incomplete,
+                costAssuranceNote = assuranceNote,
+                costConfirmedSyp = assurance.CostConfirmedSyp,
+                costPendingSyp = assurance.CostPendingSyp,
+                unpricedSalesLines = unpricedLines,
+                unpricedSalesRevenueSyp = assurance.MarginUnknownRevenueSyp
             };
         }
 
@@ -751,6 +792,12 @@ namespace ISPSystem.Services
 
             decimal ytdNet = (decimal)(pl.GetType().GetProperty("netIncome")?.GetValue(pl) ?? 0m);
 
+            // والميزانيّةُ تُوقَّعُ على رقمٍ لا على «مبدئيٍّ»: إن كانَ صافيُ السنةِ مبدئيّاً
+            // وجبَ أنْ يُسمَّى هُنا كما سُمِّيَ هناك، وإلا قرَأَ صاحبُ الميزانيّةِ ربحاً
+            // مؤكَّداً في صفحةٍ لم تُخبِرْهُ أنَّ ثمنَ بضاعةٍ لم تُسألْ بطاقتُها بعدُ.
+            var ytdIsFinal = (bool?)(pl.GetType().GetProperty("netIncomeIsFinal")?.GetValue(pl)) ?? false;
+            var ytdNote = (string)pl.GetType().GetProperty("costAssuranceNote")?.GetValue(pl);
+
             decimal totalAssets = assets.Sum(a => a.balance);
             decimal totalLiab = liabilities.Sum(l => l.balance);
             decimal totalEquity = equity.Sum(e => e.balance) + ytdNet;
@@ -764,6 +811,8 @@ namespace ISPSystem.Services
                 totalLiabilities = Math.Round(totalLiab, 2),
                 equity,
                 yearToDateNetIncome = Math.Round(ytdNet, 2),
+                yearToDateNetIncomeIsFinal = ytdIsFinal,
+                yearToDateAssuranceNote = ytdNote,
                 totalEquity = Math.Round(totalEquity, 2),
                 totalLiabilitiesAndEquity = Math.Round(totalLiab + totalEquity, 2),
                 isBalanced = Math.Abs(totalAssets - (totalLiab + totalEquity)) < 1.0m

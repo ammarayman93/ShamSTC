@@ -717,7 +717,7 @@ public class MultiCurrencyAccountingTests
                 NullLogger<SalesInvoiceService>.Instance, CreateBranches(context), CreateAudit(context));
 
         public MaterialService CreateMaterials(AppDbContext context) =>
-            new(context, CreateStock(context), CreateBranches(context));
+            new(context, CreateStock(context), CreateBranches(context), CostWitnessKit.For(context));
 
         public HrService CreateHr(AppDbContext context) =>
             new(context, CreateAudit(context), CreateCashBoxes(context));

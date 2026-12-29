@@ -275,11 +275,16 @@ namespace ISPSystem.Services
                         signed.UnitCostSyp = GoodsPricing.ToBase(card.CostPrice,
                             GoodsPricing.Effective(card.PriceCurrency), rate);
                         signed.CostSource = "Card";
+                        // رقمٌ مُجمَّدٌ بيقينٍ مُجمَّدٍ: البطاقةُ تُوقَّعُ أو تُنسَخُ غداً،
+                        // وربحُ هذا السطرِ يُقرأُ بما كانَ عليهِ اليقينُ يومَ خرجَ الرفُّ،
+                        // لا بما صارَ عليهِ بعدَ أن طُبِعَت الفاتورةُ وُقِّعَت.
+                        signed.UnitCostConfidence = CostConfidence.Read(card.CostConfidence);
                     }
                     else
                     {
                         signed.UnitCostSyp = null;
                         signed.CostSource = "Unpriced";
+                        signed.UnitCostConfidence = null;
                     }
 
                     // وسجلُّ الرفِّ نفسِهِ يحملُ اللقطةَ لا البطاقةَ: من قرَأَ الحركةَ بعدَ
@@ -616,7 +621,8 @@ namespace ISPSystem.Services
                 ExchangeRate = x.ExchangeRate,
                 PriceSyp = x.PriceSyp,
                 UnitCostSyp = x.UnitCostSyp,
-                CostSource = x.CostSource
+                CostSource = x.CostSource,
+                UnitCostConfidence = x.UnitCostConfidence
             }).ToList() ?? new List<SalesInvoiceItemDetailDto>()
         };
     }

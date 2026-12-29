@@ -64,10 +64,12 @@ prepare_legacy_copy() {
   fi
 }
 
-tier_filter() {
+census_fresh() {
   # الجردُ مشتقٌّ لا موصولٌ باليدِ: tiers.json متجاهَلٌ في git، فمن كُتِبَ بعدَهُ صنفُ
   # اختبارٍ وجرى السلّمُ بلا إعادةِ تسويةٍ، استُبعِدَ الصنفُ من الفلترِ ولا فشلَ يصرخُ.
   # العبرةُ بأحدثِ ملفِ اختبارٍ لا بوجودِ الملفِ: غائبٌ أو قديمٌ حدَّهُ يعيدُ التوليدَ.
+  # وسلّمُ «backend» بلا فلترٍ يسألُ الجردَ في حارسِ الطبقاتِ، فهوَ الآخرُ لا يجوزُ أن
+  # يُجري أصنافاً على تسويةٍ قديمةٍ ترمي بالفشلِ على الملفِ لا على الشيفرةِ.
   if [ ! -f "$QA/tiers.json" ] || [ -n "$(find "$ROOT/tests/ISPSystem.Tests" -name '*.cs' \
       -not -path '*/bin/*' -not -path '*/obj/*' -newer "$QA/tiers.json" -print -quit 2>/dev/null)" ]; then
     # كلُّ الكلامِ إلى stderr: الدالةُ تُستدعى داخلَ "$( )"، فما يُطبعُ في stdout
@@ -75,6 +77,10 @@ tier_filter() {
     echo "tiers.json stale or absent -> regenerating census" >&2
     python "$QA/tier_census.py" >&2 2>&1
   fi
+}
+
+tier_filter() {
+  census_fresh
   python "$QA/tier_query.py" "$1"
 }
 
@@ -96,7 +102,7 @@ case "$tier" in
   quick)   run_backend "quick" "$(tier_filter unit)" ;;
   unit)    run_backend "unit" "$(tier_filter unit)" ;;
   db)      start_isolated; run_backend "db" "$(tier_filter db)" ;;
-  backend) start_isolated; run_backend "all" "" ;;
+  backend) start_isolated; census_fresh; run_backend "all" "" ;;
   frontend)
     echo "frontend tier -> frontend-$ts.log"
     ( cd "$ROOT/frontend" && npm run test -- --run ) 2>&1 | tee "$LOGS/frontend-$ts.log"

@@ -351,12 +351,14 @@ public sealed class HandPriceLiraTests
         new(context,
             new StockService(context, new BranchScopeService(context,
                 new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())),
-            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()));
+            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()),
+            CostWitnessKit.For(context));
 
     private static ProductService Products(AppDbContext context) =>
         new(context,
             new StockService(context, new BranchScopeService(context,
-                new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())));
+                new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())),
+            CostWitnessKit.For(context));
 
     private sealed class MySqlFactAttribute : FactAttribute
     {

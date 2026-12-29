@@ -32,7 +32,7 @@ interface DashboardData {
     todayRevenue: number;
     monthRevenue: number;
     monthExpenses: number;
-    monthProfit: number;
+    monthCashSurplus: number;
     overdueInvoices?: number;
     overdueAmount?: number;
   };
@@ -122,7 +122,7 @@ export default function Dashboard() {
             todayRevenue: 0,
             monthRevenue: Number(payload?.monthRevenue ?? 0),
             monthExpenses: 0,
-            monthProfit: 0,
+            monthCashSurplus: 0,
             overdueInvoices: Number(payload?.overdueInvoices ?? 0),
           },
         });

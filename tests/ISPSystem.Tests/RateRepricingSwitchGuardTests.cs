@@ -382,7 +382,8 @@ public class RateRepricingSwitchGuardTests
             new(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor());
 
         private MaterialService CreateMaterials(AppDbContext context) =>
-            new(context, new StockService(context, CreateBranches(context)), CreateBranches(context));
+            new(context, new StockService(context, CreateBranches(context)), CreateBranches(context),
+                CostWitnessKit.For(context));
 
         private AccountingController CreateAccounting(AppDbContext context)
         {

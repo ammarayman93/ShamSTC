@@ -66,9 +66,17 @@ interface DashboardData {
   todayExpenses: number;
   monthExpenses: number;
   totalExpenses: number;
-  todayProfit: number;
-  monthProfit: number;
-  totalProfit: number;
+  // الفوائضُ النقديةُ لا الأرباحُ: تحصيلٌ في دفترِ الدفعاتِ ناقصَ مصروفاتٍ مسجَّلةٍ،
+  // وثمنُ ما خرجَ من الرفوفِ ليس في هذا الرقمِ إطلاقاً.
+  todaySurplus: number;
+  monthSurplus: number;
+  totalSurplus: number;
+  // هامشُ بضاعةِ الشهرِ على قدرِ يقينِ ثمنِها: المؤكَّدُ ما لهُ مستندٌ، والمعلَّقُ ما
+  // كُتِبَ رقمُهُ ولم تُوقَّعْ بطاقتُهُ، والسطرُ بلا ثمنٍ لا هامشَ لهُ يُعرَفُ.
+  monthMarginConfirmedSyp: number;
+  monthMarginPendingSyp: number;
+  monthMarginUnpricedLines: number;
+  goodsMarginIsFinal: boolean;
   totalInvoices: number;
   paidInvoices: number;
   unpaidInvoices: number;
@@ -76,7 +84,7 @@ interface DashboardData {
   overdueAmount: number;
   totalPayments: number;
   averagePayment: number;
-  monthlyRevenue: Array<{ month: string; revenue: number; expenses: number; profit: number }>;
+  monthlyRevenue: Array<{ month: string; revenue: number; expenses: number; surplus: number }>;
   expensesByCategory: Array<{ category: string; amount: number; percentage: number }>;
 }
 
@@ -205,10 +213,18 @@ export default function Financial() {
       color: 'error.main',
     },
     {
-      title: 'صافي الربح',
-      value: lira(data?.totalProfit),
+      // الاسمُ يسمّي مصدرَ الرقمِ: من قرَأَ «صافي الربحِ» فوقَ تحصيلٍ ومصروفاتٍ بنى
+      // قراراً على رقمٍ لا يعرفُ كم كلفَتِ البضاعةُ التي بيعتْ فيهِ.
+      title: 'الفائض النقدي',
+      value: lira(data?.totalSurplus),
       icon: <MoneyIcon sx={{ fontSize: 40 }} />,
       color: 'primary.main',
+    },
+    {
+      title: 'ربح بضاعة الشهر المؤكَّد',
+      value: lira(data?.monthMarginConfirmedSyp),
+      icon: <TrendingUpIcon sx={{ fontSize: 40 }} />,
+      color: data?.goodsMarginIsFinal ? 'success.main' : 'warning.main',
     },
     {
       title: 'الفواتير المتأخرة',
@@ -299,6 +315,17 @@ export default function Financial() {
         ))}
       </Grid>
 
+      {/* اليقينُ يُعلَنُ تحتَ الرقمِ لا معَهُ: بطاقةٌ واحدةٌ بلا ثمنٍ موقَّعٍ تسحبُ
+          صفةَ «النهائيِّ» عن ربحِ الشهرِ كلِّهِ، ومن كُتِبَ لهُ الرقمُ وحدَهُ قرَأَ
+          ميزاناً لم يكتملْ. */}
+      {data && !data.goodsMarginIsFinal && (
+        <Alert severity="warning" sx={{ mt: 2 }} className="no-print">
+          ربحُ البضاعةِ أعلاه قراءةٌ أوليّةٌ لا ميزانٌ: {data.monthMarginUnpricedLines} سطراً
+          بيعَ بلا ثمنِ شراءٍ، وهامشٌ بمقدار {lira(data.monthMarginPendingSyp)} بثمنٍ لا
+          مستندَ خلفَهُ. أكْمِلِ التكاليفَ من بطاقةِ المادةِ ليُجمَلَ الرقمُ.
+        </Alert>
+      )}
+
       <Paper sx={{ mt: 3 }}>
         <Tabs value={tabValue} onChange={(_, v) => setTabValue(v)} className="no-print">
           <Tab label="الإيرادات الشهرية" />
@@ -324,7 +351,7 @@ export default function Financial() {
                   <Legend />
                   <Bar dataKey="revenue" fill={MONEY_SERIES.revenue} name="الإيرادات" />
                   <Bar dataKey="expenses" fill={MONEY_SERIES.expenses} name="المصروفات" />
-                  <Bar dataKey="profit" fill={MONEY_SERIES.profit} name="الأرباح" />
+                  <Bar dataKey="surplus" fill={MONEY_SERIES.surplus} name="الفائض النقدي" />
                 </BarChart>
               </ResponsiveContainer>
             )

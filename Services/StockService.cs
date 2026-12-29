@@ -559,12 +559,34 @@ namespace ISPSystem.Services
             // بالدولار ليس له رقمٌ واحد، وجمعُهما يخترع من فرق السعرين ثروةً لا يملكها
             // أحد. عملةٌ واحدة تُعرض كما هي، والمختلط يُرد إلى ليرة الدفاتر بسعرها
             // المحفوظ — وبلا سعرٍ لا رقمَ يُدَّعى.
+            //
+            // واليقينُ شطرٌ من الرقمِ لا حاشيتُهُ: البطاقةُ الموقَّعةُ بمستندٍ والبطاقةُ
+            // برقمٍ لم يسألْهُ أحدٌ تُقيَّمانِ وتُسمَّيانِ، والمادةُ بلا ثمنِ شراءٍ لا
+            // تدخلُ القيمةَ صفراً — دخولُها كذلكَ إعلانُ أنَّ الرفَّ مجانيٌّ، وهوَ زعمٌ
+            // لم يقلْهُ أحدٌ، فلا يُترَكُ إلا بوحداتِهِ وعدَدِ أسطرِهِ.
             var valued = await _context.ProductStocks.AsNoTracking()
                 .Where(s => ids.Contains(s.WarehouseId))
                 .Join(_context.Products, s => s.ProductId, p => p.Id,
-                    (s, p) => new { s.WarehouseId, p.PriceCurrency, Value = s.Quantity * p.CostPrice })
-                .GroupBy(x => new { x.WarehouseId, x.PriceCurrency })
-                .Select(g => new { g.Key.WarehouseId, g.Key.PriceCurrency, Value = g.Sum(x => x.Value) })
+                    (s, p) => new
+                    {
+                        s.WarehouseId,
+                        p.PriceCurrency,
+                        Bucket = p.CostPrice <= 0m ? GoodsMarginService.Unpriced
+                            : p.CostConfidence == CostConfidence.Confirmed ? GoodsMarginService.Confirmed
+                            : p.CostConfidence == CostConfidence.Estimated ? GoodsMarginService.Estimated
+                            : GoodsMarginService.Unverified,
+                        Value = s.Quantity * p.CostPrice,
+                        s.Quantity
+                    })
+                .GroupBy(x => new { x.WarehouseId, x.PriceCurrency, x.Bucket })
+                .Select(g => new
+                {
+                    g.Key.WarehouseId,
+                    g.Key.PriceCurrency,
+                    g.Key.Bucket,
+                    Value = g.Sum(x => x.Value),
+                    Units = g.Sum(x => x.Quantity)
+                })
                 .ToListAsync();
 
             var hasForeign = valued.Any(x => GoodsPricing.Effective(x.PriceCurrency) != InvoiceCurrency.Base);
@@ -579,21 +601,40 @@ namespace ISPSystem.Services
             return list.Select(w =>
             {
                 var s = stock.FirstOrDefault(x => x.Key == w.Id);
-                var parts = valued.Where(x => x.WarehouseId == w.Id)
+                var shelfRows = valued.Where(x => x.WarehouseId == w.Id).ToList();
+                var parts = shelfRows.Where(x => x.Bucket != GoodsMarginService.Unpriced)
                     .GroupBy(x => GoodsPricing.Effective(x.PriceCurrency), StringComparer.Ordinal)
-                    .Select(g => new { Currency = g.Key, Value = g.Sum(x => x.Value) })
+                    .Select(g => new
+                    {
+                        Currency = g.Key,
+                        Value = g.Sum(x => x.Value),
+                        Confirmed = g.Sum(x => x.Bucket == GoodsMarginService.Confirmed ? x.Value : 0m),
+                        Pending = g.Sum(x => x.Bucket == GoodsMarginService.Confirmed ? 0m : x.Value)
+                    })
                     .ToList();
                 var only = parts.Count == 1 ? parts.Single() : default;
                 var foreign = parts.Where(x => x.Currency != InvoiceCurrency.Base).Sum(x => x.Value);
+                var unpricedUnits = shelfRows.Where(x => x.Bucket == GoodsMarginService.Unpriced)
+                    .Sum(x => x.Units);
+                var unpricedLines = shelfRows.Count(x => x.Bucket == GoodsMarginService.Unpriced);
 
                 string currency;
                 decimal value;
-                if (parts.Count == 0) { currency = null; value = 0m; }
-                else if (only != null) { currency = only.Currency; value = Math.Round(only.Value, 2); }
+                decimal confirmedValue;
+                decimal pendingValue;
+                if (parts.Count == 0) { currency = null; value = 0m; confirmedValue = 0m; pendingValue = 0m; }
+                else if (only != null)
+                {
+                    currency = only.Currency;
+                    value = Math.Round(only.Value, 2);
+                    confirmedValue = Math.Round(only.Confirmed, 2);
+                    pendingValue = Math.Round(only.Pending, 2);
+                }
                 else if (foreign > 0m && foreignRate <= 0m)
                 {
                     // خلاطٌ بلا سعرٍ يُردّ به الدولار: صفرٌ صادق خيرٌ من رقمٍ ضُرب بواحد.
-                    currency = null; value = 0m;
+                    // ويقينُهُ معَهُ: لا يُدرَكُ كم من الرفِّ مُوقَّعٌ إن لم يُدرَكْ كم يساوي.
+                    currency = null; value = 0m; confirmedValue = 0m; pendingValue = 0m;
                 }
                 else
                 {
@@ -601,6 +642,12 @@ namespace ISPSystem.Services
                     value = Math.Round(parts.Sum(x => x.Currency == InvoiceCurrency.Base
                         ? x.Value
                         : x.Value * foreignRate), 2);
+                    confirmedValue = Math.Round(parts.Sum(x => x.Currency == InvoiceCurrency.Base
+                        ? x.Confirmed
+                        : x.Confirmed * foreignRate), 2);
+                    pendingValue = Math.Round(parts.Sum(x => x.Currency == InvoiceCurrency.Base
+                        ? x.Pending
+                        : x.Pending * foreignRate), 2);
                 }
 
                 return new WarehouseDto
@@ -618,6 +665,10 @@ namespace ISPSystem.Services
                     TotalUnits = s?.Units ?? 0,
                     StockValue = value,
                     StockValueCurrency = currency,
+                    StockValueConfirmed = confirmedValue,
+                    StockValuePending = pendingValue,
+                    UnpricedUnits = unpricedUnits,
+                    UnpricedLines = unpricedLines,
                 };
             }).ToList();
         }

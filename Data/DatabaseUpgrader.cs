@@ -2296,6 +2296,25 @@ namespace ISPSystem.Data
                 if (TableExists("Products") && !ColumnExists("Products", "PriceManualOverride"))
                     Exec("ALTER TABLE `Products` ADD COLUMN PriceManualOverride TINYINT(1) NULL");
 
+                // يقينُ التكلفةِ ومستندُها: ثمنٌ مكتوبٌ على بطاقةٍ لا يخبرُ أحداً هل خلفَهُ
+                // فاتورةٌ أم يدٌ أم صفرُ استيرادٍ — وبلا هذا الفرقِ تُعرَضُ أرباحٌ «نهائيةً»
+                // وهي مبنيةٌ على أرقامٍ لم يسألْها أحدٌ. العمودانِ nullable عمداً: البطاقةُ
+                // التي لم تُسألْ قطُّ تُقرَأُ «مجهولةً»، ولا تُرقى «مؤكدةً» لأنَّ الترقيةَ
+                // مرَّتْ من هنا — الوسمُ زعمٌ يحتاجُ كاتباً لا عموداً. جدولُ الشاهدِ
+                // (CostChangeEntries) جديدٌ كلّيّةً، تبنيهِ الكتلةُ العامَةُ من النموذجِ.
+                if (TableExists("Products") && !ColumnExists("Products", "CostConfidence"))
+                    Exec("ALTER TABLE `Products` ADD COLUMN CostConfidence VARCHAR(16) NULL");
+                if (TableExists("Products") && !ColumnExists("Products", "CostBasis"))
+                    Exec("ALTER TABLE `Products` ADD COLUMN CostBasis VARCHAR(96) NULL");
+
+                // يقينُ الثمنِ كما كانَ يومَ خرجَ السطرُ: «UnitCostSyp» رقمٌ بلا شاهدٍ،
+                // وقد كُتِبَ من بطاقةٍ مؤكَّدةٍ أو من تقديرٍ أو من رقمٍ لم يسألْهُ أحدٌ.
+                // من قرَأَ الربحَ من الرقمِ وحدَهُ حسَبَ ربحاً «نهائياً» على ثمنٍ لم يوقّعْ
+                // عليهِ أحدٌ. null = سطرٌ وُقّعَ قبلَ هذا العمودِ، أيْ «لم تُسألِ البطاقةُ»،
+                // فلا يُمَّلُ «مؤكَّداً» ولا «تقديريةً» — والعلامةُ القديمةُ تُعلَنُ معلَّقةً.
+                if (TableExists("SalesInvoiceItems") && !ColumnExists("SalesInvoiceItems", "UnitCostConfidence"))
+                    Exec("ALTER TABLE `SalesInvoiceItems` ADD COLUMN UnitCostConfidence VARCHAR(16) NULL");
+
                 // لقطةُ التسوية: ما خرج أو دخل في يد الموظف فعلياً، لا ما يوازيه سعرُ
                 // اليوم التالي. بلا هذه الأعمدة يُعكَس السندُ عند الحذف بسعرٍ متحرّك
                 // فيترك في الصندوق فجوةً لا يشرحها سطرٌ في الدفتر.

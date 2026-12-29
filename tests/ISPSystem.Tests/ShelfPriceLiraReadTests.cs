@@ -221,7 +221,8 @@ public sealed class ShelfPriceLiraReadTests
         new(context,
             new StockService(context, new BranchScopeService(context,
                 new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())),
-            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()));
+            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()),
+            CostWitnessKit.For(context));
 
     private sealed class MySqlFactAttribute : FactAttribute
     {

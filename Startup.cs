@@ -224,6 +224,14 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.AddScoped<PurchaseInvoiceService>();
             services.AddScoped<SalesInvoiceService>();
             services.AddScoped<StockCountService>();
+            // شاهدُ التكلفةِ: كلُّ مسارٍ يكتبُ ثمنَ البطاقةِ يمرّ بهِ، فلا يُسمَّى رقمٌ
+            // «مؤكداً» إلاَّ بمَن كتبَهُ وبمستندِهِ. حياتُهُ حياةُ الطلبِ لأنَّهُ يكتبُ في
+            // نفسِ سياقِ البطاقةِ التي عُدِّلتْ ولا يسبقُ حفظَها.
+            services.AddScoped<CostProvenanceService>();
+            // قارئُ هامشِ البضاعةِ: لا يكتبُ شيئاً، يقرَأُ لقطاتِ السطورِ ويقينَها المُجمَّدَ
+            // ويفصلُ المؤكَّدَ من المعلَّقِ — فربحٌ لا يُدرَكُ من أيِّ يدٍ جاءَ رقمُهُ ليس
+            // قراراً يُوقَّعُ عليهِ، بل قراءةٌ تُعرَضُ بحالِها.
+            services.AddScoped<GoodsMarginService>();
             // نطاق المراكز: تُحلّ مرةً واحدة لكل طلب وتُخبَّأ، فتقرأها الخدمات والكنترولرات معاً.
             services.AddScoped<BranchScopeService>();
             // محورُ الفاعلِ: عقدٌ واحدٌ للفواتيرِ والاشتراكاتِ والدفعاتِ، يُبنى على نطاقِ

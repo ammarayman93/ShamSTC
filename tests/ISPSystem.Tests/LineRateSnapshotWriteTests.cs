@@ -366,7 +366,8 @@ public class LineRateSnapshotWriteTests
 
         public PurchaseInvoiceService CreatePurchases(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),
-                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context));
+                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context),
+                CostWitnessKit.For(context));
 
         public async Task SeedCardsAsync()
         {

@@ -23,8 +23,23 @@ namespace ISPSystem.DTOs
         /// <summary>مجموع الوحدات على الرفّ — عشريةٌ لأنَّ الرفَّ يُباع بالكسرِ.</summary>
         public decimal TotalUnits { get; set; }
 
-        /// <summary>قيمة المخزون بسعر التكلفة، لتُقرأ من الشاشة لا من تقرير.</summary>
+        /// <summary>قيمةُ المخزونِ بثمنِ الشراءِ المكتوبِ على البطاقةِ — بكلِّ ما خلفَ
+        /// الرقمِ من يقينٍ أو شكّ. لا يُوقَّعُ عليهِ رقمٌ إلا معَ الخانتينِ تحتَهُ.</summary>
         public decimal StockValue { get; set; }
+
+        /// <summary>ما لهُ ثمنٌ بمستندٍ (بطاقةٌ مُؤكَّدةٌ في سجلِّ الشاهدِ).</summary>
+        public decimal StockValueConfirmed { get; set; }
+
+        /// <summary>ما لهُ ثمنٌ مكتوبٌ ولم يُوقَّعْ بعدَ: تقديرٌ أو رقمٌ لم تسألْهُ بطاقةٌ.</summary>
+        public decimal StockValuePending { get; set; }
+
+        /// <summary>وحداتٌ على الرفِّ لا ثمنَ لبطاقتِها: لا تدخلُ «StockValue» ولا تُترَكُ
+        /// بلا اسمٍ — صفرُ القيمةِ قراءةٌ «مجاناً» لم يقلْها أحدٌ.</summary>
+        public decimal UnpricedUnits { get; set; }
+
+        /// <summary>عددُ أسطرِ الرفوفِ التي لا ثمنَ لها، لا عددُ الموادِّ: المادةُ الواحدةُ
+        /// على رفَّينِ سطرانِ هنا ومادةٌ واحدةٌ في عدِّ الموادِ.</summary>
+        public int UnpricedLines { get; set; }
 
         /// <summary>
         /// عملةُ الرقم أعلاه، أو null حين يخلط الرفّ ليرةً قديمة بدولارٍ جديد فلا يكون له

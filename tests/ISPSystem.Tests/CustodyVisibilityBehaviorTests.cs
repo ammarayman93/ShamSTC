@@ -702,7 +702,8 @@ public sealed class CustodyVisibilityBehaviorTests : IAsyncLifetime
         CashBoxService cash)
         => new(db, cash, new StockService(db, branches), new AccountingService(db),
             NullLogger<PurchaseInvoiceService>.Instance, branches,
-            new AuditService(db, new HttpContextAccessor(), NullLogger<AuditService>.Instance));
+            new AuditService(db, new HttpContextAccessor(), NullLogger<AuditService>.Instance),
+            CostWitnessKit.For(db));
 
     private static SettlementService Settlements(AppDbContext db, BranchScopeService branches,
         CashBoxService cash)

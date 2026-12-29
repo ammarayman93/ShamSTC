@@ -27,6 +27,21 @@ namespace ISPSystem.Models
         public decimal CostPrice { get; set; }
         public decimal SellPrice { get; set; }
 
+        /// <summary>
+        /// يقينُ ثمنِ الشراءِ: Confirmedُ لها مستندٌ مسمّىً، Estimatedُ رقمٌ يُعمَلُ عليهِ ولا
+        /// يُبنى عليهِ ربحٌ نهائيٌّ، Unknownُ (وكلُّ null) لا رقمَ أو رقمٌ لا يُدرى من أينَ جاءَ —
+        /// وصفْرُ البطاقةِ القديمةِ مجهولٌ لا مجانٌ، فلا يُرقى بالافتراضِ ولا يُحمَلُ على صفرٍ.
+        /// </summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(16)]
+        public string CostConfidence { get; set; }
+
+        /// <summary>اسمُ المستندِ الذي يقومُ عليهِ الرقمُ: رقمُ فاتورةِ شراءٍ، أو ورقةُ جردٍ،
+        /// أو ملفُ استيرادٍ. لا يُملأُ وحدَهُ: صاحبُهُ CostConfidence، ومن كتبَ واحدَهُما
+        /// دونَ الأخرى بقيَ الرقمُ بلا شاهدٍ.</summary>
+        [System.ComponentModel.DataAnnotations.MaxLength(96)]
+        public string CostBasis { get; set; }
+
+
         /// <summary>null = سعر قديم بالليرة؛ البضاعة الجديدة تُسعَّر بالدولار فقط.</summary>
         [System.ComponentModel.DataAnnotations.MaxLength(8)]
         public string PriceCurrency { get; set; }

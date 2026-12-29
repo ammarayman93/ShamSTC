@@ -1121,7 +1121,14 @@ public class BranchIsolationTests
             // المجموعَ نفسَهُ، فلا ظلَّ لقبضةٍ محجوبةٍ في العمودِ.
             Assert.Equal(400_000m, board.MonthlyRevenue.Sum(m => m.Revenue));
             Assert.Equal(0m, board.TotalExpenses);
-            Assert.Equal(400_000m, board.TotalProfit);
+            // والاسمُ الجديدُ يسمّي المصدرَ: تحصيلُ الدفعاتِ ناقصَ مصروفاتٍ مسجَّلةٍ، لا
+            // هامشُ بضاعةٍ. لو بقِيَ «ربحاً» لقرأَهُ التاجرُ ثمنَ ما خرجَ من رفوفِهِ،
+            // وهذا الرقمُ لا يسألُ الرفَّ سؤالاً واحدًا.
+            Assert.Equal(400_000m, board.TotalSurplus);
+            // ولا هامشَ مُعلَنَ بلا أسطُرٍ: لا فاتورةَ بضاعةٍ هنا، فاليقينُ «غيرُ نهائيٍّ»
+            // ولا بطاقةَ تُزكّي رقماً لم يُبنَ.
+            Assert.False(board.GoodsMarginIsFinal);
+            Assert.Equal(0m, board.MonthMarginConfirmedSyp);
 
             // والمطابقةُ مع القائمةِ في الجلسةِ ذاتِها: لا رقمٌ يلمُّ ما لا يُعرَضُ.
             Assert.Equal(new[] { db.HomsPaymentId, db.HomsUnownedPaymentId },
@@ -1569,11 +1576,17 @@ public class BranchIsolationTests
         /// اختلفَ حقنُ النطاقِ عن حقنِ الخدمةِ لكانَ الإثباتُ على لوحةٍ غيرِ اللوحةِ التي
         /// تُفتَحُ للموظفِ. لا كتابةَ في هذا المسارِ، فلا تجهيزَ ولا صندوقَ يُلمَسُ.
         /// </summary>
-        public FinancialController CreateBoard(AppDbContext context) =>
-            new(context, CreateExpenses(context), CreateBranches(context), CreateActors(context))
+        public FinancialController CreateBoard(AppDbContext context)
+        {
+            // يدٌ واحدةٌ تفتحُ الدفترَ وتقسِمُ الهامشَ: نسختانِ من النطاقِ في البطاقةِ
+            // نفسِها تعنيانِ أنَّ نصفَ الرقمِ قُرِئَ بيدٍ لم تختبرُها.
+            var branches = CreateBranches(context);
+            return new FinancialController(context, CreateExpenses(context), branches, CreateActors(context),
+                new GoodsMarginService(context, branches))
             {
                 ControllerContext = new ControllerContext { HttpContext = _http.HttpContext! }
             };
+        }
 
         public async Task<List<string>> ColumnsAsync(params string[] columnNames)
         {

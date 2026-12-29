@@ -148,7 +148,7 @@ public sealed class BackupTempResidueTests
         // للاستيرادِ نفسِه، فالدلالةُ على الرسالةِ لا على الأصفارِ — «ليس SQLiteً» تثبتُ
         // أنَّ الكتابةَ على الوسيطِ نجحت، و«تعذّرَ حفظُ الملفِ المؤقتِ» تثبتُ أنَّ FileModeَ
         // خانَ العقدَ وأنَّ مستخدماً حقيقيّاً ضاعَ استيرادُهُ في متجرٍ لا في اختبارٍ.
-        var service = new PosImportService(null!, null!, null!);
+        var service = new PosImportService(null!, null!, null!, null!);
         var upload = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("ليس قاعدةَ SQLite"));
 
         var result = await service.ImportAsync(upload, "local_pos.db", apply: false, updateMatched: false);

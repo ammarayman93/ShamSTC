@@ -44,7 +44,6 @@ import {
 import api from '../services/api';
 import { printNode, type PaperWidth } from '../services/printing';
 import { lira, priced } from '../services/money';
-import MoneyTotals from '../components/MoneyTotals';
 import { CHART_SERIES } from '../theme/charts';
 
 const COLORS = CHART_SERIES;
@@ -90,6 +89,9 @@ export default function Reports() {
         case 'products':
           response = await api.get('/reports/products', { params: range });
           break;
+        case 'margin':
+          response = await api.get('/reports/goods-margin', { params: range });
+          break;
         default:
           return;
       }
@@ -119,7 +121,7 @@ export default function Reports() {
       });
     } else if (reportType === 'clients') {
       sheets.push({ name: 'byStatus', head: ['status', 'count'], rows: data?.byStatus || [] });
-    } else {
+    } else if (reportType === 'products') {
       // ورقةُ عملةٍ لا عمودُ «إيراداتٍ» واحد: ملفٌ يجمعُ دولارَ السطرِ وليرتَه في خانةٍ
       // واحدةٍ يُفتحُ في Excel على أنَّه رقمٌ، والمرقُّ لا يفرقُ بينَ ١٠٠$ و١٠٠ ل.س.
       sheets.push({ name: 'topProducts', head: ['productName', 'quantitySold'], rows: data?.topProducts || [] });
@@ -130,7 +132,26 @@ export default function Reports() {
           (p.revenueByCurrency || []).map((r: any) => ({ productName: p.productName, currency: r.currency, total: r.total }))),
       });
       sheets.push({ name: 'lowStock', head: ['name', 'quantity', 'sellPrice', 'priceCurrency'], rows: data?.lowStockProducts || [] });
-      sheets.push({ name: 'stockValueByCurrency', head: ['currency', 'total'], rows: data?.stockValueByCurrency || [] });
+      // قيمةُ المخزونِ في الملفِ كما هي على الشاشةِ: يقينٌ وتقديرٌ وجهلٌ وثمنٌ لا يُعرَفُ،
+      // فملفٌ يحملُ «total» وحدهُ يوقعُ عليهِ المحاسبُ وهو لا يدرِي أيُّ نصفٍ رقمٌ لم
+      // تسألْهُ بطاقةٌ قطُّ.
+      sheets.push({
+        name: 'stockValueByCurrency',
+        head: ['currency', 'confirmed', 'estimated', 'unverified', 'total', 'unpricedUnits', 'unpricedLines'],
+        rows: data?.stockValueByCurrency || [],
+      });
+    } else if (reportType === 'margin') {
+      sheets.push({
+        name: 'marginByConfidence',
+        head: ['confidenceArabic', 'lines', 'units', 'revenueSyp', 'costSyp', 'marginSyp'],
+        rows: data?.classes || [],
+      });
+      sheets.push({
+        name: 'summary',
+        head: ['revenueSyp', 'costConfirmedSyp', 'costPendingSyp', 'marginConfirmedSyp',
+          'marginPendingSyp', 'unpricedLines', 'isFinal'],
+        rows: [data],
+      });
     }
     const esc = (v: any) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const csv = '\uFEFF' + sheets
@@ -148,6 +169,7 @@ export default function Reports() {
 
   const TITLES: Record<string, string> = {
     subscriptions: 'تقرير الاشتراكات', clients: 'تقرير العملاء', products: 'تقرير المنتجات',
+    margin: 'هامش البضاعة ويقين التكلفة',
   };
   const PERIODS: Record<string, string> = { week: 'أسبوع', month: 'شهر', quarter: 'ربع سنة', year: 'سنة' };
 
@@ -196,6 +218,7 @@ export default function Reports() {
                 <MenuItem value="subscriptions">تقرير الاشتراكات</MenuItem>
                 <MenuItem value="clients">تقرير العملاء</MenuItem>
                 <MenuItem value="products">تقرير المنتجات</MenuItem>
+                <MenuItem value="margin">هامش البضاعة ويقين التكلفة</MenuItem>
               </Select>
             </FormControl>
           </Grid>
@@ -473,12 +496,118 @@ export default function Reports() {
 
                 <Card sx={{ mt: 3 }}>
                   <CardContent>
-                    <Typography variant="h6">قيمة المخزون حسب العملة</Typography>
-                    <Box color="primary.main">
-                      <MoneyTotals rows={data.stockValueByCurrency} variant="h4" />
-                    </Box>
+                    {/* اليقينُ أعمدةٌ لا حاشيةٌ: رقمٌ واحدٌ باسمِ «قيمةِ المخزونِ» يساوي
+                        بطاقاتٍ لها فواتيرُ وأخرى لم تسألْها بطاقةٌ قطُّ، والمحاسبُ يوقِّعُ
+                        على المجموعِ لا على الحاشيةِ. */}
+                    <Typography variant="h6">قيمة المخزون حسب العملة ويقين ثمنها</Typography>
+                    <TableContainer sx={{ mt: 1 }}>
+                      <Table size="small">
+                        <TableHead>
+                          <TableRow>
+                            <TableCell>العملة</TableCell>
+                            <TableCell align="right">ثمن مؤكد بمستند</TableCell>
+                            <TableCell align="right">ثمن تقديري</TableCell>
+                            <TableCell align="right">ثمن لم تسأله بطاقة</TableCell>
+                            <TableCell align="right">مجموع ما له رقم</TableCell>
+                            <TableCell align="right">رصيد بلا ثمن شراء</TableCell>
+                          </TableRow>
+                        </TableHead>
+                        <TableBody>
+                          {(data.stockValueByCurrency || []).map((r: any) => (
+                            <TableRow key={r.currency}>
+                              <TableCell>{r.currency}</TableCell>
+                              <TableCell align="right">{priced(Number(r.confirmed || 0), r.currency)}</TableCell>
+                              <TableCell align="right">{priced(Number(r.estimated || 0), r.currency)}</TableCell>
+                              <TableCell align="right">{priced(Number(r.unverified || 0), r.currency)}</TableCell>
+                              <TableCell align="right">{priced(Number(r.total || 0), r.currency)}</TableCell>
+                              <TableCell align="right">
+                                {`${Number(r.unpricedUnits || 0)} وحدة في ${Number(r.unpricedLines || 0)} سطراً`}
+                              </TableCell>
+                            </TableRow>
+                          ))}
+                          {(data.stockValueByCurrency || []).length === 0 && (
+                            <TableRow>
+                              <TableCell colSpan={6} align="center" sx={{ py: 4, color: 'text.secondary' }}>
+                                لا بطاقاتِ في النطاقِ
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </TableContainer>
+                    {(Number(data.unpricedMaterials || 0)) > 0 && (
+                      <Alert severity="warning" sx={{ mt: 2 }}>
+                        {data.unpricedMaterials} مادةٌ في النطاقِ بلا ثمنِ شراءٍ: قيمتُها مجهولةٌ
+                        لا صفرٌ، فلا تُجمَلْ معَ ما فوقَها في رقمٍ واحدٍ يوقَّعُ عليهِ.
+                      </Alert>
+                    )}
                   </CardContent>
                 </Card>
+              </>
+            )}
+
+            {reportType === 'margin' && data && (
+              <>
+                <Alert severity={!data.hasSales ? 'info' : data.isFinal ? 'success' : 'warning'} sx={{ mb: 2 }}>
+                  {!data.hasSales
+                    ? 'لا سطورَ بيعٍ في الفترةِ: لا ربحَ هنا ولا خسارةَ، والفراغُ لا يُقرَأُ صفراً مؤكَّداً.'
+                    : data.isFinal
+                      ? 'كلُّ سطرٍ في الفترةِ خرجَ بثمنٍ لهُ مستندٌ — ما أدناهَ يُوقَّعُ عليهِ.'
+                      : `ربحٌ غيرُ نهائيٍّ: ${data.marginUnknownLines} سطراً بيعَ بلا ثمنِ شراءٍ،`
+                        + ` وهامشٌ بمقدار ${lira(data.marginPendingSyp)} بثمنٍ لا مستندَ خلفَهُ`
+                        + ` (${data.confirmedRevenueShare}٪ من الإيرادِ لهُ تكلفةٌ مؤكَّدةٌ).`}
+                </Alert>
+
+                <TableContainer>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell>حالة التكلفة</TableCell>
+                        <TableCell align="right">السطور</TableCell>
+                        <TableCell align="right">الوحدات</TableCell>
+                        <TableCell align="right">الإيراد</TableCell>
+                        <TableCell align="right">التكلفة</TableCell>
+                        <TableCell align="right">الهامش</TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {(data.classes || []).map((c: any) => (
+                        <TableRow key={c.confidence}>
+                          <TableCell>{c.confidenceArabic}</TableCell>
+                          <TableCell align="right">{c.lines}</TableCell>
+                          <TableCell align="right">{Number(c.units || 0)}</TableCell>
+                          <TableCell align="right">{lira(c.revenueSyp)}</TableCell>
+                          <TableCell align="right">
+                            {c.confidence === 'Unpriced' ? 'لا ثمنَ مدوَّناً' : lira(c.costSyp)}
+                          </TableCell>
+                          <TableCell align="right">
+                            {c.confidence === 'Unpriced' ? 'مجهولٌ' : lira(c.marginSyp)}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+
+                <Grid container spacing={2} sx={{ mt: 1 }}>
+                  {[
+                    { label: 'إيراد السطور', value: lira(data.revenueSyp) },
+                    { label: 'تكلفة مؤكدة', value: lira(data.costConfirmedSyp) },
+                    { label: 'تكلفة معلقة', value: lira(data.costPendingSyp) },
+                    { label: 'ربح مؤكد', value: lira(data.marginConfirmedSyp) },
+                    { label: 'ربح معلق', value: lira(data.marginPendingSyp) },
+                    { label: 'فارق الرأس عن السطور', value: lira(data.documentAdjustmentSyp) },
+                  ].map((row) => (
+                    <Grid item xs={6} md={2} key={row.label}>
+                      <Card>
+                        <CardContent>
+                          <Typography variant="body2" color="text.secondary">{row.label}</Typography>
+                          <Typography variant="h6">{row.value}</Typography>
+                        </CardContent>
+                      </Card>
+                    </Grid>
+                  ))}
+                </Grid>
               </>
             )}
           </Paper>

@@ -149,7 +149,7 @@ namespace ISPSystem.Controllers
             var name = System.IO.Path.GetFileName(file.FileName);
             PosImportResult result;
             await using (var stream = file.OpenReadStream())
-                result = await _posImport.ImportAsync(stream, name, apply, updateMatched);
+                result = await _posImport.ImportAsync(stream, name, apply, updateMatched, UserId);
 
             if (!result.Ok)
                 return BadRequest(ApiResponse<string>.Fail(result.Error));
@@ -185,7 +185,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var item = await _service.Update(id, dto);
+                var item = await _service.Update(id, dto, UserId);
                 if (item == null)
                     return NotFound(ApiResponse<string>.Fail("المادة غير موجودة"));
                 return Ok(ApiResponse<object>.Ok(item, "تم التحديث"));

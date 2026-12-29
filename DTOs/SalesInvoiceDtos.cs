@@ -134,5 +134,10 @@ namespace ISPSystem.DTOs
 
         /// <summary>Card | Unpriced — من أينَ جاءَ رقمُ التكلفةِ.</summary>
         public string CostSource { get; set; }
+
+        /// <summary>يقينُ البطاقةِ يومَ جُمِّدَ الرقمُ: Confirmed | Estimated | Unknown،
+        /// وربحُ السطرِ يُقرَأُ معَهُ لا معَهُ الرقمُ وحدَهُ. null = سطرٌ من قبلِ الوسمِ أو
+        /// «Unpriced» — معلَّقٌ لا مؤكَّدٌ، فلا تُعرَضُ الشاشةُ هامشَهُ ربحاً نهائياً.</summary>
+        public string UnitCostConfidence { get; set; }
     }
 }

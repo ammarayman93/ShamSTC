@@ -14,11 +14,15 @@ namespace ISPSystem.Services
     {
         private readonly AppDbContext _context;
         private readonly StockService _stock;
+        // شاشةُ المنتجاتِ القديمةُ تكتبُ في نفسِ البطاقةِ التي تكتبُ فيها شاشةُ الموادِ،
+        // فبابُ الشاهدِ واحدٌ: رقمٌ يُبدَّلُ من هنا يُذكَرُ أنَّ يدًا كتبَتْهُ ولا مستندَ.
+        private readonly CostProvenanceService _cost;
 
-        public ProductService(AppDbContext context, StockService stock)
+        public ProductService(AppDbContext context, StockService stock, CostProvenanceService cost)
         {
             _context = context;
             _stock = stock;
+            _cost = cost;
         }
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20)
@@ -48,6 +52,10 @@ namespace ISPSystem.Services
                     p.ModelNumber,
                     p.SerialNumber,
                     p.CostPrice,
+                    // اليقينُ يُقرَأُ كما هوَ: الفراغُ مجهولٌ لا مؤكدةٌ، والشاشةُ لا
+                    // تُختَرعُ لبطاقةٍ قديمةٍ يقيناً لم تدّعیهِ.
+                    CostConfidence = p.CostConfidence == "Confirmed" || p.CostConfidence == "Estimated" ? p.CostConfidence : "Unknown",
+                    p.CostBasis,
                     p.SellPrice,
                     // لا عملةً محفوظة = سعرٌ قديم بالليرة (عبارةٌ تُرجم في SQL).
                     PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
@@ -74,7 +82,7 @@ namespace ISPSystem.Services
             return await _context.Products.FindAsync(id);
         }
 
-        public async Task<Product> Create(CreateProductDto dto)
+        public async Task<Product> Create(CreateProductDto dto, int? userId = null)
         {
             if (string.IsNullOrWhiteSpace(dto.Name))
                 throw new Exception("اسم المنتج مطلوب");
@@ -99,6 +107,13 @@ namespace ISPSystem.Services
             _context.Products.Add(product);
             await _context.SaveChangesAsync();
 
+            // رقمٌ كُتِبَ على شاشةٍ لا تسألُ عن مستندٍ: يدٌ شهدتْ لهُ لا ورقةٌ، فهوَ
+            // تقديرٌ يُعمَلُ عليهِ ولا يُبنى عليهِ ربحٌ نهائيٌّ. صفرُ البطاقةِ لا يُسمّى
+            // تكلفةً إطلاقاً — الجهلُ يُعلَنُ ولا يُمَّلُ رقماً.
+            if (product.CostPrice > 0m)
+                await _cost.RecordAsync(product, null, CostConfidence.Estimated, "Manual", null,
+                    CostWriteBasis.Direct, userId, note: "بطاقةُ منتجٍ جديدةٌ من شاشةِ المنتجاتِ");
+
             // شاشة المنتجات القديمة تكتب الكمية في البطاقة: التوزيع يُبنى لها حركةٌ
             // افتتاحية بدل أن يبقى الرقم بلا مصدر، فتصدُق القاعدة في المسارين.
             await _stock.AlignToAsync(product, null, "Opening", "رصيد افتتاحي عند إنشاء البطاقة", null);
@@ -106,7 +121,7 @@ namespace ISPSystem.Services
             return product;
         }
 
-        public async Task<Product> Update(int id, UpdateProductDto dto)
+        public async Task<Product> Update(int id, UpdateProductDto dto, int? userId = null)
         {
             var product = await _context.Products.FindAsync(id);
             if (product == null)
@@ -127,6 +142,7 @@ namespace ISPSystem.Services
             var repriced = (dto.CostPrice.HasValue && dto.CostPrice.Value != product.CostPrice) ||
                 dto.SellPrice != product.SellPrice;
 
+            var costBefore = product.CostPrice;
             if (dto.CostPrice.HasValue)
                 product.CostPrice = dto.CostPrice.Value;
 
@@ -139,6 +155,12 @@ namespace ISPSystem.Services
 
             if (dto.IsActive.HasValue)
                 product.IsActive = dto.IsActive.Value;
+
+            // شاشةٌ لا تسألُ عن ورقةٍ: رقمٌ تبدَّلَ من هنا لا يرثُ يقينَ ما قبلَهُ، لأنَّ
+            // اليقينَ صفةُ المستندِ لا صفةُ الشاشةِ — فتُحدُّهُ القاعدةُ إلى التقديرِ.
+            if (product.CostPrice != costBefore)
+                await _cost.RecordAsync(product, costBefore, product.CostConfidence, "Manual", null,
+                    CostWriteBasis.Direct, userId, note: "تعديلُ شاشةِ المنتجاتِ");
 
             product.UpdatedAt = DateTime.Now;
 
@@ -153,12 +175,15 @@ namespace ISPSystem.Services
 
             // منع الحذف إذا كان عليه حركات
             // السجل لا يُمحى بفعل جانبي (Restrict)، فمادةٌ لها حركة تُعطَّل بدل حذفٍ
-            // كانسينتهي بحاجز مفتاح أجنبي على شاشة الموظف.
+            // كانسينتهي بحاجز مفتاح أجنبي على شاشة الموظف. وسجلُّ ثمنِ الشراءِ وخطُّ
+            // الجردِ مقيَّدانِ بنفسِ الحاجزِ في المخططِ: الشاهدُ لا يُمحى لأنَّ البطاقةَ أُغلقت.
             var hasPurchases = await _context.Purchases.AnyAsync(p => p.ProductId == id);
             var hasSales = await _context.Sales.AnyAsync(s => s.ProductId == id);
             var hasMoves = await _context.MaterialMovements.AnyAsync(m => m.ProductId == id);
+            var hasWitness = await _context.CostChangeEntries.AnyAsync(e => e.ProductId == id)
+                             || await _context.StockCountLines.AnyAsync(l => l.ProductId == id);
 
-            if (hasPurchases || hasSales || hasMoves)
+            if (hasPurchases || hasSales || hasMoves || hasWitness)
             {
                 // بدلاً من الحذف نعطله
                 product.IsActive = false;

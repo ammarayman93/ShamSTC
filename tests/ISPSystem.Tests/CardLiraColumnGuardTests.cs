@@ -358,7 +358,8 @@ public sealed class CardLiraColumnGuardTests
         new(context,
             new StockService(context, new BranchScopeService(context,
                 new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor())),
-            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()));
+            new BranchScopeService(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor()),
+            CostWitnessKit.For(context));
 
     private static bool IsProjectSource(string file)
     {

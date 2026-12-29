@@ -47,6 +47,14 @@ namespace ISPSystem.DTOs
         /// <summary>منشأة معطّلة = خارج الكتالوج ومن خارج المتجر؛ الافتراضي نشطة.</summary>
         public bool? IsActive { get; set; }
 
+        /// <summary>يقينُ الثمنِ الذي وُلدتْ بهِ البطاقةُ: الغيابُ «تقديريٌّ» لا «مؤكدةٌ»،
+        /// فلا تُفتَحُ بطاقةٌ جديدةٌ بدعوى يقينٍ لم يُسألْ صاحبُها عن مستندِهِ.</summary>
+        public string CostConfidence { get; set; }
+
+        /// <summary>اسمُ الورقةِ التي نُقلَ عنها ثمنُ الافتتاحِ؛ بلاهُ تبقى التقديريةُ
+        /// تقديريةً ولو كانتِ البطاقةُ حديثةَ العهدِ.</summary>
+        public string CostSourceReference { get; set; }
+
         public int? InventoryAccountId { get; set; }
         public int? CostAccountId { get; set; }
         public int? RevenueAccountId { get; set; }
@@ -108,6 +116,17 @@ namespace ISPSystem.DTOs
         public string Description { get; set; }
         public bool? IsActive { get; set; }
 
+        /// <summary>يقينُ ثمنِ الشراءِ. Confirmedُ لا يُقبَلُ بلا CostSourceReference؛
+        /// Estimatedُ رقمٌ يعملُ عليهِ الدفترُ ولا يُبنى عليهِ ربحٌ نهائيٌّ؛ Unknownُ
+        /// إعلانُ جهلٍ لا صفرُ قيمةٍ. غيابُ الحقلِ «لا تُبدِّلْ» لا «اجعلْها مؤكدةً»:
+        /// بطاقةٌ لم تُسألْ قطُّ لا تُرقى لأنَّ طلباً مرَّ من هنا.</summary>
+        public string CostConfidence { get; set; }
+
+        /// <summary>اسمُ المستندِ الذي يقومُ عليهِ الرقمُ: رقمُ فاتورةِ شراءٍ أو ورقةُ جردٍ
+        /// أو مصدرٌ مسمّىً. «مؤكدةٌ» بلا هذا الاسمِ رفضٌ لا تساهلٌ. ورقمٌ جديدٌ لا يرثُ
+        /// شاهدَ الرقمِ القديمِ: من بدَّلَ الثمنَ يسمِّي مستندَ الثمنِ الجديدِ.</summary>
+        public string CostSourceReference { get; set; }
+
         public int? InventoryAccountId { get; set; }
         public int? CostAccountId { get; set; }
         public int? RevenueAccountId { get; set; }
@@ -157,6 +176,13 @@ namespace ISPSystem.DTOs
         /// دولارِها، فالعددُ المعروضُ يتحرَّكُ مع السوقِ وإنْ لم يتحرَّكْ رقمُ البطاقةِ.
         /// false = آخرُ سعرٍ كُتِبَ دولارًا صريحًا. null = لم تلمسْهُ يدٌ من قبلُ.</summary>
         public bool? PriceManualOverride { get; set; }
+
+        /// <summary>يقينُ ثمنِ الشراءِ كما هوَ مخزوناً: Confirmed / Estimated / Unknown.
+        /// null يُقرَأُ «مجهولةً» ولا يُعرَضُ فراغاً — البطاقةُ القديمةُ لم تُسألْ قطُّ.</summary>
+        public string CostConfidence { get; set; }
+
+        /// <summary>المستندُ المسمّى الذي عليه يقومُ الرقمُ (null = لا شاهدَ مُدَّعىً).</summary>
+        public string CostBasis { get; set; }
 
         public decimal Quantity { get; set; }
 

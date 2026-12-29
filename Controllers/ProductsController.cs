@@ -4,6 +4,7 @@ using ISPSystem.Services;
 using ISPSystem.DTOs;
 using ISPSystem.Helpers;
 using System;
+using System.Security.Claims;
 using System.Threading.Tasks;
 
 namespace ISPSystem.Controllers
@@ -18,6 +19,17 @@ namespace ISPSystem.Controllers
         public ProductsController(ProductService service)
         {
             _service = service;
+        }
+
+        // مَن كتبَ الرقمَ شطرٌ من الشاهدِ لا زينةُ الطلبِ: شاشةُ المنتجاتِ القديمةُ تكتبُ
+        // في البطاقةِ نفسِها، فالسجلُّ يسألُ عن اليدِ كما تسألُ شاشةُ الموادِ.
+        private int? UserId
+        {
+            get
+            {
+                var v = User.FindFirstValue(ClaimTypes.NameIdentifier);
+                return int.TryParse(v, out var id) ? id : null;
+            }
         }
 
         [HttpGet]
@@ -43,7 +55,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var product = await _service.Create(dto);
+                var product = await _service.Create(dto, UserId);
                 return Ok(ApiResponse<object>.Ok(product, "تم إضافة المنتج بنجاح"));
             }
             catch (Exception ex)
@@ -58,7 +70,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var product = await _service.Update(id, dto);
+                var product = await _service.Update(id, dto, UserId);
                 return Ok(ApiResponse<object>.Ok(product, "تم تحديث المنتج بنجاح"));
             }
             catch (Exception ex)

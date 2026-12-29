@@ -1,6 +1,11 @@
 """يُحصّي ملفاتِ الاختبارِ تصنيفيّاً: الطبقةُ تُقرأ من الأسماءِ لا من الوسومِ،
 لأنَّ ثمانيةَ ملفاتٍ محميّةٍ لا يُسمحُ بتعديلِها لإضافةِ [Trait].
 المُخرجاتُ qa/tiers.json: قائمةُ أسماءِ Classes كاملةً لكلِّ طبقةٍ.
+
+الجردُ لا يذكرُ إلا صنفًا يحملُ في جسمِهِ وسمَ مطالبةِ اختبارٍ، وباسمِهِ كما تعرفُهُ
+الجامعةُ (المتداخِلُ بنقطتِهِ الزائدةِ): صنفُ خدمةٍ داخلَ ملفِ اختبارٍ لا تُجرى عليهِ
+مطالبةٌ، فمن ذكرتَهُ الطبقةُ باسمٍ لا نوعَ لهُ انقلبَ الجردُ كاذباً — و«Plate» المتداخِلُ
+في GoodsLedgerFoundationTests هوَ الشاهدُ.
 """
 import json
 import os
@@ -12,10 +17,116 @@ TEST_DIR = os.path.join(REPO, "tests", "ISPSystem.Tests")
 OUT = os.path.join(REPO, "qa", "tiers.json")
 
 ns_re = re.compile(r"^\s*namespace\s+([A-Za-z0-9_.]+)\s*;?", re.M)
-class_re = re.compile(r"^\s*(?:public|internal)\s+(?:sealed\s+|static\s+|abstract\s+|partial\s+)*class\s+([A-Za-z0-9_]+)", re.M)
 fact_re = re.compile(r"\[\s*(Fact|Theory)\b")
+bracketed_mysql_re = re.compile(r"\[\s*MySql(?:Fact|Theory)\b")
 mysql_attr_re = re.compile(r"\bMySqlFact\b|\bMySqlTheory\b|SHAMSTC_TEST_MYSQL")
 http_re = re.compile(r"\bWebApplicationFactory\b|IClassFixture|IClassCollection")
+
+# الجولانُ على الشيفرةِ بعدَ محوِ الشروحِ والنصوصِ: قوسٌ في حرفيٍّ ليسَ قوسَ بناءٍ،
+# ومن عدَّهُ بنى أصنافاً لا وجودَ لها وأضاعَ أخرى من الطبقتينِ معاً.
+decl_re = re.compile(r"\b(namespace|class|struct|record)\s+([A-Za-z0-9_]+)")
+attr_re = re.compile(r"\[\s*([A-Za-z0-9_]*(?:Fact|Theory)[A-Za-z0-9_]*)")
+scope_re = re.compile(r"[{};]")
+
+
+def blank_noise(text):
+    """يُبدلُ كلَّ ما ليسَ شيفرةً بمسافاتٍ من طولِهِ، فلا تتحرّكَ مواضعُ الأقواسِ."""
+    out = list(text)
+    n = len(text)
+
+    def wipe(start, stop):
+        for k in range(start, min(stop, n)):
+            if out[k] != "\n":
+                out[k] = " "
+
+    i = 0
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            j = i
+            while j < n and text[j] != "\n":
+                j += 1
+            wipe(i, j)
+            i = j
+        elif ch == "/" and nxt == "*":
+            end = text.find("*/", i + 2)
+            j = n if end < 0 else end + 2
+            wipe(i, j)
+            i = j
+        elif text.startswith('"""', i):
+            end = text.find('"""', i + 3)
+            j = n if end < 0 else end + 3
+            wipe(i, j)
+            i = j
+        elif ch == "@" and nxt == '"':
+            j = i + 2
+            while j < n:
+                if text[j] != '"':
+                    j += 1
+                elif j + 1 < n and text[j + 1] == '"':
+                    j += 2
+                else:
+                    j += 1
+                    break
+            wipe(i, j)
+            i = j
+        elif ch in ('"', "'"):
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                elif text[j] == ch:
+                    j += 1
+                    break
+                else:
+                    j += 1
+            wipe(i, j)
+            i = j
+        else:
+            i += 1
+    return "".join(out)
+
+
+def test_bearing_types(text):
+    """أسماءُ الأصنافِ الحاملةِ مطالبةَ اختبارٍ في جسمِها، كما تعرفُها الجامعةُ.
+
+    النطاقُ يُتتبّعُ بقوسِهِ لا بإزاحةِ السطرِ: ملفاتُ هذا المستودعِ على أسلوبينِ — نطاقٌ
+    بفقرةٍ وأصنافٌ بلا إزاحةٍ، ونطاقٌ بأقواسٍ وأصنافٌ مُزاحةٌ أربعةَ أحرفٍ — فالإزاحةُ
+    وحدَها تُخرجُ صنفَ اختبارٍ أساسيًّا من الطبقةِ أو ترفعُ صنفَ خدمةٍ وهوَ داخلٌ.
+    """
+    code = blank_noise(text)
+    tokens = [(m.start(), "decl", m.group(1), m.group(2)) for m in decl_re.finditer(code)]
+    tokens += [(m.start(), "attr", m.group(1), "") for m in attr_re.finditer(code)]
+    tokens += [(m.start(), "scope", m.group(0), "") for m in scope_re.finditer(code)]
+    tokens.sort(key=lambda t: t[0])
+
+    stack = []       # كلُّ قوسٍ مفتوحٍ: (النطاقُ، الاسمُ) — «type» للصنفِ و«block» لغيرِهِ
+    pending = None   # تصريحٌ ينتظرُ قوسَ فتحِهِ
+    listed = set()
+
+    for _, kind, first, second in tokens:
+        if kind == "decl":
+            pending = (first, second)
+        elif kind == "attr":
+            chain = [name for scope, name in stack if scope == "type"]
+            if chain:
+                listed.add("+".join(chain))
+        elif first == "{":
+            if pending:
+                declared, name = pending
+                stack.append(("type" if declared != "namespace" else "namespace", name))
+                pending = None
+            else:
+                stack.append(("block", ""))
+        elif first == "}":
+            if stack:
+                stack.pop()
+            pending = None
+        else:  # فاصلةٌ منهيّةٌ: نطاقٌ بفقرةٍ أو تصريحٌ بلا جسمٍ فلا يُعلَّقُ
+            pending = None
+
+    return sorted(listed)
 
 no_namespace = []
 rows = []
@@ -31,11 +142,12 @@ for path in sorted(found):
     name = os.path.basename(path)
     text = open(path, encoding="utf-8-sig", errors="replace").read()
     ns = ns_re.search(text)
-    classes = class_re.findall(text)
+    classes = test_bearing_types(text)
     if not classes:
-        if fact_re.search(text) or mysql_attr_re.search(text):
-            # ملفٌّ فيه مطالباتُ اختبارٍ بلا صنفٍ مألوفٍ: الصمتُ هنا يعني أصنافاً لا يجري
-            # أحدٌ عليها، فلا بدَّ أن تُطبعَ لا أن تُتجاهَلَ.
+        if fact_re.search(text) or bracketed_mysql_re.search(text):
+            # ملفٌّ فيه مطالباتُ اختبارٍ موصولةٌ بقوسٍ بلا صنفٍ تحملُهُ: الصمتُ هنا يعني
+            # أصنافاً لا يجري أحدٌ عليها، فلا بدَّ أن تُطبعَ لا أن تُتجاهَلَ. أمّا اسمُ
+            # متغيّرِ البيئةِ في ملفِ خدمةٍ فذكرٌ لا مطالبةٌ، فلا يُنبَّهُ لهُ.
             unclassified.append(name)
         continue
     facts = len(fact_re.findall(text))

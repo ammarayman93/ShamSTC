@@ -284,7 +284,10 @@ namespace ISPSystem.Controllers
                         todayRevenue,
                         monthRevenue,
                         monthExpenses,
-                        monthProfit = monthRevenue - monthExpenses,
+                        // فائضٌ نقديٌّ لا ربحٌ: تحصيلٌ في دفترِ الدفعاتِ ناقصَ مصروفاتٍ،
+                        // وثمنُ ما خرجَ من الرفوفِ ليس في هذينِ الرقمينِ — فمن سمّاهُ
+                        // ربحاً في اللوحةِ أضافَ ربحاً لا شاهدَ لهُ في ميزانٍ يقرَأُهُ صاحبُهُ.
+                        monthCashSurplus = monthRevenue - monthExpenses,
                         pendingInvoices,
                         overdueInvoices,
                         overdueAmount
@@ -356,7 +359,9 @@ namespace ISPSystem.Controllers
             {
                 totalRevenue,
                 totalExpenses,
-                totalProfit = totalRevenue - totalExpenses,
+                // عمرُ الدفترِ كلِّهِ: فائضٌ نقديٌّ لا ربحٌ — لا ثمنَ بضاعةٍ داخلَهُ ولا
+                // اشتراكٌ غيرُ محصَّلٍ، والاسمُ يقولُ ذلكَ لا يُترَكُ للقارئِ يخمِّنُهُ.
+                totalCashSurplus = totalRevenue - totalExpenses,
                 totalSubscriptions,
                 activeSubscriptions,
                 conversionRate = totalSubscriptions > 0 ? (double)activeSubscriptions / totalSubscriptions * 100 : 0

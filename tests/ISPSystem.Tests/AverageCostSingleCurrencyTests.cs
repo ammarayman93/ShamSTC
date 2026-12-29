@@ -467,10 +467,11 @@ public class AverageCostSingleCurrencyTests
 
         public PurchaseInvoiceService CreatePurchases(AppDbContext context) =>
             new(context, CreateCashBoxes(context), CreateStock(context), CreateAccounting(context),
-                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context));
+                NullLogger<PurchaseInvoiceService>.Instance, CreateBranches(context), CreateAudit(context),
+                CostWitnessKit.For(context));
 
         public PurchaseService CreateQuickPurchase(AppDbContext context) =>
-            new(context, CreateStock(context), CreateBranches(context));
+            new(context, CreateStock(context), CreateBranches(context), CostWitnessKit.For(context));
 
         public async Task<int> SeedCardAsync(string code, string name, decimal cost, string priceCurrency)
         {

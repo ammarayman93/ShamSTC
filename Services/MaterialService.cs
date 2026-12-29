@@ -14,13 +14,17 @@ namespace ISPSystem.Services
         private readonly AppDbContext _context;
         private readonly StockService _stock;
         private readonly BranchScopeService _branches;
+        private readonly CostProvenanceService _cost;
 
-        public MaterialService(AppDbContext context, StockService stock, BranchScopeService branches)
+        public MaterialService(AppDbContext context, StockService stock, BranchScopeService branches,
+            CostProvenanceService cost)
         {
             _context = context;
             _stock = stock;
             _branches = branches;
+            _cost = cost;
         }
+
 
         /// <summary>
         /// قائمة المواد. رفٌّ واحدٌ يُدخل الصورتين معاً: «في أي مستودع أبحث» وكم بقي
@@ -280,6 +284,19 @@ namespace ISPSystem.Services
                 _context.Products.Add(product);
                 await _context.SaveChangesAsync();
 
+                // بطاقةٌ تُولَدُ بثمنٍ: الرقمُ وُضعَ هنا فلا يمشي بلا شاهدٍ كما مشَت
+                // بطاقاتُ الاستيرادِ. الشاشةُ لا تُجبرُ على مستندٍ، لذا يبقى الافتراضُ
+                // «تقديريٌّ» حتى يُسمِّي الموظّفُ الورقةَ التي نقلَ عنها الرقمَ.
+                if (product.CostPrice > 0m)
+                {
+                    var openingReference = string.IsNullOrWhiteSpace(dto.CostSourceReference)
+                        ? null : dto.CostSourceReference.Trim();
+                    await _cost.RecordAsync(product, null,
+                        string.IsNullOrWhiteSpace(dto.CostConfidence) ? CostConfidence.Estimated : dto.CostConfidence.Trim(),
+                        "Manual", openingReference, CostWriteBasis.Direct, userId,
+                        note: "بطاقةُ مادةٍ جديدةٍ");
+                }
+
                 if (dto.Quantity != 0)
                 {
                     await _stock.PostAsync(new StockPosting
@@ -307,7 +324,7 @@ namespace ISPSystem.Services
             }
         }
 
-        public async Task<MaterialDto> Update(int id, UpdateMaterialDto dto)
+        public async Task<MaterialDto> Update(int id, UpdateMaterialDto dto, int? userId = null)
         {
             var product = await _context.Products.FindAsync(id);
             if (product == null) return null;
@@ -338,6 +355,11 @@ namespace ISPSystem.Services
                 throw new Exception(
                     "سعرُ البيعِ مُرسَلٌ بعملةِ البطاقةِ وليرةً في طلبٍ واحدٍ — أرسلِ الرقمَ الذي كتبَتْهُ يدُكَ وحدَهُ");
 
+            // يقينُ الرقمِ يُسأَلُ وقتَ كتابتِهِ لا بعدَها: ثمنٌ يُبدَّلُ ولا شاهدَ يقولُ
+            // مَن ومتى وأيّ مستندٍ يتركُ البطاقةَ تُقرَأُ «تكلفةً» في كلِّ تقريرٍ وربحاً
+            // في كلِّ لوحةٍ، وهوَ عينُ ما علَّقَ أرباحَ 2026.
+            var costBefore = product.CostPrice;
+            var confidenceBefore = CostConfidence.Read(product.CostConfidence);
             if (dto.CostPrice.HasValue) product.CostPrice = dto.CostPrice.Value;
             if (dto.SellPrice.HasValue) product.SellPrice = dto.SellPrice.Value;
 
@@ -400,7 +422,30 @@ namespace ISPSystem.Services
             product.InventoryAccountId = dto.InventoryAccountId ?? product.InventoryAccountId;
             product.CostAccountId = dto.CostAccountId ?? product.CostAccountId;
             product.RevenueAccountId = dto.RevenueAccountId ?? product.RevenueAccountId;
+
+            // التحويلُ بينَ العملتينِ كتابةٌ لرقمٍ قائمٍ لا برهانةٌ على مستندٍ جديدٍ:
+            // يبقى يقينُ البطاقةِ كما هوَ ويُشهَدُ عليهِ، ومن وسَمَ يدَهُ ب«مؤكدةٍ» بلا
+            // اسمِ ورقةٍ لا تُكتَبُ — اليقينُ دعوى تحتاجُ شاهداً لا خانَةً في الطلبِ.
+            var declaredCostConfidence = string.IsNullOrWhiteSpace(dto.CostConfidence)
+                ? confidenceBefore
+                : dto.CostConfidence.Trim();
+            // رقمٌ جديدٌ لا يرثُ شاهدَ القديمِ: من بدَّلَ «٢٥» ب«٣٠» فمستندَهُ ورقةٌ غيرَ
+            // التي شهدتْ ل«٢٥». الشاهدُ خبرٌ عن أصلِ هذا الرقمِ لا زينةٌ على الشاشةِ،
+            // وإلاَّ اكتسبتْ يدٌ تصحّحُ بطاقةً «تأكيدَ» فاتورةٍ لم تقرأْها.
+            var costChanged = product.CostPrice != costBefore;
+            var declaredReference = string.IsNullOrWhiteSpace(dto.CostSourceReference)
+                ? null : dto.CostSourceReference.Trim();
+            var costReference = costChanged
+                ? declaredReference
+                : CostProvenanceService.FirstNonBlank(declaredReference, product.CostBasis);
+            if (costChanged ||
+                declaredCostConfidence != CostConfidence.Read(product.CostConfidence))
+                await _cost.RecordAsync(product, costBefore, declaredCostConfidence, "Manual",
+                    costReference, CostWriteBasis.Direct, userId,
+                    note: costChanged ? "تعديلُ بطاقةِ المادةِ" : "وسمٌ بلا تغييرِ الرقمِ");
+
             product.UpdatedAt = DateTime.Now;
+
 
             await _context.SaveChangesAsync();
             return await GetById(id);
@@ -479,9 +524,13 @@ namespace ISPSystem.Services
             // تعطيل بدل الحذف إن وُجدت حركات
             // MaterialMovements ممنوع فيها الحذف المتسلسل (سجل لا يُمحى بفعل جانبي)،
             // فمادةٌ لها حركة واحدة تُعطَّل: حذفها كانسينفجر بحاجز المفتاح الأجنبي.
+            // وسجلُّ ثمنِ الشراءِ وورقةُ الجردِ داخلانِ في نفسِ الحكمِ: من كتبَ ثمناً
+            // بيدٍ وتاريخٍ فقد أنتجَ شاهداً، والشاهدُ لا يُمحى لأنَّ البطاقةَ أُغلقت.
             var hasMoves = await _context.Purchases.AnyAsync(p => p.ProductId == id)
                         || await _context.Sales.AnyAsync(s => s.ProductId == id)
-                        || await _context.MaterialMovements.AnyAsync(m => m.ProductId == id);
+                        || await _context.MaterialMovements.AnyAsync(m => m.ProductId == id)
+                        || await _context.CostChangeEntries.AnyAsync(e => e.ProductId == id)
+                        || await _context.StockCountLines.AnyAsync(l => l.ProductId == id);
             if (hasMoves)
             {
                 product.IsActive = false;
@@ -560,6 +609,10 @@ namespace ISPSystem.Services
             SellPrice = p.SellPrice,
             PriceCurrency = GoodsPricing.Effective(p.PriceCurrency),
             PriceManualOverride = p.PriceManualOverride,
+            // اليقينُ يُقرَأُ كما هوَ: لا يُختَرَعُ للبطاقةِ القديمةِ يقينٌ لم تدّعیهِ،
+            // والفراغُ «مجهولةٌ» عندَ العرضِ لا «مؤكدةٌ» لأنَّ أحداً لم يسألْ.
+            CostConfidence = CostConfidence.Read(p.CostConfidence),
+            CostBasis = p.CostBasis,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
@@ -594,6 +647,12 @@ namespace ISPSystem.Services
             // استدعاء دالةٍ في هذا الـ Select كان يحمّل المادة كاملةً بصورها.
             PriceCurrency = p.PriceCurrency == null || p.PriceCurrency == "" ? InvoiceCurrency.Base : p.PriceCurrency,
             PriceManualOverride = p.PriceManualOverride,
+            // اليقينُ يُقرَأُ كما هوَ: لا يُختَرَعُ للبطاقةِ القديمةِ يقينٌ لم تدّعیهِ،
+            // والفراغُ «مجهولةٌ» عندَ العرضِ لا «مؤكدةٌ» لأنَّ أحداً لم يسألْ. عبارةٌ
+            // لا دالّةٌ — كسطرِ العملةِ فوقَهُ: الدالّةُ تُحمِّلُ الصفوفَ ما لا يُحمَلُ.
+            CostConfidence = p.CostConfidence == "Confirmed" || p.CostConfidence == "Estimated"
+                ? p.CostConfidence : "Unknown",
+            CostBasis = p.CostBasis,
             Quantity = p.Quantity,
             MinStockAlert = p.MinStockAlert,
             IsLowStock = p.Quantity <= (p.MinStockAlert ?? 5),
