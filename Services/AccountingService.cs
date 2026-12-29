@@ -392,8 +392,8 @@ namespace ISPSystem.Services
                 .Select(e => e.ReferenceNumber).ToListAsync()).ToHashSet();
 
             var results = new List<OpeningBalancePosting>();
-            // التصفير也必须 يمرّ: حساب رصيده المدوَّن صفر لكن الدفتر يحمل له قسماً
-            // افتتاحياً فرقُه سالب، فالاكتفاء بأصحاب الأرصدة غير الصفرية يُبقي القيد شاخصاً.
+            // التصفيرُ لا بدَّ أن يمرَّ: حسابٌ رصيدُهُ المدوَّنُ صفرٌ لكنَّ الدفترَ يحملُ لهُ
+            // قسماً افتتاحيّاً فرقُهُ سالبٌ، فاكتفاءٌ بأصحابِ الأرصدةِ غيرِ الصفريةِ يُبقي القيدَ شاخصاً.
             foreach (var account in accounts.Where(a => a.Code != contra.Code
                 && (Math.Round(a.OpeningBalance, 2) != 0 || journalized.Any(j => j.AccountId == a.Id))))
             {
