@@ -308,7 +308,9 @@ namespace ISPSystem.Services
                         ReferenceType = "Opening",
                         // صفرُ المربّعِ الفارغِ في الشاشةِ ثمنٌ لم يُكتَبْ، فلا يُشهَدُ في
                         // السجلِّ رقماً يبدو مقصوداً.
+                        // ثمنٌ وُضِعَ في البطاقةِ يُشهَدُ بعملةِ البطاقةِ لا بسكوتٍ يُقرَأُ ليرةً.
                         UnitCost = dto.CostPrice > 0m ? dto.CostPrice : (decimal?)null,
+                        CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                         Notes = "رصيد افتتاحي عند إنشاء البطاقة",
                         UserId = userId,
                         EnforceAvailability = false,
@@ -486,10 +488,14 @@ namespace ISPSystem.Services
                         WarehouseId = warehouseId,
                         Direction = mode == "Add" ? "In" : "Out",
                         Quantity = dto.Quantity,
-                        ReferenceType = "Adjust",
+                        // بابٌ غيرُ بابِ شاشةِ المطابقةِ: هذه تُغيِّرُ الإجماليَ ولا تُرحِّلُ
+                        // قيداً لأنَّ MaterialService لا يعرفُ الدفترَ، فاسمُ «تسويةِ جردٍ»
+                        // — الذي سياسةُهُ 1501 مقابلَ 1201 — كانَ يخبّئُ الفجوةَ تحتَ بابٍ مُرحَّلٍ.
+                        ReferenceType = "CardAdjust",
                         // بطاقةٌ لا ثمنَ لها مجهولةٌ لا مجانيةٌ: لا يُشهَدُ في السجلِّ صفرٌ
                         // لم يقلْهُ أحدٌ.
                         UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
+                        CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                         Notes = note,
                         UserId = userId,
                         // الصادر من رفٍّ معيّن لا يُصرف من رفٍّ آخر بالنيابة عنه:
@@ -506,7 +512,7 @@ namespace ISPSystem.Services
                     // تسوية — فلا يبقى الرقم المُدخل صحيحاً في البطاقة وحدها.
                     product.Quantity = dto.Quantity;
                     product.UpdatedAt = DateTime.Now;
-                    await _stock.AlignToAsync(product, warehouseId, "Adjust", note, userId);
+                    await _stock.AlignToAsync(product, warehouseId, "CardAdjust", note, userId);
                 }
 
                 await _context.SaveChangesAsync();

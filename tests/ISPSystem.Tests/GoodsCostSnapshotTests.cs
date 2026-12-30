@@ -547,6 +547,7 @@ public class GoodsCostSnapshotTests
                 Quantity = quantity,
                 ReferenceType = "Opening",
                 UnitCost = product.CostPrice,
+                CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                 Notes = "رصيدٌ افتتاحيٌّ للقطةِ التكلفةِ"
             });
             await context.SaveChangesAsync();

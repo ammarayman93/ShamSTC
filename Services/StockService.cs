@@ -42,7 +42,13 @@ namespace ISPSystem.Services
 
         public decimal? UnitCost { get; set; }
 
-        /// <summary>عملةُ التكلفة. null = costingٌ تاريخيٌّ بالليرة، فلا يُعاد تقييمه.</summary>
+        /// <summary>
+        /// عملةُ الرقمِ الذي في <see cref="UnitCost"/> — يسمّيها مَن كتبَ الرقمَ لا مَن يقرَؤُهُ.
+        /// ثمنٌ موجبٌ بلا عملةٍ مسمّاةٍ رفضٌ عندَ البابِ (PostAsync): البطاقةُ قد تكونُ دولاريةً
+        /// والرقمُ ليرياً من فاتورةٍ ليريةٍ، والسجلُّ الذي لا عملةَ لثمنِهِ يقرَأُهُ الميزانُ
+        /// ليرةً فيُضاعِفُ ما هوَ دولارٌ. الصفوفُ القديمةُ الفارغةُ تُترَكُ كما هي: يُقرَأُ
+        /// فراغُها موروثاً بالليرةِ فلا يُعادُ تقييمُها — الفراغُ الموروثُ حجةٌ، والفراغُ المكتوبُ اليومَ إهمالٌ.
+        /// </summary>
         public string CostCurrency { get; set; }
 
         /// <summary>
@@ -290,6 +296,10 @@ namespace ISPSystem.Services
             var door = string.IsNullOrWhiteSpace(p.ReferenceType)
                 ? StockDoors.DefaultName : StockDoors.EnsureRegistered(p.ReferenceType).Name;
 
+            // والثمنُ يُسمَّى بعملةٍ قبلَ أن يُكتَب: الرافضُ اليومَ يشرحُ للغدِ رقمَهُ،
+            // والموروثُ بلا اسمٍ يقرَأُهُ الدفترُ ليرةً كما استقرَّ عليه العُرفُ.
+            var costCurrency = NamedCostCurrency(p);
+
             var qty = Math.Abs(p.Quantity);
             var main = await GetMainWarehouseAsync();
             var warehouse = p.WarehouseId == null || p.WarehouseId <= 0 ? main : await ResolveWarehouseAsync(p.WarehouseId);
@@ -386,7 +396,7 @@ namespace ISPSystem.Services
                     ReferenceId = p.ReferenceId,
                     SourceLineId = p.SourceLineId,
                     UnitCost = p.UnitCost,
-                    CostCurrency = p.CostCurrency ?? Helpers.GoodsPricing.Effective(p.Product?.PriceCurrency),
+                    CostCurrency = costCurrency,
                     Date = p.AsOfDate ?? DateTime.Now,
                     Notes = Truncate(p.Notes, 400),
                     CreatedBy = p.UserId,
@@ -396,6 +406,44 @@ namespace ISPSystem.Services
 
             _context.MaterialMovements.AddRange(created);
             return created;
+        }
+
+        /// <summary>عملةٌ تصاحبُ رقمًا لا بابًا: لا ثمنَ في السطرِ فلا عملةَ تُشهَدُ لهُ،
+        /// ومن كتَبَ رقمًا موجبًا فلْيُسَمِّ عملتَهُ وإلا كانَ رفضٌ مسمًّى — البطاقةُ تُسعَّرُ
+        /// بالدولارِ والثمنُ قد دُفِعَ ليرياً، والسجلُّ الذي لا عملةَ لثمنِهِ يقرَأُهُ
+        /// الميزانُ ليرةً فيُضاعِفُ ما هوَ دولارٌ.</summary>
+        public static string CostCurrencyFor(decimal? unitCost, string currency)
+        {
+            if (!unitCost.HasValue || unitCost.Value <= 0m) return null;
+            var raw = (currency ?? "").Trim();
+            if (raw.Length == 0)
+                throw new Exception(
+                    "ثمنُ الحركةِ موجبٌ بعملةٍ لا اسمَ لَها: سمِّ عملةَ الثمنِ (ليرةً أو دولاراً) " +
+                    "كما دفعتَ الرقمَ لا كما تُسعَّرُ البطاقةُ، فالسجلُّ الذي لا عملةَ لثمنِهِ " +
+                    "يقرَأُهُ الميزانُ ليرةً ويُضاعِفُ ما هوَ دولارٌ");
+            return Helpers.InvoiceCurrency.Normalize(raw);
+        }
+
+        /// <summary>
+        /// عملةُ ثمنِ الحركةِ كما يسمّيها كاتبُهُ: لا يُستخرَجُ الرقمُ من عملةِ البطاقةِ لأنَّ
+        /// البطاقةَ تُسعَّرُ بالرفِّ والثمنُ قد دُفِعَ بسواهُ — فاتورةٌ ليريةٌ على بطاقةٍ
+        /// دولاريةٍ تكتبُ في السجلِّ «دولاراً» لرقمٍ ليرٍ، فيُقيمُهُ STOCK-ADJ بأربعةَ عشرَ
+        /// ضعفِهِ. الفراغُ معَ ثمنٍ موجبٍ رفضٌ مسمًّى، والفراغُ بلا ثمنٍ فراغٌ لا ليرةٌ.
+        /// </summary>
+        private static string NamedCostCurrency(StockPosting p)
+        {
+            var raw = (p.CostCurrency ?? "").Trim();
+            if (raw.Length == 0)
+            {
+                if (p.UnitCost.HasValue && p.UnitCost.Value > 0m)
+                    throw new Exception(
+                        "ثمنُ الحركةِ موجبٌ بعملةٍ لا اسمَ لَها: سمِّ عملةَ الثمنِ (ليرةً أو دولاراً) " +
+                        "كما دفعتَ الرقمَ لا كما تُسعَّرُ البطاقةُ، فالسجلُّ الذي لا عملةَ لثمنِهِ " +
+                        "يقرَأُهُ الميزانُ ليرةً ويُضاعِفُ ما هوَ دولارٌ");
+                return null;
+            }
+
+            return Helpers.InvoiceCurrency.Normalize(raw);
         }
 
         /// <summary>مرجعٌ واحد لسطور حركةٍ كتبتها طلبية واحدة (سطر الفاتورة مثلاً).</summary>
@@ -511,6 +559,8 @@ namespace ISPSystem.Services
                 // صفرُ البطاقةِ جهلٌ لا مجانٌ: السطرُ الذي يُخبَّرُ ثمنُهُ صفرًا يقرَأُهُ
                 // من يجيءُ بعدَ شهرٍ بضاعةً لا ثمنَ لها، والغيابُ أصدقُ من رقمٍ لم يشهدْهُ أحدٌ.
                 UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
+                // الرقمُ من البطاقةِ فعملةُهُ عملةُ البطاقةِ: البطاقةُ لا تحملُ ثمنَها إلا بها.
+                CostCurrency = Helpers.GoodsPricing.Effective(product.PriceCurrency),
                 Notes = notes,
                 UserId = userId,
                 EnforceAvailability = false,
@@ -807,6 +857,12 @@ namespace ISPSystem.Services
             // الحركة تكتب في رفٍّ بعينه، فالحارس على الرفّ لا على المادة: بطاقةُ المادة
             // ملكُ الشركة، وكميةُ جارِه ليست في يده.
             _branches.EnsureAssetVisible(await _branches.CurrentAsync(), wh.BranchId, "المستودع");
+            // رقمُ الشاشةِ ما دفعَهُ الموظّفُ لا رقمُ البطاقةِ: من كتبَ ليرةً على بطاقةٍ
+            // دولاريةٍ سمَحَ للميزانِ أن يقرَأَها دولاراً، فلا يمرُّ رقمٌ كُتِبَ بلا عملةٍ.
+            // وصفرُ المربَّعِ غيابٌ لا مجانٌ: ثمنٌ لا يُشهَدُ لهُ خيرٌ من صفرٍ يقرَأُهُ
+            // من يجيءُ بعدَ شهرٍ بضاعةً مجانية.
+            var typedCost = dto.UnitCost.HasValue && dto.UnitCost.Value > 0m ? dto.UnitCost : (decimal?)null;
+            var typedFromScreen = dto.UnitCost.HasValue;
             var created = await PostAsync(new StockPosting
             {
                 Product = product,
@@ -814,7 +870,10 @@ namespace ISPSystem.Services
                 Direction = dir,
                 Quantity = dto.Quantity,
                 ReferenceType = "Manual",
-                UnitCost = dto.UnitCost ?? (product.CostPrice > 0m ? product.CostPrice : (decimal?)null),
+                UnitCost = typedFromScreen ? typedCost : (product.CostPrice > 0m ? product.CostPrice : (decimal?)null),
+                CostCurrency = typedFromScreen
+                    ? CostCurrencyFor(typedCost, dto.CostCurrency)
+                    : Helpers.GoodsPricing.Effective(product.PriceCurrency),
                 Notes = string.IsNullOrWhiteSpace(dto.Notes)
                     ? $"حركة يدوية {(dir == "In" ? "وارد" : "صادر")} في «{wh.Name}»"
                     : dto.Notes,
@@ -885,6 +944,8 @@ namespace ISPSystem.Services
                         // بطاقةٌ لا ثمنَ لها مجهولةٌ لا مجانيةُ: صفرٌ هنا يُقرَأُ بعدَ شهرٍ
                         // ثمنَ رفٍّ خرجَ أو دخلَ بلا كلفةٍ.
                         UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
+                        // ورقمُ البطاقةِ لا يُقامُ إلا بعملةِ بطاقتِهِ.
+                        CostCurrency = Helpers.GoodsPricing.Effective(product.PriceCurrency),
                         Notes = $"تحويل إلى «{to.Name}»",
                         UserId = userId,
                         AffectsTotal = false,
@@ -900,6 +961,8 @@ namespace ISPSystem.Services
                         // بطاقةٌ لا ثمنَ لها مجهولةٌ لا مجانيةُ: صفرٌ هنا يُقرَأُ بعدَ شهرٍ
                         // ثمنَ رفٍّ خرجَ أو دخلَ بلا كلفةٍ.
                         UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
+                        // ورقمُ البطاقةِ لا يُقامُ إلا بعملةِ بطاقتِهِ.
+                        CostCurrency = Helpers.GoodsPricing.Effective(product.PriceCurrency),
                         Notes = $"تحويل من «{from.Name}»",
                         UserId = userId,
                         AffectsTotal = false,

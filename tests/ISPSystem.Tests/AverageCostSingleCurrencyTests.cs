@@ -519,6 +519,7 @@ public class AverageCostSingleCurrencyTests
                 Quantity = quantity,
                 ReferenceType = "Opening",
                 UnitCost = unitCost,
+                CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                 Notes = "رصيدٌ افتتاحيٌّ لصحنِ المتوسطِ"
             });
             await context.SaveChangesAsync();

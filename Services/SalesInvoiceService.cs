@@ -303,7 +303,14 @@ namespace ISPSystem.Services
                         // بعينِهِ بسعرِ المستندِ: ردُّهُ إلى الليرةِ ثمَّ عودتُهُ قرصٌ بينَ
                         // رقمَيْنِ لا يسألُ عنهُما أحدٌ، والمجهولُ يبقى مجهولاً في السجلِّ.
                         var movementCost = card.CostPrice > 0m ? card.CostPrice : (decimal?)null;
-                        foreach (var movement in lineMovements) movement.UnitCost = movementCost;
+                        foreach (var movement in lineMovements)
+                        {
+                            movement.UnitCost = movementCost;
+                            // الرقمُ من البطاقةِ فعملةُ البطاقةِ تُكتَبُ معَهُ: سطرٌ بثمنٍ
+                            // بلا عملةٍ يقرَأُهُ الميزانُ ليرةً ولو كانتْ بطاقتُهُ دولاراً.
+                            movement.CostCurrency = movementCost.HasValue
+                                ? GoodsPricing.Effective(card.PriceCurrency) : null;
+                        }
                     }
                 }
 
@@ -518,6 +525,10 @@ namespace ISPSystem.Services
                                 ? GoodsPricing.PriceFromLira(line.UnitCostSyp.Value,
                                     GoodsPricing.Effective(product.PriceCurrency), invoice.ExchangeRate)
                                 : (decimal?)null,
+                            // اللقطةُ الليريّةُ حُوِّلَت إلى عملةِ البطاقةِ في السطرِ السابقِ:
+                            // فتسميتُها عملةَ البطاقةِ شهادةٌ لا قرينٌ، وتركُها فارغةً يُقرَأُ ليرةً.
+                            CostCurrency = line.UnitCostSyp.HasValue
+                                ? GoodsPricing.Effective(product.PriceCurrency) : null,
                             Notes = InvoiceDeletionGuard.MovementNote(
                                 $"إلغاء فاتورة مبيعات {invoice.InvoiceNumber}", stated),
                             UserId = userId,

@@ -142,6 +142,11 @@ namespace ISPSystem.DTOs
 
         public decimal Quantity { get; set; }
         public decimal? UnitCost { get; set; }
+
+        /// <summary>عملةُ الثمنِ المكتوبِ هنا: لا تُؤخَذُ من البطاقةِ، فإنْ ثبَتَ رقمٌ بلا
+        /// عملةٍ رُفِضَت الحركةُ بدلَ أن تُقرَأَ ليرةً وهيَ دولارٌ.</summary>
+        public string CostCurrency { get; set; }
+
         public string Notes { get; set; }
     }
 

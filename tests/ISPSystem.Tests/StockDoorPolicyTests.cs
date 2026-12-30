@@ -46,18 +46,7 @@ public class StockDoorPolicyTests
         var written = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), "Services"), "*.cs"))
         {
-            var source = File.ReadAllText(file);
-            foreach (var match in Regex.Matches(source,
-                         @"ReferenceType\s*=\s*""([A-Za-z][A-Za-z0-9_]*)""").Cast<Match>())
-                written.Add(match.Groups[1].Value);
-            // البابُ قد يُمرَّرُ وسماً ثابتاً أو واسطَةً في AlignToAsync: كلاهما بابٌ مكتوبٌ،
-            // ومن قرَأَ الإسنادَ المباشرَ وحدَهُ حسَبَ أبوابَ الفواتيرِ ونسيَ الاستيرادَ.
-            foreach (var match in Regex.Matches(source,
-                         @"\w*Reference\w*\s*=\s*""([A-Za-z][A-Za-z0-9_]*)""").Cast<Match>())
-                written.Add(match.Groups[1].Value);
-            foreach (var match in Regex.Matches(source,
-                         @"AlignToAsync\([^;{]*?""([A-Za-z][A-Za-z0-9_]*)""").Cast<Match>())
-                written.Add(match.Groups[1].Value);
+            foreach (var door in WrittenDoors(File.ReadAllText(file))) written.Add(door);
         }
 
         Assert.True(written.Count >= 10,
@@ -87,7 +76,7 @@ public class StockDoorPolicyTests
 
         Assert.Equal(new[]
         {
-            "Import", "Manual", "Opening", "Purchase", "PurchaseCancel", "Sale", "SaleCancel"
+            "CardAdjust", "Import", "Manual", "Opening", "Purchase", "PurchaseCancel", "Sale", "SaleCancel"
         }, StockDoors.Unposted.Select(d => d.Name).ToArray());
 
         // المستندُ وحدهُ ما يُلزِمُ الدفترَ، والتوزيعُ بينَ رفّينِ لا يُلزِمُ شيئاً لأنَّ
@@ -102,6 +91,64 @@ public class StockDoorPolicyTests
         Assert.Equal(new[] { "Adjust" },
             StockDoors.All.Where(d => d.Policy == LedgerPolicy.CountDifference)
                 .Select(d => d.Name).ToArray());
+    }
+
+    /// <summary>من لا يعرفُ الدفترَ لا يفتحُ باباً يَعِدُ بقيدٍ: «Adjust» سياسةُهُ
+    /// 1501 مقابلَ 1201، فكتبَهُ من لا يحملُ AccountingService جعلَ في السجلِّ بابَيْنِ
+    /// باسمٍ واحدٍ وسياستينِ — والميزانُ يقرَأُ الاسمَ لا النيّةَ. الحارسُ يقرَأُ الملفاتِ
+    /// كما تُقرَأُ الشيفرةُ في المراجعةِ: كلُّ بابٍ يَعِدُ بقيدٍ لا يُكتَبُ إلا حيثُ يُعرَفُ
+    /// الدفترُ، ومن أرادَ تسويةً صامتةً فلهُ بابٌ يسمّي صمتَهُ («CardAdjust»).</summary>
+    [Fact]
+    public void AFileThatDoesNotKnowTheLedger_NeverWritesADoorThatPromisesAJournal()
+    {
+        var journaling = new[] { LedgerPolicy.Document, LedgerPolicy.CountDifference };
+        var offenders = new List<string>();
+
+        foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), "Services"), "*.cs"))
+        {
+            var source = File.ReadAllText(file);
+            if (source.Contains("AccountingService", StringComparison.Ordinal)) continue;
+
+            foreach (var door in WrittenDoors(source))
+            {
+                var registered = StockDoors.Find(door);
+                if (registered != null && journaling.Contains(registered.Policy))
+                    offenders.Add($"{Path.GetFileName(file)}:{door} ({StockDoors.PolicyWord(registered.Policy)})");
+            }
+        }
+
+        Assert.True(offenders.Count == 0,
+            "أبوابٌ تَعِدُ بقيدٍ كَتَبَتْها ملفاتٌ لا تعرفُ الدفترَ: " + string.Join("، ", offenders));
+    }
+
+    /// <summary>ثمنٌ لا عملةَ لهُ قرينٌ لا شاهدٌ: «PostAsync» كانَ يورِّثُ كلَّ رقمٍ
+    /// عملَةَ البطاقةِ، ففاتورةٌ ليريةٌ على بطاقةٍ دولاريةٍ كتَبَت في السجلِّ «دولاراً»
+    /// لرقمٍ ليرٍ وقيَمَتِهِ الميزانيةُ بأربعةَ عشرَ ضعفِهِ. العقدُ اليومَ: كلُّ سطرِ
+    /// حركةٍ يكتبُ ثمنًا يسمّي عملتَهُ هو، ولا استثناءَ ولا توريثٌ صامتٌ.</summary>
+    [Fact]
+    public void EveryPostingThatWritesACost_NamesTheCurrencyOfThatCost()
+    {
+        var bare = new List<string>();
+
+        foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), "Services"), "*.cs"))
+        {
+            var source = File.ReadAllText(file);
+            foreach (var posting in StockPostingBlocks(source))
+            {
+                if (posting.Contains("UnitCost", StringComparison.Ordinal)
+                    && !posting.Contains("CostCurrency", StringComparison.Ordinal))
+                    bare.Add(Path.GetFileName(file));
+            }
+        }
+
+        Assert.True(bare.Count == 0,
+            "حركاتٌ تكتبُ ثمنًا بلا عملةٍ مسمّاةٍ: " + string.Join("، ", bare));
+
+        // والإرثُ الصامتُ نفسُهُ لو رجعَ أعادَ الرمزَ الذي حارسُهُ هنا: لا «??» يُخمِّنُ
+        // عملَةَ البطاقةِ لرقمٍ جاءَ من مستندٍ بعملةٍ أخرى. الحارسُ يسمُّ الصيغةَ القديمةَ
+        // بعينِها، فـ«(p.CostCurrency ?? "")» في مُسمِّي العملةِ سؤالٌ عن مدخلٍ لا تخمينٌ.
+        var stock = File.ReadAllText(Path.Combine(RepositoryRoot(), "Services", "StockService.cs"));
+        Assert.DoesNotContain("p.CostCurrency ?? Helpers.GoodsPricing", stock, StringComparison.Ordinal);
     }
 
     /// <summary>ثمنُ الوحدةِ ما دفعَهُ البائعُ لا ما أخذَهُ: سطرُ البيعِ المباشرِ يحملُ
@@ -298,6 +345,84 @@ public class StockDoorPolicyTests
         }
     }
 
+    /// <summary>رقمٌ كتَبَهُ إنسانٌ لا تُورَّثُ لهُ عملةُ البطاقةِ: البطاقةُ دولاريةٌ
+    /// والورقةُ التي نُقِلَ عنها الرقمُ ليريةٌ، ومن سكتَ عن العملةِ رُفِضَ سطرُهُ باسمِهِ
+    /// قبلَ أن يلمسَ رفًّا — لا سطرٌ يقرَأُهُ الميزانُ ليرةً فيُضاعِفُ ما هوَ دولارٌ.</summary>
+    [MySqlFact]
+    public async Task AManualCostIsWrittenOnlyWithTheCurrencyItWasPaidIn()
+    {
+        await using var db = await DoorPlate.CreateAsync();
+        var cardId = await db.AddCardAsync("ثمنٌ بلا لسانٍ", cost: 40m, sell: 52m, quantity: 10m);
+        var main = await db.MainWarehouseIdAsync();
+
+        await using (var context = db.CreateContext())
+        {
+            var before = await context.MaterialMovements.CountAsync();
+
+            var refused = await Record.ExceptionAsync(() =>
+                db.CreateStock(context).ManualMovementAsync(new ManualStockDto
+                {
+                    ProductId = cardId, WarehouseId = main, Direction = "In", Quantity = 2m, UnitCost = 12_500m
+                }, userId: null));
+
+            Assert.NotNull(refused);
+            OrdinalText.Has("بعملةٍ لا اسمَ لَها", refused.Message);
+
+            // والعملةُ المجهولةُ رفضٌ باسمِها لا ليرةٌ بالنيابةِ عن صاحبِها.
+            var unknown = await Record.ExceptionAsync(() =>
+                db.CreateStock(context).ManualMovementAsync(new ManualStockDto
+                {
+                    ProductId = cardId, WarehouseId = main, Direction = "In", Quantity = 2m,
+                    UnitCost = 12_500m, CostCurrency = "syr"
+                }, userId: null));
+            Assert.NotNull(unknown);
+            OrdinalText.Has("عملة غير معروفة", unknown.Message);
+
+            // لا رفَّ تحرَّكُ ولا بطاقةُ ماسَت ولا سطرَ في المتتبِّعِ: الرفضُ قبلَ الرقمِ.
+            Assert.DoesNotContain(context.ChangeTracker.Entries<MaterialMovement>(),
+                e => e.State == EntityState.Added);
+            await context.SaveChangesAsync();
+            Assert.Equal(before, await context.MaterialMovements.CountAsync());
+            Assert.Equal(10m, (await context.Products.SingleAsync(p => p.Id == cardId)).Quantity);
+        }
+
+        // الليرةُ المسمّاةُ تُحفَظُ ليرةً وإن كانتِ البطاقةُ دولاريةً: الشهادةُ للمدفوعِ
+        // لا للرفِّ الذي يُسعَّرُ اليومَ.
+        await using (var context = db.CreateContext())
+        {
+            await db.CreateStock(context).ManualMovementAsync(new ManualStockDto
+            {
+                ProductId = cardId, WarehouseId = main, Direction = "In", Quantity = 2m,
+                UnitCost = 12_500m, CostCurrency = "SYP"
+            }, userId: null);
+            await context.SaveChangesAsync();
+        }
+
+        // ومَن تركَ المربَّعَ فارغًا أُخذَ رقمُهُ من البطاقةِ فحملَ عملتَها — لا عملتَها
+        // ضمنيةً تُختلَعُ عندَ القراءةِ.
+        await using (var context = db.CreateContext())
+        {
+            await db.CreateStock(context).ManualMovementAsync(new ManualStockDto
+            {
+                ProductId = cardId, WarehouseId = main, Direction = "Out", Quantity = 1m
+            }, userId: null);
+            await context.SaveChangesAsync();
+        }
+
+        await using (var after = db.CreateContext())
+        {
+            var paid = Assert.Single(await after.MaterialMovements
+                .Where(m => m.ReferenceType == "Manual" && m.Direction == "In").ToListAsync());
+            Assert.Equal(12_500m, paid.UnitCost);
+            Assert.Equal("SYP", paid.CostCurrency);
+
+            var fromCard = Assert.Single(await after.MaterialMovements
+                .Where(m => m.ReferenceType == "Manual" && m.Direction == "Out").ToListAsync());
+            Assert.Equal(40m, fromCard.UnitCost);
+            Assert.Equal("USD", fromCard.CostCurrency);
+        }
+    }
+
     // ==================== القاعدةُ الرمية ====================
 
     private sealed class DoorPlate : IAsyncDisposable
@@ -438,6 +563,47 @@ public class StockDoorPolicyTests
         {
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SHAMSTC_TEST_MYSQL")))
                 Skip = "Set SHAMSTC_TEST_MYSQL to run the isolated MySQL stock-door policy tests.";
+        }
+    }
+
+    /// <summary>أسماءُ الأبوابِ التي يكتبُها ملفٌّ: الإسنادُ المباشرُ، ووسمُ المرجعِ
+    /// الثابتُ، والوسيطُ في «AlignToAsync» — ثلاثةُ مواضعَ يُطلَقُ فيها الاسمُ بلا ذكرِ
+    /// اسمِهِ، ومن قرَأَ واحداً منهُا حسَبَ أبوابَ الفواتيرِ ونسيَ الاستيرادَ والتسويةَ.</summary>
+    private static IEnumerable<string> WrittenDoors(string source)
+    {
+        foreach (var pattern in new[]
+        {
+            @"ReferenceType\s*=\s*""([A-Za-z][A-Za-z0-9_]*)""",
+            @"\w*Reference\w*\s*=\s*""([A-Za-z][A-Za-z0-9_]*)""",
+            @"AlignToAsync\([^;{]*?""([A-Za-z][A-Za-z0-9_]*)"""
+        })
+        {
+            foreach (var match in Regex.Matches(source, pattern).Cast<Match>())
+                yield return match.Groups[1].Value;
+        }
+    }
+
+    /// <summary>متونُ «new StockPosting {...}» بترميزِ الأقواسِ: المجرَّدُ من كلِّ سطرٍ
+    /// يقرَأُ «UnitCost» فيملأُ «CostCurrency» من ثلاثةِ أسطرٍ بعدَهُ ولا يراهُ.</summary>
+    private static IEnumerable<string> StockPostingBlocks(string source)
+    {
+        const string marker = "new StockPosting";
+        var at = 0;
+        while ((at = source.IndexOf(marker, at, StringComparison.Ordinal)) >= 0)
+        {
+            var open = source.IndexOf('{', at);
+            if (open < 0) yield break;
+
+            var depth = 0;
+            var i = open;
+            for (; i < source.Length; i++)
+            {
+                if (source[i] == '{') depth++;
+                else if (source[i] == '}' && --depth == 0) break;
+            }
+
+            yield return source.Substring(open, i - open + 1);
+            at = i;
         }
     }
 

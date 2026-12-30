@@ -271,7 +271,11 @@ namespace ISPSystem.Services
                 Direction = delta > 0m ? "In" : "Out",
                 Quantity = Math.Abs(delta),
                 ReferenceType = AdjustReference,
-                UnitCost = product.CostPrice,
+                // صفرُ البطاقةِ لا يُشهَدُ ثمنًا: قيدُ STOCK-ADJ يرفضُ الغائبَ باسمِهِ،
+                // أمَّا صفرٌ مكتوبٌ فيقرَأُهُ الميزانُ رفًّا لا كلفةَ لهُ.
+                UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
+                // والرقمُ من البطاقةِ فعملةُ بطاقتِهِ — لا سكوتٌ يقرَأُهُ الدفترُ ليرةً.
+                CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                 Notes = dto.Reason.Trim(),
                 UserId = userId,
                 EnforceAvailability = true,
@@ -442,9 +446,11 @@ namespace ISPSystem.Services
 
         /// <summary>حركاتٌ تُصحِّحُ الدفترَ لا تُحرِّكُ بضاعةً: تسويةُ جردٍ وترميمُ انحرافٍ.
         /// من عدَّها حركةً بعدَ الورقةِ بقيَ السطرُ مفتوحًا بعدَ أنْ أُغلِقَ بيدٍ، ومن عدَّ
-        /// المبيعاتِ تصحيحًا أسقطَ فروقةً حقيقيةً بصفرٍ.</summary>
+        /// المبيعاتِ تصحيحًا أسقطَ فروقةً حقيقيةً بصفرٍ. و«CardAdjust» هنا معَ «Adjust»
+        /// لا بعدَها: تسويةُ بطاقةِ الموادِ تصحيحٌ دفتريٌّ بلا قيدٍ، فاستثناءُها من
+        /// هذهِ القائمةِ يجعلُ كلَّ تعديلٍ يدويٍّ سابقاً حركةً «بعدَ الورقةِ» ويقلبُ المطابقةَ.</summary>
         private static bool IsCorrection(string referenceType) =>
-            referenceType == "Adjust" || referenceType == "Reconcile";
+            referenceType == "Adjust" || referenceType == "CardAdjust" || referenceType == "Reconcile";
 
         private static decimal SignedSum(IEnumerable<MovementSlice> rows) =>
             rows == null ? 0m : rows.Sum(x => x.Direction == "Out" ? -x.Quantity : x.Quantity);

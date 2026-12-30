@@ -64,6 +64,7 @@ const REFERENCES: Array<[string, string]> = [
   ['Transfer', 'تحويل بين المستودعات'],
   ['TransferUndo', 'تراجع عن تحويل'],
   ['Adjust', 'تسوية جرد'],
+  ['CardAdjust', 'تسوية من بطاقة المادة'],
   ['Manual', 'حركة يدوية'],
   ['Reconcile', 'ترميم انحراف'],
 ];

@@ -193,6 +193,9 @@ namespace ISPSystem.Services
                     ReferenceType = "Purchase",
                     ReferenceId = purchase.Id,
                     UnitCost = dto.CostPerUnit,
+                    // سجلُّ المشترياتِ يسمّي عملةَ رقمِهِ: السطرُ وُلِدَ من بطاقةٍ عملتُها
+                    // في «Currency»، والثمنُ المكتوبُ بها لا بسواها.
+                    CostCurrency = purchase.Currency,
                     Notes = $"مشتريات من {(string.IsNullOrWhiteSpace(dto.Supplier) ? "مورّد غير مسمّى" : dto.Supplier.Trim())}",
                     UserId = userId,
                     EnforceAvailability = false,
@@ -247,6 +250,8 @@ namespace ISPSystem.Services
                         ReferenceType = "PurchaseCancel",
                         ReferenceId = purchase.Id,
                         UnitCost = purchase.CostPerUnit,
+                        // والعكسُ بعملةِ الأصلِ لا بعملةِ بطاقةٍ أُعيدَ تسعيرُها بعدَهُ.
+                        CostCurrency = purchase.Currency,
                         Notes = $"إلغاء مشتريات {(string.IsNullOrWhiteSpace(purchase.Supplier) ? "" : purchase.Supplier)}",
                         UserId = userId,
                         EnforceAvailability = false,

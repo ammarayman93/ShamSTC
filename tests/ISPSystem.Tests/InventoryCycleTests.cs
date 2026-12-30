@@ -304,11 +304,18 @@ public class InventoryCycleTests
             Assert.Equal(5, (await after.Products.SingleAsync(p => p.Id == productId)).Quantity);
             Assert.Equal(5, (await after.ProductStocks.SingleAsync(s => s.WarehouseId == main)).Quantity);
 
+            // بابُ البطاقةِ لا بابُ شاشةِ المطابقةِ: تسويةٌ من البطاقةِ لا تُرحِّلُ قيداً،
+            // فاسمُ «تسويةِ جردٍ» الذي سياسةُهُ 1501 مقابلَ 1201 كانَ يخبّئُ الفجوةَ.
             var adjustment = Assert.Single(await after.MaterialMovements
-                .Where(m => m.ReferenceType == "Adjust").ToListAsync());
+                .Where(m => m.ReferenceType == "CardAdjust").ToListAsync());
             Assert.Equal("Out", adjustment.Direction);
             Assert.Equal(3, adjustment.Quantity);
             Assert.Equal(5, adjustment.BalanceAfter);
+            // البطاقةُ ليريّةٌ، فسطرُها ليرةٌ لا سكوتٌ: رقمٌ أُخِذَ من البطاقةِ يُشهَدُ
+            // بعملةِ البطاقةِ، ومن قرأَ الفراغَ ليرةً أضاعَ الشاهدَ لا الرقمَ وحدَهُ.
+            var card = await after.Products.SingleAsync(p => p.Id == productId);
+            Assert.Equal("SYP", card.PriceCurrency);
+            Assert.Equal("SYP", adjustment.CostCurrency);
             OrdinalText.Has("جرد", adjustment.Notes);
         }
     }
@@ -613,6 +620,7 @@ public class InventoryCycleTests
                 Quantity = quantity,
                 ReferenceType = "Opening",
                 UnitCost = product.CostPrice,
+                CostCurrency = Helpers.GoodsPricing.Effective(product.PriceCurrency),
                 Notes = "رصيدُ افتتاحيٌّ للاختبار"
             });
             await context.SaveChangesAsync();

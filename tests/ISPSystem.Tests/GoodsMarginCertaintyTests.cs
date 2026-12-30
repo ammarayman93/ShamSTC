@@ -476,6 +476,7 @@ public class GoodsMarginCertaintyTests
                     Quantity = quantity,
                     ReferenceType = "Opening",
                     UnitCost = cost,
+                    CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                     Notes = "رصيدٌ افتتاحيٌّ لهامشِ البضاعةِ"
                 });
                 await context.SaveChangesAsync();

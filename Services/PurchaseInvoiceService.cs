@@ -240,6 +240,10 @@ namespace ISPSystem.Services
                         Quantity = qty,
                         ReferenceType = "PurchaseInvoice",
                         UnitCost = line.UnitCost,
+                        // السطرُ دُفِعَ بعملةِ المستندِ لا بعملةِ البطاقةِ: بطاقةٌ دولاريةٌ
+                        // اشتُريت ليرياً تكتبُ اليومَ في السجلِّ «دولاراً» لرقمٍ ليرٍ،
+                        // فيُقيمُهُ 1201 بأربعةَ عشرَ ضعفِ ما خرجَ من الصندوقِ.
+                        CostCurrency = currency,
                         Notes = $"بند فاتورة مشتريات {dto.SupplierName?.Trim()}",
                         UserId = userId,
                         EnforceAvailability = false,
@@ -471,6 +475,9 @@ namespace ISPSystem.Services
                             ReferenceType = "PurchaseInvoiceCancel",
                             ReferenceId = invoice.Id,
                             UnitCost = line.UnitCost,
+                            // العكسُ بعملةِ الأصلِ لا بعملةِ بطاقةٍ أُعيدَ تسعيرُها بينَ
+                            // الفاتورةِ وإلغائِها: وإلا خرجَ من الرفِّ رقمٌ بلسانٍ آخرَ.
+                            CostCurrency = InvoiceCurrency.Normalize(invoice.Currency),
                             Notes = InvoiceDeletionGuard.MovementNote(
                                 $"إلغاء فاتورة مشتريات {invoice.InvoiceNumber}", stated),
                             UserId = userId,
