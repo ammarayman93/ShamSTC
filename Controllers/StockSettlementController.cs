@@ -183,6 +183,7 @@ namespace ISPSystem.Controllers
                     $"رُجِعَتْ نسبةُ {freed} حركةً عن ورقةِ الجردِ {id} بطلبٍ من الشاشةِ");
                 return Ok(ApiResponse<int>.Ok(freed, "فُكَّتِ النسبةُ والحركاتُ باقيةٌ"));
             }
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
                 return BadRequest(ApiResponse<string>.Fail(ex.Message));

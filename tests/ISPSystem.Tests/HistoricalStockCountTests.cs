@@ -39,6 +39,7 @@ public class HistoricalStockCountTests
     private static readonly DateTime CountDate = new DateTime(2026, 11, 18);
     private const string RouterCard = "ART-COUNT-ROUTER";
     private const string LampCard = "ART-COUNT-LAMP";
+    private const string CableCard = "ART-COUNT-CABLE";
 
     private static readonly string[] CountTables = { "StockCountDocuments", "StockCountLines" };
 
@@ -1179,13 +1180,132 @@ public class HistoricalStockCountTests
             "{\"productId\":7,\"warehouseId\":3,\"reason\":\"ورقةٌ\",\"countedQuantity\":0}",
             options).CountedQuantity!.Value);
 
-        // واليدُ التي تكتبُ صفرًا تُرسِلُ صفراً، التي تُمحو خانَتُها تُرسِلُ nullًاً لا 0:
+        // واليدُ التي تكتبُ صفرًا تُرسِلُ صفراً، والتي تُمحو خانَتُها تُرسِلُ nullًاً لا 0:
         // لو سقطَ الحقلُ من الجسدِ لانقلَبَ القرارُ إلى غيابٍ، والعكسُ إلى قرارٍ.
         Assert.Contains("\"countedQuantity\":null",
             JsonSerializer.Serialize(new StockSettleRequestDto
             {
                 ProductId = 7, WarehouseId = 3, Reason = "رفٌّ لم يُعَدَّ", CountedQuantity = null,
             }, options), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// ورقةُ الجردِ تُقرَأُ وتُوقَّعُ داخلَ مراكزِ صاحبِها: رفٌّ في فرعٍ آخرَ لا يظهرُ سطرًا
+    /// في المسوّدةِ، ولا ثمنُهُ في مسردِ الفجواتِ، ولا مسارُ رصيدِهِ في صفحةِ السؤالِ. الحارسُ
+    /// في القراءةِ لا في الكتابةِ وحدَها، لأنَّ مسوّدَةً تُعرِضُ ما لا يراهُ الموظفُ تسريبٌ
+    /// قبلَ أن تكونَ خطأَ رقمٍ.
+    /// </summary>
+    [MySqlFact]
+    public async Task ACountDraftIsDrawnOnlyFromTheShelvesTheSessionSees()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        // رفٌّ للشركةِ كلِّها (لا مركزَ لهُ) ورفٌّ في طرطوسَ: المقيَّدُ يرى الأولَ ولا يرى
+        // الثانيَ — عهدُ الرفِّ بلا مركزٍ أنَّهُ لكلِّ من في الشركةِ، لا لطرطوسَ وحدَها.
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.SeedImportedCardAsync(CableCard, quantity: 4m, cost: 0m, asOf: CountDate);
+        var homs = await db.AddBranchAsync("HOM", "فرعُ حمصَ");
+        var tartus = await db.AddBranchAsync("TAR", "فرعُ طرطوسَ");
+        var tartusShelf = await db.AddWarehouseAsync("WH-TAR", "مخزنُ طرطوسَ", tartus);
+        await db.SeedImportedCardAsync(LampCard, quantity: 5m, cost: 0m, asOf: CountDate,
+            warehouseId: tartusShelf);
+
+        var owner = db.CreateCount();
+        var ownerDraft = await owner.AnalyzeBaselineAsync(CountDate, "ورقةُ المالكِ");
+        Assert.Equal(3, ownerDraft.Lines.Count);
+        // والفجواتُ عندَهُ ثلاثةُ رفوفٍ، ثمنُها لا يُدرى على اثنينِ منها.
+        Assert.Equal(2, (await owner.GetCostGapsAsync()).Count);
+
+        var clerk = await db.AddStaffAsync("homs-clerk", "Employee", "Assigned", homs);
+        db.ActAs(clerk, "Employee");
+        var scoped = db.CreateCount();
+
+        var draft = await scoped.AnalyzeBaselineAsync(CountDate, "ورقةُ موظفِ حمصَ");
+        Assert.Equal(new[] { RouterCard, CableCard }, draft.Lines.Select(l => l.Code).ToArray());
+
+        var gaps = await scoped.GetCostGapsAsync();
+        var gap = Assert.Single(gaps);
+        Assert.Equal(CableCard, gap.Code);
+
+        // رفٌّ لا تراهُ فلا تُقرَأُ حركاتُهُ: صفحةُ المسارِ دفترٌ كاملٌ لا رقمٌ واحدٌ.
+        var lampId = await db.CardIdAsync(LampCard);
+        await Assert.ThrowsAsync<BranchScopeException>(() =>
+            scoped.GetBalanceTrailAsync(lampId, tartusShelf, CountDate, null));
+        // والرفُّ المرئيُّ يُجيبُ كما كانَ: الحارسُ يسدُّ البابَ لا يهدمُ الدكّةَ.
+        var routerId = await db.CardIdAsync(RouterCard);
+        var trail = await scoped.GetBalanceTrailAsync(routerId, await db.MainWarehouseIdAsync(),
+            CountDate, null);
+        Assert.Equal(12m, trail.OpeningQuantity);
+    }
+
+    /// <summary>لا توقيعَ ولا فكَّ لنسبةٍ على رفٍّ خارجَ المركزِ: المسوّدةُ لو حملَها موظفٌ
+    /// من فرعٍ آخرَ تُرفَضُ بسببٍ يُسمِّي المستودعَ، والورقةُ المعتمدةُ لا تُفرَجُ نسبتُها
+    /// بيدٍ لا تملُكُ قراءةَ سطرها. الرفضُ 403 لا «لا حركةَ استيرادٍ»: من قرَأَ الدفترَ بعدَ
+    /// شهرٍ يجبُ أن يعرفَ أيَّ يدٍ رُدَّتْ ولماذا.</summary>
+    [MySqlFact]
+    public async Task ASheetNeitherSignsNorUnlinksAShelfOutsideItsBranch()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        var homs = await db.AddBranchAsync("HOM", "فرعُ حمصَ");
+        var tartus = await db.AddBranchAsync("TAR", "فرعُ طرطوسَ");
+        var tartusShelf = await db.AddWarehouseAsync("WH-TAR", "مخزنُ طرطوسَ", tartus);
+        await db.SeedImportedCardAsync(LampCard, quantity: 5m, cost: 10m, asOf: CountDate,
+            warehouseId: tartusShelf);
+
+        // مسوّدةُ المالكِ: رفٌّ للشركةِ ورفٌّ طرطوسيٌّ، والاثنانِ بمصدرٍ مُفسَّرٍ — فأيُّ
+        // رفضٍ بعدَ ذلكَ على الرفِّ لا على الشهادةِ.
+        var owner = db.CreateCount();
+        var ownerDraft = await owner.AnalyzeBaselineAsync(CountDate, "ورقةُ المالكِ");
+        Assert.Equal(2, ownerDraft.Lines.Count);
+        Assert.All(ownerDraft.Lines, l => Assert.True(l.SourceVerified));
+
+        var clerk = await db.AddStaffAsync("homs-clerk", "Employee", "Assigned", homs);
+        db.ActAs(clerk, "Employee");
+        var scoped = db.CreateCount();
+
+        // مسوّدةٌ مُهرَّبةٌ من شاشةِ المالكِ: السطرُ الطرطوسيُّ رقمُهُ صحيحٌ ومصدرُهُ مُفسَّرٌ،
+        // ومعَ ذلكَ لا يمرُّ — والحارسُ هنا قبلَ أيِّ كتابةٍ، فلا ورقةَ نصفُها في الدفترِ.
+        var forged = await scoped.AnalyzeBaselineAsync(CountDate, "ورقةُ موظفِ حمصَ");
+        Assert.Single(forged.Lines);
+        forged.Lines.Add(ownerDraft.Lines.Single(l => l.Code == LampCard));
+        var denied = await Assert.ThrowsAsync<BranchScopeException>(() =>
+            scoped.ApproveBaselineAsync(forged, userId: null));
+        Assert.Contains("ليس ضمن مراكزك", denied.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+        Assert.Equal("0", await db.ScalarAsync(
+            "SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceId IS NOT NULL"));
+
+        // المالكُ يوقِّعُ رفَّ طرطوسَ: سطرانِ ونسبتانِ، والورقةُ تصيرُ بعدَ ذلكَ مِلكَ من يرى
+        // سطرَها لا مِلكَ من وقَّعَها.
+        db.ClearSession();
+        var documentId = await owner.ApproveBaselineAsync(ownerDraft, userId: null);
+        Assert.Equal(2, await db.CountAsync("StockCountLines"));
+        Assert.Equal("2", await db.ScalarAsync(
+            "SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceType = 'Import' AND ReferenceId IS NOT NULL"));
+
+        // وفكُّ النسبةِ كتابةٌ في دفترِ ذلكَ الرفِّ: لا يُطلَقُ ما نُسِبَ بيدٍ لا تقرَأُهُ.
+        db.ActAs(clerk, "Employee");
+        var unlink = await Assert.ThrowsAsync<BranchScopeException>(() => scoped.UnattributeAsync(documentId));
+        Assert.Contains("ليس ضمن مراكزك", unlink.Message, StringComparison.Ordinal);
+        Assert.Equal("2", await db.ScalarAsync(
+            "SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceType = 'Import' AND ReferenceId IS NOT NULL"));
+
+        // صاحبُ المركزِ يفتَحُ ورقَتَهُ: الحالةُ الشرعيّةُ تمرُّ، والحارسُ لا يُغلقُ الجردَ على
+        // من وقفَ على الرفِّ فعلًا.
+        db.ClearSession();
+        Assert.Equal(2, await owner.UnattributeAsync(documentId));
+        Assert.Equal("0", await db.ScalarAsync(
+            "SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceType = 'Import' AND ReferenceId IS NOT NULL"));
+    }
+
+    /// <summary>الحارسُ في عقدِ البابِ لا في ذاكرةِ من كتَبَهُ: ورقةُ الجردِ تسمعُ نطاقَ
+    /// صاحبِها من الجلسةِ، فأيُّ بابٍ يُفتَحُ بلا BranchScopeService يُعيدُ الرفوفَ كلَّها
+        /// إلى كلِّ يدٍ، وهوَ عينُ ما سدَّتْهُ هذهِ الورقةُ.</summary>
+    [Fact]
+    public void TheCountServiceIsBuiltHearingItsBranchScope()
+    {
+        var ctor = Assert.Single(typeof(StockCountService).GetConstructors());
+        Assert.Contains(ctor.GetParameters(), p => p.ParameterType == typeof(BranchScopeService));
     }
 
     private async Task<Dictionary<string, (decimal Debit, decimal Credit)>> PostedAsync(
@@ -1223,6 +1343,11 @@ public class HistoricalStockCountTests
         private readonly string _adminConnectionString;
         private readonly string _databaseName;
         private readonly string _connectionString;
+        // الجلسةُ والخزانةُ واحدةٌ لكلِّ خدماتِ اللوحةِ: النطاقُ يُسمَعُ من HttpContext كما
+        // في الإنتاجِ، فلو أُعطِيَ كلُّ بابٍ وصولاً جديداً لأقرأَ كلٌّ منهُ عالَمًا غيرَ
+        // الذي قرَأَهُ صاحبُهُ وصارَ الإثباتُ على نسخةٍ من البابِ لا يفتَحُها أحدٌ.
+        private readonly HttpContextAccessor _http = new();
+        private readonly MemoryCache _cache = new(new MemoryCacheOptions());
         private bool _disposed;
 
         private CountPlate(string admin, string databaseName, string connectionString,
@@ -1279,17 +1404,71 @@ public class HistoricalStockCountTests
         public AppDbContext CreateContext() => new(Options, Secrets);
 
         public BranchScopeService CreateBranches(AppDbContext context) =>
-            new(context, new MemoryCache(new MemoryCacheOptions()), new HttpContextAccessor());
+            new(context, _cache, _http);
 
         public StockService CreateStock(AppDbContext context) => new(context, CreateBranches(context));
 
         public AuditService CreateAudit(AppDbContext context) =>
-            new(context, new HttpContextAccessor(), NullLogger<AuditService>.Instance);
+            new(context, _http, NullLogger<AuditService>.Instance);
 
         public StockCountService CreateCount()
         {
             var context = CreateContext();
-            return new StockCountService(context, CreateAudit(context));
+            return new StockCountService(context, CreateAudit(context), CreateBranches(context));
+        }
+
+        /// <summary>يدٌ تحملُ هويّةَ موظفٍ في مركزٍ: النطاقُ يُسمَعُ من الجلسةِ كما في
+        /// الطلبِ الحقيقيِّ، فالحاجزُ يُختبَرُ حيثُ يعملُ لا حيثُ يُستَحضَرُ.</summary>
+        public void ActAs(int userId, string role)
+        {
+            var identity = new System.Security.Claims.ClaimsIdentity(new[]
+            {
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier,
+                    userId.ToString()),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, $"staff-{userId}"),
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, role),
+            }, "TestAuth");
+            _http.HttpContext = new DefaultHttpContext { User = new System.Security.Claims.ClaimsPrincipal(identity) };
+        }
+
+        /// <summary>بلا جلسةٍ: المالكُ واليدُ النظاميّةُ — النطاقُ مفتوحٌ، والورقةُ تُقرَأُ
+        /// كلَّها. هذا وجهُ القراءةِ القديمُ، ولا يُثبَتُ حاجزٌ إلّا بعدَ إثباتِ ما يترُكُهُ.</summary>
+        public void ClearSession() => _http.HttpContext = null;
+
+        public async Task<int> AddBranchAsync(string code, string name)
+        {
+            await using var context = CreateContext();
+            var branch = new Branch { Code = code, Name = name, IsActive = true, CreatedAt = DateTime.Now };
+            context.Branches.Add(branch);
+            await context.SaveChangesAsync();
+            return branch.Id;
+        }
+
+        public async Task<int> AddWarehouseAsync(string code, string name, int? branchId)
+        {
+            await using var context = CreateContext();
+            var warehouse = new Warehouse
+            {
+                Code = code, Name = name, BranchId = branchId,
+                IsMain = false, IsActive = true, CreatedAt = DateTime.Now,
+            };
+            context.Warehouses.Add(warehouse);
+            await context.SaveChangesAsync();
+            return warehouse.Id;
+        }
+
+        public async Task<int> AddStaffAsync(string username, string role, string scope, int? branchId)
+        {
+            await using var context = CreateContext();
+            var user = new User
+            {
+                Username = username, Password = "not-a-real-hash", FullName = username,
+                Role = role, Status = "Active", BranchScope = scope, BranchId = branchId,
+                CreatedAt = DateTime.Now,
+            };
+            context.Users.Add(user);
+            await context.SaveChangesAsync();
+            return user.Id;
         }
 
         public StockSettlementService CreateSettlement()
@@ -1303,7 +1482,8 @@ public class HistoricalStockCountTests
         /// <summary>بطاقةٌ دخلَتِ الرفَّ باسمِ الاستيرادِ: الطريقُ الشرعيُّ وحدَهُ، لأنَّ صِفراً
         /// يُكتَبُ في ProductStocks بيدِهِ رصيدٌ لا حركةَ لهُ — وهوَ ما تجيءُ الورقةُ
         /// لتكشفَهُ لا لتُعيدَهُ.</summary>
-        public async Task SeedImportedCardAsync(string code, decimal quantity, decimal cost, DateTime asOf)
+        public async Task SeedImportedCardAsync(string code, decimal quantity, decimal cost, DateTime asOf,
+            int? warehouseId = null)
         {
             await using var context = CreateContext();
             var product = new Product
@@ -1316,7 +1496,7 @@ public class HistoricalStockCountTests
             await context.SaveChangesAsync();
 
             product.Quantity = quantity;
-            await CreateStock(context).AlignToAsync(product, null, "Import",
+            await CreateStock(context).AlignToAsync(product, warehouseId, "Import",
                 "رصيدٌ من استيرادِ ShamTechPOS", null, adoptLegacy: false);
             await context.SaveChangesAsync();
 

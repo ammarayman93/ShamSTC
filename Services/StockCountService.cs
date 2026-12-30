@@ -22,11 +22,37 @@ namespace ISPSystem.Services
 
         private readonly AppDbContext _context;
         private readonly AuditService _audit;
+        private readonly BranchScopeService _branches;
 
-        public StockCountService(AppDbContext context, AuditService audit)
+        public StockCountService(AppDbContext context, AuditService audit, BranchScopeService branches)
         {
             _context = context;
             _audit = audit;
+            _branches = branches;
+        }
+
+        /// <summary>
+        /// الرفوفُ التي يقرَأُها هذا النطاقُ: null تعني لا تضييقَ، فيبقى المالكُ واليدُ
+        /// النظاميّةُ تقرأَانِ الدفترَ كلَّهُ كما كانَ. رفٌّ لا مركزَ لهُ رفٌّ للشركةِ
+        /// كلِّها، فلا يُنزَعُ من عاملٍ لأنَّهُ لم يُنسَبْ إلى أحدٍ.
+        /// </summary>
+        private async Task<HashSet<int>?> VisibleWarehouseIdsAsync(BranchScope scope)
+        {
+            var ids = await _branches.VisibleWarehouseIdsAsync(scope);
+            return ids == null ? null : ids.ToHashSet();
+        }
+
+        /// <summary>
+        /// الحارسُ يُسمّي الرفَّ الذي رُفِضَ: «مستودعُ «الرئيسي» ليسَ ضمنَ مراكزِك» جملةٌ
+        /// يعرفُ قارئُها أيَّ رفٍّ عنى، لا رقمُ صفٍّ في صفحةِ خطأٍ. الورقةُ لا تُقرَأُ ولا
+        /// تُوقَّعُ ولا تُنسَبُ على رفٍّ خارجَ النطاقِ — القراءةُ هنا تسريبٌ كما الكتابةُ.
+        /// </summary>
+        private async Task EnsureWarehouseVisibleAsync(BranchScope scope, int warehouseId, string what)
+        {
+            if (scope == null || scope.Unrestricted) return;
+            var branchId = await _context.Warehouses.AsNoTracking()
+                .Where(w => w.Id == warehouseId).Select(w => w.BranchId).FirstOrDefaultAsync();
+            _branches.EnsureAssetVisible(scope, branchId, what);
         }
 
         /// <summary>
@@ -36,6 +62,11 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<StockCountDraftDto> AnalyzeBaselineAsync(DateTime countDate, string sourceReference)
         {
+            // النطاقُ يُقرَأُ قبلَ الدفترِ: ورقةٌ تُعرِضُ رفوفَ فرعٍ آخرَ تسريبٌ قبلَ أن تكونَ
+            // خطؤُ كتابةٍ، ومن وقَّعَها ظنَّنَ في الميزانِ عدًّا لم يقفْ عليهِ صاحبُهُ.
+            var scope = await _branches.CurrentAsync();
+            var visible = await VisibleWarehouseIdsAsync(scope);
+
             // قراءةٌ واحدةٌ للسجلِّ ثمَّ تجميعٌ في الذاكرةِ: سؤالُ كلِّ مجموعةٍ على حدةٍ كانَ
             // مئتي استعلامٍ في شاشةٍ تُفتَحُ للمراجعةِ لا للكتابةِ.
             var ledger = (await _context.MaterialMovements.AsNoTracking()
@@ -45,6 +76,9 @@ namespace ISPSystem.Services
                 .ToLookup(m => (m.ProductId, m.WarehouseId));
 
             var shelfRows = await _context.ProductStocks.AsNoTracking().ToListAsync();
+            if (visible != null)
+                shelfRows = shelfRows.Where(s => visible.Contains(s.WarehouseId)).ToList();
+
             var products = await _context.Products.AsNoTracking()
                 .ToDictionaryAsync(p => p.Id, p => p);
             var warehouses = await _context.Warehouses.AsNoTracking()
@@ -61,6 +95,7 @@ namespace ISPSystem.Services
                 .OrderBy(x => x.key.ProductId))
             {
                 if (!products.TryGetValue(group.key.ProductId, out var product)) continue;
+                if (visible != null && !visible.Contains(group.key.WarehouseId)) continue;
 
                 var origins = group.rows.Where(m => m.ReferenceType == ImportReference).ToList();
                 var counted = SignedSum(origins.Select(m => (m.Direction, m.Quantity)));
@@ -223,10 +258,15 @@ namespace ISPSystem.Services
             // فعلاً. والفارقُ بينَهما حركةُ صادرٍ كاملةٌ في الدفترِ، فلا يُقرَّرُ بخلوِّ خانةٍ.
             var seen = new HashSet<(int, int)>();
             var uncounted = 0;
+            var scope = await _branches.CurrentAsync();
             foreach (var line in draft.Lines)
             {
                 if (!seen.Add((line.ProductId, line.WarehouseId)))
                     throw new Exception("سطرانِ لمادةٍ واحدةٍ في رفٍّ واحدٍ: رصيدٌ يُعتمَدُ مرّتينِ في ورقةٍ واحدةٍ.");
+                // الرفُّ خارجَ النطاقِ لا يُوقَّعُ عليهِ ولا يُبلَغُ عنهُ «لا حركةَ استيرادٍ»:
+                // الحارسُ يُسمّي السببَ، والمنفَذُ يردُّهُ 403 لا طلبًا مرفوضًا.
+                await EnsureWarehouseVisibleAsync(scope, line.WarehouseId,
+                    $"مستودعُ السطرِ «{line.Name}»");
                 if (!byKey.TryGetValue((line.ProductId, line.WarehouseId), out var origin))
                     throw new Exception($"لا حركةَ استيرادٍ لـ«{line.Name}» في هذا الرفِّ تُنسَبُ إليهِ الورقةُ — " +
                         "رصيدٌ لا مصدرَ لهُ لا يُعتمَدُ.");
@@ -304,6 +344,13 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync(d => d.Id == documentId);
             if (document == null) throw new Exception("لا ورقةَ جردٍ بهذا الرقمِ.");
 
+            // فكُّ النسبةِ كتابةٌ في دفترِ فرعٍ: من لا يقرَأُ رفَّ السطرِ لا يردُّ نسبتَهُ،
+            // وإلا كانَ الحجابُ في القراءةِ وبابٌ مفتوحٌ في التراجعِ.
+            var scope = await _branches.CurrentAsync();
+            foreach (var warehouseId in document.Lines.Select(l => l.WarehouseId).Distinct())
+                await EnsureWarehouseVisibleAsync(scope, warehouseId,
+                    $"مستودعُ سطرٍ في ورقةِ الجردِ {document.DocumentNumber}");
+
             var lineIds = document.Lines.Select(l => l.Id).ToList();
             var movements = await _context.MaterialMovements
                 .Where(m => m.ReferenceType == ImportReference && m.ReferenceId == documentId
@@ -334,6 +381,11 @@ namespace ISPSystem.Services
         {
             var openingCut = asOfDate.Date.AddDays(1);
             var end = (toDate ?? DateTime.Today).Date.AddDays(1);
+
+            // سؤالُ الرصيدِ دفترٌ كاملٌ بحركاتِهِ لا رقمٌ وحدهُ: رفٌّ خارجَ النطاقِ يُعرَضُ
+            // مسارُهُ كلُّهُ، فالقراءةُ هنا تسريبٌ كما الكتابةُ هناك.
+            await EnsureWarehouseVisibleAsync(await _branches.CurrentAsync(), warehouseId,
+                "المستودعُ المطلوبُ");
 
             // يومُ العدِّ داخلُ الرصيدِ الافتتاحيِّ لا داخلَ ما بعدَهُ: من عدَّ عشراً مساءَ
             // 18/11 ثمَّ عدَّها يوماً «دخولٌ» بنى الرفَّ مرّتينِ في صفحةٍ واحدةٍ.
@@ -391,9 +443,15 @@ namespace ISPSystem.Services
         /// تُنتِجُها، أو بطاقةٌ بلا ثمنٍ. الورقةُ لا تُجيبُ عنهُ، والمسردُ يجمعُهُ.</summary>
         public async Task<List<StockCostGapDto>> GetCostGapsAsync()
         {
+            var scope = await _branches.CurrentAsync();
+            var visible = await VisibleWarehouseIdsAsync(scope);
+
             var stocks = await _context.ProductStocks.AsNoTracking()
                 .Where(s => s.Quantity != 0)
                 .ToListAsync();
+            if (visible != null)
+                stocks = stocks.Where(s => visible.Contains(s.WarehouseId)).ToList();
+
             var products = await _context.Products.AsNoTracking()
                 .Where(p => p.CostPrice == 0m)
                 .ToDictionaryAsync(p => p.Id, p => p);
