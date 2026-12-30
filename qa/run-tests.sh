@@ -109,6 +109,9 @@ case "$tier" in
     ;;
   all)
     start_isolated
+    # «all» بلا فلترٍ، لكنَّ حارسَ الطبقاتِ يقرَأُ tiers.json: تسويةٌ قديمةٌ تُحمِرُ السلّمَ
+    # بلا عيبٍ في الشيفرةِ — وهوَ ما فعلَهُ هذا الفرعُ حتى 2026-12-30.
+    census_fresh
     run_backend "all" ""
     ( cd "$ROOT/frontend" && npm run test -- --run ) 2>&1 | tee "$LOGS/frontend-$ts.log"
     ;;
