@@ -48,7 +48,10 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        // م٦ من #422: كانتِ القائمةُ تسمّي ثلاثَ أيدٍ «Admin,Accountant,Employee»، وهيَ
+        // أيدٍ الفاتورةِ لا يدُ السطرِ وحدَهُ: «purchases.manage» على بابِ التعديلِ كانَ
+        // أضيقَ منهُا، فاسمٌ مستقلٌّ يُبقي التوسيعَ عندَ الحدِّ الذي رسمَهُ النصُّ.
+        [HasPermission("purchases.invoice.create")]
         public async Task<IActionResult> Create([FromBody] CreatePurchaseInvoiceDto dto)
         {
             try

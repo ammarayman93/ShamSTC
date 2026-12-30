@@ -129,10 +129,16 @@ public sealed class BellPermissionTests : IAsyncLifetime
     /// <summary>
     /// من يقرَعُ الجرسَ الآنَ: خمسةُ قوالبَ، والإدارةُ سادسٌ بالتجاوزِ. لا سادسَ في
     /// المنحِ ولا رابعَ في القوالبِ — و«موظفُ المبيعاتِ» لا يأخذُ من الكتالوجِ غيرَ
-    /// الجرسِ واستثناءٍ واحدٍ مسجَّلٍ هو «subscriptions.create»، لأنَّ القائمةَ النصيَّةَ
+    /// الجرسِ واستثناءينِ مسجَّلَينِ: «subscriptions.create» لأنَّ القائمةَ النصيَّةَ
     /// التي حوَّلَها الحاجزُ سمَّتْهُ صراحةً «Admin,Support,SalesPerson,Employee» (سطرُ
-    /// «SubscriptionsController.Create» في سجلِّ التحويلِ). لا اللوحةَ ولا دفتراً ولا
-    /// باباً ثالثاً: سطرٌ رابعٌ في يدِهِ يُلزِمُ صاحبَهُ أن يُسمِّيَ البابَ هنا.
+    /// «SubscriptionsController.Create» في سجلِّ التحويلِ)، و«sales.create» من م٦ من
+    /// #422 لأنَّ بابَ البيعِ نفسِهِ كانَ نصُّهُ «Admin,Accountant,SalesPerson,Employee»
+    /// (سطرُ «SalesController.Sell») — فالحارسُ الذي يسمّي يُلزِمُ صاحِبَ البابِ أن
+    /// يُسمِّيَ هنا. المنحُ حفظُ يدٍ كانتْ داخلَ البابِ لا فتحُ بابٍ: من كانَ يقرعُ
+    /// البيعَ يقرعُهُ، ولا واحدُ من هذينِ السطرَينِ يفتحُ ما لم يكنْ مفتوحاً.
+    /// أمَّا «sales.invoice.create» فليس في يدِهِ: قائمةُ بابِ فاتورةِ البيعِ لم تسمِّ
+    /// موظفَ المبيعاتِ قطُّ، وسطرُ هذا المنعِ أدنى، لأنَّ الفرقَ بينَ البابَينِ قرارٌ
+    /// لا زخرفٌ.
     /// </summary>
     [MySqlFact]
     public async Task Grants_AreExactlyTheApprovedRoles_AndSalesPersonHoldsTheBellAndTheNamedDoor()
@@ -145,9 +151,10 @@ public sealed class BellPermissionTests : IAsyncLifetime
 
         var salesCodes = await CodesOfAsync(db, "SalesPerson");
         Assert.Equal(
-            new[] { BellCode, "subscriptions.create" }.OrderBy(c => c, StringComparer.Ordinal),
+            new[] { BellCode, "subscriptions.create", "sales.create" }.OrderBy(c => c, StringComparer.Ordinal),
             salesCodes.OrderBy(c => c, StringComparer.Ordinal));
         Assert.DoesNotContain(PageCode, salesCodes, StringComparer.Ordinal);
+        Assert.DoesNotContain("sales.invoice.create", salesCodes, StringComparer.Ordinal);
     }
 
     /// <summary>

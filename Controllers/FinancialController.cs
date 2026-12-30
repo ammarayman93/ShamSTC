@@ -375,9 +375,11 @@ namespace ISPSystem.backend.Controllers
             }
         }
 
-        // ❌ إلغاء وحذف سند صرف (صلاحية Admin فقط لحماية الميزانية)
+        // ❌ إلغاء وحذف سند صرف (لا يقرؤه إلا الإدارة: رمزٌ بلا قالب)
         [HttpDelete("expense/{id}")]
-        [Authorize(Roles = "Admin")]
+        // البابُ أضيقُ من «expenses.manage» الذي يقرَأُهُ المحاسبُ على بابِ المصاريفِ:
+        // كانَ نصُّهُ «Admin» وحدَهُ، فاسمٌ لا يُمنحُ لأحدٍ يُبقيهِ على يدها.
+        [HasPermission("expenses.voucher.delete")]
         public async Task<IActionResult> DeleteExpense(int id)
         {
             if (!await _expenses.Delete(id))

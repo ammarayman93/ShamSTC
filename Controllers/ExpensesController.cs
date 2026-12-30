@@ -105,7 +105,10 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        // م٦ من #422: كانَ النصُّ يسمّي ثلاثَ أيدٍ «Admin,Accountant,Employee»، وهيَ أيدٍ
+        // أوسعَ بيدٍ واحدةٍ من بابِ الماليةِ الذي يقرَأُ «expenses.create» — فاسمٌ مستقلٌّ
+        // لا يُسرِبُ يدَ النافذةِ إلى البابِ الضيّقِ ولا العكسَ.
+        [HasPermission("expenses.voucher.create")]
         public async Task<IActionResult> Add([FromBody] CreateExpenseDto dto)
         {
             try

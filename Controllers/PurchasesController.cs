@@ -44,7 +44,10 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        // الشراءُ من النافذةِ غيرُ إدارةِ دفترِ المشترياتِ: قائمةُ هذا البابِ كانتْ
+        // «Admin,Accountant,Employee» وقائمةُ البابِ التاليِ «Admin,Accountant»، فلو
+        // قرأَ البابانِ اسمًا واحدًا لانفتحَ الدفترُ ليدٍ لم تسمِّها قائمةُهُ.
+        [HasPermission("purchases.create")]
         public async Task<IActionResult> Create([FromBody] CreatePurchaseDto dto)
         {
             try

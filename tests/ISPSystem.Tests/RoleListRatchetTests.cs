@@ -118,22 +118,29 @@ public sealed class RoleListRatchetTests
     /// «Warehouses/GetAll» لأنَّ «warehouses.view» في «CatalogOnlyRegister» بقرارِ المالكِ.
     /// الأشكالُ اثنا عشرَ عضويَّتُها لم تتغيّرْ، لكنَّ عدَّها نزلَ: «Admin» ٢٥ ← ٢٢،
     /// و«Admin,Accountant,Employee» ٦ ← ٤، و«Admin,Accountant» ٥ ← ٢.
+    ///
+    /// ثمَّ م٦ من #422 (٢٠٢٦-١٢-٣٠): سبعةُ أبوابٍ للمالِ — سندُ صرفٍ من صفحةِ
+    /// المصاريفِ، وحذفُ سندٍ من سجلِّ الماليةِ، وقلعُ حسابٍ من الشجرةِ، وتسجيلُ شراءٍ
+    /// وفاتورَةُ شراءٍ، وتسجيلُ بيعٍ وفاتورَةُ بيعٍ. أربعةٌ من سبعةٍ نصُّها
+    /// «Admin,Accountant,Employee» وخامسٌ «Admin,Accountant,SalesPerson,Employee»
+    /// وبابانِ «Admin» وحدَهُما، فخمسةُ منحٍ للمحاسبِ ومثلُها للنافذةِ وواحدةٌ
+    /// لموظفِ المبيعاتِ (١٣٦ ← ١٤٧) ورمزانِ لا قالبَ لهُا. اثنتانِ وثلاثونَ قائمةً
+    /// في ستةٍ وعشرينَ ملفًا (خرجتْ سبعةُ ملفاتٍ من الجدولِ كلُّها). والأشكالُ عشرةٌ لا اثنا عشرَ: «Admin,Accountant,Employee» سقطَ
+    /// بانتقالِ آخرِ أربعِ قوائمَ منهُ، و«Admin,Accountant,SalesPerson,Employee» سقطَ
+    /// ببيعِ النافذةِ — عضويَّتُهُما خرجَتْ لا عدُّهُما، لأنَّ الشكلَ الذي لا قائمةَ فيهِ
+    /// لا يُبطِلُ شرطَ العضويةِ لكنَّهُ يُغني عن حملِهِ.
     /// </summary>
-    private const int LiteralRoleListsTotal = 39;
+    private const int LiteralRoleListsTotal = 32;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
         ["ClientsController.cs"] = 3,
-        ["FinancialController.cs"] = 1,
-        ["ExpensesController.cs"] = 1,
-        ["AccountsController.cs"] = 1,
-        // م٥: أبوابُ الموادِ والمنتجاتِ الثمانيةُ صارتْ رموزًا، فلم تبقَ في ملفيهِما
-        // قائمةٌ، وبقيتْ في المستودعاتِ قائمةُ «GetAll» وحدَها.
+        // م٦: سبعةُ أبوابٍ للمالِ صارتْ رموزًا، فخرجَ أصحابُها السبعةُ من الجدولِ كلُّهُم.
+        // لم يبقَ في المستودعاتِ إلا قائمةُ «GetAll» لأنَّ «warehouses.view» في
+        // «CatalogOnlyRegister» بقرارِ المالكِ.
         ["WarehousesController.cs"] = 1,
         ["SubscriptionsController.cs"] = 2,
-        ["SalesInvoicesController.cs"] = 1,
-        ["PurchaseInvoicesController.cs"] = 1,
         ["PermissionsController.cs"] = 2,
         ["PaymentsController.cs"] = 1,
         ["InvoicesController.cs"] = 2,
@@ -146,11 +153,9 @@ public sealed class RoleListRatchetTests
         ["SubscriberImportController.cs"] = 1,
         ["SecretsController.cs"] = 1,
         ["SchemaStatusController.cs"] = 1,
-        ["SalesController.cs"] = 1,
         ["ResellersController.cs"] = 1,
         ["ReportsController.cs"] = 1,
         ["QuotationsController.cs"] = 1,
-        ["PurchasesController.cs"] = 1,
         ["PtpLinksController.cs"] = 1,
         ["PlansController.cs"] = 1,
         ["NetworkInventoryController.cs"] = 1,
@@ -162,25 +167,25 @@ public sealed class RoleListRatchetTests
     };
 
     /// <summary>
-    /// الأشكالُ اثنا عشرَ التي بقيتْ في الشجرةِ بعدَ الطورِ ٥: كانت أربعةَ عشرَ، فسقطَ منها
-    /// «Admin,Support,SalesPerson,Employee» لأنَّ بابَ الاشتراكِ الذي كانَ يسمّيها تحوَّلَ إلى
+    /// الأشكالُ عشرةٌ التي بقيتْ في الشجرةِ بعدَ م٦ من #422: كانت أربعةَ عشرَ في الطورِ ٥،
+    /// فسقطَ منها «Admin,Support,SalesPerson,Employee» لأنَّ بابَ الاشتراكِ الذي كانَ يسمّيها تحوَّلَ إلى
     /// رمزٍ، وسقطَ «Admin,Support,Employee» لأنَّ التعليقَ والتفعيلَ تحوَّلا معًا (التعليقُ
     /// برمزَيْنِ لأنَّ حاملَيِ الرمزِ وحدَهُ ليسا أصحابَ البابِ، والتفصيلُ في السجلِّ).
     /// القائمةُ مغلقةٌ بالعضويةِ لا بالعدِّ: شكلٌ جديدٌ ولو كانَ أقصرَ يُسألُ عنهُ صاحبُهُ،
-    /// لا عن عددِ الأسطرِ.
+    /// لا عن عددِ الأسطرِ. والسقوطُ بالعدِّ لا يُلزِمُ بحذفِ العضويةِ — لكنَّ م٦ أخرجَتْ
+    /// شكلَينِ استنفدَتْ قائمتَهُما كلَّهُما («Admin,Accountant,Employee» أربعٌ و
+    /// «Admin,Accountant,SalesPerson,Employee» واحدةٌ)، فالبقيَةُ في الشجرةِ صفرٌ.
     /// </summary>
     private static readonly HashSet<string> KnownRoleListShapes = new(StringComparer.Ordinal)
     {
         "Admin",
         "Admin,Accountant",
-        "Admin,Accountant,Employee",
         "Admin,Support",
         "Admin,Employee",
         "Admin,Technician",
         "Admin,Accountant,Support,Employee,Client",
         "Admin,Support,Accountant",
         "Admin,Employee,Support,Technician",
-        "Admin,Accountant,SalesPerson,Employee",
         "Admin,Accountant,Employee,Support",
         "Admin,Accountant,Employee,SalesPerson,Support",
     };
@@ -199,7 +204,13 @@ public sealed class RoleListRatchetTests
             if (n > 0) live[Path.GetFileName(file)] = n;
         }
 
-        Assert.True(live.Count > 30, $"لم تُقرأِ المتحكِّماتُ كما يُفترضُ ({live.Count} ملفًا فيه قوائمَ).");
+        // حارسُ قراءةٍ لا عقدُ عدٍّ: غرضُهُ أن يُثبِتَ أنَّ المسحَ قرأَ المجلدَ كلَّهُ، لا أن
+        // يُجمِّدَ عددَ الملفاتِ — فعددُها هو بالضبطِ ما ينزِلُ في كلِّ موجةٍ من #422، ورقمٌ
+        // ثابتٌ كانَ ينكسرُ لأنَّهُ يقفُ في وجهِ هدفِ العملِ نفسِهِ. الصارمُ هنا أدنى: ملفٌّ
+        // ناقصٌ من المسحِ يُخالِفُ جدولَ الأساسِ، والجدولُ نفسُهُ مقيسٌ سطرًا سطرًا على الشجرةِ
+        // في السطرِ التاليِ، فلا رخاءَ في هذا الشرطِ لم يكنْ موجودًا قبلَهُ.
+        Assert.True(live.Count >= LiteralRoleListsPerFile.Count,
+            $"لم تُقرأِ المتحكِّماتُ كما يُفترضُ ({live.Count} ملفًا فيه قوائمَ، والجدولُ {LiteralRoleListsPerFile.Count}).");
 
         var drift = live
             .Where(kv => LiteralRoleListsPerFile.GetValueOrDefault(kv.Key) != kv.Value)
@@ -352,8 +363,9 @@ public sealed class RoleListRatchetTests
     private static readonly string[] ApprovedTemplates = { "Employee", "Support", "Accountant", "Technician", "SalesPerson" };
 
     /// <summary>
-    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٣٦ منحةً). الزيادةُ اتساعٌ، والنزولُ قرارٌ
-    /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ ثمانيةُ أسطرٍ لا تاسعَ لها، كلُّها توليدٌ يقابلُ قائمةً
+    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٤٧ منحةً). الزيادةُ اتساعٌ، والنزولُ قرارٌ
+    /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ يومَ الطورِ ٥ كانَ ثمانيةَ أسطرٍ لا تاسعَ لها، كلُّها
+    /// توليدٌ يقابلُ قائمةً
     /// نصيَّةً سقَطَتْ: «quotations.manage» للموظفِ و«settlements.manage» للمحاسبِ و
     /// «subscriptions.create» للدعمِ ولموظفِ المبيعاتِ و«subscriptions.edit» للدعمِ، ثمَّ
     /// الدفعةُ الرابعةُ: «mikrotik.subscriber.manage» للدعمِ و«expenses.manage» و«stock.adjust»
@@ -374,14 +386,20 @@ public sealed class RoleListRatchetTests
     /// المادةِ والمنتجِ وتعديلُهما؛ والاثنتانِ للموظفِ إنشاءُ المادةِ وإنشاءُ المنتجِ فقط،
     /// لأنَّ قائمتَيْ التعديلِ لم تسمّياهُ. وحذفُ الثلاثةِ لم ينلْهُ أحدٌ لأنَّ أبوابَها
     /// كانتْ «Admin» وحدَها. لا رقمَ هنا يُخمَّنُ: يقيسُهُ «qa/seed-digest.py».
+    /// ثمَّ م٦ من #422 (٢٠٢٦-١٢-٣٠): ١٣٦ ← ١٤٧ سطرًا — المحاسبُ ٥٨ ← ٦٣ والموظفُ ٣٧ ← ٤٢
+    /// وموظفُ المبيعاتِ ٢ ← ٣. خمسةُ أسطرٍ لهما مشتركةٌ (بيعٌ وفاتورةُ بيعٍ وشراءٌ
+    /// وفاتورةُ شراءٍ وسندُ صرفٍ) لأنَّ قوائمَ أبوابِها الخمسِ سمَّتِ الاثنيْنِ معًا،
+    /// والسادسُ لموظفِ المبيعاتِ هو «sales.create» لأنَّ بيعَ النافذةِ كانَ النصُّ فيهِ
+    /// يسمّيهِ — ولا فاتورتَهُ ولا دفترَ المشترياتِ لأنَّهُ لم يكنْ في قائمتِهِما. وبابا
+    /// الحذفِ («accounts.delete» و«expenses.voucher.delete») لا قالبَ لهما.
     /// </summary>
     internal static readonly Dictionary<string, int> GrantCountBaseline = new(StringComparer.Ordinal)
     {
-        ["Employee"] = 37,
+        ["Employee"] = 42,
         ["Support"] = 32,
-        ["Accountant"] = 58,
+        ["Accountant"] = 63,
         ["Technician"] = 7,
-        ["SalesPerson"] = 2,
+        ["SalesPerson"] = 3,
     };
 
     /// <summary>مجموعُ أسطرِ المنحِ في القوالبِ الخمسةِ — الرقمُ الذي تتجمَّدُ عليهِ البصمةُ.</summary>
@@ -661,20 +679,38 @@ public sealed class RoleListRatchetTests
         new("ProductsController.cs", "method:Update", "Admin,Accountant", "products.update"),
         new("ProductsController.cs", "method:Delete", "Admin", "products.delete"),
         new("WarehousesController.cs", "method:Delete", "Admin", "warehouses.delete"),
+
+        // ===== م٦ من #422 (٢٠٢٦-١٢-٣٠): سبعةُ أبوابٍ للمالِ في الدفاترِ =====
+        //
+        // خمسةٌ منها كانتْ تسمّي النافذةَ مع المحاسبِ («Admin,Accountant,Employee» أربعٌ،
+        // و«Admin,Accountant,SalesPerson,Employee» واحدةٌ لمبيعِ النافذةِ) فخمسةُ رموزٍ
+        // تُمنَحُ حيثُ سمَّى النصُّ. وبابانِ كانا «Admin» وحدَهُما — حذفُ سندٍ من سجلِّ
+        // الماليةِ أضيقَ من «expenses.manage» الذي يقرَأُهُ المحاسبُ على بابِ المصاريفِ،
+        // وقلعُ عقدةٍ من الشجرةِ أضيقُ من «accounts.manage» — فرمزَاهُ بلا قالبٍ،
+        // ودمجُ أيِّهما في رمزِ التعديلِ اتساعٌ منعَهُ المالكُ.
+        new("ExpensesController.cs", "method:Add", "Admin,Accountant,Employee", "expenses.voucher.create"),
+        new("FinancialController.cs", "method:DeleteExpense", "Admin", "expenses.voucher.delete"),
+        new("AccountsController.cs", "method:Delete", "Admin", "accounts.delete"),
+        new("PurchaseInvoicesController.cs", "method:Create", "Admin,Accountant,Employee", "purchases.invoice.create"),
+        new("PurchasesController.cs", "method:Create", "Admin,Accountant,Employee", "purchases.create"),
+        new("SalesInvoicesController.cs", "method:Create", "Admin,Accountant,Employee", "sales.invoice.create"),
+        new("SalesController.cs", "method:Sell", "Admin,Accountant,SalesPerson,Employee", "sales.create"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheNinetySevenApprovedDoors()
+    public void ConversionLedger_IsTheOneHundredFourApprovedDoors()
     {
-        Assert.Equal(97, LedgerDoors.Length);
+        Assert.Equal(104, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
-                "accounts.manage", "backup.manage", "branches.manage", "cashboxes.manage",
+                "accounts.delete", "accounts.manage", "backup.manage", "branches.manage",
+                "cashboxes.manage",
                 "clients.activate", "clients.branch.assign", "clients.create", "clients.delete",
                 "clients.delete.permanent", "clients.identifiers.view", "clients.merge",
                 "clients.password.issue", "clients.password.set", "clients.subscription.dates",
                 "clients.suspend", "expenses.create", "expenses.manage",
+                "expenses.voucher.create", "expenses.voucher.delete",
                 "invoices.create", "invoices.pay",
                 "materials.create", "materials.delete", "materials.import",
                 "materials.update",
@@ -686,11 +722,13 @@ public sealed class RoleListRatchetTests
                 "mikrotik.profile.save", "mikrotik.subscriber.delete", "mikrotik.subscriber.manage",
                 "payments.view", "plans.manage",
                 "products.create", "products.delete", "products.update",
-                "purchases.manage", "quotations.manage",
+                "purchases.create", "purchases.invoice.create", "purchases.manage",
+                "quotations.manage",
                 "radius.auth.probe", "radius.connection.test", "radius.policy.apply", "radius.policy.view",
                 "radius.reconcile.apply", "radius.reconcile.view", "radius.stale.close", "radius.stale.view",
                 "reports.view",
-                "sales.manage", "settlements.manage", "stock.adjust", "stock.reconcile", "stock.transfer",
+                "sales.create", "sales.invoice.create", "sales.manage",
+                "settlements.manage", "stock.adjust", "stock.reconcile", "stock.transfer",
                 "subscriptions.create", "subscriptions.edit", "warehouses.delete", "warehouses.manage",
             },
             LedgerDoors.SelectMany(d => d.Codes).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray());

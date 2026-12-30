@@ -299,12 +299,30 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // كانت «Admin,Accountant» تسمّي المحاسبَ على البابَينِ، والرمزُ يقرُّ لهُ
                 // بما كانَ لهُ نصًّا ولا يزيدهُ بابًا.
                 P("expenses.manage", "تعديل المصاريف وحذفها", "accounting"),
+                // م٦ من #422: للنافذةِ بابانِ يكتبانِ السندَ الواحدَ — «POST /api/expenses»
+                // يسمّي الموظفَ نصًّا و«POST /api/financial/expense» لا يسمّيه، فرمزٌ
+                // واحدٌ لهُما كانَ يَدفَعُ يدَ الشاشةِ إلى بابٍ لم تسمِّها قائمتُهُ.
+                // وحذفُ سندِ الماليةِ كانَ «Admin» وحدَهُ أضيقَ من «expenses.manage»،
+                // فورثَ اسمَهُ ولا قالبَ يحمِلُهُ لأنَّ لا يدَ كانتْ لهُ سواهُ.
+                P("expenses.voucher.create", "تسجيل سند صرف من صفحة المصاريف", "accounting"),
+                P("expenses.voucher.delete", "حذف سند الصرف من سجل المالية", "accounting"),
                 P("sales.view", "عرض المبيعات", "accounting"),
                 P("sales.manage", "إدارة المبيعات", "accounting"),
+                // البيعُ من النافذةِ غيرُ الفاتورةِ من الدفترِ: قائمةُ «sell» كانتْ
+                // أوسعَ بيدِ موظفِ المبيعاتِ، وقائمةُ الفاتورةِ لا تسمّيه، فلا يُدمجُ
+                // اسمٌ واحدٌ يفتحُ للفاتورةِ بابًا كانَ مقفولاً عليها.
+                P("sales.create", "تسجيل عملية بيع", "accounting"),
+                P("sales.invoice.create", "إنشاء فاتورة مبيعات", "accounting"),
                 P("purchases.view", "عرض المشتريات", "accounting"),
                 P("purchases.manage", "إدارة المشتريات", "accounting"),
+                P("purchases.create", "تسجيل عملية شراء", "accounting"),
+                P("purchases.invoice.create", "إنشاء فاتورة مشتريات", "accounting"),
                 P("accounts.view", "عرض شجرة الحسابات", "accounting"),
                 P("accounts.manage", "إدارة الحسابات", "accounting"),
+                // الشجرةُ يحرّكُها المحاسبُ، لكنَّ قلعَ عقدةٍ منها يتركُ أثرَهُ في كلِّ
+                // قيدٍ جرى عليها: كانَ نصُّ البابِ «Admin» وحدَهُ، والاسمُ الجديدُ لا
+                // يُمنحُ لأحدٍ كيلا يصيرَ الحذفُ بيدِ من يملكُ التعديلَ.
+                P("accounts.delete", "حذف حساب من شجرة الحسابات", "accounting"),
                 P("reports.view", "عرض التقارير", "accounting"),
                 P("reports.financial", "التقارير المالية", "accounting"),
 
@@ -428,6 +446,11 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // «Admin,Accountant,Employee» فصارَ الرمزُ حارسَهُ، والمنحُ هنا تكافؤٌ
                 // لا هديّةٌ — من كانَ يقرعُ البابَ يقرعُهُ، ولا بابٌ انفتحَ لهُ جديدًا.
                 "quotations.manage",
+                // م٦ من #422: خمسةُ أسطرٍ كانَ نصُّ أبوابِها يسمّي الموظفَ حرفيًّا —
+                // بيعٌ من النافذةِ وفاتورةُ بيعٍ، وشراءٌ وفاتورةُ شراءٍ، وسندُ صرفٍ من
+                // صفحةِ المصاريفِ. ولا حذفُ سندٍ هنا ولا قلعُ حسابٍ: كانا «Admin» وحدَهما.
+                "sales.create", "sales.invoice.create",
+                "purchases.create", "purchases.invoice.create", "expenses.voucher.create",
                 // من يقبض في النافذة يردّ عهدتَه في نهاية اليوم؛ والتصفيةُ لا تفتح
                 // صندوقاً ولا تُصادق على عهدة زميل — ذلك للمشرف.
                 "cashboxes.settle",
@@ -487,6 +510,12 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "expenses.view", "expenses.create", "expenses.manage",
                 "sales.view", "sales.manage",
                 "purchases.view", "purchases.manage",
+                // م٦ من #422: خمسُ منحٍ لخمسةِ أبوابٍ كانَ نصُّها يسمّي المحاسبَ مع
+                // النافذةِ — بيعٌ وفاتورةُ بيعٍ، وشراءٌ وفاتورةُ شراءٍ، وسندُ صرفٍ.
+                // ولا الحذفانِ هنا: بابُا «accounts.delete» و«expenses.voucher.delete»
+                // كانا «Admin» وحدَهُما، ومنحُهُما اتساعٌ لم يطلبْهُ نصٌّ.
+                "sales.create", "sales.invoice.create",
+                "purchases.create", "purchases.invoice.create", "expenses.voucher.create",
                 "warehouses.view", "warehouses.manage",
                 // التسويةُ اليدويةُ والتراجعُ عن التحويلِ كانا نصَّ «Admin,Accountant»،
                 // فالمنحُ هنا يقرُّ بما كانَ ولا يفتحُ للمحاسبِ ميزانَ الترميمِ.
@@ -530,14 +559,18 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
             ["Technician"] = new[] { "dashboard.notifications", "network.monitor", "radio.view", "radio.manage", "radio.alerts", "ptp.view", "ptp.manage" },
             // بقيةُ قائمةِ الأدوارِ النصّيةِ القديمةِ: «موظفُ المبيعاتِ» يقرَعُ لهُ الجرسُ
             // في الشريطِ منذُ كانَ الحاجزُ أسماءً، ولا قالبَ لهُ في الكتالوجِ. المنحُ هنا
-            // مقصودٌ لا توليدٌ: الجرسُ وحدَهُ — لا اللوحةُ ولا دفترٌ ولا عمودُ مالٍ —
-            // لأنَّ تحويلَ الحاجزِ إلى رمزٍ يجبُ أن يُبقيَ اليدَ التي تمرُّ اليومَ هي هي،
-            // ولا يفتحَ لها باباً لم تكن تعرفُ أنهُ مفتوحٌ.
+            // مقصودٌ لا توليدٌ: الجرسُ ثمَّ الاستثناءانِ المسجَّلانِ بعدَهُ، ولا لوحةَ ولا
+            // دفترَ ولا عمودَ مالٍ — لأنَّ تحويلَ الحاجزِ إلى رمزٍ يجبُ أن يُبقيَ اليدَ التي
+            // تمرُّ اليومَ هي هي، ولا يفتحَ لها باباً لم تكن تعرفُ أنهُ مفتوحٌ.
             // الاستثناءُ الثانيُّ مسجَّلٌ لا مُستنبَطٌ: بابُ «POST /api/subscriptions» كانَ
             // نصَّهُ «Admin,Support,SalesPerson,Employee» يسمّي موظفَ المبيعاتِ صراحةً،
             // فمنعُ الرمزِ عنهُ يُخرِجُ يداً كانتْ داخلَةً. لا منحَ لهُ على قالبٍ ولا على
             // بابٍ لم يسمِّهِ، ولا على «subscriptions.edit» لأنَّهُ لم يكنْ في قائمتِهِ.
-            ["SalesPerson"] = new[] { "dashboard.notifications", "subscriptions.create" },
+            // والسطرُ الثالثُ من م٦: بابُ «POST /api/sales/sell» كانَ نصُّهُ يسمّيهِ كما
+            // سمَّى سبقَهُ، فورثَ «sales.create» — وأمَّا «sales.invoice.create» فلم يكنْ
+            // في قائمتِهِ نصٌّ يسمّيه فلا يُمنَحُهُ، ومنحُهُ فاتورةً لم تكن بيدِهِ
+            // اتساعٌ لا تكافؤٌ.
+            ["SalesPerson"] = new[] { "dashboard.notifications", "subscriptions.create", "sales.create" },
         };
 
         /// <summary>
