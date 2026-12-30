@@ -107,19 +107,30 @@ public sealed class RoleListRatchetTests
     /// الملفِ كلُّها مزدوجةَ الحرسِ: Update برمزِ «clients.edit»، وUpdateSpeed برمزِ
     /// «clients.speed»، وGetPassword برمزِ «clients.password.view» — والقوائمُ الثلاثُ
     /// أضيقُ من منحِ رمزِها، فتُرِكَتْ حاجزًا ثانيًا يقرَأُهُ «DoubleGuardedDoors».
+    ///
+    /// ثمَّ م٥ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابٍ للرفوفِ — أربعةٌ في
+    /// «MaterialsController» (استيرادُ نسخةِ النقطةِ، وإنشاءٌ وتعديلٌ وحذفٌ) وثلاثةٌ في
+    /// «ProductsController» (إنشاءٌ وتعديلٌ وحذفٌ) وواحدٌ في «WarehousesController»
+    /// (الحذفُ). خمسةٌ منَ الثمانيةِ كانتْ تسمّي المحاسبَ فورثَ خمسَ منحٍ، واثنانِ
+    /// زادَ عليهما الموظفُ فورثَتِ النافذةُ إنشاءَ المادةِ والمنتجِ، وثلاثةٌ «Admin»
+    /// وحدَها فرموزُها بلا قالبٍ: ١٢٩ ← ١٣٦. تسعٌ وثلاثونَ قائمةً في ثلاثةٍ وثلاثينَ
+    /// ملفًا (خرجَ الملفانِ الأولانِ من الجدولِ)، ولم يبقَ في الثلاثةِ إلا قائمةُ
+    /// «Warehouses/GetAll» لأنَّ «warehouses.view» في «CatalogOnlyRegister» بقرارِ المالكِ.
+    /// الأشكالُ اثنا عشرَ عضويَّتُها لم تتغيّرْ، لكنَّ عدَّها نزلَ: «Admin» ٢٥ ← ٢٢،
+    /// و«Admin,Accountant,Employee» ٦ ← ٤، و«Admin,Accountant» ٥ ← ٢.
     /// </summary>
-    private const int LiteralRoleListsTotal = 47;
+    private const int LiteralRoleListsTotal = 39;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
         ["ClientsController.cs"] = 3,
-        ["MaterialsController.cs"] = 4,
-        ["ProductsController.cs"] = 3,
         ["FinancialController.cs"] = 1,
         ["ExpensesController.cs"] = 1,
         ["AccountsController.cs"] = 1,
-        ["WarehousesController.cs"] = 2,
+        // م٥: أبوابُ الموادِ والمنتجاتِ الثمانيةُ صارتْ رموزًا، فلم تبقَ في ملفيهِما
+        // قائمةٌ، وبقيتْ في المستودعاتِ قائمةُ «GetAll» وحدَها.
+        ["WarehousesController.cs"] = 1,
         ["SubscriptionsController.cs"] = 2,
         ["SalesInvoicesController.cs"] = 1,
         ["PurchaseInvoicesController.cs"] = 1,
@@ -341,7 +352,7 @@ public sealed class RoleListRatchetTests
     private static readonly string[] ApprovedTemplates = { "Employee", "Support", "Accountant", "Technician", "SalesPerson" };
 
     /// <summary>
-    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٩ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
+    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٣٦ منحةً). الزيادةُ اتساعٌ، والنزولُ قرارٌ
     /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ ثمانيةُ أسطرٍ لا تاسعَ لها، كلُّها توليدٌ يقابلُ قائمةً
     /// نصيَّةً سقَطَتْ: «quotations.manage» للموظفِ و«settlements.manage» للمحاسبِ و
     /// «subscriptions.create» للدعمِ ولموظفِ المبيعاتِ و«subscriptions.edit» للدعمِ، ثمَّ
@@ -358,12 +369,17 @@ public sealed class RoleListRatchetTests
     /// يسمّي الموظفَ حرفيًّا «Admin,Employee» — ترشيحُ المعرّفاتِ، وإسنادُ المركزِ لمجموعةٍ، وتاريخا
     /// الاشتراكِ، وإصدارُ كلمةِ السرِّ. ولا قالبًا آخرَ نالَ منهُا شيئًا، وأمَّا خامسةُ م٤
     /// («clients.password.set») فلا قالبَ لها لأنَّ بابَها كانَ «Admin» وحدَهُ.
+    /// ثمَّ م٥ من #422 (٢٠٢٦-١٢-٣٠): ١٢٩ ← ١٣٦ سطرًا — المحاسبُ ٥٣ ← ٥٨ والموظفُ ٣٥ ← ٣٧.
+    /// الخمسُ للمحاسبِ هي أبوابُها التي كانتْ تسمّيهِ نصًّا: استيرادُ نسخةِ النقطةِ وإنشاءُ
+    /// المادةِ والمنتجِ وتعديلُهما؛ والاثنتانِ للموظفِ إنشاءُ المادةِ وإنشاءُ المنتجِ فقط،
+    /// لأنَّ قائمتَيْ التعديلِ لم تسمّياهُ. وحذفُ الثلاثةِ لم ينلْهُ أحدٌ لأنَّ أبوابَها
+    /// كانتْ «Admin» وحدَها. لا رقمَ هنا يُخمَّنُ: يقيسُهُ «qa/seed-digest.py».
     /// </summary>
     internal static readonly Dictionary<string, int> GrantCountBaseline = new(StringComparer.Ordinal)
     {
-        ["Employee"] = 35,
+        ["Employee"] = 37,
         ["Support"] = 32,
-        ["Accountant"] = 53,
+        ["Accountant"] = 58,
         ["Technician"] = 7,
         ["SalesPerson"] = 2,
     };
@@ -626,12 +642,31 @@ public sealed class RoleListRatchetTests
         new("ClientsController.cs", "method:UpdateSubscriptionDates", "Admin,Employee", "clients.subscription.dates"),
         new("ClientsController.cs", "method:ResetPassword", "Admin,Employee", "clients.password.issue"),
         new("ClientsController.cs", "method:SetPassword", "Admin", "clients.password.set"),
+
+        // ===== م٥ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابٍ للرفوفِ في المخزونِ =====
+        //
+        // سبعةٌ منها في «Materials» و«Products» وثامنٌ في «Warehouses». التقسيمُ باليدِ
+        // لا بالموضوعِ: قائمةُ الإنشاءِ «Admin,Accountant,Employee» وقائمةُ التعديلِ
+        // «Admin,Accountant»، فرمزٌ واحدٌ يجمعهما كانَ إمَّا أن يُوسّعَ التعديلَ
+        // للنافذةِ وإمَّا أن يقطعَ الإنشاءَ عنها — والمالكُ منعَ الأمرينِ معًا. ثلاثةُ
+        // أبوابٍ كانتْ «Admin» وحدَها (حذفُ مادةٍ وحذفُ منتجٍ وحذفُ مستودعٍ) فرموزُها
+        // لا قالبَ لهُا. ولم يبقَ في هذهِ الملفاتِ الثلاثةِ قائمةٌ نصيَّةٌ إلا قراءةَ
+        // «Warehouses/GetAll»: «warehouses.view» في «CatalogOnlyRegister»
+        // بقرارِ المالكِ، فلا بابَ يربطُهُ، والقائمةُ حاجزُهُ الوحيدُ.
+        new("MaterialsController.cs", "method:PosImport", "Admin,Accountant", "materials.import"),
+        new("MaterialsController.cs", "method:Create", "Admin,Accountant,Employee", "materials.create"),
+        new("MaterialsController.cs", "method:Update", "Admin,Accountant", "materials.update"),
+        new("MaterialsController.cs", "method:Delete", "Admin", "materials.delete"),
+        new("ProductsController.cs", "method:Create", "Admin,Accountant,Employee", "products.create"),
+        new("ProductsController.cs", "method:Update", "Admin,Accountant", "products.update"),
+        new("ProductsController.cs", "method:Delete", "Admin", "products.delete"),
+        new("WarehousesController.cs", "method:Delete", "Admin", "warehouses.delete"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheEightyNineApprovedDoors()
+    public void ConversionLedger_IsTheNinetySevenApprovedDoors()
     {
-        Assert.Equal(89, LedgerDoors.Length);
+        Assert.Equal(97, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
@@ -641,18 +676,22 @@ public sealed class RoleListRatchetTests
                 "clients.password.issue", "clients.password.set", "clients.subscription.dates",
                 "clients.suspend", "expenses.create", "expenses.manage",
                 "invoices.create", "invoices.pay",
+                "materials.create", "materials.delete", "materials.import",
+                "materials.update",
                 "mikrotik.device.config.view", "mikrotik.device.create", "mikrotik.device.delete",
                 "mikrotik.device.tower.adopt", "mikrotik.device.update", "mikrotik.discovery.ignore",
                 "mikrotik.discovery.manual.add", "mikrotik.discovery.probe", "mikrotik.discovery.register",
                 "mikrotik.discovery.restore", "mikrotik.discovery.sweep", "mikrotik.nas.sync",
                 "mikrotik.ppp.profile.create", "mikrotik.profile.apply", "mikrotik.profile.delete",
                 "mikrotik.profile.save", "mikrotik.subscriber.delete", "mikrotik.subscriber.manage",
-                "payments.view", "plans.manage", "purchases.manage", "quotations.manage",
+                "payments.view", "plans.manage",
+                "products.create", "products.delete", "products.update",
+                "purchases.manage", "quotations.manage",
                 "radius.auth.probe", "radius.connection.test", "radius.policy.apply", "radius.policy.view",
                 "radius.reconcile.apply", "radius.reconcile.view", "radius.stale.close", "radius.stale.view",
                 "reports.view",
                 "sales.manage", "settlements.manage", "stock.adjust", "stock.reconcile", "stock.transfer",
-                "subscriptions.create", "subscriptions.edit", "warehouses.manage",
+                "subscriptions.create", "subscriptions.edit", "warehouses.delete", "warehouses.manage",
             },
             LedgerDoors.SelectMany(d => d.Codes).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray());
 

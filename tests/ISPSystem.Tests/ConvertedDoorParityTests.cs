@@ -53,7 +53,8 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     /// سطرُ المنحِ في القوالبِ الخمسةِ: الرقمُ يُقرَأُ من جدولِ القرارِ في
     /// «RoleListRatchetTests» لا من نسخةٍ مستقلّةٍ هنا، لأنَّ ثلاثَ طبقاتٍ تقيسُ منحًا
     /// واحدًا. تحرَّكَ من ١١٧ إلى ١٢٢ (دفعةُ 4ب) ف١٢٥ (الدفعةُ الرابعةُ) ف١٢٩ (م٤ من #422:
-    /// أربعةُ أبوابٍ كانتْ نصَّها يسمّي الموظفَ، فالمنحُ حفظُ يدٍ كانتْ داخلَها لا فتحُها).
+    /// أربعةُ أبوابٍ كانتْ نصَّها يسمّي الموظفَ، فالمنحُ حفظُ يدٍ كانتْ داخلَها لا فتحُها)
+    /// ف١٣٦ (م٥: خمسٌ للمحاسبِ واثنتانِ للموظفِ، كلُّها قوائمُ رفوفٍ كانتْ تسمّي صاحبَها).
     /// </summary>
     private static readonly int SeedGrantRows = RoleListRatchetTests.SeedGrantTotal;
 
@@ -124,7 +125,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(89, doors.Length);
+        Assert.Equal(97, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;

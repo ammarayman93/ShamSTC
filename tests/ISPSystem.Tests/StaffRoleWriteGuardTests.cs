@@ -287,20 +287,26 @@ public sealed class StaffRoleWriteGuardTests
     /// إلى منحٍ في الحسابِ النهائيِّ، وحجمُ كلِّ قالبٍ على حدةٍ، بينما يقيسُ هذا بصمةَ
     /// الأسماءِ والرموزِ معاً — تبدّلُ رمزٍ واحدٍ داخلَ قالبٍ دونَ تغييرِ عددِهِ قرارُ صلاحياتٍ
     /// لا زخرفٌ، والطورُ كلُّهُ «دونَ تغييرِ المنحِ الحاليةِ».
-    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٣٠ بعدَ م٤ من #422: مئةٌ وتسعٌ وعشرونَ منحاً في
-    /// خمسةِ قوالبَ، أربعُها زيادةُ م٤ وحدَها في قالبِ الموظفِ («clients.identifiers.view»،
-    /// و«clients.branch.assign»، و«clients.subscription.dates»، و«clients.password.issue») —
-    /// كلُّها أبوابٌ كانَ نصُّها يسمّي «Employee» حرفيًّا، فلا واحدَ منها يفتحُ باباً لم يكنْ
-    /// مفتوحاً. خامسةُ م٤ («clients.password.set») ليست هنا لأنَّ بابَها كانَ «Admin» وحدَه.
-    /// تُعادُ حسابُها بـ«qa/seed-digest.py».
+    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٣٠ بعدَ م٥ من #422: مئةٌ وستٌّ وثلاثونَ منحةً في
+    /// خمسةِ قوالبَ. أربعٌ منها زيادةُ م٤ في قالبِ الموظفِ («clients.identifiers.view»،
+    /// و«clients.branch.assign»، و«clients.subscription.dates»، و«clients.password.issue»)،
+    /// وسبعٌ زيادةُ م٥: خمسٌ للمحاسبِ («materials.import»، و«materials.create»،
+    /// و«materials.update»، و«products.create»، و«products.update») واثنتانِ للموظفِ
+    /// («materials.create»، و«products.create»). كلُّها أبوابٌ كانَ نصُّ القائمةِ يسمّي
+    /// صاحبَها حرفيًّا، فلا واحدَ منها يفتحُ باباً لم يكنْ مفتوحاً. وأبوابُ الحذفِ الثلاثةُ
+    /// في م٥ — ومثلُها «clients.password.set» في م٤ — ليست هنا لأنَّ نصَّها كانَ «Admin»
+    /// وحدَه. تُعادُ حسابُها بـ«qa/seed-digest.py». والرموزُ نقطيَّةٌ حصرًا لا واصلةَ
+    /// فيها: «SeedGrants» في حارسِ السجلِّ لا يلتقطُ من القالبِ إلا ما وافقَ رسمَهُ،
+    /// فواصلةٌ واحدةٌ تُسقِطُ الرمزَ من العدِّ والتكافؤِ ولا تُسقِطُهُ من هذهِ البصمةِ —
+    /// حارسٌ يراهُ وحارسٌ لا يراهُ، وهذا الفرقُ نفسُهُ هو ما كشفَتْهُ م٥.
     /// </summary>
     [Fact]
     public void SeededGrants_AreFrozen_AtTheMeasuredDigest()
     {
         var grants = SeededGrants().OrderBy(g => g, StringComparer.Ordinal).ToList();
 
-        Assert.Equal(129, grants.Count);
-        Assert.Equal("53836d6fac23c3c9", Digest(grants));
+        Assert.Equal(136, grants.Count);
+        Assert.Equal("ebf4bc7a36c9670a", Digest(grants));
 
         // والعدُّ لكلِّ قالبٍ مسمّىً، فبصمةٌ وحدهُ تُخفي تبادلَ منحٍ بينَ دورينِ لا يراهُ أحدٌ.
         var perTemplate = grants.GroupBy(g => g.Split('|')[0])
@@ -308,7 +314,7 @@ public sealed class StaffRoleWriteGuardTests
         Assert.Equal(
             new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["Employee"] = 35, ["Support"] = 32, ["Accountant"] = 53,
+                ["Employee"] = 37, ["Support"] = 32, ["Accountant"] = 58,
                 ["Technician"] = 7, ["SalesPerson"] = 2,
             }.OrderBy(k => k.Key, StringComparer.Ordinal),
             perTemplate.OrderBy(k => k.Key, StringComparer.Ordinal));
