@@ -96,7 +96,8 @@ namespace ISPSystem.Services
             draft.VerifiedLines = draft.Lines.Count(l => l.SourceVerified);
             draft.UnverifiedLines = draft.Lines.Count - draft.VerifiedLines;
             draft.UnpricedLines = draft.Lines.Count(l => l.CostSource == "Unpriced");
-            draft.TotalUnits = draft.Lines.Sum(l => l.CountedQuantity);
+            draft.UncountedLines = draft.Lines.Count(l => l.CountedQuantity == null);
+            draft.TotalUnits = draft.Lines.Sum(l => l.CountedQuantity ?? 0m);
             return draft;
         }
 
@@ -159,7 +160,8 @@ namespace ISPSystem.Services
             }
 
             draft.FileRows = sheet.Rows.Count;
-            draft.TotalUnits = draft.Lines.Sum(l => l.CountedQuantity);
+            draft.UncountedLines = draft.Lines.Count(l => l.CountedQuantity == null);
+            draft.TotalUnits = draft.Lines.Sum(l => l.CountedQuantity ?? 0m);
             return draft;
         }
 
@@ -216,20 +218,34 @@ namespace ISPSystem.Services
             foreach (var line in witnessed.Lines)
                 byKey[(line.ProductId, line.WarehouseId)] = line;
 
+            // «لم تُعَدَّ» حالةٌ مسمّاةٌ لا صفرٌ بالنقلِ: سطرٌ تُرِكَ بلا رقمٍ لا يدخلُ الورقةَ
+            // ويبقى رفًّا بلا شاهدٍ في عدادِ السؤالِ، أمّا صفرٌ كُتِبَت عليهُ يدٌ فرفٌّ أُفرِغَ
+            // فعلاً. والفارقُ بينَهما حركةُ صادرٍ كاملةٌ في الدفترِ، فلا يُقرَّرُ بخلوِّ خانةٍ.
             var seen = new HashSet<(int, int)>();
+            var uncounted = 0;
             foreach (var line in draft.Lines)
             {
-                if (line.CountedQuantity < 0m)
-                    throw new Exception($"لا كمّيَةَ عدٍّ سالبةً على «{line.Name}» — الرفُّ لا يُعَدُّ بأقلَّ من صفرٍ.");
                 if (!seen.Add((line.ProductId, line.WarehouseId)))
                     throw new Exception("سطرانِ لمادةٍ واحدةٍ في رفٍّ واحدٍ: رصيدٌ يُعتمَدُ مرّتينِ في ورقةٍ واحدةٍ.");
                 if (!byKey.TryGetValue((line.ProductId, line.WarehouseId), out var origin))
                     throw new Exception($"لا حركةَ استيرادٍ لـ«{line.Name}» في هذا الرفِّ تُنسَبُ إليهِ الورقةُ — " +
                         "رصيدٌ لا مصدرَ لهُ لا يُعتمَدُ.");
+                if (line.CountedQuantity == null)
+                {
+                    uncounted++;
+                    continue;
+                }
+                if (line.CountedQuantity < 0m)
+                    throw new Exception($"لا كمّيَةَ عدٍّ سالبةً على «{line.Name}» — الرفُّ لا يُعَدُّ بأقلَّ من صفرٍ.");
             }
 
-            var unpriced = draft.Lines.Count(l => byKey[(l.ProductId, l.WarehouseId)].CostSource != "Card");
-            var totalUnits = draft.Lines.Sum(l => l.CountedQuantity);
+            var counted = draft.Lines.Where(l => l.CountedQuantity != null).ToList();
+            if (counted.Count == 0)
+                throw new Exception("لا سطرَ مَعْدودَ في الورقةِ: لا تُوقَّعُ ورقةٌ كلُّ أسطرِها بلا رقمٍ — " +
+                    "فإمّا عددٌ تقرأُهُ يدُكَ وإمّا صفرٌ تقصدُهُ.");
+
+            var unpriced = counted.Count(l => byKey[(l.ProductId, l.WarehouseId)].CostSource != "Card");
+            var totalUnits = counted.Sum(l => l.CountedQuantity.Value);
             var document = new StockCountDocument
             {
                 DocumentNumber = $"CNT-{draft.CountDate:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}",
@@ -240,13 +256,13 @@ namespace ISPSystem.Services
                 Status = "Approved",
                 ApprovedBy = userId,
                 ApprovedAt = DateTime.Now,
-                Notes = $"سطورٌ: {draft.Lines.Count}، وحداتٌ: {totalUnits}، " +
-                        $"بلا ثمنٍ مدوَّنٍ: {unpriced}",
+                Notes = $"سطورٌ مَعْدودةٌ: {counted.Count}، وحداتٌ: {totalUnits}، " +
+                        $"بلا ثمنٍ مدوَّنٍ: {unpriced}، سطورٌ تُرِكَت بلا عددٍ: {uncounted}",
             };
             _context.StockCountDocuments.Add(document);
             await _context.SaveChangesAsync();
 
-            foreach (var line in draft.Lines)
+            foreach (var line in counted)
             {
                 // الثمنُ من البطاقةِ ساعةَ الاعتمادِ لا من الطلبِ: رقمُ وحدةٍ جاؤُ في
                 // الجسدِ المُرسَلِ يزيِّنُ الميزانَ بشاهدٍ لا يملكُهُ أحدٌ.
@@ -256,7 +272,7 @@ namespace ISPSystem.Services
                     StockCountDocumentId = document.Id,
                     ProductId = line.ProductId,
                     WarehouseId = line.WarehouseId,
-                    Quantity = line.CountedQuantity,
+                    Quantity = line.CountedQuantity.Value,
                     UnitCost = origin.UnitCost,
                     CostSource = origin.CostSource,
                     SourceVerified = origin.SourceVerified,
@@ -264,12 +280,15 @@ namespace ISPSystem.Services
             }
             await _context.SaveChangesAsync();
 
-            var linked = await AttributeMovementsAsync(document.Id, draft.Lines.Select(l => (l.ProductId, l.WarehouseId)).ToList());
+            // حركةُ سطرٍ تُرِكَ بلا عددٍ لا تُنسَبُ: شهادتُها بقيَت في عدادِ المستوردِ
+            // غيرِ المفسَّرِ، تقرَأُها شاشةُ المطابقةِ سؤالاً لا رصيدًا موقَّعًا.
+            var linked = await AttributeMovementsAsync(document.Id, counted.Select(l => (l.ProductId, l.WarehouseId)).ToList());
 
             await _audit.Log("StockCountApproved", "StockCountDocument", document.Id,
                 $"ورقةُ جردٍ {document.DocumentNumber} بتاريخِ عدٍّ {draft.CountDate:yyyy-MM-dd}: " +
-                $"{draft.Lines.Count} سطراً و{linked} حركةً منسوبةً، مصدرُها {document.SourceReference}. " +
-                $"دقَّقَها المحرِّكُ من السجلِّ لا من الطلبِ ({witnessed.Lines.Count} سطراً مُفسَّرًا).");
+                $"{counted.Count} سطراً و{linked} حركةً منسوبةً، مصدرُها {document.SourceReference}. " +
+                $"دقَّقَها المحرِّكُ من السجلِّ لا من الطلبِ ({witnessed.Lines.Count} سطراً مُفسَّرًا). " +
+                (uncounted > 0 ? $"تُرِكَ {uncounted} سطراً بلا عددٍ فلا رفَّ لهُ ولا شهادةَ." : ""));
 
             return document.Id;
         }

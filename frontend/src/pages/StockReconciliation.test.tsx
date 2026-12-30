@@ -4,11 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import StockReconciliation from './StockReconciliation';
 
 // شرطُ المراجعةِ اليدويِّ على الشاشةِ لا في السجلِّ وحدَها: من جعلَ المطابقةَ زرًّا واحدًا
-// أغلقَ مئتي رفٍّ برقمٍ لا شاهدَ لهُ. ما يُثبَتُ هنا عشرةٌ: الأرقامُ الثلاثةُ تُعرَضُ ولا
+// أغلقَ مئتي رفٍّ برقمٍ لا شاهدَ لهُ. ما يُثبَتُ هنا ثلاثةَ عشرَ: الأرقامُ الثلاثةُ تُعرَضُ ولا
 // تُمزَجُ، والبابُ سطرٌ واحدٌ، والسببُ لا يُترَكُ فراغًا، والصلاحيةُ تُقرَأُ من الجلسةِ،
 // والمسارُ يسمّي يومَ العدِّ، والاستيرادُ الذي لم تُنسَبْ ورقَتُهُ لا يُطلَبُ عليهِ قلمٌ،
 // والورقةُ التي فيها سؤالٌ لا يوقِّعُها زرٌّ، والاعتمادُ يرسلُ أرقامًا لا دعاوى شهادةٍ،
-// والملفُّ المرفوعُ معاينةٌ لا توقيعٌ، والقيدُ الذي لم يُرحَّلْ لا يُلبَسُ ثوبَ النجاحِ.
+// والملفُّ المرفوعُ معاينةٌ لا توقيعٌ، والقيدُ الذي لم يُرحَّلْ لا يُلبَسُ ثوبَ النجاحِ،
+// والخانةُ المُفرَّغَةُ «لم تُعَدَّ» تُرسَلُ null ولا تنقلبُ صفرًا، والصفرُ المكتوبُ يدًا
+// قرارٌ يمرُّ بضغطةٍ واحدةٍ، والإقرارُ على ورقةٍ ناقصةٍ يسقطُ بأولِ تعديلٍ قبلَ التوقيعِ.
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() }));
 const auth = vi.hoisted(() => ({ isAdmin: false, permissions: [] as string[] }));
@@ -302,5 +304,75 @@ describe('لوحةُ مطابقةِ الجردِ', () => {
     await user.click(await screen.findByRole('button', { name: 'مسارُ الرصيدِ' }));
     expect(await screen.findByText(/ورقةُ جردٍ CNT-20261118-AB12CD/)).toBeInTheDocument();
     expect(screen.getByText(/رصيدُ البطاقةِ عندَ القراءةِ/)).toBeInTheDocument();
+  });
+
+   // «لم تُعَدَّ» لا تعني «عُدَّ صفرًا»: لو انقلبَ التفريغُ عدًّا لخرجَ رفٌّ كاملٌ من الدفترِ لأنَّ
+  // يدًا سهُتْ عن خانةٍ، فالفراغُ يُرسَلُ null ويُعلَنُ ولا يوقَّعُ بضغطةٍ واحدةٍ.
+  it('خانةٌ مُفرَّغةٌ لا تصيرُ صفرًا: تُعلَنُ «لم تُعَدَّ» وتُرسَلُ null', async () => {
+    api.post.mockResolvedValue({ data: { success: true, message: 'اُعتمدتِ الورقةُ ونُسبتْ حركاتُها' } });
+    route([ledgerCrack]);
+    render(<StockReconciliation />);
+
+    await screen.findByText('راوترٌ على رفٍّ مشقوقٍ');
+    openDraft();
+    const field = await screen.findByLabelText('ما عُدَّ على الورقةِ لـراوترٌ على رفٍّ مشقوقٍ');
+
+    fireEvent.change(field, { target: { value: '' } });
+
+    expect(screen.getByText('لم تُعَدَّ')).toBeInTheDocument();
+    expect(screen.queryByDisplayValue('0')).toBeNull();
+    expect(screen.getByText(/لم تُعَدَّ 1/)).toBeInTheDocument();
+
+    // التوقيعُ على الورقةِ الناقصةِ يُعلَنُ أوَّلًا، ثمَّ يُوقَّعُ بعينٍ مفتوحةٍ.
+    fireEvent.click(approveButton());
+    expect(api.post).not.toHaveBeenCalled();
+    expect(screen.getByText(/سطورٌ بلا عددٍ: 1/)).toBeInTheDocument();
+
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const body = api.post.mock.calls[0][1] as Record<string, any>;
+    expect(body.lines).toEqual([{ productId: 7, warehouseId: 3, countedQuantity: null }]);
+  });
+
+  it('صفرٌ تكتبُهُ يدٌ قرارٌ لا فراغٌ: يمرُّ بضغطةٍ واحدةٍ بكمّيَةٍ صفرٍ', async () => {
+    api.post.mockResolvedValue({ data: { success: true, message: 'اُعتمدتِ الورقةُ ونُسبتْ حركاتُها' } });
+    route([ledgerCrack]);
+    render(<StockReconciliation />);
+
+    await screen.findByText('راوترٌ على رفٍّ مشقوقٍ');
+    openDraft();
+    const field = await screen.findByLabelText('ما عُدَّ على الورقةِ لـراوترٌ على رفٍّ مشقوقٍ');
+
+    fireEvent.change(field, { target: { value: '0' } });
+
+    expect(screen.queryByText('لم تُعَدَّ')).toBeNull();
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const body = api.post.mock.calls[0][1] as Record<string, any>;
+    expect(body.lines).toEqual([{ productId: 7, warehouseId: 3, countedQuantity: 0 }]);
+  });
+
+  it('توقيعٌ معلَّقٌ لا يُوروَثُ: كلُّ مسٍّ للورقةِ يُسقطُ ما أُقرَّ قبلَهُ', async () => {
+    api.post.mockResolvedValue({ data: { success: true, message: 'اُعتمدتِ الورقةُ' } });
+    route([ledgerCrack]);
+    render(<StockReconciliation />);
+
+    await screen.findByText('راوترٌ على رفٍّ مشقوقٍ');
+    openDraft();
+    const field = await screen.findByLabelText('ما عُدَّ على الورقةِ لـراوترٌ على رفٍّ مشقوقٍ');
+
+    // إقرارٌ على ورقةٍ ناقصةٍ، ثمَّ يعدلُها الرقمُ قبلَ التوقيعِ.
+    fireEvent.change(field, { target: { value: '' } });
+    fireEvent.click(approveButton());
+    expect(api.post).not.toHaveBeenCalled();
+
+    fireEvent.change(field, { target: { value: '7' } });
+    expect(screen.queryByText('لم تُعَدَّ')).toBeNull();
+
+    // ما وُطِّنَ عليهِ لا يُطلَبُ مرّةً ثانيةً، والورقةُ الكاملةُ تُوقَّعُ بضغطةٍ واحدةٍ.
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    const body = api.post.mock.calls[0][1] as Record<string, any>;
+    expect(body.lines).toEqual([{ productId: 7, warehouseId: 3, countedQuantity: 7 }]);
   });
 });

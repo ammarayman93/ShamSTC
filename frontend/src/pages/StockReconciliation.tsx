@@ -72,7 +72,8 @@ interface DraftLine {
   name: string;
   warehouseId: number;
   warehouseName?: string | null;
-  countedQuantity: number;
+  /** null = لم تُعَدَّ (لا رقمَ عندَ صاحبِ الورقةِ)، و0 = عُدَّ فوُجِدَ فارغًا. */
+  countedQuantity: number | null;
   shelfQuantity: number;
   movementCount: number;
   unitCost?: number | null;
@@ -88,6 +89,7 @@ interface Draft {
   verifiedLines: number;
   unverifiedLines: number;
   unpricedLines: number;
+  uncountedLines: number;
   totalUnits: number;
   fileRows: number;
   fileApplied: number;
@@ -143,6 +145,8 @@ export default function StockReconciliation() {
   const [sheetSource, setSheetSource] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftBusy, setDraftBusy] = useState(false);
+  // توقيعٌ صريحٌ بعدَ الإعلانِ: ورقةٌ فيها أسطرٌ لم تُعَدَّ لا تُوقَّعُ بضغطةٍ واحدةٍ.
+  const [confirmSigned, setConfirmSigned] = useState(false);
 
   const isToday = asOf === localDay();
 
@@ -180,6 +184,9 @@ export default function StockReconciliation() {
     const t = setTimeout(() => setSuccess(''), 6000);
     return () => clearTimeout(t);
   }, [success]);
+
+  // كلُّ مسٍّ للورقةِ يُسقطُ التوقيعَ السابقَ: ما وُطِّنَ عليهِ لا يُوقَّعُ عليهِ بعدَ أن تغيَّرَ.
+  useEffect(() => { setConfirmSigned(false); }, [draft]);
 
   const rows = useMemo(() => {
     const s = search.trim();
@@ -260,6 +267,7 @@ export default function StockReconciliation() {
     verifiedLines: d.verifiedLines ?? 0,
     unverifiedLines: d.unverifiedLines ?? 0,
     unpricedLines: d.unpricedLines ?? 0,
+    uncountedLines: d.uncountedLines ?? 0,
     totalUnits: d.totalUnits ?? 0,
     fileRows: d.fileRows ?? 0,
     fileApplied: d.fileApplied ?? 0,
@@ -314,21 +322,35 @@ export default function StockReconciliation() {
     }
   };
 
+  /** الخانةُ الفارغةُ «لم تُعَدَّ» لا «صفرٌ»: تفريغُ الرقمِ سحبٌ لقرارٍ لا كتابةُ قرارٍ،
+   *  فلو انقلبَ الفراغُ عدًّا لنقصَ الرفُّ لأنَّ يدًا سهُتْ عن خانةٍ. */
   const editSheetLine = (line: DraftLine, value: string) => {
     setDraft((prev) => {
       if (!prev) return prev;
+      const parsed = value.trim() === '' ? null : Number(value);
       return {
         ...prev,
         lines: prev.lines.map((l) => (l.productId === line.productId && l.warehouseId === line.warehouseId
-          ? { ...l, countedQuantity: value === '' ? 0 : Number(value) } : l)),
+          ? { ...l, countedQuantity: parsed == null || Number.isNaN(parsed) ? null : parsed } : l)),
       };
     });
   };
+
+  /** S1 = الشاشةُ تُرسِلُ السطرَ فارغًا (لم تُعَدَّ) فترفضُ الخادمُ؛ S2 = لا سطرَ مَعْدودَ
+   *  البتَّةَ، فلا تُوقَّعُ ورقةٌ كلُّها بلا رقمٍ. الصفرُ المكتوبُ يدًا حالةٌ ثالثةٌ تمرُّ. */
+  const uncountedDraftLines = (d: Draft | null) =>
+    (d ? d.lines.filter((l) => l.countedQuantity == null).length : 0);
 
   /** الاعتمادُ يرسلُ أرقامَ الورقةِ كما رآها صاحبُها، والمحرِّكُ يعيدُ شهادةَ المصدرِ من
    *  السجلِّ نفسِهِ: ما تُرسِلُهُ الشاشةُ دعوى، وما يقرَأُهُ الدفترُ هوَ الحُجّةُ. */
   const approveSheet = async () => {
     if (!draft) return;
+    const left = uncountedDraftLines(draft);
+    if (left > 0 && !confirmSigned) {
+      setConfirmSigned(true);
+      setError(`سطورٌ بلا عددٍ: ${left} — لن تدخلَ الورقةَ ولا تُمَسُّ رفوفُها. أضغِطِ الاعتمادَ مرّةً ثانيةً لتُوقِّعَ على هذا.`);
+      return;
+    }
     setDraftBusy(true);
     setError('');
     try {
@@ -503,8 +525,12 @@ export default function StockReconciliation() {
                           inputProps={{
                             min: 0, step: '0.001', 'aria-label': `ما عُدَّ على الورقةِ لـ${l.name}`,
                           }}
-                          value={l.countedQuantity}
+                          value={l.countedQuantity ?? ''}
                           onChange={(e) => editSheetLine(l, e.target.value)} sx={{ width: 130 }} />
+                        {l.countedQuantity == null && (
+                          <Chip size="small" variant="outlined" color="warning" label="لم تُعَدَّ"
+                            title="سطرٌ بلا عددٍ: لا يدخلُ الورقةَ ولا يُمسُّ رفُّهُ" />
+                        )}
                       </TableCell>
                       <TableCell>
                         {l.sourceVerified
@@ -523,10 +549,10 @@ export default function StockReconciliation() {
             <Box display="flex" justifyContent="space-between" alignItems="center" mt={1.5} gap={2}>
               <Typography variant="caption" color="text.secondary">
                 سطورٌ مُفسَّرةٌ {draft.verifiedLines} · بلا ثمنٍ مدوَّنٍ {draft.unpricedLines} ·
-                وحداتٌ {num(draft.totalUnits)}
+                لم تُعَدَّ {uncountedDraftLines(draft)} · وحداتٌ {num(draft.totalUnits)}
               </Typography>
               {canSettle && (
-                <Tooltip title="الاعتمادُ يربطُ حركةَ الاستيرادِ بالورقةِ: لا يُمحِي رقمًا ولا يُبدِّلُ تاريخًا">
+                <Tooltip title="الاعتمادُ يربطُ حركةَ الاستيرادِ بالورقةِ: لا يُمحِي رقمًا ولا يُبدِّلُ تاريخًا، والسطرُ بلا عددٍ لا يدخلُ الورقةَ">
                   <Box>
                     <Button variant="contained" onClick={approveSheet}
                       disabled={draftBusy || draft.lines.length === 0 || draft.unverifiedLines > 0}>

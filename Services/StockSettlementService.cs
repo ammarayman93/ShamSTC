@@ -220,6 +220,10 @@ namespace ISPSystem.Services
                 throw new Exception("لم تُحدَّدِ المادةُ والمستودعُ");
             if (string.IsNullOrWhiteSpace(dto.Reason))
                 throw new Exception("لا تُغلَقُ فروقةٌ بلا سببٍ مسمّى: رقمُ ورقةِ الجردِ أو المستندِ");
+            // الفراغُ قرارٌ لا رقمٌ: لو قُرِئَتِ الخانةُ الخاليةُ صفرًا لخرجَ رفٌّ كاملٌ
+            // من الدفترِ لأنَّ يدًا لم تكتبْ شيئًا، فالعددُ يُطلَبُ مسمّىً أو لا تُغلَقُ فروقةٌ.
+            if (dto.CountedQuantity == null)
+                throw new Exception("لا تُغلَقُ فروقةٌ بلا كمّيَةٍ مكتوبةٍ: صفرٌ تقصدُهُ غيرُ خانةٍ فارغةٍ");
             if (dto.CountedQuantity < 0m)
                 throw new Exception("لا يُعَدُّ رفٌّ بكمّيَةٍ سالبةٍ");
 
@@ -235,7 +239,7 @@ namespace ISPSystem.Services
             var row = await _context.ProductStocks.FirstOrDefaultAsync(s =>
                 s.ProductId == product.Id && s.WarehouseId == dto.WarehouseId);
             var before = row?.Quantity ?? 0m;
-            var delta = dto.CountedQuantity - before;
+            var delta = dto.CountedQuantity.Value - before;
 
             var result = new StockSettleResultDto
             {

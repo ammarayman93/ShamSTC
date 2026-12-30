@@ -24,7 +24,9 @@ namespace ISPSystem.DTOs
         public string Name { get; set; }
         public int WarehouseId { get; set; }
         public string WarehouseName { get; set; }
-        public decimal CountedQuantity { get; set; }
+        /// <summary>«لم تُعَدَّ» غيرُ «عُدَّ صفرًا»: null سطرٌ لا رقمَ عندَ صاحبِهِ فلا يدخلُ
+        /// الورقةَ، و0 عددٌ رآهُ الواقفُ على الرفِّ دخولُهُ قرارٌ لا فراغٌ ملأَهُ.</summary>
+        public decimal? CountedQuantity { get; set; }
         public decimal ShelfQuantity { get; set; }
         public int MovementCount { get; set; }
         public decimal? UnitCost { get; set; }
@@ -44,6 +46,10 @@ namespace ISPSystem.DTOs
         public int VerifiedLines { get; set; }
         public int UnverifiedLines { get; set; }
         public int UnpricedLines { get; set; }
+
+        /// <summary>كم سطراً تُرِكَ بلا عددٍ — لا صفرًا كُتِبَ لهُ. العدُّ الناقصُ المسمّى
+        /// أصدقُ من عدٍّ كاملٍ مختلَعٍ، لأنَّهُ يبقى سؤالاً في الدفترِ بدلَ أن يصيرَ رفًّا فارغًا.</summary>
+        public int UncountedLines { get; set; }
         public decimal TotalUnits { get; set; }
 
         /// <summary>حصادُ ملفِّ العدِّ حين جاؤُ: كم سطراً قرأَ المحرِّكُ، وكم لبسَ رفًّا،

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text.Json;
 using System.Threading.Tasks;
 using ISPSystem.Controllers;
 using ISPSystem.Data;
@@ -956,6 +957,235 @@ public class HistoricalStockCountTests
         Assert.Equal("0", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
         // الرفُّ تحرَّكَ مع ذلكَ: المطاردةُ المحاسبيّةُ لا تعاقبُ العدَّ بتعليقِهِ.
         Assert.Equal(3m, await db.ShelfQuantityAsync(LampCard));
+    }
+
+    /// <summary>
+    /// «لم تُعَدَّ» حالةٌ مسمّاةٌ لا صفرٌ بالنقلِ: سطرٌ تُرِكَ بلا رقمٍ يخرجُ من الورقةِ ولا
+    /// يخرجُ من السؤالِ — لا سطرَ لهُ ولا نسبةٌ لحركتِهِ ولا رفٌّ يفرغُ. والفارقُ بينَ هذا
+    /// وبينَ صفرٍ تكتبُهُ يدٌ حركةُ صادرٍ كاملةٌ، فلا يُقرَّرُ بخلوِّ خانةٍ.
+    /// </summary>
+    [MySqlFact]
+    public async Task AUncountedLineIsLeftOutOfTheSheetAndStaysAQuestion()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.SeedImportedCardAsync(LampCard, quantity: 5m, cost: 10m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var draft = await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11 فيها رفٌّ لم يقفْ عليهُ أحدٌ");
+        Assert.Equal(2, draft.Lines.Count);
+        // مسوّدةُ المحرِّكِ مرقومةُ الأسطرِ كلِّها: الفراغُ تصنعُهُ يدٌ تمحو خليةً، ولا يخترعُهُ
+        // الدفترُ — فالفارقُ بينَ «لا رقمَ عندَ صاحبِهِ» و«صفرٌ» لا يظهرُ إلّا بعدَ المسِّ.
+        Assert.Equal(0, draft.UncountedLines);
+
+        draft.Lines.Single(l => l.Code == RouterCard).CountedQuantity = 8m;
+        draft.Lines.Single(l => l.Code == LampCard).CountedQuantity = null;
+        var documentId = await count.ApproveBaselineAsync(draft, userId: null);
+
+        var routerId = await db.CardIdAsync(RouterCard);
+        var lampId = await db.CardIdAsync(LampCard);
+
+        Assert.Equal(1, await db.CountAsync("StockCountLines"));
+        Assert.Equal("8.000", await db.ScalarAsync(
+            $"SELECT CAST(Quantity AS CHAR) FROM StockCountLines WHERE ProductId = {routerId}"));
+        // سطرٌ لم يُعَدَّ لا يدخلُ الورقةَ: لا رقمٌ في الدفترِ ولا شهادةٌ عليهِ.
+        Assert.Equal("0", await db.ScalarAsync(
+            $"SELECT COUNT(*) FROM StockCountLines WHERE ProductId = {lampId}"));
+        // النسبةُ للمَعْدودِ وحدَهُ: حركةُ الاستيرادِ الثانيةُ تبقى بلا صاحبٍ تسألُ، فلو نُسِبَت
+        // لسطرٍ لا رقمَ لهُ لصارَ الفراغُ في الخانةِ شاهدًا في الميزانِ.
+        Assert.Equal("1", await db.ScalarAsync($"SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceType = 'Import' " +
+            $"AND ProductId = {routerId} AND ReferenceId = {documentId}"));
+        Assert.Equal("0", await db.ScalarAsync($"SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceType = 'Import' " +
+            $"AND ProductId = {lampId} AND ReferenceId IS NOT NULL"));
+
+        // الورقةُ تُعلنُ ناقصَها: من قرَأَها بعدَ سنةٍ عرفَ أنَّ رفّاً تُرِكَ، لا أنَّ رفّاً كانَ صفراً.
+        var notes = await db.ScalarAsync($"SELECT Notes FROM StockCountDocuments WHERE Id = {documentId}") ?? "";
+        Assert.Contains("سطورٌ مَعْدودةٌ: 1", notes, StringComparison.Ordinal);
+        Assert.Contains("سطورٌ تُرِكَت بلا عددٍ: 1", notes, StringComparison.Ordinal);
+        Assert.Contains("وحداتٌ: 8", notes, StringComparison.Ordinal);
+
+        await using (var context = db.CreateContext())
+        {
+            var witness = await context.AuditLogs.AsNoTracking()
+                .SingleAsync(a => a.Action == "StockCountApproved" && a.EntityId == documentId);
+            Assert.Contains("تُرِكَ 1 سطراً بلا عددٍ", witness.Details, StringComparison.Ordinal);
+        }
+
+        // الرفُّ لم يُمسَّ: خانةٌ فارغةٌ لا تُصدِرُ صادرًا.
+        Assert.Equal(5m, await db.ShelfQuantityAsync(LampCard));
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+
+        // اللوحةُ تفرُقُ بينَهما: المَعْدودُ فروقةٌ تُغلَقُ بيدٍ، والتاركُ رقمًا سؤالٌ لا زرٌّ.
+        var board = await db.CreateSettlement().GetDifferencesAsync();
+        var router = board.Rows.Single(r => r.Code == RouterCard);
+        var lamp = board.Rows.Single(r => r.Code == LampCard);
+        Assert.Equal(8m, router.CountedQuantity);
+        Assert.True(router.Actionable);
+        Assert.Null(lamp.CountedQuantity);
+        Assert.Equal("لا ورقةَ جردٍ", lamp.Cause);
+        Assert.False(lamp.Actionable);
+        Assert.Equal(1, board.CountedRows);
+    }
+
+    /// <summary>صفرٌ تكتبُهُ يدٌ قرارٌ: يدخلُ الورقةَ رقماً ويُنسَبُ عليهِ الرفُّ وتُغلَقُ لهُ
+    /// الفروقةُ. الشرطُ أن تمرَّ الحالةُ الشرعيّةُ لا أن تُرفَضَ كلُّ خانةٍ ناقصةٍ، وإلا كانَ
+    /// الحارسُ منعَ الجردِ لا منعَ الاختراعِ.</summary>
+    [MySqlFact]
+    public async Task AZeroWrittenByHandIsAQuantityThatSignsItsShelf()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var draft = await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11: الرفُّ خلا");
+        draft.Lines[0].CountedQuantity = 0m;
+        var documentId = await count.ApproveBaselineAsync(draft, userId: null);
+
+        Assert.Equal("0.000", await db.ScalarAsync(
+            "SELECT CAST(Quantity AS CHAR) FROM StockCountLines LIMIT 1"));
+        var notes = await db.ScalarAsync($"SELECT Notes FROM StockCountDocuments WHERE Id = {documentId}") ?? "";
+        // الصفرُ يُحسَبُ وحدةً ولا يُحسَبُ سطراً مُعرَّضًا: «وحداتٌ: 0» معَ «سطورٌ مَعْدودةٌ: 1»
+        // هيَ العبارةُ التي تفرُقُ عن «سطورٌ تُرِكَت بلا عددٍ: 1».
+        Assert.Contains("سطورٌ مَعْدودةٌ: 1", notes, StringComparison.Ordinal);
+        Assert.Contains("وحداتٌ: 0", notes, StringComparison.Ordinal);
+        Assert.Contains("سطورٌ تُرِكَت بلا عددٍ: 0", notes, StringComparison.Ordinal);
+        Assert.Equal("1", await db.ScalarAsync($"SELECT COUNT(*) FROM MaterialMovements WHERE ReferenceType = 'Import' " +
+            $"AND ReferenceId = {documentId}"));
+
+        var board = await db.CreateSettlement().GetDifferencesAsync();
+        var row = Assert.Single(board.Rows);
+        Assert.Equal(0m, row.CountedQuantity);
+        Assert.Equal(-12m, row.SheetLedgerGap);
+        Assert.Equal("الورقةُ لا تُطابِقُ دفترَ مساءِها", row.Cause);
+        Assert.True(row.Actionable);
+        Assert.Equal(1, board.CountedRows);
+
+        // والقرارُ يُنفَّذُ: رفٌّ أُعلِنَ خاليًا يفرغُ حركةً لا محوَ صفٍّ.
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(RouterCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 0m,
+            Reason = "ورقةُ جردٍ: الرفُّ خلا",
+        }, userId: null);
+        Assert.Equal(-12m, settled.Delta);
+        Assert.Equal(0m, settled.After);
+        Assert.Equal(0m, await db.ShelfQuantityAsync(RouterCard));
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+    }
+
+    /// <summary>ورقةٌ كلُّ أسطرِها بلا رقمٍ لا تُوقَّعُ: اعتمادُها يملأُ الدفترَ بسطورٍ لا رقمَ
+    /// لها، والاعتمادُ بلا رقمٍ توقيعٌ على ورقةٍ فارغةٍ.</summary>
+    [MySqlFact]
+    public async Task ASheetOfNothingButBlanksRefusesItsOwnSignature()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.SeedImportedCardAsync(LampCard, quantity: 5m, cost: 10m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var draft = await count.AnalyzeBaselineAsync(CountDate, "ورقةٌ بيضاءُ");
+        foreach (var line in draft.Lines) line.CountedQuantity = null;
+
+        var error = await Assert.ThrowsAsync<Exception>(() => count.ApproveBaselineAsync(draft, userId: null));
+        Assert.Contains("لا سطرَ مَعْدودَ في الورقةِ", error.Message, StringComparison.Ordinal);
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+        Assert.Equal(0, await db.CountAsync("StockCountLines"));
+        Assert.Equal(2, await db.CountAsync("MaterialMovements"));
+        Assert.Equal(12m, await db.ShelfQuantityAsync(RouterCard));
+        Assert.Equal(5m, await db.ShelfQuantityAsync(LampCard));
+    }
+
+    /// <summary>مسوّدةٌ مُحوَّرةٌ لا تُقرَأُ كما كُتِبَت: سطرانِ لرفٍّ واحدٍ رصيدٌ يُعتمَدُ
+    /// مرّتينِ، وعددٌ سالبٌ رفٌّ لا يُعَدُّ دونَ صفرٍ — والاثنانِ يمشيانِ إلى الدفترِ لو
+    /// صدَّقَ المحرِّكُ ما أرسَلَهُ الجسدُ.</summary>
+    [MySqlFact]
+    public async Task ADuplicateOrNegativeCountOnADraftIsRefusedBeforeItIsStored()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var count = db.CreateCount();
+        var doubled = await count.AnalyzeBaselineAsync(CountDate, "ورقةٌ فيها رفٌّ مرّتينِ");
+        var first = doubled.Lines[0];
+        doubled.Lines.Add(new StockCountDraftLineDto
+        {
+            ProductId = first.ProductId, WarehouseId = first.WarehouseId,
+            Code = first.Code, Name = first.Name, CountedQuantity = 3m,
+        });
+        var twin = await Assert.ThrowsAsync<Exception>(() => count.ApproveBaselineAsync(doubled, userId: null));
+        Assert.Contains("سطرانِ لمادةٍ واحدةٍ", twin.Message, StringComparison.Ordinal);
+
+        var negative = await count.AnalyzeBaselineAsync(CountDate, "ورقةٌ بسالبٍ");
+        negative.Lines[0].CountedQuantity = -1m;
+        var minus = await Assert.ThrowsAsync<Exception>(() => count.ApproveBaselineAsync(negative, userId: null));
+        Assert.Contains("لا كمّيَةَ عدٍّ سالبةً", minus.Message, StringComparison.Ordinal);
+
+        Assert.Equal(0, await db.CountAsync("StockCountDocuments"));
+        Assert.Equal(12m, await db.ShelfQuantityAsync(RouterCard));
+    }
+
+    /// <summary>بابُ التسويةِ لا يقرَأُ الخانةَ الفارغةَ صفراً: من أرسلَ رفًّا بلا رقمٍ
+    /// كانَ يفرغُ مخزونَهُ بيدٍ لم تكتبْ شيئاً، والكمّيَةُ السالبةُ لا معنى لها على رفٍّ.</summary>
+    [MySqlFact]
+    public async Task ASettlementWithNoNumberRefusesToEmptyTheShelf()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        var productId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+
+        var blank = await Assert.ThrowsAsync<Exception>(() => db.CreateSettlement().SettleAsync(
+            new StockSettleRequestDto
+            {
+                ProductId = productId, WarehouseId = warehouseId, CountedQuantity = null,
+                Reason = "محاولةٌ بإرسالِ خانةٍ فارغةٍ",
+            }, userId: null));
+        Assert.Contains("لا تُغلَقُ فروقةٌ بلا كمّيَةٍ مكتوبةٍ", blank.Message, StringComparison.Ordinal);
+
+        var minus = await Assert.ThrowsAsync<Exception>(() => db.CreateSettlement().SettleAsync(
+            new StockSettleRequestDto
+            {
+                ProductId = productId, WarehouseId = warehouseId, CountedQuantity = -3m,
+                Reason = "محاولةٌ بعددٍ تحتَ الصفرِ",
+            }, userId: null));
+        Assert.Contains("لا يُعَدُّ رفٌّ بكمّيَةٍ سالبةٍ", minus.Message, StringComparison.Ordinal);
+
+        Assert.Equal(12m, await db.ShelfQuantityAsync(RouterCard));
+        Assert.Equal(1, await db.CountAsync("MaterialMovements"));
+        Assert.Equal(0, await db.CountAsync("JournalEntries"));
+    }
+
+    /// <summary>الفراغُ على السلكِ فراغٌ في النموذجِ: «لم تُعَدَّ» يمشي nullًاً من الشاشةِ،
+    /// لا صفرًا يصنعُهُ النقلُ. والحالةُ الشرعيّةُ تمرُّ — صفرٌ مكتوبٌ يبقى رقماً، وغيابُ
+    /// الحقلِ كلِّهِ يبقى سؤالاً.</summary>
+    [Fact]
+    public void ANullCountedQuantityStaysNullOnTheWireAndZeroStaysZero()
+    {
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+
+        var sheet = JsonSerializer.Deserialize<StockCountDraftDto>(
+            "{\"countDate\":\"2026-11-18\",\"sourceReference\":\"ورقةٌ موقَّعةٌ\",\"lines\":["
+            + "{\"productId\":7,\"warehouseId\":3,\"countedQuantity\":null},"
+            + "{\"productId\":8,\"warehouseId\":3}]}", options);
+
+        Assert.Null(sheet.Lines[0].CountedQuantity);
+        Assert.Null(sheet.Lines[1].CountedQuantity);
+
+        Assert.Null(JsonSerializer.Deserialize<StockSettleRequestDto>(
+            "{\"productId\":7,\"warehouseId\":3,\"reason\":\"ورقةٌ\",\"countedQuantity\":null}",
+            options).CountedQuantity);
+        Assert.Equal(0m, JsonSerializer.Deserialize<StockSettleRequestDto>(
+            "{\"productId\":7,\"warehouseId\":3,\"reason\":\"ورقةٌ\",\"countedQuantity\":0}",
+            options).CountedQuantity!.Value);
+
+        // واليدُ التي تكتبُ صفرًا تُرسِلُ صفراً، التي تُمحو خانَتُها تُرسِلُ nullًاً لا 0:
+        // لو سقطَ الحقلُ من الجسدِ لانقلَبَ القرارُ إلى غيابٍ، والعكسُ إلى قرارٍ.
+        Assert.Contains("\"countedQuantity\":null",
+            JsonSerializer.Serialize(new StockSettleRequestDto
+            {
+                ProductId = 7, WarehouseId = 3, Reason = "رفٌّ لم يُعَدَّ", CountedQuantity = null,
+            }, options), StringComparison.Ordinal);
     }
 
     private async Task<Dictionary<string, (decimal Debit, decimal Credit)>> PostedAsync(
