@@ -17,7 +17,12 @@ namespace ISPSystem.backend.Controllers
 {
     [ApiController]
     [Route("api/settings")]
-    [Authorize(Roles = "Admin")] // 🔐 الإعدادات العامة للنظام محصورة بالكامل للمدير التنفيذي
+    // 🔐 م٨ من #422: كانَ الصنفُ كلُّهُ «Admin» وحدَهُ، فرمزُهُ «settings.manage» لا
+    // قالبَ لهُ كما كانَ. والقيمةُ المضافةُ هنا عقدٌ لا سلوكٌ: الشاشةُ كانتْ تفتحُ
+    // القائمةَ لمن يحملُ هذا الرمزَ والبابُ يردُّهُ، فإذا صارَ الاسمُ واحدًا في
+    // الكتالوجِ والمتحكِّمِ اختفى التناقضُ وبقيتِ اليدُ التي تمرُّ هي هي.
+    [Authorize(Policy = "Staff")]
+    [HasPermission("settings.manage")]
     public class SystemSettingsController : ControllerBase
     {
         private readonly AppDbContext _context;

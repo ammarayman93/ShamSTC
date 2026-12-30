@@ -11,7 +11,11 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/resellers")]
-    [Authorize(Roles = "Admin,Accountant")]
+    // م٨ من #422: ثمانيةُ أبوابٍ تحتَ حاجزٍ واحدٍ نصُّهُ يسمّي المحاسبَ مع الإدارةِ.
+    // الرمزُ واحدٌ لا قراءةٌ وكتابةٌ: تقسيمُهُ كانَ يمنحُ الشاشةَ خانةً لا تُغيّرُ
+    // سلوكًا، والمنحُ في قالبِ المحاسبِ إقرارٌ بما كانَ لا بابٌ فُتِحَ لهُ جديدًا.
+    [Authorize(Policy = "Staff")]
+    [HasPermission("resellers.manage")]
     public class ResellersController : ControllerBase
     {
         private readonly ResellerService _service;

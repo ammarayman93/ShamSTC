@@ -192,7 +192,54 @@ public sealed class PermissionCatalogCoverageTests
             Environment.NewLine + string.Join(Environment.NewLine, strays));
     }
 
-    // ==================== ٤) أبوابُ المرحلةِ ٥ ====================
+    // ==================== ٤) الجدولُ في «API.md» ====================
+
+    /// <summary>
+    /// كتالوجٌ لا تُقرَأُ صفحاتُهُ وعدٌّ لا مراجعةَ فيه: §١٦ من «API.md» جدولٌ يولّدُهُ
+    /// سكربتٌ من «PermissionSeed.cs»، والحارسُ يمنَعُ أن ينجوَ سطرٌ بعدَ حذفِ رمزٍ أو أن
+    /// يُولَدَ رمزٌ بلا ذكرٍ. العضويةُ تُقاسُ بالمحاطِ بالظفرَينِ لا بالاسمِ العاري، لأنَّ
+    /// «clients.view» نصٌّ داخلَ «clients.view.all» فالبحثُ العاري يمرُّ السطرَ الناقصَ.
+    /// </summary>
+    [Fact]
+    public void EveryCatalogCode_IsNamedInThisTable()
+    {
+        var doc = File.ReadAllText(RepoFile("API.md"));
+        var catalog = CatalogCodes();
+        var missing = catalog.Where(c => !doc.Contains("`" + c + "`", StringComparison.Ordinal))
+            .OrderBy(c => c, StringComparer.Ordinal).ToList();
+
+        Assert.True(missing.Count == 0,
+            "رموزٌ في الكتالوجِ لا ذكرَ لها في جدولِ «API.md» §١٦ — لا يُراجَعُ ما لا يُقرَأُ:" +
+            Environment.NewLine + string.Join(Environment.NewLine, missing));
+
+        var ghost = TableCodes(doc).Where(c => !catalog.Contains(c)).OrderBy(c => c, StringComparer.Ordinal).ToList();
+
+        Assert.True(ghost.Count == 0,
+            "رموزٌ في جدولِ «API.md» ليستْ في الكتالوجِ — رمزٌ ماتَ وبقيَ وعدُهُ مقروءًا في الشاشةِ:" +
+            Environment.NewLine + string.Join(Environment.NewLine, ghost));
+    }
+
+    /// <summary>العمودُ الثاني من جدولِ §١٦ («| المجموعةُ | الرمزُ | …»): الرمزُ بين ظفرَينِ.</summary>
+    private static HashSet<string> TableCodes(string doc)
+    {
+        var lines = doc.Split('\n');
+        var start = Array.FindIndex(lines, l => l.StartsWith("| المجموعةُ | الرمزُ |", StringComparison.Ordinal));
+        Assert.True(start >= 0, "لا جدولَ صلاحياتٍ في «API.md» — حُذِفَ §١٦ أم تغيَّرَ صدرُهُ؟");
+
+        var found = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = start + 2; i < lines.Length && lines[i].StartsWith("|", StringComparison.Ordinal); i++)
+        {
+            var cells = lines[i].Split('|');
+            if (cells.Length < 3) continue;
+            var cell = cells[2].Trim();
+            if (cell.StartsWith("`", StringComparison.Ordinal) && cell.EndsWith("`", StringComparison.Ordinal) && cell.Length > 2)
+                found.Add(cell[1..^1]);
+        }
+
+        return found;
+    }
+
+    // ==================== ٥) أبوابُ المرحلةِ ٥ ====================
 
     [Theory]
     [MemberData(nameof(PhaseFiveDoorRows))]

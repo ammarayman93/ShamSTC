@@ -15,7 +15,11 @@ namespace ISPSystem.Controllers
     /// </summary>
     [ApiController]
     [Route("api/network/ptp-links")]
-    [Authorize(Roles = "Admin,Technician")]
+    // القائمةُ النصيةُ القديمةُ كانت «Admin,Technician» فوقَ رمزينِ يقرؤُهُما كلُّ بابٍ في
+    // الملفِ نفسِهِ، وحملةُ «ptp.view» و«ptp.manage» في الكتالوجِ هما القالبُ التقنيُّ مع
+    // الإدارةِ المتجاوزةِ — فالسِمتانِ تَحدّدانِ الأيديَ وحدَهما، والحاجزُ الصنفِيُّ بقِيَ
+    // سياسةَ «Staff» لأنَّها وحدها التي تقطعُ توكنَ بوابةِ العميلِ قبلَ الكتالوجِ.
+    [Authorize(Policy = "Staff")]
     public class PtpLinksController : ControllerBase
     {
         private readonly PtpLinkService _service;

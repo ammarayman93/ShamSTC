@@ -448,7 +448,9 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
     {
         const string addedOutsideTheSeed = "stock.view";
         var seeded = await GrantsAsync(StaffRoles.Technician);
-        Assert.Equal(7, seeded.Count);
+        // الحجمُ يُقرَأُ من أساسِ الحارسِ لا من حرفٍ هنا: كلُّ موجةٍ تزيدُ قالبَ التقنيِّ
+        // سطرًا تزيدُهُ هناك، وهذا الشاهدُ يقيسُ الاتجاهينِ لا العددَ.
+        Assert.Equal(RoleListRatchetTests.GrantCountBaseline["Technician"], seeded.Count);
         Assert.DoesNotContain(addedOutsideTheSeed, seeded, StringComparer.Ordinal);
 
         using (var scope = _root.CreateScope())
@@ -460,7 +462,9 @@ public sealed class RoleTemplateWriteDbTests : IAsyncLifetime
         await using (var boot = Context()) PermissionSeed.Seed(boot);
 
         var afterBoot = await GrantsAsync(StaffRoles.Technician);
-        Assert.Equal(8, afterBoot.Count);
+        // القالبُ كلُّهُ عادَ، والسطرُ المُثبتُ خارجَهُ بقيَ: البذرُ إضافيٌّ فلا خسارةَ في
+        // الاتجاهينِ — و«+1» هنا هو السطرُ الخارجيُّ لا منحةٌ جديدةٌ من الكتالوجِ.
+        Assert.Equal(RoleListRatchetTests.GrantCountBaseline["Technician"] + 1, afterBoot.Count);
         foreach (var code in seeded)
             Assert.Contains(code, afterBoot, StringComparer.Ordinal);
         Assert.Contains(addedOutsideTheSeed, afterBoot, StringComparer.Ordinal);

@@ -287,7 +287,7 @@ public sealed class StaffRoleWriteGuardTests
     /// إلى منحٍ في الحسابِ النهائيِّ، وحجمُ كلِّ قالبٍ على حدةٍ، بينما يقيسُ هذا بصمةَ
     /// الأسماءِ والرموزِ معاً — تبدّلُ رمزٍ واحدٍ داخلَ قالبٍ دونَ تغييرِ عددِهِ قرارُ صلاحياتٍ
     /// لا زخرفٌ، والطورُ كلُّهُ «دونَ تغييرِ المنحِ الحاليةِ».
-    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٣٠ بعدَ م٦ من #422: مئةٌ وسبعةٌ وأربعونَ منحةً في
+    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٣٠ بعدَ م٨ من #422: مئةٌ واثنانِ وخمسونَ منحةً في
     /// خمسةِ قوالبَ. أربعٌ منها زيادةُ م٤ في قالبِ الموظفِ («clients.identifiers.view»،
     /// و«clients.branch.assign»، و«clients.subscription.dates»، و«clients.password.issue»)،
     /// وسبعٌ زيادةُ م٥: خمسٌ للمحاسبِ («materials.import»، و«materials.create»،
@@ -301,6 +301,16 @@ public sealed class StaffRoleWriteGuardTests
     /// و«expenses.voucher.create») وواحدٌ لموظفِ المبيعاتِ («sales.create» وحدَهُ، لأنَّهُ
     /// لم يكنْ في قائمةِ فاتورةِ المبيعاتِ). وبابا حذفِ السندِ وحذفِ الحسابِ («expenses.voucher.delete»
     /// و«accounts.delete») خارجُ البصمةِ لأنَّ نصَّهُما كانَ «Admin» وحدَهُ.
+    /// وزيادَةُ م٧ سطرٌ واحدٌ: «network.inventory.manage» للقالبِ التقنيِّ، لأنَّ حاجزَ
+    /// جردِ الشبكةِ كانَ نصَّ «Admin,Technician» ولا يدَ ثانيةً فيهِ. وأما
+    /// «mikrotik.device.control» و«ledger.import» فبلا قالبٍ كما كانَ باباهُما «Admin»
+    /// وحدَهُ، وسِترَ الوصلاتُ رمزانِ كانا ممنوحينِ قبلَها فلَم تزِدْ منحًا.
+    /// وزيادَةُ م٧ أربعةُ أسطرٍ (١٤٨ ← ١٥٢): ثلاثةٌ للبطاقةِ الجامعةِ — النافذةُ والدائرةُ
+    /// والتقنيُّ — لأنَّ نصَّ حاجزِها الصنفِيَّ كانَ يسمّيهِما معًا، وواحدٌ للموزّعينَ بيدِ
+    /// المحاسبِ لأنَّ قائمتَهُ كانتْ «Admin,Accountant». وأمَّا أبوابُ م٨ الأربعةُ الباقيةُ
+    /// — إعادةُ بناءِ النافذةِ، واستيرادُ المشتركينَ، وضبطُ سرِّ الزبونِ، وتقريرُ الأدوارِ —
+    /// وسِترَتها شرائحُ السرعةِ والإعداداتُ، فبلا سطرٍ لأنَّ نصَّها كانَ «Admin» وحدَهُ أو
+    /// رمزاهُما قائمانِ بيدِ الإدارةِ وحدَها.
     /// تُعادُ حسابُها بـ«qa/seed-digest.py». والرموزُ نقطيَّةٌ حصرًا لا واصلةَ
     /// فيها: «SeedGrants» في حارسِ السجلِّ لا يلتقطُ من القالبِ إلا ما وافقَ رسمَهُ،
     /// فواصلةٌ واحدةٌ تُسقِطُ الرمزَ من العدِّ والتكافؤِ ولا تُسقِطُهُ من هذهِ البصمةِ —
@@ -311,8 +321,8 @@ public sealed class StaffRoleWriteGuardTests
     {
         var grants = SeededGrants().OrderBy(g => g, StringComparer.Ordinal).ToList();
 
-        Assert.Equal(147, grants.Count);
-        Assert.Equal("67eebc97173bce83", Digest(grants));
+        Assert.Equal(152, grants.Count);
+        Assert.Equal("cd7d01fbe337153c", Digest(grants));
 
         // والعدُّ لكلِّ قالبٍ مسمّىً، فبصمةٌ وحدهُ تُخفي تبادلَ منحٍ بينَ دورينِ لا يراهُ أحدٌ.
         var perTemplate = grants.GroupBy(g => g.Split('|')[0])
@@ -320,8 +330,8 @@ public sealed class StaffRoleWriteGuardTests
         Assert.Equal(
             new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["Employee"] = 42, ["Support"] = 32, ["Accountant"] = 63,
-                ["Technician"] = 7, ["SalesPerson"] = 3,
+                ["Employee"] = 43, ["Support"] = 33, ["Accountant"] = 64,
+                ["Technician"] = 9, ["SalesPerson"] = 3,
             }.OrderBy(k => k.Key, StringComparer.Ordinal),
             perTemplate.OrderBy(k => k.Key, StringComparer.Ordinal));
 

@@ -522,10 +522,14 @@ using System.Security.Claims;
             return Ok(ApiResponse<string>.Ok("User registered successfully"));
         }
 
-        // 🔒 إعادة تعيين كلمة مرور الزبون — خلف Admin: بلا هذا السطر أي أحد يولّد كلمة مرور
+        // 🔒 إعادة تعيين كلمة مرور الزبون: بلا هذا الحاجز أي أحد يولّد كلمة مرور
         // لأي اسم مستخدم ويقرأها من الرد، فيستحوذ على حسابات بوابة العملاء.
+        // م٨ من #422: كانَ نصَّ «Admin» وحدَهُ، فرمزُهُ «clients.password.override»
+        // لا قالبَ لهُ — ولا يُجمَعُ معَ «issue» بيدِ النافذةِ ولا معَ «reset» بيدِ
+        // الدعمِ، لأنَّ كلَّ واحدٍ منهُما يفتحُ يدينْ لم تسمِّهما هذهِ القائمةُ قطُّ.
         [HttpPost("reset-password")]
-        [Authorize(Roles = "Admin")]
+        [Authorize(Policy = "Staff")]
+        [HasPermission("clients.password.override")]
             public async Task<IActionResult> ResetPassword([FromBody] string username)
             {
                 if (string.IsNullOrEmpty(username))

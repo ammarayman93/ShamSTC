@@ -87,24 +87,39 @@ curl -s http://localhost:5000/swagger/v1/swagger.json -o qa/logs/swagger-browser
 - **فصلُ الموظفِ عن العميلِ**: سياسةُ `Staff` تشترطُ `Claim "Type" = "employee"`، لأنَّ توكنَ بوابةِ
   العميلِ يحملُ الدورَ `Client` فيرضي `[Authorize]` الخاليَ من الأدوارِ — قياساً وصلَ توكنُ عميلٍ واحدٌ
   إلى ٣٩ نقطةَ موظفينَ قبلَ هذا الحاجزِ.
-- **الأدوارُ**: `AdminOnly`، `AccountantOnly` (Admin أو Accountant)، و٢٤٢ حاجزَ
-  `[HasPermission("…")]` موزّعةٌ على ٤٨ ملفَّ متحكِّمٍ، منها ٢٣ حاجزاً يحملُ رمزَينِ فأكثرَ،
-  و٩٤ رمزاً مختلفاً مستعمَلٌ في المساراتِ. الدلالةُ في متعددِ الرموزِ **OR** لا AND:
+- **الأدوارُ**: `AdminOnly`، `AccountantOnly` (Admin أو Accountant)، و٢٩٨ حاجزَ
+  `[HasPermission("…")]` موزّعةٌ على ٦٠ ملفَّ متحكِّمٍ (من ٦٩)، منها ٢٣ حاجزاً يحملُ رمزَينِ فأكثرَ،
+  و١٤٨ رمزاً مختلفاً مستعمَلٌ في المساراتِ. الدلالةُ في متعددِ الرموزِ **OR** لا AND:
   `HasPermissionAttribute` يسألُ `PermissionService.HasAnyAsync`، و`IsAdminRole` يتجاوزُ
   الفحصَ قبلَهُ، والرفضُ 403 بأجسامٍ ثابتةٍ `{success, message, required:[codes]}`.
   كلُّ رمزِ صلاحيةٍ يجبُ أن يكونَ مُعلَناً في الكتالوجِ (`PermissionContractTests`).
-  - الأرقامُ مقيسةٌ على شجرةِ `feat/permissions-dashboard-20261225` بتاريخِ 2026-12-29:
-    `grep -ro "\[HasPermission(" Controllers --include=*.cs | wc -l` ← 242، و
-    `grep -rl "\[HasPermission" Controllers --include=*.cs | wc -l` ← 48. كانَ هذا السطرُ
-    يقولُ «١٤٨ على ٢٩ ملفَّاً» — وهو خطٌّ من نسخةٍ أقدمَ، ولا يُنقَلُ من هنا فصاعداً بغيرِ
-    قياسٍ: أكثَرُ من ثُلُثِ الحواجزِ كُتِبَ بعدَ أنْ كُتِبَ الرقمُ.
-- **بابٌ لا رمزَ بعدُ**: ٢١ ملفَّ متحكِّمٍ من ٦٩ لا يحملُ ولا `[HasPermission]` واحدًا،
-  أكثرُها أبوابُ بوابةِ العميلِ (`ClientPortal*`) وأدواتُ الشبكةِ (`MikroTik*`,
-  `NetworkInventory`, `SubscriberOverview`, `SubscriberImport`) و`AccountingController`؛
-  ومن المخزونِ نفسِهِ بقيَ `GET /api/stock/transfers` (`Controllers/StockController.cs:142`)
-  و`/transfers/{id}` (`:152`) على سياسةِ `Staff` وحدها، فيقرأُهما أيُّ موظفٍ يدخلُ
-  `/api/stock` المحروسَ بـ`stock.view` (`:53`). الرقمُ مقيسٌ ٢٠٢٦-١٢-٢٩ بـ
+  - الأرقامُ مقيسةٌ على شجرةِ `feat/permissions-write-doors-20261229` بتاريخِ 2026-12-30:
+    `grep -ro "\[HasPermission(" Controllers --include=*.cs | wc -l` ← 298، و
+    `grep -rl "\[HasPermission" Controllers --include=*.cs | wc -l` ← 60. كانَ هذا السطرُ
+    يقولُ «٢٤٢ على ٤٨» (قياسُ 2026-12-29)، وقَبْلَهُ «١٤٨ على ٢٩» — كلاهما خطٌّ من نسخةٍ أقدمَ،
+    ولا يُنقَلُ من هنا فصاعداً بغيرِ قياسٍ: ٥٦ سمةً كُتِبَت بينَ القياسينِ في موجاتِ #422 (§١٦).
+- **بابٌ لا رمزَ بعدُ**: ٩ ملفاتِ متحكِّمٍ من ٦٩ لا تحملُ ولا `[HasPermission]` واحداً —
+  `AccountingController` (٢٠ فعلاً)، وبقايا بوابةِ العميلِ `ClientPortalController` و
+  `ClientPortalRequestsController` و`ClientShamCashController` و`ClientSubscriptionController`،
+  و`HrIngestController` (لهُ مصادقتُهُ الخاصّةُ)، و`SchemaStatusController` و`SecretsController` و
+  `TestController`. أمّا `NetworkInventory` و`SubscriberOverview` و`SubscriberImport` فصرنَ محروساتٍ
+  بأصنافِهِنَّ في موجتَيْ م٧/م٨ (#422). ومن المخزونِ نفسِهِ بقيَ `GET /api/stock/transfers`
+  (`Controllers/StockController.cs:142`) و`/transfers/{id}` (`:152`) على سياسةِ `Staff` وحدها،
+  فيقرأُهما أيُّ موظفٍ يدخلُ `/api/stock` المحروسَ بـ`stock.view` (`:53`)، بينما التراجعُ في `:164`
+  برمزِهِ `stock.adjust`. الرقمُ مقيسٌ ٢٠٢٦-١٢-٣٠ بـ
   `comm -23 <(ls Controllers/*.cs | sort) <(grep -rl "\[HasPermission(" Controllers --include=*.cs | sort)`.
+- **ثلاثةُ أبوابَ قراءةٍ تُسمّي الأدوارَ ولا تُسمّي رمزاً — والسبُّ معلومٌ (#422 / ماسحُ
+  `qa/door-code-auditor.py` §٣)**:
+  `GET /api/invoices/{id}` (`Controllers/InvoicesController.cs:65`) و`GET /api/invoices/{id}/pdf`
+  (`:102`) قائمةُهما `Admin,Accountant,Support,Employee,Client` — تحملُ دورَ `Client`، فربطُهما برمزِ
+  موظفٍ يردُّ توكنَ بوابةِ العميلِ 403، والحارسُ الحقيقيُّ هنا ملكيٌّ لا منحِيٌّ: `ClientAccountId`
+  يفرِّقُ مسارَ العميلِ (`GetOwnedById`) عن مسارِ الموظفِ (`EnsureVisibleAsync` على المركزِ ثمَّ
+  الفاعلِ)، والبرهانُ التنفيذيُّ في `tests/ISPSystem.Tests/BranchIsolationTests.cs:1350-1367` و
+  `DashboardScopeGuardTests.cs:187`. وأمّا `GET /api/warehouses` (`Controllers/WarehousesController.cs:40`)
+  فـ`warehouses.view` معلَنٌ في الكتالوجِ ولا يقرَأُهُ بابٌ — بقرارِ المالكِ الصريحِ (٢٠٢٦-١٢-٢٩) أن
+  يبقى معَ `branches.view` في `CatalogOnlyRegister` (`tests/ISPSystem.Tests/PermissionCatalogCoverageTests.cs:45`)
+  الذي يحرسُ نفسَهُ حارسٌ (`CatalogOnlyRegister_IsExactlyTheMeasuredOrphans`): رفٌّ واحدٌ بلا مركزٍ
+  في القاعدةِ، فربطُ الشاشةِ برمزٍ لا يغيّرُ يدًا ويمنحُ مستقبلاً اتساعاً غيرَ مقصودٍ.
 - **الإبطالُ الحيُّ**: `OnTokenValidated` يسألُ الجدولَ في كلِّ طلبٍ (`StaffSessionAuthority`)، فمن
   حُذفَ أو خُفِّضَ سقطتْ ورقتُهُ على أيِّ نسخةٍ لا عندَ انتهاءِ مدةِ التوكنِ (`Jwt:SessionHours`).
 
@@ -522,3 +537,177 @@ manager» يثبتُ أنَّ البطاقةَ وزرَّيْها ونداءَ `
 reveal entry from an employee who is not the manager» يثبتُ غيابَ العنصرِ وعدمَ النداءِ،
 و«reveals the password to the manager through the same entry» يثبتُ أنَّ الحجبَ لم يكسرِ
 الطريقَ المشروعَ. البابُ ١ لهُ شاهدهُ السابقُ في الملفِ نفسِه («hides the speed action…»).
+
+---
+
+## ١٦) الكتالوجُ كلُّهُ: ١٥٣ رمزاً في ١٢ مجموعةً — البندُ #422/#442، 2026-12-30
+
+جدولٌ لا يُنسخُ بيدٍ: أُعيدَ توليدُهُ من `PermissionSeed.cs`، فالتحقّقُ `python
+qa/seed-digest.py` (بصمةٌ `cd7d01fbe337153c`، ومنحٌ ١٥٢ سطراً) و`python qa/count-guards.py`.
+القوالبُ خمسةٌ بحجمٍ مقيسٍ: المحاسبُ ٦٤، الموظفُ ٤٣، الدعمُ ٣٣، الفنيُّ ٩، مندوبُ المبيعاتِ ٣.
+الإدارةُ تملكُ كلَّ رمزٍ تجاوزاً في `HasPermissionAttribute`، فلا تُذكَرُ في العمودِ؛
+و«لا قالبَ — للإدارةِ وحدَها» تعني أنَّ الرمزَ يُعطى في الشاشةِ ولا يفتحُ باباً لغيرِ المديرِ.
+
+عمودُ «سمةُ بابٍ» يقيسُ عددَ مرّاتِ `[HasPermission("…")]` في `Controllers/` وحدَهُ. خمسةُ
+رموزٍ لا سمةَ لها، وكلُّها مسمّاةُ السببِ: `invoices.view.all` و`subscriptions.view.all` و
+`payments.view.all` تُقرَأُ ثوابتَ في `Services/ActorScopeService.cs:37-39` (نطاقُ الفاعلِ لا
+بابٌ)، و`branches.view` و`warehouses.view` في `CatalogOnlyRegister` بقرارِ المالكِ (ربطُهُما
+يُغلِقُ صفحةً تعملُ اليومَ بيدٍ لا تملكُ الرمزَ). وحارسُ العضويةِ
+`PermissionCatalogCoverageTests.EveryCatalogCode_IsNamedInThisTable` يمنعُ رمزاً جديداً
+يُولَدُ في الكتالوجِ ولا ذكرَ لهُ هنا — فالفجوةُ التوثيقيّةُ تُغلَقُ بالبوابَةِ لا بالوعدِ.
+
+| المجموعةُ | الرمزُ | المعنى | القوالبُ الحاملةُ | سمةُ بابٍ |
+|---|---|---|---|---|
+| العملاء | `clients.view` | عرض العملاء | Accountant، Employee، Support | نعم (2) |
+| العملاء | `clients.create` | إضافة عميل | Employee | نعم (1) |
+| العملاء | `clients.edit` | تعديل بيانات العميل | Employee، Support | نعم (1) |
+| العملاء | `clients.renew` | تجديد الاشتراك | Employee، Support | نعم (3) |
+| العملاء | `clients.speed` | تغيير السرعة | Employee، Support | نعم (1) |
+| العملاء | `clients.suspend` | إيقاف العميل | Support | نعم (1) |
+| العملاء | `clients.activate` | تفعيل العميل | Employee، Support | نعم (2) |
+| العملاء | `clients.password.view` | عرض كلمة المرور | Employee، Support | نعم (1) |
+| العملاء | `clients.password.reset` | إعادة تعيين كلمة المرور | Employee، Support | نعم (4) |
+| العملاء | `clients.password.issue` | إصدار كلمة مرور جديدة للعميل وإظهارها مرة | Employee | نعم (1) |
+| العملاء | `clients.password.set` | ضبط كلمة مرور المشترك يدويًا | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.password.override` | إعادة تعيين قسرية لكلمة مرور الزبون وتكشفها | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.delete` | حذف عميل | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.delete.permanent` | حذف نهائي من RADIUS | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.status` | عرض حالة الاتصال | Employee، Support | نعم (1) |
+| العملاء | `clients.verify` | توثيق هوية المشترك | Employee، Support | نعم (1) |
+| العملاء | `clients.duplicates` | كشف العملاء المكرّرين | Employee، Support | نعم (2) |
+| العملاء | `clients.merge` | دمج عميلين وتراجع عن الدمج | لا قالبَ — للإدارةِ وحدَها | نعم (2) |
+| العملاء | `clients.renew.undo` | تراجع عن تجديد اشتراك | لا قالبَ — للإدارةِ وحدَها | نعم (2) |
+| العملاء | `clients.identifiers.view` | ترشيح اسم المستخدم ورقم العقد التاليين | Employee | نعم (1) |
+| العملاء | `clients.branch.assign` | إسناد مركز لمجموعة عملاء | Employee | نعم (1) |
+| العملاء | `clients.subscription.dates` | تعديل تاريخي بداية الاشتراك ونهايته | Employee | نعم (1) |
+| العملاء | `clients.overview.view` | البطاقة الجامعة للمشترك: اشتراك وفواتير ودفعات وتذاكر وأجهزة | Employee، Support، Technician | نعم (1) |
+| العملاء | `clients.import` | استيراد المشتركين بالجملة: معاينة وتطبيق وتراجع ودفعة وقالب وتصدير | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الاشتراكات | `subscriptions.view` | عرض الاشتراكات | Accountant، Employee، Support | نعم (2) |
+| الاشتراكات | `subscriptions.view.all` | عرض كل الاشتراكات لا اشتراكات تفعيله فقط | Accountant | — |
+| الاشتراكات | `subscriptions.create` | تفعيل اشتراك جديد | Employee، SalesPerson، Support | نعم (1) |
+| الاشتراكات | `subscriptions.edit` | تعديل الاشتراك | Support | نعم (2) |
+| الباقات | `plans.view` | عرض الباقات | Accountant، Employee، Support | نعم (2) |
+| الباقات | `plans.manage` | إدارة الباقات | لا قالبَ — للإدارةِ وحدَها | نعم (9) |
+| أجهزة MikroTik | `mikrotik.view` | عرض أجهزة MikroTik | Support | نعم (2) |
+| أجهزة MikroTik | `mikrotik.manage` | إدارة أجهزة MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (6) |
+| أجهزة MikroTik | `mikrotik.subscriber.manage` | إدارة مشتركي MikroTik | Support | نعم (7) |
+| أجهزة MikroTik | `mikrotik.device.create` | فتح بطاقة سيرفر MikroTik جديد | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.update` | تعديل بطاقة سيرفر MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.delete` | حذف بطاقة سيرفر MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.config.view` | قراءة إعدادات سيرفر MikroTik الخام | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.tower.adopt` | إبراج السيرفر وقراءة تجهيزاته إلى جرد البرج | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.nas.sync` | مزامنة سجل NAS مع الراوترات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.sweep` | بدء مسح الشبكة لاكتشاف الأجهزة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.probe` | فحص عنوان بعينِه قبل تسجيله | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.manual.add` | إضافة جهاز يدويًا إلى قائمة المكتشف | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.ignore` | تجاهل جهاز مكتشف | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.restore` | إرجاع جهاز مكتشف من التجاهل | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.register` | تسجيل جهاز مكتشف كبطاقة سيرفر | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.control` | تحكم مباشر بالأجهزة: فصل جلسة CoA وتغيير سرعة بأثر فوري وأمر SSH | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.profile.save` | حفظ قالب تجهيز MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.profile.delete` | حذف قالب تجهيز MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.profile.apply` | دفع قالب التجهيز إلى راوتر حيّ | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.subscriber.delete` | حذف حساب مشترك من الراوتر | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.ppp.profile.create` | إنشاء صف سرعة في الراوتر | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الشبكة والأبراج | `radio.view` | عرض أجهزة الراديو وقراءة إعداداتها | Support، Technician | نعم (1) |
+| الشبكة والأبراج | `radio.manage` | تغيير تردد وقدرة الراديو وفصله ووصله | Technician | نعم (10) |
+| الشبكة والأبراج | `radio.alerts` | الاعتراف بتنبيهات الراديو وإغلاقها وتحرير قواعد الإنذار | Technician | نعم (6) |
+| جلسات RADIUS | `radius.view` | عرض جلسات RADIUS | Employee، Support | نعم (4) |
+| جلسات RADIUS | `radius.disconnect` | فصل جلسة مشتركة | Support | نعم (1) |
+| جلسات RADIUS | `radius.boost` | رفع سرعة مدفوع وإلغاؤه | Employee | نعم (2) |
+| جلسات RADIUS | `radius.auth.probe` | استعلام مصادقة مشترك لدى خادم RADIUS | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.connection.test` | اختبار اتصال خادم RADIUS من اللوحة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.policy.view` | عرض سياسة الجلسات المقروءة من الراوترات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.policy.apply` | تطبيق سياسة الجلسات على الراوترات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.reconcile.view` | عرض مطابقة الجلسات بين الراوتر وقاعدة البيانات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.reconcile.apply` | إصلاح جلسات RADIUS اليتيمة من المطابقة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.stale.view` | عرض الجلسات البائتة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.stale.close` | إغلاق الجلسات البائتة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الشبكة والأبراج | `ipam.view` | عرض مجمّعات العناوين | Employee، Support | نعم (6) |
+| الشبكة والأبراج | `ipam.manage` | إنشاء المجمّعات وتخصيص العناوين | لا قالبَ — للإدارةِ وحدَها | نعم (5) |
+| الشبكة والأبراج | `network.monitor` | لوحة المرور وخريطة الشبكة | Support، Technician | نعم (5) |
+| الشبكة والأبراج | `ptp.view` | عرض الوصلات النقطية | Technician | نعم (3) |
+| الشبكة والأبراج | `ptp.manage` | إنشاء وتعديل الوصلات النقطية | Technician | نعم (3) |
+| الشبكة والأبراج | `network.inventory.manage` | إدارة جرد الشبكة: أبراج وراوترات ونقاط وصول ومجمّعات توزيع وأجهزة مشتركين | Technician | نعم (1) |
+| النظام | `branches.view` | عرض الفروع | لا قالبَ — للإدارةِ وحدَها | — |
+| النظام | `branches.manage` | إدارة الفروع والوكلاء | لا قالبَ — للإدارةِ وحدَها | نعم (5) |
+| التحليلات والتقارير | `analytics.view` | لوحات التحليل والاستهلاك | Accountant، Support | نعم (12) |
+| التحليلات والتقارير | `analytics.export` | تصدير التحليلات إلى Excel | Accountant | نعم (1) |
+| التحليلات والتقارير | `analytics.rebuild` | إعادة بناء نافذة الاستهلاك الملخّصة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `invoices.view` | عرض الفواتير | Accountant | نعم (1) |
+| المحاسبة | `invoices.view.all` | عرض كل الفواتير لا فواتير تفعيله فقط | Accountant | — |
+| المحاسبة | `invoices.create` | إنشاء فاتورة | Accountant | نعم (1) |
+| المحاسبة | `invoices.pay` | سداد فاتورة | Accountant | نعم (1) |
+| المحاسبة | `payments.view` | عرض الدفعات | Accountant | نعم (1) |
+| المحاسبة | `payments.view.all` | عرض كل الدفعات لا دفعات قبضه فقط | Accountant | — |
+| المحاسبة | `payments.create` | تسجيل دفعة | Accountant | نعم (2) |
+| المحاسبة | `cashboxes.view` | عرض الصناديق | Accountant | نعم (1) |
+| المحاسبة | `cashboxes.manage` | إدارة الصناديق والحركات | Accountant | نعم (8) |
+| المحاسبة | `cashboxes.settle` | تصفية العهدة الشخصية إلى الصندوق الرئيسي | Accountant، Employee، Support | نعم (2) |
+| المحاسبة | `expenses.view` | عرض المصاريف | Accountant | نعم (1) |
+| المحاسبة | `expenses.create` | تسجيل مصروف | Accountant | نعم (1) |
+| المحاسبة | `expenses.manage` | تعديل المصاريف وحذفها | Accountant | نعم (3) |
+| المحاسبة | `expenses.voucher.create` | تسجيل سند صرف من صفحة المصاريف | Accountant، Employee | نعم (1) |
+| المحاسبة | `expenses.voucher.delete` | حذف سند الصرف من سجل المالية | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `sales.view` | عرض المبيعات | Accountant | نعم (1) |
+| المحاسبة | `sales.manage` | إدارة المبيعات | Accountant | نعم (4) |
+| المحاسبة | `sales.create` | تسجيل عملية بيع | Accountant، Employee، SalesPerson | نعم (1) |
+| المحاسبة | `sales.invoice.create` | إنشاء فاتورة مبيعات | Accountant، Employee | نعم (1) |
+| المحاسبة | `purchases.view` | عرض المشتريات | Accountant | نعم (1) |
+| المحاسبة | `purchases.manage` | إدارة المشتريات | Accountant | نعم (3) |
+| المحاسبة | `purchases.create` | تسجيل عملية شراء | Accountant، Employee | نعم (1) |
+| المحاسبة | `purchases.invoice.create` | إنشاء فاتورة مشتريات | Accountant، Employee | نعم (1) |
+| المحاسبة | `accounts.view` | عرض شجرة الحسابات | Accountant | نعم (1) |
+| المحاسبة | `accounts.manage` | إدارة الحسابات | Accountant | نعم (2) |
+| المحاسبة | `accounts.delete` | حذف حساب من شجرة الحسابات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `ledger.import` | استيراد الدفاتر من نظام POS: معاينة وتطبيق وتراجع وتنزيل القالب | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `reports.view` | عرض التقارير | Accountant | نعم (2) |
+| المحاسبة | `reports.financial` | التقارير المالية | Accountant | نعم (2) |
+| المحاسبة | `reports.employees.view` | تقرير توزيع الموظفين والأدوار | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `resellers.manage` | إدارة الموزّعين والمحفظات وحوافظها | Accountant | نعم (1) |
+| المحاسبة | `settlements.view` | عرض سجل التسويات | Accountant | نعم (3) |
+| المحاسبة | `settlements.manage` | اعتماد التسويات والتراجع عنها | Accountant | نعم (4) |
+| المحاسبة | `quotations.view` | عرض عروض الأسعار | Accountant | نعم (2) |
+| المحاسبة | `quotations.manage` | إنشاء عروض الأسعار وتعديلها | Accountant، Employee | نعم (4) |
+| المستودعات | `warehouses.view` | عرض المستودعات | Accountant، Employee | — |
+| المستودعات | `warehouses.manage` | إضافة وتعديل المستودعات | Accountant | نعم (2) |
+| المستودعات | `stock.view` | لوحة الأرصدة | Accountant، Employee | نعم (2) |
+| المستودعات | `stock.movements` | سجل حركة المادة | Accountant، Employee | نعم (1) |
+| المستودعات | `stock.transfer` | التحويل بين المستودعات | Accountant، Employee | نعم (2) |
+| المستودعات | `stock.adjust` | الحركة اليدوية والتراجع عن التحويل | Accountant | نعم (3) |
+| المستودعات | `stock.reconcile` | ميزان الأرصدة والترميم | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المستودعات | `materials.import` | استيراد المواد من نسخة ShamTechPOS | Accountant | نعم (1) |
+| المستودعات | `materials.create` | إضافة مادة جديدة | Accountant، Employee | نعم (1) |
+| المستودعات | `materials.update` | تعديل بيانات المادة | Accountant | نعم (1) |
+| المستودعات | `materials.delete` | حذف المادة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المستودعات | `products.create` | إضافة منتج إلى الكتالوج | Accountant، Employee | نعم (1) |
+| المستودعات | `products.update` | تعديل المنتج وأسعاره | Accountant | نعم (1) |
+| المستودعات | `products.delete` | حذف المنتج أو تعطيله | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المستودعات | `warehouses.delete` | حذف المستودع أو تعطيله | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الدعم الفني | `tickets.view` | عرض التذاكر | Employee، Support | نعم (3) |
+| الدعم الفني | `tickets.manage` | إدارة التذاكر | Employee، Support | نعم (3) |
+| الدعم الفني | `requests.view` | عرض طلبات العملاء | Accountant، Employee، Support | نعم (9) |
+| الدعم الفني | `requests.manage` | معالجة طلبات العملاء | Accountant، Employee، Support | نعم (7) |
+| الدعم الفني | `messaging.view` | عرض صندوق الرسائل | Employee، Support | نعم (4) |
+| الدعم الفني | `messaging.manage` | إقرار الرسائل وإعادة محاولتها | Employee، Support | نعم (2) |
+| الموظفون والرواتب | `hr.employees.view` | عرض الموظفين | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.employees.manage` | إدارة الموظفين والورديات | Accountant | نعم (6) |
+| الموظفون والرواتب | `hr.attendance.view` | عرض الدوام | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.attendance.manage` | تعديل الدوام واستيراد البصمات | Accountant | نعم (5) |
+| الموظفون والرواتب | `hr.payroll.view` | عرض مسير الرواتب | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.payroll.manage` | توليد واعتماد المسير | Accountant | نعم (6) |
+| الموظفون والرواتب | `hr.payroll.pay` | صرف الرواتب | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.devices.view` | عرض أجهزة البصمة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الموظفون والرواتب | `hr.devices.manage` | إدارة أجهزة البصمة | لا قالبَ — للإدارةِ وحدَها | نعم (3) |
+| الموظفون والرواتب | `hr.departments.view` | عرض الهيكل التنظيمي | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.departments.manage` | إدارة الأقسام | Accountant | نعم (3) |
+| الموظفون والرواتب | `hr.leaves.view` | عرض الإجازات والأرصدة | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.leaves.manage` | تسجيل طلبات الإجازة وحذفها | Accountant | نعم (2) |
+| الموظفون والرواتب | `hr.leaves.approve` | اعتماد الإجازات ورفضها | Accountant | نعم (3) |
+| النظام | `users.view` | عرض المستخدمين | لا قالبَ — للإدارةِ وحدَها | نعم (4) |
+| النظام | `users.manage` | إدارة المستخدمين والصلاحيات | لا قالبَ — للإدارةِ وحدَها | نعم (11) |
+| النظام | `audit.view` | عرض سجل التدقيق | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| النظام | `settings.manage` | إعدادات النظام | لا قالبَ — للإدارةِ وحدَها | نعم (3) |
+| النظام | `backup.manage` | النسخ الاحتياطي | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| النظام | `dashboard.view` | لوحة التحكم | Accountant، Employee، Support | نعم (2) |
+| النظام | `dashboard.notifications` | جرسُ لوحةِ القيادةِ | Accountant، Employee، SalesPerson، Support، Technician | نعم (1) |

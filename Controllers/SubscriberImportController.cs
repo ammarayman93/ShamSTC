@@ -13,7 +13,11 @@ namespace ISPSystem.Controllers
 {
     [ApiController]
     [Route("api/subscriber-import")]
-    [Authorize(Roles = "Admin")]
+    // م٨ من #422: ستةُ أبوابٍ تحتَ حاجزٍ واحدٍ كانَ «Admin» — معاينةٌ وتطبيقٌ وتراجعٌ
+    // ودفعاتٌ وقالبٌ وتصديرٌ. رمزٌ بلا قالبٍ، لأنَّ الاستيرادَ بالآلةِ يكتبُ مشتركينَ
+    // ويدخلُ RADIUSَ باسمِهِم؛ ومن يُعطِهِ يُعطِهِ باسمِهِ لا باسمِ دورِهِ.
+    [Authorize(Policy = "Staff")]
+    [HasPermission("clients.import")]
     public class SubscriberImportController : ControllerBase
     {
         private const long MaxBytes = 20L * 1024 * 1024;

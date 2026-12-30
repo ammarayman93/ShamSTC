@@ -315,9 +315,12 @@ namespace ISPSystem.backend.Controllers
         /// يريدُهُ المُشغِّلُ («كلُّ من ساحبٌ أربعَ ميغا») حقيقةٌ في بطاقةِ RADIUS، والدفترُ يتخلّفُ
         /// عنها لأنَّ تغييرَ السرعةِ من شاشةِ المشتركِ أو من تحكّمِ الجهازِ يكتبُ radreply ولا يلمسُ
         /// اشتراكاً ولا باقةً. القراءةُ حرفيةٌ: «4M» و«4M/4M» سرعتانِ عندَ الراوترِ.
+        /// البابُ تحتَ «plans.manage» لا تحتَ «plans.view»: القائمةُ كانت «Admin» وحدَها
+        /// ولا قالبَ يملِكُ هذا الرمزَ اليومَ، فهي يدٌ واحدةٌ كما كانتْ — ومن يُمنَحْ
+        /// إدارةَ الباقاتِ يقرَعُها، لأنَّ من يُعيدُ توزيعَ السرعاتِ يملكُ سماءَها.
         /// </summary>
         [HttpGet("speed-groups")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("plans.manage")]
         public async Task<IActionResult> SpeedGroups()
         {
             var groups = await _radius.GetSpeedGroupsAsync();
