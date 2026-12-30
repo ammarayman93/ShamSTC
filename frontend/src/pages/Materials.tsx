@@ -18,6 +18,7 @@ import {
   barcodeForProductId, isInternalBarcode, isValidEan13, priceLabelText,
 } from '../services/barcode';
 import { printHtml } from '../services/printing';
+import { useConfirm } from '../components/Confirm';
 // سعرُ البطاقة يُقرأ بعملتِها لا بعادةِ الشاشة: 130٬000 بلا عملةٍ تُقرأ دولاراً فتُباع
 // المادةُ بخسارةٍ لا يفسّرها أحد، و12.5 تُقرأ ليرةً فلا يبيع بها أحدٌ شيئاً.
 import {
@@ -123,6 +124,7 @@ const COST_CERTAINTY: Record<string, { label: string; note: string; color: 'succ
 };
 
 export default function Materials() {
+  const ask = useConfirm();
   const [items, setItems] = useState<Material[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -289,7 +291,9 @@ export default function Materials() {
       category: m.category || '',
       modelNumber: m.modelNumber || '',
       barcode: m.barcode || '',
-      costPrice: String(m.costPrice ?? 0),
+      // صفرُ البطاقةِ القديمةِ جهلٌ لا مجانٌ، فلا يُعبَّأُ في المربّعِ رقماً يبدو مقصوداً:
+      // الفارغُ معناهُ «لم تُكتَبْ»، والمكتوبُ وحدَهُ ما يذهَبُ إلى الدفترِ.
+      costPrice: Number(m.costPrice) > 0 ? String(m.costPrice) : '',
       sellPrice: String(m.sellPrice ?? 0),
       quantity: String(m.quantity ?? 0),
       minStockAlert: String(m.minStockAlert ?? 5),
@@ -334,6 +338,21 @@ export default function Materials() {
 
   const save = async () => {
     try {
+      // الخانةُ الفارغةُ «لم تُكتَبْ» لا «صفرٌ»: من فتحَ بطاقةً بمئةٍ ومسحَ رقمَها وضغطَ
+      // حفظَ فقدَ محَا شاهدَها لا أدخَلَ ثمنَهَا، فغيابُ التكلفةِ يُعلَنُ ولا يُمَّلُ صفراً.
+      // المحوُ نفسها إجراءٌ صريحٌ: لا يمرُّ حتى يُؤكَّدَ لأنَّهُ يُسقِطُ يقيناً محفوظاً.
+      const statedCost = form.costPrice.trim();
+      const typedCost = statedCost === '' || !Number.isFinite(Number(statedCost)) ? null : Number(statedCost);
+      const storedCost = Number(editing?.costPrice) || 0;
+      const wipingCost = !!editing && !handCost && storedCost > 0 && typedCost === null;
+      if (wipingCost) {
+        const agreed = await ask(
+          `بطاقةُ «${editing?.name}» تحملُ تكلفةَ ${priced(storedCost, editing?.priceCurrency || 'SYP')} ومربّعُها فارغٌ. ` +
+          'حفظُها كذلكَ يُمحو الرقمَ من الدفترِ ويصيرُ ثمنُها مجهولاً لا مجاناً، فلا يُبنى عليهِ ربحٌ ولا تقييمُ رفٍّ.',
+          { danger: true, title: 'محوُ تكلفةٍ محفوظةٍ', confirmText: 'امحُ وسمِّها مجهولةً' },
+        );
+        if (!agreed) return;
+      }
       const body: Record<string, unknown> = {
         code: form.code || null,
         name: form.name,
@@ -353,7 +372,8 @@ export default function Materials() {
       // البطاقةُ القائمةُ وحدها تقبلُ يدَ الليرةِ (UpdateMaterialDto)، فالمادةُ الجديدةُ
       // تُسعَّرُ بعملةِها ثم تُعادُ البطاقةُ لتلمسَ الليرةَ.
       if (editing && handCost) body.costPriceSyp = Number(form.costPriceSyp);
-      else body.costPrice = Number(form.costPrice) || 0;
+      else if (wipingCost) { body.costPrice = 0; body.costConfidence = 'Unknown'; }
+      else if (typedCost !== null) body.costPrice = typedCost;
       if (editing && handSell) body.sellPriceSyp = Number(form.sellPriceSyp);
       else body.sellPrice = Number(form.sellPrice) || 0;
       if (currencyChanged) {
@@ -870,7 +890,8 @@ export default function Materials() {
                 fullWidth type="number" label="سعر التكلفة" value={form.costPrice}
                 onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
                 disabled={handCost}
-                helperText={handCost ? 'يدُكَ كتبتْ التكلفةَ بالليرةِ أسفلَ، فدولارُها يُحسَبُ منهُ' : undefined}
+                helperText={handCost ? 'يدُكَ كتبتْ التكلفةَ بالليرةِ أسفلَ، فدولارُها يُحسَبُ منهُ'
+                  : 'فارغٌ = ثمنٌ لم يُسجَّلْ، لا بضاعةٌ مجاناً'}
                 InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol(form.priceCurrency)}</InputAdornment> }}
               />
             </Grid>

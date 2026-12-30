@@ -17,6 +17,9 @@ interface Product {
     modelNumber?: string;
     serialNumber?: string;
     costPrice: number;
+    // «Unknown» و«Confirmed» و«Estimated»: الفراغُ مجهولٌ، والشاشةُ تسمِّي الجهلَ بدلَ
+    // أن تجمعه معَ مجانٍ في خانةِ قيمةٍ واحدةٍ.
+    costConfidence?: string | null;
     sellPrice: number;
     // null/قديم = ليرة؛ الخادم يُرجعها صريحةً في القائمة.
     priceCurrency?: string | null;
@@ -114,7 +117,9 @@ export default function Inventory() {
             name: p.name,
             modelNumber: p.modelNumber || '',
             serialNumber: p.serialNumber || '',
-            costPrice: p.costPrice.toString(),
+            // صفرُ البطاقةِ القديمةِ جهلٌ لا مجانٌ، فلا يُعبَّأُ رقماً يبدو مقصوداً:
+            // الفارغُ معناهُ «لم تُكتَبْ»، والمكتوبُ وحدَهُ ما يذهَبُ إلى الدفترِ.
+            costPrice: Number(p.costPrice) > 0 ? String(p.costPrice) : '',
             sellPrice: p.sellPrice.toString(),
             quantity: p.quantity.toString(),
             description: p.description || '',
@@ -131,16 +136,33 @@ export default function Inventory() {
         setSubmitting(true);
         setError('');
         try {
-            const data = {
+            // التكلفةُ لا تُرسَلُ إلا مكتوبةً: الخانةُ الفارغةُ «لم تُدرَجْ» لا «صفرٌ»،
+            // فمَن مسحَ رقمَ بطاقةٍ محفوظةٍ يُمحو شاهدَها، وذلكَ إجراءٌ يُؤكَّدُ لا إهمالُ
+            // مربّعٍ. البطاقةُ الجديدةُ بلا رقمٍ تبقى مجهولةَ الثمنِ كما يقرؤُها الدفترُ.
+            const statedCost = formData.costPrice.trim();
+            const parsedCost = parseFloat(statedCost);
+            const typedCost = statedCost === '' || !Number.isFinite(parsedCost) ? null : parsedCost;
+            const storedCost = Number(editingProduct?.costPrice) || 0;
+            const wipingCost = !!editingProduct && storedCost > 0 && typedCost === null;
+            if (wipingCost && !(await ask(
+                `بطاقةُ «${editingProduct?.name}» تحملُ تكلفةَ ${priceText(storedCost, editingProduct?.priceCurrency || 'SYP')} ومربّعُها فارغٌ. ` +
+                'حفظُها كذلكَ يُمحو الرقمَ من الدفترِ ويصيرُ ثمنُها مجهولاً لا مجاناً، فلا يُبنى عليهِ ربحٌ ولا تقييمُ رفٍّ.',
+                { danger: true, title: 'محوُ تكلفةٍ محفوظةٍ', confirmText: 'امحُ وسمِّها مجهولةً' },
+            ))) {
+                setSubmitting(false);
+                return;
+            }
+            const data: Record<string, unknown> = {
                 name: formData.name.trim(),
                 modelNumber: formData.modelNumber.trim() || null,
                 serialNumber: formData.serialNumber.trim() || null,
-                costPrice: parseFloat(formData.costPrice) || 0,
                 sellPrice: parseFloat(formData.sellPrice) || 0,
                 quantity: parseInt(formData.quantity) || 0,
                 description: formData.description || null,
                 minStockAlert: parseInt(formData.minStockAlert) || 5,
             };
+            if (typedCost !== null) data.costPrice = typedCost;
+            else if (wipingCost) data.costPrice = 0;
 
             if (editingProduct) {
                 await api.put(`/products/${editingProduct.id}`, data);
@@ -178,6 +200,10 @@ export default function Inventory() {
         acc[cur] = (acc[cur] || 0) + p.quantity * p.costPrice;
         return acc;
     }, {});
+    // بطاقةٌ لا ثمنَ لها لا تُجمَعُ معَ بطاقةٍ مجاناً: صفرُ البطاقةِ القديمةِ جهلٌ،
+    // فعدُّها في القيمةِ يُنقصُ المخزونَ رقماً لم يقلْهُ أحدٌ. تُعرَضُ وحدَها مسمّاةً.
+    const unpriced = products.filter((p) => !(Number(p.costPrice) > 0));
+    const unpricedUnits = unpriced.reduce((s, p) => s + (Number(p.quantity) || 0), 0);
     const valueCurrencies = Object.keys(valueByCurrency);
     const lowStock = products.filter((p) => p.quantity <= (p.minStockAlert ?? 5));
     // شاشةُ المنتجات تكتب في بطاقةِ المواد نفسها، والبطاقةُ الجديدة تُفتح بالدولار كما
@@ -212,6 +238,11 @@ export default function Inventory() {
                                 : valueCurrencies.map((c) =>
                                     `${valueByCurrency[c].toLocaleString('ar-SY')} ${currencySymbol(c)}`).join(' + ')}
                         </Typography>
+                        {unpriced.length > 0 && (
+                            <Typography variant="caption" component="div" sx={{ mt: 0.5, opacity: 0.92 }}>
+                                {`${unpriced.length} بطاقةٌ بلا ثمنِ شراءٍ (${unpricedUnits.toLocaleString('ar-SY')} وحدةٌ) لا تدخلُ القيمةَ`}
+                            </Typography>
+                        )}
                     </Paper>
                 </Grid>
                 <Grid item xs={12} md={4}>
@@ -335,6 +366,7 @@ export default function Inventory() {
                         <Grid item xs={6}>
                             <TextField fullWidth label="سعر الشراء" type="number" margin="normal" value={formData.costPrice}
                                 onChange={(e) => setFormData({ ...formData, costPrice: e.target.value })}
+                                helperText="فارغٌ = ثمنٌ لم يُسجَّلْ، لا بضاعةٌ مجاناً"
                                 InputProps={{ endAdornment: <InputAdornment position="end">{currencySymbol(formCurrency)}</InputAdornment> }} />
                         </Grid>
                         <Grid item xs={6}>
