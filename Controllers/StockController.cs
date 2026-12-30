@@ -189,7 +189,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var report = await _stock.ReconcileAsync(apply, take);
+                var report = await _stock.ReconcileAsync(apply, take, CurrentUserId);
                 if (apply && report.Repaired > 0)
                 {
                     await _audit.Log("StockReconcile", "Product", 0,

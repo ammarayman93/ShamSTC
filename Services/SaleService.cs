@@ -137,7 +137,12 @@ namespace ISPSystem.Services
                     Quantity = dto.Quantity,
                     ReferenceType = "Sale",
                     ReferenceId = sale.Id,
-                    UnitCost = unitPrice,
+                    // ثمنُ الوحدةِ ما دفعَهُ البائعُ لا ما أخذَهُ: من كتبَ سعرَ المبيعِ في
+                    // عمودِ التكلفةِ قرأَ رفّاً خرجَ بثمنِ شرائِهِ ربْحاً، فأرباحُ الفترةِ
+                    // صارت هامشاً مكرَّراً وقيمةُ المخزونِ تُقيَمُ بسوقٍ لا برفٍّ. والبطاقةُ
+                    // التي ثمنُها لم يُسجَّلْ تُترَكُ بلا رقمٍ، فلا يُملَأُ جهلٌ بصفرٍ.
+                    UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
+                    CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                     Notes = $"بيع مباشر {(string.IsNullOrWhiteSpace(clientName) ? "" : $"إلى {clientName}")}",
                     UserId = userId,
                     EnforceAvailability = true,

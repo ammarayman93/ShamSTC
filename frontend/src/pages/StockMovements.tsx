@@ -49,7 +49,7 @@ interface Transfer {
   movements?: Movement[];
 }
 
-/** نفس رموز StockService، بواجهةٍ عربية: القارئ لا يحتاج أن يعرف ما «PurchaseInvoiceCancel». */
+/** مفرداتُ التصفيةِ وحدَها: صاحبُ الاسمِ سجلُّ الأبوابِ «Services/StockDoors.cs» وسطرُ الحركةِ يُسمَّى من الخادمِ، فلا تُعَدَّلُ تسميةٌ هنا وحدَها. */
 const REFERENCES: Array<[string, string]> = [
   ['Opening', 'رصيد افتتاحي'],
   ['Import', 'استيراد ShamTechPOS'],

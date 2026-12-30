@@ -306,7 +306,9 @@ namespace ISPSystem.Services
                         Direction = "In",
                         Quantity = dto.Quantity,
                         ReferenceType = "Opening",
-                        UnitCost = dto.CostPrice,
+                        // صفرُ المربّعِ الفارغِ في الشاشةِ ثمنٌ لم يُكتَبْ، فلا يُشهَدُ في
+                        // السجلِّ رقماً يبدو مقصوداً.
+                        UnitCost = dto.CostPrice > 0m ? dto.CostPrice : (decimal?)null,
                         Notes = "رصيد افتتاحي عند إنشاء البطاقة",
                         UserId = userId,
                         EnforceAvailability = false,
@@ -485,7 +487,9 @@ namespace ISPSystem.Services
                         Direction = mode == "Add" ? "In" : "Out",
                         Quantity = dto.Quantity,
                         ReferenceType = "Adjust",
-                        UnitCost = product.CostPrice,
+                        // بطاقةٌ لا ثمنَ لها مجهولةٌ لا مجانيةٌ: لا يُشهَدُ في السجلِّ صفرٌ
+                        // لم يقلْهُ أحدٌ.
+                        UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
                         Notes = note,
                         UserId = userId,
                         // الصادر من رفٍّ معيّن لا يُصرف من رفٍّ آخر بالنيابة عنه:

@@ -106,25 +106,6 @@ namespace ISPSystem.Services
         /// </summary>
         private readonly Dictionary<Product, Dictionary<int, ProductStock>> _live = new();
 
-        private static readonly Dictionary<string, string> ReferenceLabels = new(StringComparer.OrdinalIgnoreCase)
-        {
-            ["Opening"] = "رصيد افتتاحي",
-            ["Adjust"] = "تسوية جرد",
-            ["Manual"] = "حركة يدوية",
-            ["Purchase"] = "مشتريات",
-            ["PurchaseCancel"] = "إلغاء مشتريات",
-            ["PurchaseInvoice"] = "فاتورة مشتريات",
-            ["PurchaseInvoiceCancel"] = "إلغاء فاتورة مشتريات",
-            ["Sale"] = "مبيعات",
-            ["SaleCancel"] = "إلغاء بيع",
-            ["SalesInvoice"] = "فاتورة مبيعات",
-            ["SalesInvoiceCancel"] = "إلغاء فاتورة مبيعات",
-            ["Transfer"] = "تحويل بين المستودعات",
-            ["TransferUndo"] = "تراجع عن تحويل",
-            ["Import"] = "استيراد ShamTechPOS",
-            ["Reconcile"] = "ترميم انحراف",
-        };
-
         public StockService(AppDbContext context, BranchScopeService branches)
         {
             _context = context;
@@ -166,10 +147,6 @@ namespace ISPSystem.Services
             public int WarehouseId { get; set; }
             public decimal Net { get; set; }
         }
-
-        private static string Label(string referenceType) =>
-            string.IsNullOrWhiteSpace(referenceType) ? "—"
-            : ReferenceLabels.TryGetValue(referenceType.Trim(), out var l) ? l : referenceType;
 
         private static string Truncate(string value, int max)
         {
@@ -279,7 +256,7 @@ namespace ISPSystem.Services
                     Quantity = Math.Abs(product.Quantity),
                     BalanceAfter = product.Quantity,
                     ReferenceType = "Opening",
-                    UnitCost = product.CostPrice,
+                    UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
                     CostCurrency = GoodsPricing.Effective(product.PriceCurrency),
                     Date = DateTime.Now,
                     Notes = "رصيد المادة المُرحَّل من بطاقتها عند تفعيل المستودعات",
@@ -307,6 +284,11 @@ namespace ISPSystem.Services
 
             var dir = (p.Direction ?? "").Trim();
             if (dir != "In" && dir != "Out") throw new Exception("اتجاه الحركة يجب أن يكون In أو Out");
+
+            // البابُ يُعرَفُ قبلَ أن يُكتَب: حركةٌ بغيرِ اسمٍ في السجلِّ رصيدٌ لا يُعرَفُ أينَ
+            // ذهبَ ثمنُهُ، فلا يمرُّ بابٌ لم يُسمَّ في StockDoors معَ سياستِه المحاسبية.
+            var door = string.IsNullOrWhiteSpace(p.ReferenceType)
+                ? StockDoors.DefaultName : StockDoors.EnsureRegistered(p.ReferenceType).Name;
 
             var qty = Math.Abs(p.Quantity);
             var main = await GetMainWarehouseAsync();
@@ -400,7 +382,7 @@ namespace ISPSystem.Services
                     Direction = dir,
                     Quantity = slice.Qty,
                     BalanceAfter = slice.Row.Quantity,
-                    ReferenceType = string.IsNullOrWhiteSpace(p.ReferenceType) ? "Manual" : p.ReferenceType.Trim(),
+                    ReferenceType = door,
                     ReferenceId = p.ReferenceId,
                     SourceLineId = p.SourceLineId,
                     UnitCost = p.UnitCost,
@@ -526,7 +508,9 @@ namespace ISPSystem.Services
                 Direction = delta > 0 ? "In" : "Out",
                 Quantity = Math.Abs(delta),
                 ReferenceType = referenceType,
-                UnitCost = product.CostPrice,
+                // صفرُ البطاقةِ جهلٌ لا مجانٌ: السطرُ الذي يُخبَّرُ ثمنُهُ صفرًا يقرَأُهُ
+                // من يجيءُ بعدَ شهرٍ بضاعةً لا ثمنَ لها، والغيابُ أصدقُ من رقمٍ لم يشهدْهُ أحدٌ.
+                UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
                 Notes = notes,
                 UserId = userId,
                 EnforceAvailability = false,
@@ -830,7 +814,7 @@ namespace ISPSystem.Services
                 Direction = dir,
                 Quantity = dto.Quantity,
                 ReferenceType = "Manual",
-                UnitCost = dto.UnitCost ?? product.CostPrice,
+                UnitCost = dto.UnitCost ?? (product.CostPrice > 0m ? product.CostPrice : (decimal?)null),
                 Notes = string.IsNullOrWhiteSpace(dto.Notes)
                     ? $"حركة يدوية {(dir == "In" ? "وارد" : "صادر")} في «{wh.Name}»"
                     : dto.Notes,
@@ -898,7 +882,9 @@ namespace ISPSystem.Services
                         Quantity = line.Quantity,
                         ReferenceType = "Transfer",
                         ReferenceId = header.Id,
-                        UnitCost = product.CostPrice,
+                        // بطاقةٌ لا ثمنَ لها مجهولةٌ لا مجانيةُ: صفرٌ هنا يُقرَأُ بعدَ شهرٍ
+                        // ثمنَ رفٍّ خرجَ أو دخلَ بلا كلفةٍ.
+                        UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
                         Notes = $"تحويل إلى «{to.Name}»",
                         UserId = userId,
                         AffectsTotal = false,
@@ -911,7 +897,9 @@ namespace ISPSystem.Services
                         Quantity = line.Quantity,
                         ReferenceType = "Transfer",
                         ReferenceId = header.Id,
-                        UnitCost = product.CostPrice,
+                        // بطاقةٌ لا ثمنَ لها مجهولةٌ لا مجانيةُ: صفرٌ هنا يُقرَأُ بعدَ شهرٍ
+                        // ثمنَ رفٍّ خرجَ أو دخلَ بلا كلفةٍ.
+                        UnitCost = product.CostPrice > 0m ? product.CostPrice : (decimal?)null,
                         Notes = $"تحويل من «{from.Name}»",
                         UserId = userId,
                         AffectsTotal = false,
@@ -965,7 +953,12 @@ namespace ISPSystem.Services
                         Quantity = m.Quantity,
                         ReferenceType = "TransferUndo",
                         ReferenceId = transferId,
-                        UnitCost = m.UnitCost ?? product.CostPrice,
+                        // اللقطةُ تُردُّ كما كُتِبَت: من رجعَ ببطاقةِ اليومِ ردَّ رفّاً برقمٍ
+                        // لم يقرَأْهُ السطرُ الذي عَكَسَهُ، وبقيَ في وعاءِ المتوسطِ فارقٌ لا
+                        // يشرحُهُ مستندٌ. والمجهولُ عندَ التحويلِ يبقى مجهولاً عندَ الرجوعِ،
+                        // وعملَةُ الثمنِ عملَةُ السطرِ الأصلِ لا عملةُ البطاقةِ بعدَ تبديلِها.
+                        UnitCost = m.UnitCost,
+                        CostCurrency = Helpers.GoodsPricing.Effective(m.CostCurrency),
                         Notes = $"تراجع عن التحويل #{transferId}",
                         // الوجهة قد تكون باعت ما استلمت: الصادر في التراجع محجوبٌ لازم.
                         EnforceAvailability = m.Direction == "In",
@@ -1357,7 +1350,7 @@ namespace ISPSystem.Services
                 Quantity = r.Quantity,
                 BalanceAfter = r.BalanceAfter,
                 ReferenceType = r.ReferenceType,
-                ReferenceLabel = Label(r.ReferenceType),
+                ReferenceLabel = StockDoors.Label(r.ReferenceType),
                 ReferenceId = r.ReferenceId,
                 UnitCost = r.UnitCost,
                 CostCurrency = GoodsPricing.Effective(r.CostCurrency),
@@ -1375,7 +1368,11 @@ namespace ISPSystem.Services
         /// ثلاثة أرقام يجب أن تتساوى. الفرق يعني مساراً يكتب الكمية خارج هذه الخدمة —
         /// وهو ما يُطلب من المستودعي أن يراه قبل أن يثق بالرقم، لا أن يُصلَح بصمت.
         /// </summary>
-        public async Task<ReconcileReport> ReconcileAsync(bool apply = false, int take = 500)
+        /// <param name="userId">يدُ من ضغطَ «ترميم»: السطرُ في سجلِّ الحركاتِ بلا صاحبٍ
+        /// يُقرَأُ «النظامُ فعلَها»، ومن فعلَها إنسانٌ يجبُ أن يُعرَفَ إنساناً — لا لأنَّ
+        /// الترميمَ حرامٌ، بل لأنَّ رصيداً لا تُعرَفُ يدُهُ لا يُعتمَدُ مصدرُهُ.</param>
+        public async Task<ReconcileReport> ReconcileAsync(bool apply = false, int take = 500,
+            int? userId = null)
         {
             if (take < 1) take = 1;
             if (take > 5000) take = 5000;
@@ -1447,7 +1444,7 @@ namespace ISPSystem.Services
                     if (!cards.TryGetValue(d.ProductId, out var product)) continue;
                     product.Quantity = d.CardQuantity;
                     await AlignToAsync(product, null, "Reconcile",
-                        $"ترميم توزيع: البطاقة {d.CardQuantity} والمستودعات {d.Allocated} والسجل {d.LedgerNet}", null);
+                        $"ترميم توزيع: البطاقة {d.CardQuantity} والمستودعات {d.Allocated} والسجل {d.LedgerNet}", userId);
                 }
                 await _context.SaveChangesAsync();
 
@@ -1483,6 +1480,12 @@ namespace ISPSystem.Services
                         BalanceAfter = row.Quantity,
                         ReferenceType = "Reconcile",
                         Date = DateTime.Now,
+                        // لا ثمنَ لسطرٍ لم يشهدْهُ أحدٌ: البطاقةُ قد تحملُ رقماً، لكنَّ هذا
+                        // الفرقَ لم يشتَرِهِ مستندٌ ولم تبعْهُ فاتورةٌ، فترقيمُهُ ثمنَ اليومِ
+                        // يُدخلُ في السجلِّ رقماً يقرَأُهُ القارئُ شاهداً وهوَ تَخمينٌ.
+                        UnitCost = null,
+                        CostCurrency = null,
+                        CreatedBy = userId,
                         Notes = $"ترميم فجوة السجل: السجل {net} والرصيد {row.Quantity}",
                         CreatedAt = DateTime.Now,
                     });
