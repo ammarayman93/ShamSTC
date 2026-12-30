@@ -875,12 +875,17 @@ public class HistoricalStockCountTests
     /// يُخرجُ الميزانَ من يدينِ تلمسانِ بعضَهما، وربحُ العامِ لا يُلمَسُ لأنَّ أحداً لم يبعْ.
     /// القيمةُ تُقرَأُ من لقطةِ ثمنِ الحركةِ لا من بطاقةٍ قد تُبدَّلُ بعدَ التوقيعِ، ومن لا
     /// ثمنَ لهُ يُعلَنُ بلا قيدٍ ولا يُختلَعُ لهُ رقمٌ.
+    ///
+    /// والبطاقةُ الدولاريّةُ لا تُرحَّلُ بدولاراتِها: الدفترُ يقرَأُ الليرةَ، فالثمنُ يُترجَمُ
+    /// بسعرٍ موثَّقٍ، ويُسجَّلُ سعرُهُ وتاريخُهُ ويدُهُ في بيانِ القيدِ — فالمبلغُ وحدهُ
+    /// رقمٌ بلا شاهدٍ، ومن راجَعَ الميزانَ بعدَ سنةٍ يسألُ بأيِّ سوقٍ جِيءَ بهذا.
     /// </summary>
     [MySqlFact]
     public async Task ASettledShelfBooksItsValueOnTheCountDifferenceAccount()
     {
         await using var db = await CountPlate.CreateAsync();
         await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.SeedRateAsync("USD", 15000m, DateTime.Now.Date, "مصرفٌ");
 
         var count = db.CreateCount();
         var draft = await count.AnalyzeBaselineAsync(CountDate, "ورقةُ 18/11 موقَّعةٌ");
@@ -896,14 +901,17 @@ public class HistoricalStockCountTests
             Reason = $"تسويةٌ على ورقةِ جردٍ {line.CountDocumentNumber}",
         }, userId: null);
 
+        // أربعُ قطعٍ بثلاثينَ دولاراً = مئةٌ وعشرونَ دولاراً = مليونٌ وثمانمئةُ ألفِ ليرةٍ
+        // بسعرٍ موثَّقٍ: الدفترُ لا يقرَأُ المئةَ والعشرينَ ليرةً ولا يقرَأُ الدولاراتِ أصلاً.
         Assert.Equal("Posted", settled.JournalStatus);
-        Assert.Equal(120m, settled.JournalAmount);
+        Assert.Equal(1800000m, settled.JournalAmount);
         Assert.Contains("فروقاتِ الجردِ", settled.Message, StringComparison.Ordinal);
+        Assert.Contains("ليرةً", settled.Message, StringComparison.Ordinal);
 
         var posted = await PostedAsync(db, settled.JournalReference);
         // أربعُ قطعٍ خرجَت بثمنِ ثلاثينَ: فروقاتُ الجردِ مدينٌ والمخزونُ دائنٌ، لا تكلفةُ بيعٍ.
-        Assert.Equal((120m, 0m), posted["1501"]);
-        Assert.Equal((0m, 120m), posted["1201"]);
+        Assert.Equal((1800000m, 0m), posted["1501"]);
+        Assert.Equal((0m, 1800000m), posted["1201"]);
         Assert.False(posted.ContainsKey("5101"));
 
         // الدفترُ يقرَأُ الحركةَ نفسَها لا نسختَها: لا قيدٌ ثانٍ للسطرِ نفسِهِ.
@@ -914,6 +922,12 @@ public class HistoricalStockCountTests
         var description = await db.ScalarAsync(
             "SELECT Description FROM JournalEntries WHERE ReferenceNumber = '" + settled.JournalReference + "'") ?? "";
         Assert.Contains("يقينُ الثمنِ: مجهولةٍ", description, StringComparison.Ordinal);
+        // شاهدُ الترجمةِ في جسمِ القيدِ لا في ذاكرةِ الشاشةِ: السعرُ والعملةُ واليدُ.
+        Assert.Contains("بسعرِ", description, StringComparison.Ordinal);
+        Assert.Contains("ليرةً لكلِّ ", description, StringComparison.Ordinal);
+        Assert.Contains("بتاريخِ", description, StringComparison.Ordinal);
+        Assert.Contains("مصدرِهِ", description, StringComparison.Ordinal);
+        Assert.Contains("مصرفٌ", description, StringComparison.Ordinal);
     }
 
     [MySqlFact]
@@ -921,6 +935,7 @@ public class HistoricalStockCountTests
     {
         await using var db = await CountPlate.CreateAsync();
         await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        await db.SeedRateAsync("USD", 15000m, DateTime.Now.Date, "مصرفٌ");
 
         var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
         {
@@ -933,8 +948,10 @@ public class HistoricalStockCountTests
         Assert.Equal(3m, settled.Delta);
         Assert.Equal("Posted", settled.JournalStatus);
         var posted = await PostedAsync(db, settled.JournalReference);
-        Assert.Equal((90m, 0m), posted["1201"]);
-        Assert.Equal((0m, 90m), posted["1501"]);
+        // ثلاثُ قطعٍ دخلَت بثمنِ ثلاثينَ دولاراً: المخزونُ مدينٌ والفروقاتُ دائنةٌ، والليرةُ
+        // في الطرفينِ لأنَّ الدفترَ لا يملكُ خانةً بدولارٍ.
+        Assert.Equal((1350000m, 0m), posted["1201"]);
+        Assert.Equal((0m, 1350000m), posted["1501"]);
     }
 
     [MySqlFact]
@@ -955,10 +972,154 @@ public class HistoricalStockCountTests
         Assert.Equal(-2m, settled.Delta);
         Assert.Equal("Skipped", settled.JournalStatus);
         Assert.Contains("لا يُختلَعُ", settled.Message, StringComparison.Ordinal);
+        // العلّةُ تُسمَّى من الدفترِ لا من الشاشةِ: ثمنٌ غائبٌ لا سعرُ صرفٍ غائبٌ، والعلاجُ
+        // في الأولى إدخالُ التكلفةِ لا تسجيلُ سوقٍ.
+        Assert.Contains("ثمنُ المادةِ غيرُ مُدوَّنٍ", settled.JournalReason, StringComparison.Ordinal);
         Assert.Equal("0", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
         // الرفُّ تحرَّكَ مع ذلكَ: المطاردةُ المحاسبيّةُ لا تعاقبُ العدَّ بتعليقِهِ.
         Assert.Equal(3m, await db.ShelfQuantityAsync(LampCard));
     }
+
+    /// <summary>
+    /// البطاقةُ بدولارٍ والسوقُ غيرُ مُدوَّنٍ: الرفُّ يتحرَّكُ لأنَّ العدَّ وقعَ، والدفترُ
+    /// لا يعلمُ لأنَّ الترجمةَ لم يقعْ. جمعُ ثلاثينَ «دولاراً» في خانةٍ تقرأُها الميزانيّةُ
+    /// ليرةً ليسَ خطأً في التقريبِ بل فسادٌ في اللغةِ: مئةٌ وعشرونَ دولاراً تُقرَأُ مئةً
+    /// وعشرينَ ليرةً، والفرقُ يُغلَقُ بعدَ سنةٍ بتسويةٍ ثانيةٍ لا يصدّقُها أحدٌ.
+    /// </summary>
+    [MySqlFact]
+    public async Task AForeignShelfWaitsForADocumentedRateBeforeTheLedger()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(RouterCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 8m,
+            Reason = "ورقةُ عدٍّ على بطاقةٍ دولاريّةٍ بلا سوقٍ مُدوَّنٍ",
+        }, userId: null);
+
+        Assert.Equal(-4m, settled.Delta);
+        Assert.Equal("Skipped", settled.JournalStatus);
+        Assert.Contains("ولا سعرَ صرفٍ موثَّقاً", settled.JournalReason, StringComparison.Ordinal);
+        // لا رقمَ بعملةٍ أجنبيّةٍ في خانةٍ ليريّةٍ: الصفرُ أصدقُ من مئةٍ وعشرينَ «ليرةً».
+        Assert.Equal(0m, settled.JournalAmount);
+        Assert.Contains("لا ليرةَ تُختلَعُ", settled.Message, StringComparison.Ordinal);
+        Assert.Equal("0", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
+        Assert.Equal(8m, await db.ShelfQuantityAsync(RouterCard));
+
+        // والعلّةُ تُقرَأُ في السجلِّ بعدَ شهرٍ لا على الشاشةِ وحدها: من راجَعَ يجدُ اليدَ
+        // الناقصةَ باسمِها، لا رفًّا تحرَّكَ ودفترًا صامتًا.
+        var note = await db.ScalarAsync(
+            "SELECT Details FROM AuditLogs WHERE Action = 'StockSettlement' ORDER BY Id DESC LIMIT 1") ?? "";
+        Assert.Contains("ولا سعرَ صرفٍ موثَّقاً", note, StringComparison.Ordinal);
+
+        // وبمجرَّدِ أن يُدوَّلَ السوقُ تسيرُ التسويةُ نفسُها: الحاجزُ سؤالٌ لا بابٌ مُغلقٌ.
+        await db.SeedRateAsync("USD", 15000m, DateTime.Now.Date, "مصرفٌ");
+        var after = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(RouterCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 7m,
+            Reason = "تسويةٌ ثانيةٌ بعدَ تسجيلِ سعرِ الصرفِ",
+        }, userId: null);
+
+        Assert.Equal("Posted", after.JournalStatus);
+        Assert.Equal(450000m, after.JournalAmount);
+        Assert.Equal("1", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
+    }
+
+    /// <summary>ثلاثةُ صفوفٍ في سجلِّ الأسعارِ لا تصلحُ شهادةً: رقمٌ بلا يدٍ سمَّتَّهُ،
+    /// وسوقٌ لم يأتِ بعدُ (تاريخُهُ غداً)، وسعرٌ صفرٌ لا يترجمُ شيئاً. والحارسُ يقرَأُ
+    /// الثلاثةَ لا واحداً منها، وإلا صارَ «صفٌّ موجودٌ» إذناً بترحيلِ ما لا شاهدَ عليهِ.
+    /// وما يبقى بعدَ الرفضِ الثلاثةِ سعرٌ ماضٍ موثَّقٌ — لا أحدثُ رقمٍ كُتِبَ.</summary>
+    [MySqlFact]
+    public async Task ARateWithoutAHandOrADateOrANumberIsNotDocumentation()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(RouterCard, quantity: 12m, cost: 30m, asOf: CountDate);
+        var productId = await db.CardIdAsync(RouterCard);
+        var warehouseId = await db.MainWarehouseIdAsync();
+        var today = DateTime.Now.Date;
+
+        var settleTo = async (decimal counted, string reason) => await db.CreateSettlement().SettleAsync(
+            new StockSettleRequestDto
+            {
+                ProductId = productId,
+                WarehouseId = warehouseId,
+                CountedQuantity = counted,
+                Reason = reason,
+            }, userId: null);
+
+        // (١) رقمٌ بلا مصدرٍ: صفٌّ مملوءٌ بالمسافاتِ لا يسمِّي يدًا.
+        await db.SeedRateAsync("USD", 15000m, today, "   ");
+        var faceless = await settleTo(8m, "عدٌّ على سوقٍ بلا مصدرٍ مُدوَّنٍ");
+        Assert.Equal("Skipped", faceless.JournalStatus);
+        Assert.Contains("ولا سعرَ صرفٍ موثَّقاً", faceless.JournalReason, StringComparison.Ordinal);
+        Assert.Equal(0m, faceless.JournalAmount);
+
+        // (٢) سوقٌ بتاريخٍ لم يأتِ: غَدٌ لا يُترجَمُ بهِ اليومُ، ولو كانَ مُوقَّعاً.
+        await db.SeedRateAsync("USD", 15000m, today.AddDays(1), "مصرفٌ");
+        var unborn = await settleTo(7m, "عدٌّ بسوقٍ مُستقبليٍّ");
+        Assert.Equal("Skipped", unborn.JournalStatus);
+        Assert.Contains("ولا سعرَ صرفٍ موثَّقاً", unborn.JournalReason, StringComparison.Ordinal);
+
+        // (٣) صفرٌ لا يترجمُ شيئاً: ضربٌ بصفْرٍ يُمحِي المخزونَ من الميزانِ صامتًا.
+        await db.SeedRateAsync("USD", 0m, today.AddDays(-2), "مصرفٌ");
+        var worthless = await settleTo(6m, "عدٌّ بسوقٍ صفرٍ");
+        Assert.Equal("Skipped", worthless.JournalStatus);
+        Assert.Equal("0", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
+        Assert.Equal(6m, await db.ShelfQuantityAsync(RouterCard));
+
+        // (٤) وهنا يصلحُ الشاهدُ: أمسٌ لا غدٌ، واثنا عشرَ ألفاً لا صفْرٌ، ويدٌ تسمِّي نفسَها.
+        //     القيدُ يُترجَمُ بهِ لا بغدِياتِ الخمسةَ عشرَ ألفاً التي تُرِكت فوقَهُ.
+        await db.SeedRateAsync("USD", 12000m, today.AddDays(-1), "صرَّافٌ");
+        var documented = await settleTo(5m, "عدٌّ بسوقٍ موثَّقٍ");
+        Assert.Equal("Posted", documented.JournalStatus);
+        Assert.Equal(360000m, documented.JournalAmount);
+        Assert.Equal("1", await db.ScalarAsync("SELECT COUNT(*) FROM JournalEntries"));
+
+        var description = await db.ScalarAsync(
+            "SELECT Description FROM JournalEntries WHERE ReferenceNumber = '" + documented.JournalReference + "'") ?? "";
+        Assert.Contains("صرَّافٌ", description, StringComparison.Ordinal);
+        Assert.Contains(today.AddDays(-1).ToString("yyyy/MM/dd"), description, StringComparison.Ordinal);
+    }
+
+    /// <summary>بطاقةٌ ليريّةٌ لا تسألُ السوقَ: رقمُها ليرةٌ أصلاً، فضربُها في سعرِ اليومِ
+    /// يُضاعِفُ المخزونَ بلا سببٍ — وهوَ عينُ ما منعَهُ رفُّ البطاقةِ حينَ لم يخزَنْ ليرتَهُ.
+    /// هذا شاهدٌ موجبٌ: الحاجزُ على الأجنبيةِ وحدَها، لا على كلِّ تسويةٍ فيها ثمنٌ.</summary>
+    [MySqlFact]
+    public async Task ALiraCardBooksItsLedgerWithoutAskingTheMarket()
+    {
+        await using var db = await CountPlate.CreateAsync();
+        await db.SeedImportedCardAsync(LampCard, quantity: 12m, cost: 40m, asOf: CountDate,
+            currency: InvoiceCurrency.Base);
+
+        Assert.Equal("0", await db.ScalarAsync("SELECT COUNT(*) FROM ExchangeRates"));
+
+        var settled = await db.CreateSettlement().SettleAsync(new StockSettleRequestDto
+        {
+            ProductId = await db.CardIdAsync(LampCard),
+            WarehouseId = await db.MainWarehouseIdAsync(),
+            CountedQuantity = 9m,
+            Reason = "ورقةُ عدٍّ على بطاقةٍ ليريّةٍ",
+        }, userId: null);
+
+        // ثلاثُ قطعٍ بأربعينَ ليرةً: أربعٌ وأربعونَ في الدفترِ لا أربعٌ وأربعونَ مضروبةٌ بسوقٍ.
+        Assert.Equal("Posted", settled.JournalStatus);
+        Assert.Equal(120m, settled.JournalAmount);
+        var posted = await PostedAsync(db, settled.JournalReference);
+        Assert.Equal((120m, 0m), posted["1501"]);
+        Assert.Equal((0m, 120m), posted["1201"]);
+        Assert.Null(settled.JournalReason);
+
+        // ولا شاهدَ على سوقٍ في قيدٍ لم يسألْ سوقاً: العبارةُ تُصدِقُ ما فعلَتْهُ.
+        var description = await db.ScalarAsync(
+            "SELECT Description FROM JournalEntries WHERE ReferenceNumber = '" + settled.JournalReference + "'") ?? "";
+        Assert.DoesNotContain("بسعرِ", description, StringComparison.Ordinal);
+    }
+
 
     /// <summary>
     /// «لم تُعَدَّ» حالةٌ مسمّاةٌ لا صفرٌ بالنقلِ: سطرٌ تُرِكَ بلا رقمٍ يخرجُ من الورقةِ ولا
@@ -1481,15 +1642,16 @@ public class HistoricalStockCountTests
 
         /// <summary>بطاقةٌ دخلَتِ الرفَّ باسمِ الاستيرادِ: الطريقُ الشرعيُّ وحدَهُ، لأنَّ صِفراً
         /// يُكتَبُ في ProductStocks بيدِهِ رصيدٌ لا حركةَ لهُ — وهوَ ما تجيءُ الورقةُ
-        /// لتكشفَهُ لا لتُعيدَهُ.</summary>
+        /// لتكشفَهُ لا لتُعيدَهُ. والعملةُ تُسمَّى هنا: بطاقةٌ دولاريّةٌ تسألُ السوقَ عندَ
+        /// الترحيلِ، وأخرى ليريّةٌ رقمُها رقمُ الدفترِ فلا تُضرَبُ في شيءٍ.</summary>
         public async Task SeedImportedCardAsync(string code, decimal quantity, decimal cost, DateTime asOf,
-            int? warehouseId = null)
+            int? warehouseId = null, string currency = "USD")
         {
             await using var context = CreateContext();
             var product = new Product
             {
                 Code = code, Name = "مادةُ الجردِ", Unit = "قطعة",
-                CostPrice = cost, SellPrice = 100m, PriceCurrency = "USD",
+                CostPrice = cost, SellPrice = 100m, PriceCurrency = currency,
                 Quantity = 0, IsActive = true, CreatedAt = DateTime.Now,
             };
             context.Products.Add(product);
@@ -1502,6 +1664,20 @@ public class HistoricalStockCountTests
 
             await ExecuteAsync($"UPDATE MaterialMovements SET Date = '{asOf:yyyy-MM-dd HH:mm:ss}' " +
                 $"WHERE ProductId = {product.Id} AND ReferenceType = 'Import'");
+        }
+
+        /// <summary>سعرُ صرفٍ كما يسجّلُهُ الدفترُ: رقمٌ ليومٍ بيدٍ سمَّت من أينَ جاءَ.
+        /// اليدُ جزءٌ من السعرِ لا زينةٌ عليه، وصفٌّ بلا مصدرٍ رقمٌ في الهواءِ لا شهادةٌ
+        /// في سجلٍّ — وبلاهُ يبقى الدولارُ دولاراً لا يدخلُ دفترَ الليرةِ.</summary>
+        public async Task SeedRateAsync(string currency, decimal rate, DateTime effectiveDate, string source)
+        {
+            await using var context = CreateContext();
+            context.ExchangeRates.Add(new ExchangeRate
+            {
+                Currency = currency, Rate = rate, EffectiveDate = effectiveDate,
+                Source = source, CreatedBy = "count-test", CreatedAt = DateTime.Now,
+            });
+            await context.SaveChangesAsync();
         }
 
         /// <summary>ملفٌّ ثانٍ دخلَ بعدَ الورقةِ: البطاقةُ تزيدُ والرفُّ يمشي معَها بحركةِ
