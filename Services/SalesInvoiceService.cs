@@ -85,6 +85,13 @@ namespace ISPSystem.Services
                 })
                 .ToListAsync();
 
+            // أيُّ فاتورةٍ على الدفترِ يُعرَفُ قبلَ الضغطَةِ لا بعدَ الرفضِ: شاشةٌ تسألُ
+            // «حذفُ الفاتورةِ؟» ثم تُخبِرُ أنَّ الحذفَ ممتنعٌ وعدَتْ بسحبِها، والموظّفُ
+            // الذي يُفاجَأُ بالعلّةِ بعدَ الموافقةِ يظنُّ أنَّ النظامَ معطوبٌ فيعيدُ الكرّة.
+            var stamped = await InvoiceDeletionGuard.StampedAsync(_context, InvoiceDeletionGuard.Sales,
+                data.Select(d => d.Id).ToList());
+            foreach (var row in data) row.HasLedgerEffect = stamped.Contains(row.Id);
+
             return new { data, total, page, pageSize };
         }
 
@@ -457,7 +464,7 @@ namespace ISPSystem.Services
             return await GetById(savedId);
         }
 
-        public async Task<bool> Delete(int id, int? userId = null)
+        public async Task<bool> Delete(int id, int? userId = null, string reason = null)
         {
             var scope = await _branches.CurrentAsync();
             var invoice = await _context.SalesInvoices
@@ -467,6 +474,19 @@ namespace ISPSystem.Services
             // الحذف أولًا قبل المرجوع: إلغاءُ فاتورةِ مركزٍ آخر يُنقص مخزناً ويزيد
             // رصيداً في خزنة لا يملكها الموظّف — أثرٌ ماليٌّ كامل بلا رؤية.
             _branches.EnsureVisible(scope, invoice.BranchId, "فاتورة البيع");
+
+            // الحارسُ قبلَ المعاملةِ لا داخلَها: من فتحَ معاملةً ثم رفضَ تركَ في المتتبِّعِ
+            // حركاتٍ تنتظرُ يدًا تحفظُها، والرافضُ الحقُّ أن يخرجَ ولم يمسَّ رقماً.
+            // والمسوداتُ لا تُمنَعُ: التي لم تُخرجْ رفًّا ولم تُرحِّلْ قيداً تذهبُ بيدٍ
+            // واحدةٍ، لأنَّ محوَها لا يُفقِدُ الدفترَ شاهداً.
+            var footprint = await InvoiceDeletionGuard.ProbeAsync(_context, InvoiceDeletionGuard.Sales, invoice.Id);
+            var stated = InvoiceDeletionGuard.NormalizeReason(reason);
+            if (stated == null && !footprint.IsClean)
+            {
+                await _audit.LogRejection("InvoiceDeleteRefused", "SalesInvoice", invoice.Id,
+                    $"رُفضَ حذفُ فاتورةِ بيعٍ «{invoice.InvoiceNumber}»: {footprint.Arabic()} في الدفترِ، والسببُ لم يُسمَّ.");
+                throw InvoiceDeletionGuard.Refusal(invoice.InvoiceNumber, footprint);
+            }
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -498,7 +518,8 @@ namespace ISPSystem.Services
                                 ? GoodsPricing.PriceFromLira(line.UnitCostSyp.Value,
                                     GoodsPricing.Effective(product.PriceCurrency), invoice.ExchangeRate)
                                 : (decimal?)null,
-                            Notes = $"إلغاء فاتورة مبيعات {invoice.InvoiceNumber}",
+                            Notes = InvoiceDeletionGuard.MovementNote(
+                                $"إلغاء فاتورة مبيعات {invoice.InvoiceNumber}", stated),
                             UserId = userId,
                             EnforceAvailability = false,
                         });
@@ -536,6 +557,13 @@ namespace ISPSystem.Services
                 _context.SalesInvoices.Remove(invoice);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+
+                // الشاهدُ بعدَ الالتزامِ: سطرُ تدقيقٍ يُكتبُ ثم يرجعُ معَ المعاملةِ ليس
+                // شاهداً على شيءٍ حدثَ. والمسودَةُ التي لا سببَ لها لا تُشهَدُ: لم يمحُ
+                // أحدٌ رقماً كانَ يقرؤُهُ الدفترُ.
+                if (stated != null)
+                    await _audit.Log("InvoiceDeleteOverridden", "SalesInvoice", invoice.Id,
+                        InvoiceDeletionGuard.DeletionWitness(invoice.InvoiceNumber, footprint, stated));
                 return true;
             }
             catch

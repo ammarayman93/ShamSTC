@@ -70,11 +70,11 @@ namespace ISPSystem.Controllers
         // الحذفُ يُسقطُ فاتورةَ شراءٍ من الدفترِ، فهو للمحاسبِ وحدهُ وإنْ شارَكَهُ الموظفُ
         // في الإنشاءِ: البابانِ رمزٌ واحدٌ لكلِّ يدٍ كانتْ تقرَعُهُما.
         [HasPermission("purchases.manage")]
-        public async Task<IActionResult> Delete(int id)
+        public async Task<IActionResult> Delete(int id, [FromQuery] string reason = null)
         {
             try
             {
-                var ok = await _service.Delete(id, UserId);
+                var ok = await _service.Delete(id, UserId, reason);
                 if (!ok)
                     return NotFound(ApiResponse<string>.Fail("الفاتورة غير موجودة"));
                 return Ok(ApiResponse<string>.Ok("تم الحذف"));

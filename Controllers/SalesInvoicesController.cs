@@ -68,11 +68,13 @@ namespace ISPSystem.Controllers
 
         [HttpDelete("{id}")]
         [HasPermission("sales.manage")]
-        public async Task<IActionResult> Delete(int id)
+        // السببُ يسافرُ في السؤالِ لا في الجسمِ: البابُ لا يمحُو ما خلَّفتْهُ الفاتورةُ في
+        // الدفترِ إلا بيدٍ سمَّتْ سببَها، والخدمةُ تفرِّقُ بينَ مسودَةٍ بلا أثرٍ ونقضٍ ذو شاهدٍ.
+        public async Task<IActionResult> Delete(int id, [FromQuery] string reason = null)
         {
             try
             {
-                var ok = await _service.Delete(id, UserId);
+                var ok = await _service.Delete(id, UserId, reason);
                 if (!ok)
                     return NotFound(ApiResponse<string>.Fail("الفاتورة غير موجودة"));
                 return Ok(ApiResponse<string>.Ok("تم الحذف"));

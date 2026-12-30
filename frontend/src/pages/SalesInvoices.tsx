@@ -9,6 +9,7 @@ import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import BarcodeScanner from '../components/BarcodeScanner';
+import DeleteReasonDialog, { type DeletionTarget } from '../components/DeleteReasonDialog';
 import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate } from '../services/money';
 import PriceMirror from '../components/PriceMirror';
 import { printHtml, receiptHtml } from '../services/printing';
@@ -35,6 +36,7 @@ export default function SalesInvoices() {
   const [createOpen, setCreateOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
   const [detail, setDetail] = useState<any>(null);
+  const [deletion, setDeletion] = useState<DeletionTarget | null>(null);
 
   const [form, setForm] = useState({
     invoiceNumber: '',
@@ -218,15 +220,26 @@ export default function SalesInvoices() {
     }
   };
 
-  const remove = async (id: number) => {
-    if (!(await ask('حذف الفاتورة وإرجاع الكميات للمخزون؟', { danger: true }))) return;
+  const erase = async (id: number, reason?: string) => {
     try {
-      await api.delete(`/sales-invoices/${id}`);
+      await api.delete(`/sales-invoices/${id}${reason ? `?reason=${encodeURIComponent(reason)}` : ''}`);
       setSuccess('تم الحذف');
       load();
     } catch (e: any) {
       setError(e.response?.data?.message || 'فشل الحذف');
     }
+  };
+
+  // المسودّةُ التي لم تُخلِّفْ سطراً في الدفترِ تذهبُ بنقرةِ تأكيدٍ واحدةٍ، أمّا المرحلةُ
+  // فحذفُها محوٌ للشاهدِ: لا تُبعَثُ إلا بسببٍ يُنسبُ لصاحبِهِ، لأنَّ الخادمَ يرفضُ بلاهُ
+  // والرفضُ بعدَ الضغطِ رسالةُ خطأٍ لا قرارٌ يُتَّخذُ بقناعةٍ.
+  const remove = async (row: any) => {
+    if (!row.hasLedgerEffect) {
+      if (await ask('حذف الفاتورة وإرجاع الكميات للمخزون؟', { danger: true }))
+        await erase(row.id);
+      return;
+    }
+    setDeletion({ id: row.id, number: row.invoiceNumber });
   };
 
   const receiptOf = (d: any, width: '80mm' | 'a4') => printHtml(receiptHtml({
@@ -334,7 +347,12 @@ export default function SalesInvoices() {
                   <TableCell>{r.itemsCount}</TableCell>
                   <TableCell align="center">
                     <IconButton size="small" title="عرض الفاتورة" onClick={() => view(r.id)}><Visibility fontSize="small" /></IconButton>
-                    <IconButton size="small" color="error" onClick={() => remove(r.id)}><Delete fontSize="small" /></IconButton>
+                    <IconButton
+                      size="small"
+                      color="error"
+                      title={r.hasLedgerEffect ? 'فاتورةٌ مرحَّلةٌ: حذفٌ بمسؤوليَّةٍ' : 'حذف'}
+                      onClick={() => remove(r)}
+                    ><Delete fontSize="small" /></IconButton>
                   </TableCell>
                 </TableRow>
               ))}
@@ -652,6 +670,13 @@ export default function SalesInvoices() {
           <Button onClick={() => setViewOpen(false)}>إغلاق</Button>
         </DialogActions>
       </Dialog>
+
+      <DeleteReasonDialog
+        target={deletion}
+        partyLabel="العميل"
+        onCancel={() => setDeletion(null)}
+        onConfirm={async (id, reason) => { setDeletion(null); await erase(id, reason); }}
+      />
 
       {/* فوقَ نافذةِ الفاتورةِ لا داخلَ مستطيلِ المحتوى: نافذةٌ داخلَ نافذةٍ تتقاذفُ
           معَها التركيز، والكاميرا تُفتَحُ بعدَ الفاتورةِ فتعلوها برتبةِ الطبقة. */}

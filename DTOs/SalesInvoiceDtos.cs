@@ -73,6 +73,12 @@ namespace ISPSystem.DTOs
         public string CashBoxName { get; set; }
         public int? BranchId { get; set; }
         public int ItemsCount { get; set; }
+
+        /// <summary>هل خلَّفتِ الفاتورةُ سطراً في الدفترِ؟ الصحيحةُ تحتاجُ سبباً يُنسبُ إلى
+        /// صاحبِهِ عندَ الحذفِ، والفاسدةُ مسودَةٌ تُمحُو بيدٍ واحدةٍ. ولا تُقرَأُ من حالةِ
+        /// الدفعِ: فاتورةٌ غيرُ مدفوعةٍ أخرجتْ رفّاً كاملاً، وأخرى «دُفِعتْ» لم تُرحَّلْ
+        /// لأنَّ قيدَها سقطَ في الطريقِ.</summary>
+        public bool HasLedgerEffect { get; set; }
     }
 
     public class SalesInvoiceDetailDto

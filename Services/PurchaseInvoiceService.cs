@@ -102,6 +102,12 @@ namespace ISPSystem.Services
                 }
             }
 
+            // أيُّ فاتورةٍ على الدفترِ يُعرَفُ قبلَ الضغطَةِ لا بعدَ الرفضِ: الشاشةُ التي
+            // تعدُ بالنقضِ ثم تسحبُهُ تترُكُ الموظّفَ أمامَ علّةٍ لا يقرأُ سببَها.
+            var stamped = await InvoiceDeletionGuard.StampedAsync(_context, InvoiceDeletionGuard.Purchase,
+                data.Select(d => d.Id).ToList());
+            foreach (var row in data) row.HasLedgerEffect = stamped.Contains(row.Id);
+
             return new { data, total, page, pageSize };
         }
 
@@ -419,7 +425,7 @@ namespace ISPSystem.Services
             return await GetById(savedId);
         }
 
-        public async Task<bool> Delete(int id, int? userId = null)
+        public async Task<bool> Delete(int id, int? userId = null, string reason = null)
         {
             var scope = await _branches.CurrentAsync();
             var invoice = await _context.PurchaseInvoices
@@ -427,6 +433,18 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync(i => i.Id == id);
             if (invoice == null) return false;
             _branches.EnsureVisible(scope, invoice.BranchId, "فاتورة المشتريات");
+
+            // الحارسُ قبلَ المعاملةِ: الفاتورةُ التي أدخلَتْ بضاعةً ودفعتْ ثمنَها تركَتْ
+            // في كلِّ طبقةٍ سطراً، ومحوُ الرأسِ يترُكُها شواهدَ تتدلّى على رقمٍ لا مستندَ لهُ.
+            // والمسوداتُ تخرجُ كما كانتْ تخرجُ: لا أثرَ لها في الدفترِ فلا شاهدَ يُفقَدُ.
+            var footprint = await InvoiceDeletionGuard.ProbeAsync(_context, InvoiceDeletionGuard.Purchase, invoice.Id);
+            var stated = InvoiceDeletionGuard.NormalizeReason(reason);
+            if (stated == null && !footprint.IsClean)
+            {
+                await _audit.LogRejection("InvoiceDeleteRefused", "PurchaseInvoice", invoice.Id,
+                    $"رُفضَ حذفُ فاتورةِ مشترياتٍ «{invoice.InvoiceNumber}»: {footprint.Arabic()} في الدفترِ، والسببُ لم يُسمَّ.");
+                throw InvoiceDeletionGuard.Refusal(invoice.InvoiceNumber, footprint);
+            }
 
             using var tx = await _context.Database.BeginTransactionAsync();
             try
@@ -453,7 +471,8 @@ namespace ISPSystem.Services
                             ReferenceType = "PurchaseInvoiceCancel",
                             ReferenceId = invoice.Id,
                             UnitCost = line.UnitCost,
-                            Notes = $"إلغاء فاتورة مشتريات {invoice.InvoiceNumber}",
+                            Notes = InvoiceDeletionGuard.MovementNote(
+                                $"إلغاء فاتورة مشتريات {invoice.InvoiceNumber}", stated),
                             UserId = userId,
                             EnforceAvailability = false,
                             DrainAnyWarehouse = true,
@@ -505,6 +524,12 @@ namespace ISPSystem.Services
                 _context.PurchaseInvoices.Remove(invoice);
                 await _context.SaveChangesAsync();
                 await tx.CommitAsync();
+
+                // الشاهدُ بعدَ الالتزامِ: سطرٌ يرجعُ معَ المعاملةِ ليس شاهداً على حدثٍ،
+                // والنقضُ الذي وقَعَتْ لهُ يدٌ بسببٍ هو الحدثُ الذي يجبُ أن يُقرَأَ بعدَ شهرٍ.
+                if (stated != null)
+                    await _audit.Log("InvoiceDeleteOverridden", "PurchaseInvoice", invoice.Id,
+                        InvoiceDeletionGuard.DeletionWitness(invoice.InvoiceNumber, footprint, stated));
                 return true;
             }
             catch

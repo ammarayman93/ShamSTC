@@ -138,7 +138,8 @@ public class GoodsCostSnapshotTests
         // وبلا ثمنٍ اليومَ، والعائدُ يجبُ أنْ يبقى صامتاً في السجلِّ. (سطرٌ قديمٌ أُلغِيَ
         // بعدَ الترقيةِ يمرُّ بهذا الفرعِ نفسِهِ: لا لقطةَ لهُ فلا رقمَ يُنسَجُ لهُ.)
         await using (var context = db.CreateContext())
-            Assert.True(await db.CreateSales(context).Delete(invoiceId));
+            Assert.True(await db.CreateSales(context).Delete(invoiceId,
+                reason: "نقضٌ للاختبارِ: سطرٌ بثمنٍ لا لقطةَ لهُ"));
         Assert.Null(await db.MovementCostAsync("SalesInvoiceCancel", invoiceId));
     }
 
@@ -216,7 +217,8 @@ public class GoodsCostSnapshotTests
         await db.SetCardCostAsync(router, 90m);
 
         await using (var context = db.CreateContext())
-            Assert.True(await db.CreateSales(context).Delete(invoiceId));
+            Assert.True(await db.CreateSales(context).Delete(invoiceId,
+                reason: "نقضٌ للاختبارِ: سطرٌ بثمنٍ لا لقطةَ لهُ"));
 
         Assert.Equal(40m, await db.MovementCostAsync("SalesInvoiceCancel", invoiceId));
         Assert.Equal(90m, await db.CardCostAsync(router));

@@ -243,7 +243,8 @@ public class AverageCostSingleCurrencyTests
         Assert.Equal(9.77m, await db.CardCostAsync(lamp));
 
         await using (var context = db.CreateContext())
-            Assert.True(await db.CreatePurchases(context).Delete(invoiceId, userId: null));
+            Assert.True(await db.CreatePurchases(context).Delete(invoiceId, userId: null,
+                reason: "نقضٌ للاختبارِ: فاتورةٌ لم تُستلَمْ بضاعتُها"));
 
         // ( عشرونَ × 9٫77 − عشرةٌ × 11٫72 ) ÷ عشرةٌ = 7٫82 ≈ مئةُ ألفِ ليرةٍ ÷ 12٬800 = 7٫81
         Assert.Equal(7.82m, await db.CardCostAsync(lamp));
@@ -291,7 +292,8 @@ public class AverageCostSingleCurrencyTests
         Assert.Equal(101_250m, await db.CardCostAsync(router));
 
         await using (var context = db.CreateContext())
-            Assert.True(await db.CreatePurchases(context).Delete(invoiceId, userId: null));
+            Assert.True(await db.CreatePurchases(context).Delete(invoiceId, userId: null,
+                reason: "نقضٌ للاختبارِ: فاتورةٌ لم تُستلَمْ بضاعتُها"));
 
         // ( عشرونَ × 101٬250 − عشرةٌ × 67٬500 ) ÷ عشرةٌ = 135٬000 = الرافدُ الأصليُّ
         Assert.Equal(135_000m, await db.CardCostAsync(router));
@@ -330,7 +332,10 @@ public class AverageCostSingleCurrencyTests
         await using (var context = db.CreateContext())
         {
             var exception = await Assert.ThrowsAnyAsync<Exception>(() =>
-                db.CreatePurchases(context).Delete(invoiceId, userId: null));
+                // السببُ مُعطىً عمداً: الحارسُ يمانعُ في المحوِ قبلَ أن تُفتحَ المعاملةُ،
+                // والشاهدُ هنا علّةٌ أخرى — لا سعرَ لذلكَ التاريخِ — يجبُ أن تصلَ سالمةً.
+                db.CreatePurchases(context).Delete(invoiceId, userId: null,
+                    reason: "نقضٌ بلا سوقٍ لتاريخِ المستندِ"));
             OrdinalText.Has("لا سعرَ صرفٍ مسجَّل بتاريخ", exception.Message);
         }
 

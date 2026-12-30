@@ -134,9 +134,13 @@ public class InventoryCycleTests
         }
 
         // الارتجاعُ حركةٌ معاكسةٌ بنفس المرجع، لا محوٌ للوثيقة: السجلُّ يبقى شرحاً للرقم.
+        // والفاتورةُ هنا على الدفترِ (حرَّكتْ رفّاً وقُبِضَ لها مالٌ)، فنقضُها لا يمرُّ إلا
+        // بسببٍ يُنسبُ إليه. حارسُ الحذفِ مُثبتٌ وحدَهُ في InvoiceDeletionGuardTests.cs.
+        // والسببُ هنا لعبورِ الحارسِ لا موضوعُ هذا الاختبارِ.
         await using (var context = db.CreateContext())
         {
-            Assert.True(await db.CreateSalesInvoices(context).Delete(invoiceId, userId: null));
+            Assert.True(await db.CreateSalesInvoices(context)
+                .Delete(invoiceId, userId: null, reason: "تصحيحُ فاتورةٍ أُدخِلَتْ سهواً"));
         }
 
         await using (var after = db.CreateContext())
@@ -165,7 +169,9 @@ public class InventoryCycleTests
 
         await using (var context = db.CreateContext())
         {
-            Assert.True(await db.CreatePurchaseInvoices(context).Delete(receiptId, userId: null));
+            // الاستلامُ أدخلَ بضاعةً ودفعَ ثمنَها: على الدفترِ أثرٌ، فنقضُهُ بسببٍ لا بصمتٍ.
+            Assert.True(await db.CreatePurchaseInvoices(context)
+                .Delete(receiptId, userId: null, reason: "تصحيحُ استلامٍ أُدخِلَ سهواً"));
         }
 
         await using (var verify = db.CreateContext())

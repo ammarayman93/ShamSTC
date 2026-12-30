@@ -14,6 +14,7 @@ import {
   walletTarget, isForeign, amount, dualValue, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate,
 } from '../services/money';
 import PriceMirror from '../components/PriceMirror';
+import DeleteReasonDialog, { type DeletionTarget } from '../components/DeleteReasonDialog';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
 
 interface Line {
@@ -36,6 +37,7 @@ export default function PurchaseInvoices() {
   const [createOpen, setCreateOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
   const [detail, setDetail] = useState<any>(null);
+  const [deletion, setDeletion] = useState<DeletionTarget | null>(null);
 
   const [form, setForm] = useState({
     invoiceNumber: '',
@@ -227,15 +229,25 @@ export default function PurchaseInvoices() {
     setCreateOpen(true);
   };
 
-  const remove = async (id: number) => {
-    if (!(await ask('حذف الفاتورة وعكس الكميات؟', { danger: true }))) return;
+  const erase = async (id: number, reason?: string) => {
     try {
-      await api.delete(`/purchase-invoices/${id}`);
+      await api.delete(`/purchase-invoices/${id}${reason ? `?reason=${encodeURIComponent(reason)}` : ''}`);
       setSuccess('تم الحذف');
       load();
     } catch (e: any) {
       setError(e.response?.data?.message || 'فشل الحذف');
     }
+  };
+
+  // الاستلامُ الذي دفعَ جزئياً خلَّفَ قيدَ موردونَ وحركةَ صندوقٍ، فمحوُهُ بضغطَةِ زرٍّ
+  // يُسقطُ الدفترَ كلَّهُ. المسودّةُ البكرُ تذهبُ بتأكيدٍ واحدٍ، والمرحَّلةُ تنتظرُ
+  // سبباً يُنسبُ لصاحبِهِ لأنَّ الخادمَ يرفضُ بلاهُ.
+  const remove = async (row: any) => {
+    if (!row.hasLedgerEffect) {
+      if (await ask('حذف الفاتورة وعكس الكميات؟', { danger: true })) await erase(row.id);
+      return;
+    }
+    setDeletion({ id: row.id, number: row.invoiceNumber });
   };
 
   const statusColor = (s: string) =>
@@ -329,7 +341,12 @@ export default function PurchaseInvoices() {
                     <Tooltip title="طباعة الإيصال">
                       <IconButton size="small" onClick={() => printRow(r.id, '80mm')}><Print fontSize="small" /></IconButton>
                     </Tooltip>
-                    <IconButton size="small" color="error" onClick={() => remove(r.id)}><Delete fontSize="small" /></IconButton>
+                    <IconButton
+                      size="small"
+                      color="error"
+                      title={r.hasLedgerEffect ? 'فاتورةٌ مرحَّلةٌ: حذفٌ بمسؤوليَّةٍ' : 'حذف'}
+                      onClick={() => remove(r)}
+                    ><Delete fontSize="small" /></IconButton>
                   </TableCell>
                 </TableRow>
               ))}
@@ -577,6 +594,13 @@ export default function PurchaseInvoices() {
           <Button onClick={() => setViewOpen(false)}>إغلاق</Button>
         </DialogActions>
       </Dialog>
+
+      <DeleteReasonDialog
+        target={deletion}
+        partyLabel="المورد"
+        onCancel={() => setDeletion(null)}
+        onConfirm={async (id, reason) => { setDeletion(null); await erase(id, reason); }}
+      />
     </Box>
   );
 }

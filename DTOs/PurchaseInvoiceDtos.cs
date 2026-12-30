@@ -90,6 +90,11 @@ namespace ISPSystem.DTOs
         public int ItemsCount { get; set; }
         public int? CreatedBy { get; set; }
         public string CreatedByName { get; set; }
+
+        /// <summary>هل خلَّفتِ الفاتورةُ سطراً في الدفترِ؟ الصحيحةُ تحتاجُ سبباً يُنسبُ إلى
+        /// صاحبِهِ عندَ الحذفِ، والفاسدةُ مسودَةٌ تُمحُو بيدٍ واحدةٍ. ولا تُقرَأُ من حالةِ
+        /// الدفعِ ولا من عددِ السطورِ: أثرُ الفاتورةِ في رفٍّ وقيدٍ وصندوقٍ، لا في رأسِها.</summary>
+        public bool HasLedgerEffect { get; set; }
     }
 
     public class PurchaseInvoiceDetailDto
