@@ -84,17 +84,25 @@ interface PermRow {
   effective: boolean;
 }
 
+// المجموعاتُ الاثنتا عشرةُ كما يسمّيها الكتالوجُ لا سبعٌ: السطرُ ٩٨٦ يسقطُ إلى المفتاحِ
+// الخامِ عندَ غيابِ الترجمةِ، فلوحةُ منحِ الصلاحياتِ كانتْ تعرضُ hr وradius وnetwork
+// وsubscriptions وanalytics بأسماءِ أجنبيةٍ بينَ عربيةٍ — والناظرُ يظنُّها بقايا تجريبٍ.
 const GROUP_LABELS: Record<string, string> = {
   clients: 'العملاء',
   plans: 'الباقات',
+  subscriptions: 'الاشتراكات',
   mikrotik: 'أجهزة MikroTik',
+  network: 'الشبكة والأبراج',
+  radius: 'جلسات RADIUS',
   accounting: 'المحاسبة',
   stock: 'المستودعات',
+  hr: 'الموظفون والرواتب',
   support: 'الدعم الفني',
+  analytics: 'التحليلات والتقارير',
   system: 'النظام',
 };
 
-const GROUP_ORDER = ['clients', 'plans', 'mikrotik', 'accounting', 'stock', 'support', 'system'];
+const GROUP_ORDER = ['clients', 'plans', 'subscriptions', 'mikrotik', 'network', 'radius', 'accounting', 'stock', 'hr', 'support', 'analytics', 'system'];
 
 export default function Users() {
   const ask = useConfirm();

@@ -173,7 +173,24 @@ type MenuEntry =
     | { type: 'item'; path: string; label: string; icon: React.ReactNode; permissions?: string[]; adminOnly?: boolean }
     | { type: 'group'; group: MenuGroup };
 
-const menuStructure: MenuEntry[] = [
+/**
+ * قرارُ الظهورِ في دالةٍ واحدةٍ لا في حلقةِ الرسمِ: البوابةُ التي لا تُختبَرُ وحدَها
+ * تُختبَرُ بالمتصفحِ أو لا تُختبَرُ. الترتيبُ مقصودٌ — «مقصورٌ على الإدارةِ» يُسألُ
+ * قبلَ القائمةِ الفارغةِ، وإلا صارَت الشاشةُ الإداريةُ بلا متطلباتٍ مفتوحةً للجميعِ.
+ */
+export function menuEntryVisible(
+    perms: string[] | undefined,
+    adminOnly: boolean | undefined,
+    isAdmin: boolean,
+    hasAny: (...codes: string[]) => boolean
+): boolean {
+    if (adminOnly) return isAdmin;
+    if (!perms || perms.length === 0) return true;
+    if (isAdmin) return true;
+    return hasAny(...perms);
+}
+
+export const menuStructure: MenuEntry[] = [
     {
         type: 'item',
         path: '/dashboard',
@@ -203,15 +220,18 @@ const menuStructure: MenuEntry[] = [
             icon: <WifiIcon />,
             children: [
                 { path: '/clients', label: 'العملاء', icon: <PeopleIcon />, permissions: ['clients.view'] },
-                { path: '/subscriber-import', label: 'استيراد المشتركين', icon: <FileUploadIcon />, adminOnly: true },
+                { path: '/subscriber-import', label: 'استيراد المشتركين', icon: <FileUploadIcon />, permissions: ['clients.import'] },
                 { path: '/clients/duplicates', label: 'المكرّرون والدمج', icon: <MergeIcon />, permissions: ['clients.duplicates'] },
                 { path: '/plans', label: 'الباقات', icon: <ReceiptIcon />, permissions: ['plans.view', 'plans.manage'] },
                 { path: '/mikrotik-devices', label: 'أجهزة المايكروتيك', icon: <RouterIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
                 { path: '/mikrotik-discovery', label: 'مايكروتيك جديد', icon: <DiscoveryIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
-                { path: '/topology', label: 'طوبولوجيا الشبكة', icon: <HubIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
-                { path: '/towers', label: 'الأبراج وتقرير 360', icon: <TowerIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
-                { path: '/ptp-links', label: 'وصلات PTP', icon: <CableIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
-                { path: '/distribution-points', label: 'نقاط التوزيع', icon: <PointIcon />, permissions: ['mikrotik.view', 'mikrotik.manage'] },
+                // البواباتُ الأربعةُ تُسمّي رمزَ بابِ القراءةِ لا رمزَ المايكروتيك: الشاشةُ
+                // لا تقرأُ من الراوترِ بل من جردِ الشبكةِ، فالدعمُ كانَ يرى الأبراجَ ثمَّ
+                // يُطرَدُ عندَ أوَّلِ طلبٍ، والفنيُّ صاحبُ الرمزِ لا يرى القائمةَ أصلاً.
+                { path: '/topology', label: 'طوبولوجيا الشبكة', icon: <HubIcon />, permissions: ['network.inventory.manage'] },
+                { path: '/towers', label: 'الأبراج وتقرير 360', icon: <TowerIcon />, permissions: ['network.inventory.manage'] },
+                { path: '/ptp-links', label: 'وصلات PTP', icon: <CableIcon />, permissions: ['ptp.view'] },
+                { path: '/distribution-points', label: 'نقاط التوزيع', icon: <PointIcon />, permissions: ['network.inventory.manage'] },
                 { path: '/radios', label: 'أجهزة الراديو', icon: <RadioIcon />, permissions: ['radio.view', 'radio.manage'] },
                 { path: '/radios/history', label: 'سجل الراديو', icon: <RadioIcon />, permissions: ['radio.view'] },
                 { path: '/radios/alerts', label: 'تنبيهات الراديو وقواعدها', icon: <RadioIcon />, permissions: ['radio.view'] },
@@ -243,7 +263,9 @@ const menuStructure: MenuEntry[] = [
             children: [
                 { path: '/journal', label: 'دفتر اليومية', icon: <MenuBookIcon />, permissions: ['accounts.view', 'accounts.manage'] },
                 { path: '/ledger-reports', label: 'ميزان المراجعة والقوائم', icon: <LedgerReportsIcon />, permissions: ['accounts.view', 'accounts.manage'] },
-                { path: '/ledger-import', label: 'استيراد الدفاتر', icon: <FileUploadIcon />, permissions: ['accounts.manage'] },
+                // استيرادُ الدفاترِ بابٌ بأربعِ فعلٍ ورمزٍ واحدٍ لا يملكُهُ قالبٌ: المحاسبُ
+                // كانَ يدخلُ الشاشةَ من القائمةِ فيُقفلُ وجهُ القالبِ في وجهِهِ برقمٍ أحمرَ.
+                { path: '/ledger-import', label: 'استيراد الدفاتر', icon: <FileUploadIcon />, permissions: ['ledger.import'] },
                 { path: '/financial', label: 'المالية', icon: <MoneyIcon />, permissions: ['reports.financial', 'reports.view'] },
                 { path: '/accounts', label: 'شجرة الحسابات', icon: <AccountTreeIcon />, permissions: ['accounts.view', 'accounts.manage'] },
                 { path: '/cash-boxes', label: 'الصناديق', icon: <AccountBalanceWalletIcon />, permissions: ['cashboxes.view', 'cashboxes.manage'] },
@@ -461,12 +483,11 @@ export default function Layout() {
     const canSee = (perms?: string[], adminOnly = false) => {
         try {
             const admin = isAdmin || (user?.role || '').toLowerCase() === 'admin';
-            if (adminOnly) return admin;
-            // بدون متطلبات صلاحية → يظهر للجميع المسجّلين
-            if (!perms || perms.length === 0) return true;
-            if (admin) return true;
-            if (typeof hasAnyPermission !== 'function') return false;
-            return hasAnyPermission(...perms);
+            // القرارُ كلُّهُ في menuEntryVisible المُصدَّرةِ فلا منطقَ مزدوجَ: ما يرسمُ
+            // القائمةِ هو ما يُختبَرُ وحدَهُ. غيابُ الدالةِ حمايةُ رسمٍ لا قرارُ صلاحيةٍ،
+            // فيُلبَسُ صفةُ «لا يملكُ شيئاً» ثمَّ تُسألُ القاعدةُ.
+            const hasAny = typeof hasAnyPermission === 'function' ? hasAnyPermission : () => false;
+            return menuEntryVisible(perms, adminOnly, admin, hasAny);
         } catch {
             return false;
         }
