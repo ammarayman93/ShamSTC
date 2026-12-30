@@ -386,8 +386,8 @@ comm -23 /tmp/gated.txt /tmp/decl.txt   # حاجزٌ بلا إعلانٍ  ← ص
 | م٤ | العملاءُ: بطاقاتٌ، كلماتُ مرورٍ، مركزٌ، تواريخُ | ٥ | `clients.identifiers.view`, `clients.password.issue/.set`, `clients.branch.assign`, `clients.subscription.dates` | ١ | ٥ | `df47b58` |
 | م٥ | الرفوفُ: موادُ ومنتجاتُ ومستودعاتُ | ٨ | `materials.*`, `products.*`, `warehouses.delete` | ٣ | ٨ | `ec19041` |
 | م٦ | المالُ: سنداتُ شراءٍ وبيعٍ وصرفٍ وحذفُ حسابٍ | ٧ | `purchases.*`, `sales.*`, `expenses.voucher.*`, `accounts.delete` | ٧ | ٧ | `1567a5c` |
-| م٧ | الجردُ، الوصلاتُ، التحكمُ، الدفاترُ: ٣ سماتٌ صنفيةٌ + حاجزُ PTPٍ الصنفِيُّ | ٩ (٣ برمزٍ جديدٍ + ٦ بلا سمةٍ) | `network.inventory.manage`, `mikrotik.device.control`, `ledger.import` | ٤ | ٤ | بلا التزامٍ بعدَ |
-| م٨ | الإدارةُ والضبطُ: تحليلاتٌ، استيرادانِ، موزّعونَ، ضبطٌ | ٨ (٤ أصنافٌ + ٤ أفعالٌ) | `analytics.rebuild`, `clients.import`, `clients.overview.view`, `resellers.manage`, `settings.manage`, `plans.manage`, `reports.employees.view`, `clients.password.override` | ٨ | ٨ | بلا التزامٍ بعدَ |
+| م٧ | الجردُ، الوصلاتُ، التحكمُ، الدفاترُ: ٣ سماتٌ صنفيةٌ + حاجزُ PTPٍ الصنفِيُّ | ٩ (٣ برمزٍ جديدٍ + ٦ بلا سمةٍ) | `network.inventory.manage`, `mikrotik.device.control`, `ledger.import` | ٤ | ٤ | `adf8cd7` |
+| م٨ | الإدارةُ والضبطُ: تحليلاتٌ، استيرادانِ، موزّعونَ، ضبطٌ | ٨ (٤ أصنافٌ + ٤ أفعالٌ) | `analytics.rebuild`, `clients.import`, `clients.overview.view`, `resellers.manage`, `settings.manage`, `plans.manage`, `reports.employees.view`, `clients.password.override` | ٨ | ٨ | `adf8cd7` |
 
 المجموعُ: **٦٢ باباً في السجلِّ = ٥٦ باباً برمزٍ مسمّى + ٦ أبوابِ PTPٍ بلا سمةٍ**، و**٥٧
 قائمةً نصّيّةً ساقطةً** (٧٧ ← ٢٠). عمودُ «أبوابٌ» يعدُّ كلَّ بابٍ سقطَ حاجزُهُ النصِيُّ،
