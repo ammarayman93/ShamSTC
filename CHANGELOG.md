@@ -2063,6 +2063,17 @@
     `frontend/src/pages/Receivables.test.tsx` خُضْرٌ (`qa/logs/gate464-front-final.log`:
     `Tests 9 passed (9)`)؛ و`tsc --noEmit` نظيفٌ
     (`qa/logs/typecheck-20261231-054456.log`: `error_lines=0`).
+  - **البوابةُ أُعيدَتْ على شجرةِ الالتزامِ لا على شجرةِ العملِ**: صفيحةٌ معزولةٌ (`git worktree`
+    على `6049e92`، و`frontend/node_modules` وصلٌ لا نسخةٌ) بُنِيَتْ من الصفرِ — مصادرُ 06:16:27
+    ← `ISPSystem.dll` 06:17:24 ← `ISPSystem.Tests.dll` 06:17:41 — فلا مكتبةُ اختبارٍ أقدمَ من
+    الشيفرةِ التي تُختبَرُ، وهوَ الشرطُ الذي أبطلَ القراءةَ الأولى. النتيجةُ
+    `Failed: 0, Passed: 29, Skipped: 0, Total: 29, Duration: 2 m 49 s`
+    (`qa/logs/gate466-worktree-backend.log`)، ومطابقةُ المكتبةِ بالشيفرةِ
+    `grep -a HomelessInvoices` = ١ في `ISPSystem.dll` و`grep -a ReceivablesAgingTests` = ١ في
+    مكتبةِ الاختباراتِ. الواجهةُ على الصفيحةِ ذاتِها: `Tests 9 passed (9)`
+    (`gate466-worktree-front-receivables.log`) و`Tests 335 passed (335)` في ٤٨ ملفّاً
+    (`gate466-worktree-frontend-all.log`: 429.07s) — لا تقطيعَ في سلسلةِ الاختباراتِ ولا سطرَ
+    تخطٍّ في سلسلةِ الخلفيةِ.
   - ولا رقمٌ هنا من اختبارٍ سابقٍ: كلُّ بندٍ أُغلِقَ لَهُ شاهدٌ أحمرُ أُوقِدَ ثمَّ أُطفِئَ،
     والقياسُ من سطرِ الخطأِ نفسِهِ. الفجوةُ عندَ البطاقةِ المحيَّةِ `Expected: 570000 /
     Actual: 450000` (F6)؛ والقبضُ غيرُ المكتملِ يُنقَصُ كأنَّهُ قبضٌ `Expected: 400000 /
