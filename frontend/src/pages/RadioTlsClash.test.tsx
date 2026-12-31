@@ -41,7 +41,9 @@ describe('RadioDevices — تضارب المنفذ مع TLS', () => {
     it('refuses http on 443 and never posts the card', async () => {
         const user = await openNewCard();
         await user.type(await screen.findByLabelText('اسم يُنطق في الميدان'), 'EReini-5AC');
-        await user.type(screen.getByLabelText('IP الإدارة'), '10.5.4.1');
+        // القراءةُ بعدسةٍ غيرِ متزامنةٍ لا تُخفي عيبَ الشاشةِ: لو غاب الحقلُ لَسقطَ الاختبارُ
+        // بخطأِ «لم يُعثرُ على» بعد ثانيةٍ، لكنَّها لا تسقطُ من عمرِ الحقلِ تحتَ الحملِ.
+        await user.type(await screen.findByLabelText('IP الإدارة'), '10.5.4.1');
         await user.type(screen.getByLabelText('المنفذ'), '443');
         await user.type(screen.getByLabelText('اسم المستخدم'), 'admin');
         await user.type(screen.getByLabelText('كلمة المرور'), 'secret');
@@ -54,7 +56,7 @@ describe('RadioDevices — تضارب المنفذ مع TLS', () => {
     it('accepts the same card the moment TLS is switched on', async () => {
         const user = await openNewCard();
         await user.type(await screen.findByLabelText('اسم يُنطق في الميدان'), 'EReini-5AC');
-        await user.type(screen.getByLabelText('IP الإدارة'), '10.5.4.1');
+        await user.type(await screen.findByLabelText('IP الإدارة'), '10.5.4.1');
         await user.type(screen.getByLabelText('المنفذ'), '443');
         await user.click(screen.getByRole('checkbox', { name: 'TLS' }));
         await user.click(screen.getByRole('button', { name: 'حفظ' }));
@@ -67,7 +69,7 @@ describe('RadioDevices — تضارب المنفذ مع TLS', () => {
     it('names the opposite clash: https written onto port 80', async () => {
         const user = await openNewCard();
         await user.type(await screen.findByLabelText('اسم يُنطق في الميدان'), 'Einsham1/4');
-        await user.type(screen.getByLabelText('IP الإدارة'), '10.1.4.1');
+        await user.type(await screen.findByLabelText('IP الإدارة'), '10.1.4.1');
         await user.type(screen.getByLabelText('المنفذ'), '80');
         await user.click(screen.getByRole('checkbox', { name: 'TLS' }));
         await user.click(screen.getByRole('button', { name: 'حفظ' }));
