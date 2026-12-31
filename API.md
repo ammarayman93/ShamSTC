@@ -451,3 +451,19 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   أحدَ عشرَ منها `[MySqlFact]` على القاعدةِ المعزولةِ) و`Receivables.test.tsx` (٩).
   عدُّ §٣ أُعيدَ بعدَ هذا البابِ لا قبلَهُ: صارَ **٥١٢** بزيادةِ هذا الـ`GET` وحدَها على شجرةِ
   `HEAD`، مقيساً من `git grep` لا من رأسِ القلمِ (جدولُ السلسلةِ في §٣).
+
+## ١٥) عقدُ النطاقِ الساعيِّ في التحليلاتِ: لحظةٌ بـZ تدخلُ بساعةِ الخادمِ — البندُ #469، 2026-12-31
+
+`/api/analytics/hourly` و`/api/analytics/service/hourly` يقرآنِ `from`/`to` بعدَ تسويتِها
+إلى ساعةِ الخادمِ (`BusinessDates.Local`، `Controllers/AnalyticsController.cs:119-120` و`:262-263`)
+لا كما تصلانِ: الواجهةُ ترسلُ `toISOString()` (`frontend/src/pages/Analytics.tsx:161`)،
+والأوعيةُ مخزونةٌ بالتوقيتِ المحليِّ نفسهِ (`Models/UsageRollup.cs:14`)، والـsidecarُ
+يسألُ radacct بصيغةِ `yyyy-MM-dd HH:mm:ss` (`Services/AnalyticsServiceClient.cs:98-103`).
+فبلا تسويةٍ ينزلقُ النطاقُ إزاحةَ المنطقةِ (ثلاثُ ساعاتٍ هُنا) ويُعدُّ جزءٌ من النافذةِ
+في غيرِ مكانِهِ — توسيعٌ لا حجبٌ، لذا لا يظهرُ كتسريبٍ بل كرقمٍ خاطئٍ في الرسمِ.
+
+- لا ترحيلَ: لا عمودَ جديدَ ولا فهرسَ؛ التسويةُ عندَ القراءةِ وحدَها.
+- البابانِ محروسانِ ب`AnalyticsWindowZoneTests` (٤ حالاتٍ `[MySqlFact]` على قاعدةٍ عابرةٍ،
+  إحداها تلتقطُ السؤالَ الخارجَ إلى الـsidecar وتقرأُ `from` فيه).
+- باقي أبوابِ التواريخِ لا تُعادُ تسويتُها هنا: الجردُ والتصفيةُ تسوّي اليومَ بيدِها
+  (`Services/StockService.cs:1299-1302`, `Services/SettlementService.cs:175-179`).

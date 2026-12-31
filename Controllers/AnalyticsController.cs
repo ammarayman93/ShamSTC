@@ -113,8 +113,11 @@ namespace ISPSystem.Controllers
             var scope = await _branches.CurrentAsync();
             _branches.EnsureFilter(scope, branchId, "المركز");
 
-            var end = to ?? DateTime.Now;
-            var start = from ?? end.AddHours(-48);
+            // الواجهةُ ترسل «from» لحظةً بـZ، والأوعيةُ في radacct وعلى الجدولِ بساعةِ
+            // الخادمِ المحلية: بلا تسويةٍ يدخلُ النطاقُ إزاحةَ المنطقةِ فيسرقُ ساعاتٍ من
+            // أولِ المدةِ (والنطاقُ هنا أوسعُ لا أضيقَ — فلا يحجبُ لكنه يُخطئُ العدَّ).
+            var end = BusinessDates.Local(to) ?? DateTime.Now;
+            var start = BusinessDates.Local(from) ?? end.AddHours(-48);
             if (start >= end) return BadRequest(ApiResponse<string>.Fail("بدايةُ المدة يجب أن تسبق نهايتها"));
 
             if (take < 1 || take > 2000) take = 720;
@@ -253,8 +256,11 @@ namespace ISPSystem.Controllers
             var scope = await _branches.CurrentAsync();
             _branches.EnsureFilter(scope, branchId, "المركز");
 
-            var end = to ?? DateTime.Now;
-            var start = from ?? end.AddHours(-48);
+            // الواجهةُ ترسل «from» لحظةً بـZ، والأوعيةُ في radacct وعلى الجدولِ بساعةِ
+            // الخادمِ المحلية: بلا تسويةٍ يدخلُ النطاقُ إزاحةَ المنطقةِ فيسرقُ ساعاتٍ من
+            // أولِ المدةِ (والنطاقُ هنا أوسعُ لا أضيقَ — فلا يحجبُ لكنه يُخطئُ العدَّ).
+            var end = BusinessDates.Local(to) ?? DateTime.Now;
+            var start = BusinessDates.Local(from) ?? end.AddHours(-48);
             if (start >= end) return BadRequest(ApiResponse<string>.Fail("بدايةُ المدة يجب أن تسبق نهايتها"));
             if ((end - start).TotalDays > 366)
                 return BadRequest(ApiResponse<string>.Fail("المدةُ أوسع من سنةٍ في طلبٍ واحد"));
