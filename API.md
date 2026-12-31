@@ -394,3 +394,46 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   الاستعمالِ الواحدُ)، `HandPriceLiraTests`، `ShelfPriceLiraReadTests`،
   `AverageCostSingleCurrencyTests`، `RateRepricingSwitchGuardTests` (٥ نصِّيَّةٌ + ٣ سلوكيَّةٌ)،
   و`PriceMirror.test.tsx` + `MaterialsLiraPrice.test.tsx` + `InvoiceLiraSnapshot.test.tsx` (١٣).
+
+## ١٤) عقدُ الذممِ: بابٌ واحدٌ قراءةً، وجوابٌ يُسمِّي ما لا يُطلَبُ من أحدٍ — البندُ #460/#464، 2026-12-31
+
+`GET /api/receivables/aging` هو البابُ الوحيدُ في `ReceivablesController`، وبوابتُهُ
+`[Authorize(Policy = "Staff")]` + `[HasPermission("invoices.view")]`
+(`Controllers/ReceivablesController.cs:16,19`) — لا رمزَ جديدَ في الكتالوجِ: من قرَأَ
+الفواتيرَ قرَأَ ما بقيَ منها. لا نقطةَ كتابةٍ خلفَ الشاشةِ، فلا `POST` ولا `PUT` ولا
+`DELETE` في الملفِ كلِّهِ.
+
+| المُدخَلُ | المدى | عندَ الخروجِ منهُ |
+|---|---|---|
+| `branchId` | مراكزُ الموظفِ فقط | 403 برسالةٍ «خارج مراكزك المصرّح بها» من `Services/BranchScopeService.cs:393` (يُناديها `Services/ReceivablesService.cs:98`)، وجسمُها بلا رقمٍ ماليٍّ |
+| `search` | نصٌّ حرٌّ | يُضيِّقُ الصفوفَ والخلاصةَ معاً، ولا يُطلَقُ على «ما لا بطاقةَ لهُ» |
+| `bucket` | ٠…٤ (`BucketNotDue`…`BucketCount-1`، `Services/ReceivablesService.cs:19,24`) | 400 برسالةٍ عربيةٍ (`Controllers/ReceivablesController.cs:38-40`) لا 500 |
+| `top` | ١…١٠٠٠، وبلاهُ ٢٠٠ (`:42-44`) | 400 برسالةٍ عربيةٍ (`:42-44`)، ثمَّ `Math.Clamp` في الخدمةِ (`:161`) |
+
+الجوابُ `ReceivablesAging` (`DTOs/ReceivablesDtos.cs`) ليرِيٌّ دائماً (`currency: "SYP"`)
+بسلالٍ خمسٍ ومجموعٍ واحدٍ، ولهُ ثلاثةُ حقولَ لا تُجمَعُ في «الإجماليِّ» بل تُعلَنُ جانبَهُ:
+
+- `coveredButUnmarked` + `coveredButUnmarkedAmount`: فواتيرُ قُبِضَ لها كاملُها ولم تُعلَّمْ
+  مدفوعةً — خارجُ الذممِ لأنَّ لا دَينَ فيها، وداخلُ الإعلانِ لأنَّ في دفاترِها وسماً ناقصاً.
+  المستندُ بصفرٍ قبضٍ لا يدخلُ العدَّ (`Services/ReceivablesService.cs:203`).
+- `homelessInvoices` + `homelessAmount`: فواتيرُ بقيَ دَينُها بعدَ حذفِ بطاقةِ صاحبِها —
+  **داخلةٌ في `total`** ولا سبيلَ إلى مطالبتِها، فلا تُخبَّأْ تحتَ مجموعٍ يقرَأُهُ الموظفُ
+  ديناً كاملاً. السطرُ نفسُهُ يخرجُ بـ `hasClient: false` وبلا رابطٍ يُفتَحُ في الشاشةِ.
+- `truncated` + `limit`: السقفُ الذي قرَّرَهُ الخادمُ لا الذي افترضَتْهُ الشاشةُ، والإجمالياتُ
+  محسوبةٌ قبلَ القطعِ لا بعدَهُ.
+
+`scope: "subscriptions"` و`excluded[]` يسمّيانِ المستثنى بصريحِهِ: ذممُ البضاعةِ (`SalesInvoice`)
+لا أساسَ ليرِيّاً محفوظاً لـ `PaidAmount`، فلا تُجمَعُ على سعرِ اليومِ عندَ القراءةِ.
+
+القبضُ الذي يُنزِلُ الدَّينَ واحدٌ لا أربعةٌ: `p.Status == "Completed"`
+(`Services/ReceivablesService.cs:35,126`) — `Pending` و`Failed` و`Refunded` قبضٌ لم يقعْ.
+
+- لا ترحيلَ لهذهِ الحزمةِ: القراءةُ تعتمدُ `ClientId`/`Status`/`DueDate` وجميعُها مفهارسةٌ
+  أصلاً (`Data/DatabaseUpgrader.cs:433-435`).
+- الواجهةُ: `/receivables` في `frontend/src/App.tsx:44,187`، وقرينُها في قائمةِ المالِ
+  برمزِ `invoices.view` (`frontend/src/components/Layout.tsx:252`).
+- البواباتُ: `ReceivablesAgingTests` (٢٩ حالةً — ٢٠ دالةً + نظريةُ الحدودِ بتسعةِ حالاتٍ،
+  أحدَ عشرَ منها `[MySqlFact]` على القاعدةِ المعزولةِ) و`Receivables.test.tsx` (٩).
+  عدُّ §٣ (٥٠١ عمليةً على شجرةِ 2026-12-23) لم يُعَدْ بعدَ هذا البابِ: هو زيادةُ `GET`
+  واحدةٍ، والعددُ لا يُنسَخُ من رأسِ القلمِ بل من `git grep` في جولةٍ قادمةٍ — فمقيَسٌ لا موهومٌ،
+  ويؤجَّلُ إلى نافذةِ إعادةِ العدِّ.

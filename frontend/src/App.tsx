@@ -41,6 +41,7 @@ const Materials = lazy(() => import('./pages/Materials'));
 const PurchaseInvoices = lazy(() => import('./pages/PurchaseInvoices'));
 const SalesInvoices = lazy(() => import('./pages/SalesInvoices'));
 const CashFlow = lazy(() => import('./pages/CashFlow'));
+const Receivables = lazy(() => import('./pages/Receivables'));
 const Topology = lazy(() => import('./pages/Topology'));
 const Towers = lazy(() => import('./pages/Towers'));
 const PtpLinks = lazy(() => import('./pages/PtpLinks'));
@@ -183,6 +184,7 @@ function App() {
                                 <Route path="sales-invoices" element={<Suspense fallback={<LoadingFallback />}><SalesInvoices /></Suspense>} />
                                 <Route path="quotations" element={<Suspense fallback={<LoadingFallback />}><Quotations /></Suspense>} />
                                 <Route path="cash-flow" element={<Suspense fallback={<LoadingFallback />}><CashFlow /></Suspense>} />
+                                <Route path="receivables" element={<Suspense fallback={<LoadingFallback />}><Receivables /></Suspense>} />
                                 <Route path="audit" element={<Suspense fallback={<LoadingFallback />}><AuditTrail /></Suspense>} />
                                 <Route path="audit/auth" element={<Suspense fallback={<LoadingFallback />}><AuthLog /></Suspense>} />
                                 <Route path="messages" element={<Suspense fallback={<LoadingFallback />}><Messages /></Suspense>} />

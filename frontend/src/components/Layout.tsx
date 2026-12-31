@@ -90,6 +90,7 @@ import {
     ViewKanban as TaskBoardIcon,
     FactCheck as AuthLogIcon,
     Savings as SavingsIcon,
+    PendingActions as ReceivablesIcon,
     Insights as AnalyticsIcon,
     ListAlt as NasIcon,
     VpnKey as SecretsIcon,
@@ -246,6 +247,9 @@ const menuStructure: MenuEntry[] = [
                 { path: '/ledger-reports', label: 'ميزان المراجعة والقوائم', icon: <LedgerReportsIcon />, permissions: ['accounts.view', 'accounts.manage'] },
                 { path: '/ledger-import', label: 'استيراد الدفاتر', icon: <FileUploadIcon />, permissions: ['accounts.manage'] },
                 { path: '/financial', label: 'المالية', icon: <MoneyIcon />, permissions: ['reports.financial', 'reports.view'] },
+                // الذممُ شاشةُ قراءةٍ لا تحصيلٍ: من أرادَ إسقاطَ سطرٍ رجعَ إلى الفواتيرِ
+                // وسجَّلَ قبضاً، فلا رقمٌ يُعدَّلُ في عرضٍ لا مستندَ خلفَهُ.
+                { path: '/receivables', label: 'الذمم والمطالبات', icon: <ReceivablesIcon />, permissions: ['invoices.view'] },
                 { path: '/accounts', label: 'شجرة الحسابات', icon: <AccountTreeIcon />, permissions: ['accounts.view', 'accounts.manage'] },
                 { path: '/cash-boxes', label: 'الصناديق', icon: <AccountBalanceWalletIcon />, permissions: ['cashboxes.view', 'cashboxes.manage'] },
                 { path: '/settlements', label: 'تصفية العُهد', icon: <SavingsIcon />, permissions: ['cashboxes.view', 'cashboxes.manage', 'cashboxes.settle'] },
