@@ -3,6 +3,18 @@
 # الجمهورُ المستهدفُ: الوكيلُ الذي يستلمُ ولا يملكُ أيَّ معرفةٍ سابقةٍ بالمشروعِ ولا بهذهِ المحادثةِ.
 # كلُّ رقمٍ هنا إمّا مقيسٌ بأمرٍ في `qa/logs/` وإما ملفٌّ في الشجرةِ يمكنَ فتحُهُ والتحققُ منهُ.
 
+> **⚠ تنبيهٌ يُقرأُ قبلَ الجدولِ (أُضيفَ 2027-01-01 15:50، وأُعيدَ قياسُهُ 16:22):**
+> كلُّ ما في §§١–١٢ قِيسَ على شجرةِ 11:57 التي كانَ رأسُها `5f7be0c` وعُلبُها 91 مساراً.
+> ذلكَ الواقعُ تحرَّكَ بعدَ الساعةِ الحاديةَ عشرةَ، ولا يُمحَى هنا لأنَّ أرقامَهُ صحيحةٌ لما
+> قِيستْ عليهِ؛ بل تُقرأُ معَهُ §١٣ و§١٤ من هذا الملفِّ، وفيهما القياسُ الجديدُ والأقسامُ
+> الخمسةُ (HEAD / محليٌّ فقط / worktrees أخرى / اختُبِرَ / لم يُدمجْ). الفرقُ باختصارٍ:
+> الرأسُ صارَ **`474c748`** (16:17:26) بعدَ ثلاثِ موجاتٍ خارجيةٍ متتاليةٍ (14:51 `e61044c` ←
+> 16:04 `eb0b55f` ← 16:17 `474c748`)، وعُلبُ الشجرةِ صارَ **47 مدخلاً** (34 `M` + 13 `??`) لا
+> 91، ولا شيءَ منهُا من يدي — وعملي أنا في محورِ الترقيمِ كلِّهِ (34 مدخلاً من تلكَ السبعةِ
+> والأربعينَ) **لم يدخلِ Git بعدَ**: صفرُ نداءِ `Paging.Offset` في الرأسِ، وصفرُ مَرحَّلاتٍ،
+> وصفرُ دفعٍ. **فلا تقرأْ «لا commit بعدَ `5f7be0c`» في §١ على أنَّه قولٌ نافذٌ، ولا
+> تقرأْ البوابةَ الخضراءَ في §٤ على أنَّها شهادةُ نشرٍ للرأسِ الحاليِّ.**
+
 ---
 
 ## ١) خريطةُ القراءةِ السريعةِ (Executive summary)
@@ -612,6 +624,379 @@ bash qa/typecheck.sh           # يجبُ: tsc_exit=0 / RESULT=clean
 
 ## ١٢) ملاحظةٌ أخيرةٌ عن هذا التقريرِ نفسِهِ
 
-هذا الملفُّ (`engineering-delivery/COMPLETE-HANDOFF-REPORT.md`) **ملفٌّ جديدٌ**، غيرُ محفوظٍ، مضافٌ ضمنَ المساراتِ التسعةِ والتسعينَ السخِمةِ. كلُّ رقمٍ فيهِ مقيسٌ بأمرٍ يمكنَ إعادةُ تشغيلِهِ من نفسِ الشجرةِ. إن اكتشفتَ تناقضًا بينَ ادّعاءٍ هنا وواقعِ الشجرةِ، فالواقعُ صحيحٌ والادّعاءُ خاطئٌ — عدّلِ التقريرَ، لا تُعدّلِ الشجرةَ لتناسبَ التقريرَ.
+هذا الملفُّ كانَ جديدًا غيرَ محفوظٍ حينَ كُتبَ عندَ 11:57، وهوَ الآنَ (15:50) **متتبَّعٌ ومختومٌ
+في `e61044c`**: نقلَتْهُ موجةُ الالتزاماتِ الخارجيّةُ معَ `ROUND-5-FINAL-REPORT.md`، وبقيَ
+نفسُ النسخةِ على القرصِ (`git status` لا يذكرُهُ). ما نُشرَ في §§١–١٢ هوَ نصُّ ما قِيَسَ على
+شجرةِ 11:57؛ تصحيحُهُ بما بعدَها في §١٣، ولا يُعادُ كتابةُ ما صحَّ منهُ. كلُّ رقمٍ فيهِ مقيسٌ
+بأمرٍ يمكنَ إعادةُ تشغيلِهِ من نفسِ الشجرةِ. إن اكتشفتَ تناقضًا بينَ ادّعاءٍ هنا وواقعِ الشجرةِ،
+فالواقعُ صحيحٌ والادّعاءُ خاطئٌ — عدّلِ التقريرَ، لا تُعدّلِ الشجرةَ لتناسبَ التقريرَ.
+
+---
+
+## ١٣) جولةُ محورِ الترقيمِ (#470/#471/#484/#485): كودٌ واختبارٌ وتوثيقٌ — كلُّها خارجَ Git
+
+كلُّ رقمٍ في هذا القسمِ قِيسَ بينَ 15:45 و15:50 من 2027-01-01 على الشجرةِ التي رأسُها
+`e61044c`، لا على شجرةِ 11:57 التي وصفتْها §§١–١٢.
+
+### ١٣-أ) الخللُ: «page» بلا سقفٍ، فضربُ القفزةِ في `int` يلفُّ سالبةً فترفضُها MySQL بـ٥٠٠
+- `Paging.Page` يقلّمُ من الأسفلِ وحدَهُ (`requested < 1 ? 1 : requested`) فلا سقفَ أعلى؛
+  و«`(page - 1) * pageSize`» ضربٌ في `int` على رقمٍ يصلُ من عنوانِ الطلبِ بلا قراءةٍ.
+- القيمُ السالبةُ المقيسةُ (سطورُ الاختبارِ `:97`–`:99` في `PagingHelperTests.cs`):
+  `?page=2147483647` يعطي قفزةً **−100** عندَ حجمِ 50، و**−200** عندَ 100، و**−2000** عندَ 1000.
+  وMySQL يرفضُ OFFSET السالبَ، فيسقطُ استثناءٌ أي **٥٠٠** على طلبٍ لا يملكُ إلا صفحةً فارغةً.
+- البابُ العاشرُ (#471) على المحورِ نفسِهِ: `Math.Min(take, 100)` يحرسُ السقفَ ولا يمنعُ السالبَ،
+  فـ«`take=-5`» كانَ يعبرُ كما عبرَ LIMIT السالبُ.
+- النطاقُ مقيسٌ: **أربعةٌ وثلاثونَ موضعُ «`.Skip(Paging.Offset(`» في ثمانيةٍ وعشرينَ ملفاً** تحتَ
+  `Controllers/` و`Services/` — منها ثلاثةٌ في `ClientsController.cs`، واثنانِ اثنانِ في
+  `AuditController.cs` و`HrAttendanceController.cs` و`StockService.cs` و`UserService.cs`،
+  وموضعٌ واحدٌ في كلٍّ من الثلاثةِ والعشرينَ الباقيةِ.
+- في المستودعِ كلِّهِ **سبعةٌ وثلاثونَ** سطرًا يحملُ «`Paging.Offset(`» = أربعةٌ وثلاثونَ باباً،
+  زائدَ سَطري قياسٍ عندَ `:101` و`:109`، وزائدَ سطرًا يحملُ النمطَ نصّاً لا نداءً عندَ `:137`.
+
+### ١٣-ب) الإصلاحُ: السدُّ في القاعدةِ لا عندَ السقفِ
+- `Paging.Offset(page, size)`: يردُّ Page وSize إلى الواحدِ إنْ نقصا، ثمَّ يحسبُ
+  `(long)(page - 1) * size` ويتشبّعُ عندَ `int.MaxValue`. التشبّعُ يردُّ صفحةً فارغةً صادقةً
+  لكلِّ قفزةٍ بعدَ آخرِ صفٍ؛ أمّا خفضُ `page` إلى سقفٍ فكانَ يردُّ نافذةً غيرَ التي طُلبتْ
+  إنِ امتلأَ الجدولُ — والفارغُ الصادقُ خيرٌ من الممتلئِ الكاذبِ.
+- `Paging.Take(requested, fallback, ceiling)`: سقفٌ محليٌّ بالبابِ، لأنَّ رفعَهُ إلى `MaxSize`
+  كانَ يفتحُ دفترَ حركةِ الصناديقِ على جدولٍ كاملٍ في طلبٍ واحدٍ.
+- ما وصلَ بالقاعدةِ في الشجرةِ: أربعةٌ وثلاثونَ موضعُ Offset + ثلاثةَ عشرَ `Paging.Size` +
+  ثلاثةَ عشرَ `Paging.Page` + موضعُ `Paging.Take` واحدٌ عندَ
+  [Controllers/CashFlowController.cs:141](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Controllers/CashFlowController.cs#L141).
+
+### ١٣-ج) ما في HEAD من هذا كلِّهِ: الأداةُ وحدَها بلا مستعمِلٍ واحدٍ
+| الوجهُ | عندَ `e61044c` | في الشجرةِ العاملةِ | الفرقُ |
+|---|---|---|---|
+| `Helpers/Paging.cs` | 30 سطراً: `MaxSize` و`Size` و`Page` | 59 سطراً (+29) | `Take` و`Offset` غيرُ موجودتَينِ في التاريخِ |
+| `tests/ISPSystem.Tests/PagingHelperTests.cs` | 52 سطراً / 17 حالةً | 168 سطراً / 42 حالةً (+120/−4) | 25 حالةً جديدةً: Offset 11+3، Take 7+3، حارسٌ 1 |
+| `tests/ISPSystem.Tests/PagingCeilingDbTests.cs` | **لا يوجدُ** | 490 سطراً / 20 حالةً | **الملفُّ كلُّهُ `??` غيرُ متعقَّبٍ** |
+| النداءاتُ في أبوابِ العملِ | **صفرٌ** | 61 نداءً | انظرْ السطرَ بعدَ الجدولِ |
+| مواضعُ القفزاتِ الخامُ في الأبوابِ | 28 ملفاً | صفرٌ | `git grep -c` عندَ HEAD على الأنماطِ الثلاثةِ |
+| `CHANGELOG.md` | 5023 سطراً، لا ذِكرَ لـ«#484» | 5184 (+161/−0، كتلةٌ واحدةٌ عندَ `:2131`) | السجلُ كلُّهُ محليٌّ |
+
+الدليلُ القاطعُ على انعدامِ النداءاتِ: `git grep -n "Paging" e61044c -- Controllers Services
+Helpers` يُرجعُ **سطرًا واحدًا** هوَ تعريفُ الصنفِ `HEAD:Helpers/Paging.cs:15`. فالتزامُ
+`5f7be0c` المسمّى «feat(paging) … (#470)» نقلَ الأداةَ ولم ينقلْ وصلَها بالأبوابِ؛ أي أنَّ
+جولةَ #470 نفسَها غيرُ مكتملةٍ في التاريخِ، لا جولةَ #484 وحدَها.
+
+### ١٣-د) البواباتُ: سبعةُ تشغيلاتٍ مقروءةٌ من `.trx` لا من رمزِ الخروجِ
+| الدليلُ | الوقتُ | النتيجةُ المقيسةُ | ما ثُبِتَ |
+|---|---|---|---|
+| `qa/logs/pg-red-20270101-124348.trx` | 12:48 | Failed 3 / Passed 17 / Total 20 | **RED قبلَ الإصلاحِ**: `Wallet…` «`near '-200' at line 5`»، و`Products…` «`-400` عندَ السطرِ 10»، و`Quotations…` «`-200` عندَ 12» |
+| `qa/logs/pg-red-20270101-124022.log` | 12:41 | لا نتيجةَ | الـDLL كانَ مقفولاً بـ`testhost (29872)` — **ليسَ بوابةً حمراءَ، فلا يُستدلُّ بهِ على الخللِ** |
+| `qa/logs/pgunit-20270101-125849.trx` | 12:58 | **32/32** Passed | اختبارُ وحداتِ القاعدةِ بعدَ السدِّ |
+| `qa/logs/pggreen-20270101-125908.trx` | 13:03 | **20/20** Passed | الأبوابُ على صفيحةِ القاعدةِ المعزولةِ |
+| `qa/logs/pgmut-20270101-130420.trx` | 13:04 | Failed 1 / Passed 31 | **الطفرةُ**: رُدَّ `MaterialService.cs:86` إلى الصيغةِ الخامِ فصرخَ `NoDoorComputesItsOwnOffset` باسمِ الملفِّ والسطرِ |
+| `qa/logs/pgmutr-20270101-130453.trx` | 13:05 | 32/32 Passed | رجوعُ الطفرةِ، فالسببُ هوَ السطرُ نفسُهُ لا غيرُهُ |
+| `qa/logs/pg485-green-20270101-134942.trx` | 13:54 | **62/62** (4 m 38 s) | بعدَ استعادةِ الشجرةِ التي مَسحَها شيءٌ خارجُ الجلسةِ (#485) |
+| `qa/logs/pg485r2.trx` | 14:16 | **62/62** (7 m 57 s) | **التشغيلُ الذي يخصُّ الشجرةَ كما هيَ الآنَ**: 42 في `PagingHelperTests` + 20 في `PagingCeilingDbTests` |
+
+ثلاثةُ أدلةٍ على أنَّ `pg485r2` يختبِرُ هذهِ الشجرةَ لا تاريخَها: `ISPSystem.Tests.dll` عندَ
+14:07:50 وأحدثُ `*.cs` تحتَ `Controllers/` و`Services/` و`Helpers/` و`tests/` عندَ 14:01:26؛
+و`grep -a PagingCeilingDbTests` داخلَ الـDLL غيرُ فارغٍ، أي أنَّ الملفَّ غيرَ المتعقَّبِ بُنيَ
+فعلًا؛ و`qa/logs/pg485r2-build.log`: 0 أخطاءَ و214 تحذيراً في 48.25 ث. وسبعةُ مواضعَ `.Skip(`
+بقيَتْ في الأبوابِ كلُّها استدعاءاتٌ على تجميعةٍ (`Skip(1)`، `Skip(keep)`، `Skip(4)`) لا على
+قفزةِ صفحةٍ، فلا تُخالفُ الحارسَ.
+
+**التشغيلُ الثامنُ (16:16:34)** خارجُ هذا الجدولِ لأنَّهُ قيسَ على رأسٍ آخرَ غيرِ الذي تُحدِّدُهُ
+صفوفُهُ (`eb0b55f` بدلَ `5f7be0c`)؛ هوَ **62/62** بلا تخطٍّ، وتفصيلُهُ وأمرُهُ في ١٤-ط.
+
+### ١٣-هـ) موجةُ الالتزاماتِ الخارجيّةِ (14:51:17–14:51:48) وتعامُلُ هذهِ الجولةِ معها
+- الرأسُ انتقلَ من `5f7be0c` إلى `e61044c` بثنتَي عشرةَ التزاماً في **اثنينِ وثمانينَ ملفاً،
+  +8027/−248**؛ و`5f7be0c` جدٌّ لـ`e61044c` (`git merge-base --is-ancestor` صادقٌ). لا شيءَ
+  من هذهِ الالتزاماتِ يدي.
+- **اثنا عشرَ مسارًا فقط** من اثنينِ وثمانينَ تلتقي مع ثلاثةٍ وثلاثينَ مسارًا هيَ فارقِي:
+  `CHANGELOG.md` و`Controllers/AuditController.cs` و`Controllers/ClientsController.cs` و
+  `Controllers/ExpensesController.cs` و`Controllers/HrPayrollController.cs` و
+  `Services/CashBoxService.cs` و`Services/InvoiceService.cs` و`Services/PurchaseInvoiceService.cs`
+  و`Services/SalesInvoiceService.cs` و`Services/SettlementService.cs` و`Services/SpeedBoostService.cs`
+  و`Services/UserService.cs`.
+- **لا تعارُضَ ولا شيءَ مفقودًا**، والدليلُ من فارقِي نفسِهِ: كلُّ سطرٍ يحذفُهُ `git diff HEAD`
+  تحتَ `Controllers/` و`Services/` و`Helpers/` و`tests/` هوَ أحدُ **تسعةٍ وثلاثينَ سطرًا**
+  (مقيسةٌ 15:57 بـ`git diff -U0 -- . ':(exclude)engineering-delivery/COMPLETE-HANDOFF-REPORT.md'
+  | grep -c '^-[^-]'` ⇒ 39، ومجموعُ `--numstat` لنفسَ النطاقِ 403/39، لأنَّ `CHANGELOG.md`
+  إضافاتٌ فقط بلا حذفٍ): أربعةٌ وثلاثونَ سطرُ قفزةٍ خاملةٍ بأشكالِها
+  (18× `.Skip((page - 1) * pageSize)`، 5× …`.Take(pageSize)`، 4× `.Skip((Math.Max(1, page) - 1) * pageSize).Take(pageSize)`،
+  3× `.Skip((query.Page - 1) * query.PageSize)`، و3 أشكالٌ مفردةٌ)، وسطرُ
+  `.Take(Math.Min(take, 100))`، وأربعةُ أسطرِ تعليقٍ وثائقيٍّ في رأسِ `PagingHelperTests.cs`. لا سطرٌ واحدٌ من محتوى الموجةِ في قائمةِ المحذوفاتِ.
+  وبما أنَّ الفارقَ معَ HEAD لا يحملُ غيرَ ذلكَ، فالشجرةُ = HEAD + جولتي، حرفيًّا.
+- شاهدٌ على التلازمِ: `BookedRateAsync` (صاحبُهُ `a217b73`) موجودٌ في HEAD وفي الشجرةِ معًا،
+  وفارقُ `Services/CashBoxService.cs` بينهما ستةُ أسطرٍ تُضافُ وسطرٌ واحدٌ يُحذَفُ لا سطرَ
+  سعرٍ فيهِ.
+
+### ١٣-و) الأقسامُ الخمسةُ — الجوابُ المباشرُ عن سؤالِ «أينَ صارَ العملُ؟»
+| القسمُ | ما يخصُّ جولةَ الترقيمِ | كيفَ تُصدّقُهُ |
+|---|---|---|
+| **في HEAD `e61044c`** | `Helpers/Paging.cs` بثلاثينَ سطراً و`PagingHelperTests.cs` باثنينِ وخمسينَ (17 حالةً) **فقط**؛ ولا نداءَ في بابٍ واحدٍ | `git show HEAD:Helpers/Paging.cs \| wc -l` ⇒ 30؛ و`git grep -n Paging HEAD -- Controllers Services Helpers` ⇒ سطرٌ واحدٌ |
+| **محليٌّ فقط (القرصُ لا التاريخُ)** | 33 مسارًا: `Helpers/Paging.cs` (+29)، 29 ملفَّ أبوابٍ (61 نداءً)، `PagingHelperTests.cs` (+120/−4)، `PagingCeilingDbTests.cs` كلُّهُ، و161 سطرًا في `CHANGELOG.md` | `git status --porcelain` ⇒ 33 `M` + 13 `??` = **46 مدخلاً**؛ الثالثُ والثلاثونَ في قائمةِ `M` هوَ هذا التقريرُ نفسُهُ لا عملُ الترقيمِ (كانَ 45 قبلَ تحريرِ 15:50–16:05) |
+| **في worktrees أخرى** | **لا شيءَ** — لا نسخةَ ثانيةَ من الجولةِ في أيِّ شجرةٍ مفحوصةٍ | `grep -rl "Paging\.Offset" --include=*.cs <worktree>` ⇒ صفرٌ في الستةِ |
+| **اختُبِرَ بنجاحٍ** | 32/32 (unit)، 20/20 (db)، طفرةٌ تُسقطُ الحارسَ ثمَّ تُرفَعُ، و62/62 مرّتينِ — **على الشجرةِ المقيسةِ لا على HEAD** | `qa/logs/pg*.trx` بالأسماءِ في ١٣-د |
+| **لم يُدمجْ ولم يُثبَتْ** | لا commit، لا push (الفرعُ بلا upstream)، لا deploy؛ ولا بوابةٌ خلفيةٌ كاملةٌ بعدَ الإصلاحِ: تشغيلُ 12:36 «`Test host process crashed` / Test Run Aborted» عندَ 536 حالةً، وتشغيلا 13:10 و13:12 بلا خلاصةٍ؛ ولا فحصٌ حيٌّ لهذهِ الأبوابِ على الإنتاجِ، ولا قياسُ الواجهةِ لهذاِ المحورِ | `git log -1`، `git branch -vv`، و`tail qa/logs/backend-all-20270101-123559.log` |
+
+**جوابٌ صريحٌ عن السؤالِ الخامسِ**: لا، ليستِ الجولةُ توثيقًا في `CHANGELOG.md` وحدَهُ. خارجَ
+Git يوجدُ **كودٌ عاملٌ** (دالتانِ جديدتانِ في `Helpers/Paging.cs` و61 موضعَ نداءٍ في تسعةٍ
+وعشرينَ بابًا) و**اختبارانِ** (+25 حالةً في ملفٍّ متتبَّعٍ، وملفُّ اختباراتِ قاعدةٍ كاملٌ
+غيرُ متعقَّبٍ بعشرينَ حالةً) و**سجلٌ** (161 سطرًا). لا جزءَ من ذلكَ في التاريخِ.
+
+### ١٣-ز) موجةٌ ثانيةٌ **أثناءَ** تحريرِ هذا القسمِ: الرأسُ صارَ `eb0b55f` عندَ 16:04:08
+- بعدَ قياسِ 15:45–15:50 وبينَ سَطري هذا التقريرِ، نقلتْ جلسةٌ أخرى الرأسَ من `e61044c` إلى
+  **`eb0b55f`** («test(qa): عزلُ اختباراتِ بيئةِ العمليةِ في مجموعةٍ غيرِ متوازيةٍ»):
+  **خمسةُ ملفاتٍ، +20/−0** — `EnvGlobalCollection.cs` جديدٌ (16 سطرًا) وأربعةُ أسطرٍ
+  `[Collection(EnvGlobalCollection.Name)]` على `AnalyticsBridgeTests` و`AnalyticsWindowZoneTests`
+  و`IsolationGuardTests` و`StatusMessageTruthTests`. و`e61044c` جدٌّ لـ`eb0b55f`
+  (`git merge-base --is-ancestor e61044c eb0b55f` صادقٌ). لا شيءَ من ذلكَ يدي.
+- **صفرُ تقاطعٍ مع مساراتي الثلاثةِ والثلاثينَ**: مخرجاتُ
+  `git show --name-only --pretty=format: eb0b55f` لا يُصادفُ واحدٌ منها قائمةَ ١٤-ب
+  (`comm -12` بعدَ الترتيبِ ⇒ **0**).
+- **عملي باقٍ بايتْ-ببايتٍ بعدَ الموجةِ** (قِيسَ 16:10): بصمةُ القائمةِ
+  `c26e702f38c87d8d…53125680` لم تتغيّرْ، والأربعةُ الحسّاسةُ لم تتغيّرْ،
+  و`git status --porcelain | wc -l` = 46 قبلَ الموجةِ وبعدها، وكلُّ «حقيقةِ HEAD» أُعيدَ
+  قياسُها على `eb0b55f`: `git grep -n "Paging\.Offset" eb0b55f -- '*.cs' \| wc -l` ⇒ **0**،
+  و`git show HEAD:Helpers/Paging.cs \| wc -l` ⇒ **30**، و`git show HEAD:tests/ISPSystem.Tests/PagingHelperTests.cs \| wc -l` ⇒ **52**.
+- **ما تغيّرَ حقًّا هوَ «أيُّ شجرةٍ اختُبِرَتْ؟»**: تجميدُ 16:11:43 أعطى
+  `944b451ce53f6ff3` (1115 ملفًّا) بدلَ `49ff14d48de72b54` (1113 عندَ 13:39:50). بما أنَّ
+  `eb0b55f` يغيّرُ توقيتَ تراكبِ الأصنافِ التي تكتبُ في `SHAMSTC_TEST_MYSQL`، فهوَ يلمسُ
+  تفسيرَ تشغيلَي 13:10 و13:12 (استثناءاتُ المقبسِ) لا نتيجتَي 12:58/13:03/14:16 الخضراوينِ.
+  لذلكَ أُعيدَ تشغيلُ الصنفينِ على الشجرةِ الجديدةِ — والقياسُ في ١٤-ط.
+
+---
+
+## ١٤) CRITICAL UNCOMMITTED WORK — قسمٌ يُقرَأُ أوَّلَ أيِّ إجراءٍ على هذهِ الشجرةِ
+
+**الحُكمُ في سطرينِ**: جولةُ #484 (بما حملَتْهُ من #470 و#471) **تعديلٌ محليٌّ غيرُ
+ملتزَمٍ**، لا عملٌ محفوظٌ. صنِّفْها كذلكَ حتى تُريَنا `git grep` نداءاتٍ في رأسٍ معلَنٍ؛
+والخُضارُ لا يُغيّرُ التصنيفَ. القرصُ هوَ النسخةُ الوحيدةُ، وقد مُحِيَتْ الجولةُ فيهِ مرّةً
+فعلًا (سجلُ #485) ولم يكنْ هناك ما يُستعادُ منهُ.
+
+### ١٤-أ) الخطرُ مُثبَتٌ بالقياسِ لا مُتوهَّمٌ (16:05 من 2027-01-01)
+| الوجهُ | القياسُ | الأمرُ المُعيدُ للقياسِ |
+|---|---|---|
+| لا نداءَ في الرأسِ | **صفرُ سطرٍ** في `e61044c` | `git grep -n "Paging\.Offset" HEAD -- '*.cs' \| wc -l` ⇒ 0 |
+| لا نسخةَ مكوَّمةً | `git stash list` فارغٌ تمامًا | `git stash list` |
+| لا نسخةَ في شجرةٍ أخرى | صفرُ ملفٍّ في Worktrees الستةِ الأخرى | `grep -rl "Paging\.Offset" <worktree> --include=*.cs \| wc -l` لكلٍّ من `../shamstc-469`, `../shamstc-470`, `../shamstc-471`, `../shamstc-close-gate`, `../shamstc-gate465`, `../ShamSTC-permissions` ⇒ 0 |
+| لم يُدفَعْ شيءٌ | الفرعُ بلا upstream | `git branch -vv` ⇒ `* feat/goods-history-reconciliation-20261229 e61044c` بلا `[origin/…]` |
+| الأدلةُ نفسُها خارجَ Git | صفرُ ملفٍّ متتبَّعٍ تحتَ `qa/logs/`، وسبعةَ عشرَ ملفَّ `pg*` على القرصِ وحدَها | `git ls-files qa/logs \| wc -l` ⇒ 0 (السببُ: `qa/.gitignore:3` → `logs/`) |
+| السجلُّ شاهدٌ على المَسحِ | `5f7be0c HEAD@{1}: reset: moving to HEAD` — أي أنَّ أوامرَ إعادةِ الضبطِ تُجرى على هذهِ الشجرةِ من خارجِ الجلسةِ | `git reflog -3` |
+
+**أُعيدَ القياسُ 16:22 على الرأسِ `474c748` فثبتَ كلُّ صفٍّ منهُ**: صفرُ نداءٍ في HEAD، صفرُ
+مَرحَّلٍ، صفرُ عملِيّاتٍ مرحَّلةٍ (`git diff --cached --name-only | wc -l`)، وعددُ العُلبِ 47.
+الرؤوسُ الثلاثةُ التي مرَّتْ لم تُدخلْ المحورَ، ولا عملَ لي دخلَ Git.
+
+### ١٤-ب) ما يجبُ حمايتُهُ — المساراتُ الثلاثةُ والثلاثونَ بالاسمِ
+```
+CHANGELOG.md
+Controllers/AuditController.cs
+Controllers/CashFlowController.cs
+Controllers/ClientPortalController.cs
+Controllers/ClientsController.cs
+Controllers/ExpensesController.cs
+Controllers/HrAttendanceController.cs
+Controllers/HrEmployeesController.cs
+Controllers/HrLeavesController.cs
+Controllers/HrPayrollController.cs
+Helpers/Paging.cs
+Services/CashBoxService.cs
+Services/ClientOrderService.cs
+Services/InstallationRequestService.cs
+Services/InvoiceService.cs
+Services/IpamService.cs
+Services/MaterialService.cs
+Services/MessagingService.cs
+Services/NetworkInventoryService.cs
+Services/ProductService.cs
+Services/PurchaseInvoiceService.cs
+Services/PurchaseService.cs
+Services/QuotationService.cs
+Services/ResellerService.cs
+Services/SaleService.cs
+Services/SalesInvoiceService.cs
+Services/SettlementService.cs
+Services/ShamCashPaymentService.cs
+Services/SpeedBoostService.cs
+Services/StockService.cs
+Services/UserService.cs
+tests/ISPSystem.Tests/PagingCeilingDbTests.cs
+tests/ISPSystem.Tests/PagingHelperTests.cs
+```
+(هذهِ هيَ القائمةُ مرتّبةً، ومثلُها حرفيًّا يُخرجُها أمرُ البصمةِ في ١٤-د عددًا وترتيبًا: 33 سطرًا.)
+
+والمحصورةُ الحقيقيةُ **إحدى وخمسونَ ملفًّا**: هذهِ الثلاثةُ والثلاثونَ + `qa/tiers.json` (مُتجاهَلٌ
+بـ`qa/.gitignore:8`) + سبعةَ عشرَ ملفَّ دليلِ بوابةٍ تحتَ `qa/logs/pg*` (مُتجاهَلةٌ). الأخيرتانِ
+قابلتانِ لإعادةِ التوليدِ نظريًّا: `tiers.json` بـ`python qa/tier_census.py`، والأدلةُ بإعادةِ
+التشغيلِ (≈ 8 دقائقَ على صفيحةٍ حيّةٍ) — لكنَّ إعادةَ التشغيلِ لا تُنتجُ نفسَ البصمةِ، فتُصبِحُ
+سلسلةُ «قبلَ/بعدَ» غيرَ قابلةٍ للتدقيقِ.
+
+### ١٤-ج) نسخةُ حمايةٍ أنشأتُها في هذهِ الجلسةِ (خارجَ الشجرةِ، بغيرِ لمسِ ملفٍّ واحدٍ فيها)
+- الأرشيفُ: `C:\Users\almed\shamstc-paging-484-20270101.tar.gz` — **532,206 بايتًا / 51 ملفًّا**.
+- بصمتُهُ: `5a2775f04d0ecbfab19aca591ba8ed0d5d380e706517870b0d40c0fb95cd5bd1`
+- بيانُ الملفاتِ: `C:\Users\almed\shamstc-paging-484-20270101.manifest.txt` — 51 سطرَ sha256
+  (4,973 بايتًا).
+- **الاستعادةُ مُجرَّبةٌ لا مُفترَضةٌ**: استُخرِجَ الأرشيفُ في مجلدٍ مؤقتٍ وأُعيدَ التحققُ من
+  داخلِهِ ⇒ `sha256sum -c …manifest.txt` أعطى **51 سطرًا «OK»** و**صفرًا** ما عداها؛ وأُتبِعَ
+  بـ`rm -rf` للمجلدِ المؤقتِ. وعددُ مدخلاتِ `git status --porcelain` كانَ 46 قبلَ إنشاءِ
+  الأرشيفِ و46 بعدَهُ، فلا ملفَّ عُمِلَ فيهِ ولا استُبدِلَ ولا حُذِفَ من الشجرةِ.
+- حدودُها: على القرصِ نفسِهِ، فتحمي من مَسحِ الشجرةِ لا من تلفِ القرصِ؛ ولا ترفعْها إلى مستودعٍ
+  عامٍّ — فيها سجلّاتٌ داخليةٌ وقاعدةُ أسماءَ اختباراتٍ.
+
+### ١٤-د) هل العملُ ما زالَ سليمًا؟ سبعةُ فحوصَ قراءةٍ فقط (لا تكتبُ شيئًا)
+| # | الأمرُ | النتيجةُ المقيسةُ 16:05 |
+|---|---|---|
+| ١ | `git rev-parse --short HEAD` | `e61044c` |
+| ٢ | `git status --porcelain \| wc -l` | 46 |
+| ٣ | `grep -rn "\.Skip(Paging\.Offset(" Controllers Services --include=*.cs \| wc -l` | **34** (في 28 ملفًّا) |
+| ٤ | `grep -rn "Paging\.\(Offset\|Size\|Page\|Take\)(" Controllers Services --include=*.cs \| wc -l` | **61** = 34 Offset + 13 Size + 13 Page + 1 Take، في 29 ملفًّا |
+| ٥ | `wc -l < tests/ISPSystem.Tests/PagingCeilingDbTests.cs` | 490 (و`grep -c "^\s*\[MySqlFact\]\s*$"` ⇒ 20) |
+| ٦ | `git show HEAD:Helpers/Paging.cs \| wc -l` | 30 — أي أنَّ `Take`/`Offset` ما زالتا خارجَ التاريخِ |
+| ٧ | بصمةُ القائمةِ: `{ git diff --name-only -- . ':(exclude)engineering-delivery/COMPLETE-HANDOFF-REPORT.md'; echo tests/ISPSystem.Tests/PagingCeilingDbTests.cs; } \| sort \| xargs sha256sum \| sha256sum` | `c26e702f38c87d8ded0e6d2f51dba1d4a33dd6adaa28d3ebed537e1453125680` (33 ملفًّا، 33 سطرًا) |
+
+وبصماتُ الأربعةِ الحسّاسةِ مفردةً (`sha256sum Helpers/Paging.cs tests/ISPSystem.Tests/PagingHelperTests.cs tests/ISPSystem.Tests/PagingCeilingDbTests.cs CHANGELOG.md`):
+- `Helpers/Paging.cs` ⇒ `293e154ffb75631e251d5020d0f89ceb22ef91e61f1a26800027c225ab1ca39b`
+- `tests/ISPSystem.Tests/PagingHelperTests.cs` ⇒ `d327ac9d0174dada6a1f69a2839973dcf19054dfbf7d00e5c4718bc1f3b6b360`
+- `tests/ISPSystem.Tests/PagingCeilingDbTests.cs` ⇒ `cb2983a8df7f667c23efdfefee4a5ed48b1f6864a6ac3e7198c7f98dccf05075`
+- `CHANGELOG.md` ⇒ `ed6b52a0071ab7d9e36edea80a812ce17d47c56bc564583d201dae2f4a5718b2`
+
+إن خالفتْ بصمةٌ فلا تستنتاجْ خسارةً فورًا: قارِنْ بسطورِ الـmanifest ثمَّ فكّ الأرشيفَ في مجلدٍ
+مؤقتٍ وقارِنْهُ بالشجرةِ — ولا «تُصلحْ» من ذاكرتِكَ ولا من هذا التقريرِ.
+
+### ١٤-هـ) المحظوراتُ على هذهِ الشجرةِ، وسببُ كلٍّ منهُا هنا بالذاتِ
+| المحظورُ | السببُ في هذهِ الشجرةِ دونَ غيرِها |
+|---|---|
+| `git add -A` / `git add .` | ثلاثةَ عشرَ مدخلاً `??`، لي وحدَهُ منها ملفٌّ واحدٌ هوَ `tests/ISPSystem.Tests/PagingCeilingDbTests.cs`؛ وأمّا إثنا عشرَ فللجلسةِ الموازيةِ (`qa/_mut_unlock_ui.py`, `qa/_panel_pristine.tsx`, `qa/_pin_unlock_labels.py`, `qa/_pinned.txt`, `qa/_ptp_alone.txt`, `qa/_sha_before.txt`, `qa/_vitest1.txt`, `qa/_vitest_full.txt`, `qa/_vitest_mutA.txt`, `qa/_vitest_mutB.txt`, `qa/_vitest_radio_alone.txt`, `qa/backups/`). إضافةٌ شاملةٌ = نسبُ عملِ جلسةٍ أخرى إليكَ |
+| `git stash` (ولو بلا `-u`) | يُعيدُ الشجرةَ إلى HEAD فتختفي الجولةُ من القرصِ العاملِ؛ و`-u` يلتهمُ ملفاتِ الموازيِ؛ و`pop` بعدَ موجةٍ خارجيةٍ يتعارَضُ. لا فرعَ طوارئِ هنا، فلا تُنشئْهُ |
+| `git reset --hard`, `git checkout -- <path>`, `git restore`, `git clean -fd` | الفقدانُ نهائيٌّ: صفرُ نداءٍ في HEAD، فلا وعاءَ يُستعادُ منهُ؛ و`clean` يمسحُ أيضًا الملفَّ غيرَ المتتبَّعِ `PagingCeilingDbTests.cs` و`qa/logs/` كلَّها |
+| `git checkout <rev>` على هذهِ الشجرةِ | ينقلُ HEAD ويترُكُ التعديلاتَ معلَّقةً بينَ رأسينِ؛ إن احتجتَ رأسًا آخرَ فـ`git worktree add` لوحدةِ قياسٍ مستقلّةٍ |
+| Commit / Push / Merge / Deploy بلا كلمةِ المالكِ | قرارُهُ المسموعُ وحدَهُ، وقد قالَها في هذهِ الجولةِ صراحةً |
+| توليدُ `qa/tiers.json` ثمَّ commitٌ شاملٌ | ملفٌّ مُتجاهَلٌ؛ إدخالُهُ يتعارضُ مع سياسةِ `qa/.gitignore` |
+
+### ١٤-و) إن قالَ المالكُ «التزِمْ»: وصفةٌ لا تُسقِطُ شيئًا (لا تُنفَّذُ الآنَ)
+١. فحوصُ ١٤-د سبعةً سبعةً، ثمَّ أثبِتْ أنَّ القرصَ هوَ الذي اختُبِرَ: `qa/logs/pg485r2.trx` عندَ
+   14:16 (62/62) و`ISPSystem.Tests.dll` عندَ 14:07:50 و`grep -a PagingCeilingDbTests` فيهِ غيرُ
+   فارغٍ.
+٢. إضافةٌ بالمسمَّياتِ، لا بنمطٍ. الالتزامُ الأولُ (كودٌ واختبارانِ — اثنانِ وثلاثونَ مسارًا):
+```
+git add Helpers/Paging.cs tests/ISPSystem.Tests/PagingHelperTests.cs tests/ISPSystem.Tests/PagingCeilingDbTests.cs \
+  Controllers/AuditController.cs Controllers/CashFlowController.cs Controllers/ClientPortalController.cs \
+  Controllers/ClientsController.cs Controllers/ExpensesController.cs Controllers/HrAttendanceController.cs \
+  Controllers/HrEmployeesController.cs Controllers/HrLeavesController.cs Controllers/HrPayrollController.cs \
+  Services/CashBoxService.cs Services/ClientOrderService.cs Services/InstallationRequestService.cs \
+  Services/InvoiceService.cs Services/IpamService.cs Services/MaterialService.cs Services/MessagingService.cs \
+  Services/NetworkInventoryService.cs Services/ProductService.cs Services/PurchaseInvoiceService.cs \
+  Services/PurchaseService.cs Services/QuotationService.cs Services/ResellerService.cs Services/SaleService.cs \
+  Services/SalesInvoiceService.cs Services/SettlementService.cs Services/ShamCashPaymentService.cs \
+  Services/SpeedBoostService.cs Services/StockService.cs Services/UserService.cs
+git diff --cached --name-only | wc -l   # ⇒ 32 بالضبطِ، لا أكثرَ
+git commit -m "fix(paging): Offsetٌ لا يلفُّ سالِباً — 34 باباً + Take لحركة الصناديق (#484/#471)"
+```
+٣. ثمَّ `git add CHANGELOG.md` وحدَهُ والتزامٌ توثيقيٌّ ثانٍ؛ و`engineering-delivery/COMPLETE-HANDOFF-REPORT.md`
+   التزامٌ ثالثٌ إن أرادَ. لا تخلطِ السجلَّ بالكودِ في التزامٍ واحدٍ — هذهِ قاعدةُ الجولةِ.
+٤. صدقُ ما التُزِمَ (لا ما قُصِدَ):
+   `git show HEAD:Helpers/Paging.cs | sha256sum` ⇒ يجبُ أن يساويَ `293e154f…ab1ca39b`،
+   و`git grep -n "Paging\.Offset" HEAD -- '*.cs' | wc -l` ⇒ **37** (34 بابًا + 3 في الحارسِ
+   النصِّيِّ). التطابقُ مضمونٌ لا مفترَضٌ: `git ls-files --eol Helpers/Paging.cs` يقولُ
+   `i/lf w/lf attr/text eol=lf`، و`tr -cd '\r' < Helpers/Paging.cs | wc -c` ⇒ 0 للأربعةِ
+   الحسّاسةِ (CR = صفرٌ في `Paging.cs` و`PagingHelperTests.cs` و`PagingCeilingDbTests.cs`
+   و`CHANGELOG.md`)، فلا تطبيعُ يخالفُ البصمةَ عندَ الالتزامِ.
+٥. توقَّفْ عندَ الالتزامِ. لا دفعَ ولا دمجَ ولا نشرَ إلا بكلمةٍ صريحةٍ تسمّي الوجهةَ.
+
+### ١٤-ز) الدمجُ لاحقًا: ما يُعادُ تشغيلُهُ ولا يُكتَفى بالقراءةِ عنهُ
+- **مواضعُ التلاقي**: اثنا عشرَ مسارًا من ثلاثةٍ وثلاثينَ تلتقي مع موجةِ 14:51 (أسمائُها في
+  ١٣-هـ). أيُّ حلِّ تعارُضٍ فيها يجبُ أن يُبقيَ `Paging.Offset` في كلِّ بابٍ: أعدِ قياسَ ٣ و٤
+  في ١٤-د بعدَ كلِّ حلٍّ، ثمَّ أعدِ الصنفينِ.
+- **الحارِسُ النصيُّ** `NoDoorComputesItsOwnOffset` لا يسقطُ بالتعارُضِ الصامتِ: سقفُهُ `guarded >= 34`،
+  فأيُّ بابٍ يعودُ إلى `(page - 1) * pageSize` يُصرِخُ باسمِ الملفِّ والسطرِ (شاهدُ الطفرةِ:
+  `pgmut-…130420.trx` على `MaterialService.cs:86`).
+- **العدُّ لا يُورَثُ**: `qa/tiers.json` مُتجاهَلٌ، فجدّدهُ بـ`python qa/tier_census.py` بعدَ أيِّ
+  دمجٍ؛ القياسُ الآنَ 162 ملفًّا / 84 db / 78 unit، و`PagingCeilingDbTests.cs` مسجَّلٌ db
+  بإحدى وعشرينَ علامةً. و`qa/run-tests.sh` يعيدُ توليدَهُ تلقائيًّا إن وجدَهُ قديمًا.
+- **الصفيحةُ**: `127.0.0.1:3316` (أمّا 3317 فالجلسةُ الموازيةُ تملكُهُ)، ولا بدَّ من
+  `SHAMSTC_TEST_MYSQL` وإلا self-skip لكلِّ `[MySqlFact]`؛ اقرأِ الـ`.trx` ولا تثقْ برمزِ الخروجِ
+  ولا بسطرِ `Passed!` (تشغيلُ 12:36 مطبوعٌ فيهِ «Passed! … 536» وسابقًا لهُ «The active test run
+  was aborted. Reason: Test host process crashed»).
+- **الواجهةُ**: صفرُ ملفٍّ تحتَ `frontend/` في فارقِي ⇒ لا بوابةَ vitest تخصُّ هذاَ المحورَ؛
+  وبوابةُ 357 حالةً المذكورةُ في §٤ تخصُّ شجرةَ تجميدِ 05:19 (`dc30532718c0e28a`) لا هذهِ.
+
+### ١٤-ح) لا تعتبرِ المشروعَ جاهزًا للنشرِ لمجردِ أنَّ الاختباراتِ خضراءُ
+- **62/62 = صنفانِ اثنانِ من مئةٍ واثنينِ وستينَ ملفَّ اختباراتٍ** (42 في `PagingHelperTests` +
+  20 في `PagingCeilingDbTests`)، على شجرةِ 14:16، في 7 م 57 ث. أُعيدَ القياسُ على شجرةِ 16:12
+  فوافقَ (١٤-ط)، وبقيَ الحكمُ نفسُهُ: لا يعني أنَّ الخلفيةَ كلَّها خضراءُ.
+- **لا بوابةٌ خلفيةٌ كاملةٌ اكتملَتْ بعدَ الإصلاحِ**: تشغيلُ 12:35 أُجهضَ عندَ 536 حالةً
+  (`Test host process crashed` / `Test Run Aborted`)، وتشغيلا 13:10 و13:12 بلا خلاصةٍ
+  (`backend-all-20270101-131046.log`، `backend-all-20270101-131257.log` — الثاني استثناءاتُ
+  مقبسٍ في `CashBoxBalanceTruthTests`). الخضارُ الكاملُ الوحيدُ الموثَّقُ هنا
+  `backend-all-20270101-052010.trx`: **2232/2232** في 46 م 38 ث — على شجرةِ 05:20 لا على هذهِ.
+- **بصمتا الشجرتينِ مختلفتانِ**: تجميدُ 05:19 = `dc30532718c0e28a`، وتجميدُ 13:40 =
+  `49ff14d48de72b54` (1113 ملفًّا). نتيجةُ اختبارٍ على بصمةٍ لا تُقرَأُ شهادةً لبصمةٍ أخرى.
+- **على الإنتاجِ**: لا فحصٌ حيٌّ لهذهِ الأبوابِ، ولا وسمُ حالةٍ، ولا حزمةُ تراجعٍ، ولا نقلُ
+  شجرةٍ إلى `shamstc-vps`. ولا رأسٌ من الرؤوسِ الثلاثةِ التي مرَّتْ هذهِ الجلسةَ (`e61044c`،
+  `eb0b55f`، `474c748`) شهَّدَتْهُ هذهِ الجلسةُ كنسخةٍ ملتزَمةٍ مختبَرةٍ.
+- **القاعدةُ العاملةُ**: كلُّ نتيجةِ اختبارٍ تخصُّ الشجرةَ التي اختُبِرَتْ؛ وما ليسَ في HEAD
+  يحتاجُ معالجةً مستقلّةً (التزامًا بمسمَّياتٍ ← بوابةً كاملةً ← قرارَ نشرٍ)، ولا يُدَمَّجُ
+  ضمْنًا ولا يُفترَضُ وجودُهُ.
+
+### ١٤-ط) إعادةُ القياسِ بعدَ موجةِ 16:04: خُضورٌ على شجرةٍ رأسُها `eb0b55f`، ثمَّ موجةٌ ثالثةٌ 16:17
+
+**البوابةُ المُعادَةُ** — `qa/logs/pg488-944b451c-20270101-161200.trx` (العدُّ من كتلِ
+`<UnitTestResult …>`، لا من سطرِ `Passed!` ولا من رمزِ الخروجِ):
+
+| الصنفُ | Passed | Failed | Skipped |
+|---|---|---|---|
+| `ISPSystem.Tests.PagingHelperTests` | **42** | 0 | 0 |
+| `ISPSystem.Tests.PagingCeilingDbTests` | **20** | 0 | 0 |
+| المجموعُ | **62** | **0** | **0** |
+
+- صفرُ تخطٍّ هوَ إثباتُ أنَّ الصفيحةَ كانتْ حيّةً: لا شيءَ في الـ`.trx` من رسالةِ
+  `SHAMSTC_TEST_MYSQL`، فلو غابَ المتغيّرُ لكانتِ العشرونَ «Skipped» لا «Passed».
+- `ResultSummary outcome="Completed"`، و`<Times start="16:12:27.816" finish="16:16:34.334">` ⇒
+  **4 م 7 ث** (وسطرُ الأداةِ نفسِهِ: `Duration: 4 m 4 s`). أمرُ التشغيلِ حرفيًّا:
+  `dotnet test tests/ISPSystem.Tests/ISPSystem.Tests.csproj -c Release --nologo --filter "FullyQualifiedName~ISPSystem.Tests.PagingHelperTests|FullyQualifiedName~ISPSystem.Tests.PagingCeilingDbTests" --logger "trx;LogFileName=pg488-944b451c-20270101-161200.trx" --results-directory qa/logs`
+  بـ`SHAMSTC_TEST_MYSQL=Server=127.0.0.1;Port=3316;Uid=root;Pwd=;Connect Timeout=60`.
+- **أيُّ شجرةٍ تُرجمَتْ؟** `bin/Release/net8.0/ISPSystem.dll` (6,144,000 بايتًا) و
+  `tests/ISPSystem.Tests/bin/Release/net8.0/ISPSystem.Tests.dll` (4,186,624) كلاهُما 16:12 —
+  أيْ بعدَ موجةِ 16:04. و`grep -ac 'PagingCeilingDbTests' tests/ISPSystem.Tests/bin/Release/net8.0/ISPSystem.Tests.dll`
+  ⇒ **2**: اسمُ الصنفِ الذي صفرُ نُسَخٍ لهُ في HEAD موجودٌ داخلَ المبنى، فالبوابةُ أكلَتْ شجرتي
+  لا رأسَ غيري (`strings` لا يُعطي شيئًا على `.dll`؛ العبرةُ بـ`grep -a`).
+- **انزلاقُ البصمةِ مُفسَّرٌ لا مُتجاهَلٌ**: `qa/fingerprint.sh` يمزجُ المسارَ والحجمَ و`mtime`،
+  فتغيَّرَتْ البصمةُ من `944b451ce53f6ff3` (تجميدُ 16:11:43) إلى `964764bb85335e54` (16:18:54)
+  وعددُ الملفاتِ ثابتٌ **1115**. ثلاثةُ ملفاتٍ لُمِسَتْ بينَ القياسينِ فقط:
+  `docs/authorization.md` (16:13:33 — للجلسةِ الموازيةِ)، هذا التقريرُ (16:13:45 — توثيقٌ لا
+  يُترجَمُ)، `engineering-delivery/CLOSURE-REPORT-20270101.md` (16:16:32 — لها أيضًا). ولا واحدَ
+  منها `.cs` ولا `.csproj` ⇒ الشجرةُ التي تُرجمَتْ في التشغيلِ هي شجرةُ التجميدِ، والبصمةُ
+  حسّاسةٌ للمسِ لا للمحتوى فلا تُقرأُ شهادةَ فقدٍ.
+- **الموجةُ الثالثةُ أثناءَ هذا التحريرِ (16:17:26)**: الرأسُ انتقلَ من `eb0b55f` إلى
+  **`474c748`** («docs(closure): تقريرُ الإغلاقِ النهائيِّ…») بملفَّينِ فقط:
+  `docs/authorization.md` (M) و`engineering-delivery/CLOSURE-REPORT-20270101.md` (A) —
+  الاثنانِ للجلسةِ الموازيةِ. و`eb0b55f` جدٌّ لـ`474c748`. التقاطعُ مع قائمةِ ١٤-ب = **صفرٌ**.
+  لا تخلطْ بينَ هذا وبينِ أرشيفِ ١٤-ج: أرشيفي أنا خارجَ الشجرةِ في `C:\Users\almed\`، ولا شأنَ
+  لهُ بما التزمتْهُ الجلسةُ الأخرى لنفسِها.
+- **كيفَ تحرَّكَ الرأسُ من غيرِ يديَ (قيسَ 16:30:40)**: سجلُّ `HEAD` وسجلُّ الفرعِ يُظهرانِ
+  للموجاتِ الثلاثةِ مدخلاً ببيانٍ **فارغٍ** — `474c748 | HEAD@{0} | `، `eb0b55f | HEAD@{1} | `،
+  `e61044c | HEAD@{2} | ` — بينما مدخلى الأخيرُ مكتوبٌ بصيغتِهِ الكاملةِ:
+  `5f7be0c HEAD@{3}: commit: feat(paging): أداةٌ عامةٌ لحجمِ الصفحةِ … (#470)`، وتحتهُ
+  `commit:` و`commit (amend):` لالتزاماتي. و`git commit` لا يتركُ مدخلًا بلا بيانٍ، فالنقلاتُ
+  الثلاثُ لم تجرِ بأمرِ التزامٍ من هذه الشجرةِ؛ الكائناتُ موجودةٌ ومؤلفُها `almed` بتواريخَ
+  14:51:48 / 16:04:08 / 16:17:26، والمراجعُ وُصلتْ بها بأداةٍ أدنى من `commit` (لا يقطعُ
+  القياسُ بأيَّتِها بالضبطِ، ولكنَّهُ يقطعُ بأنَّها ليستْ يدي). الشاهدُ الآخرُ: `.git/ORIG_HEAD`
+  ثابتٌ منذُ 13:05:58 و`.git/MERGE_HEAD` غيرُ موجودٍ ⇒ لا دمجَ معلَّقًا ولا حالةَ استرجاعٍ عندي،
+  و`git worktree list` يعرضُ سبعَ أشجارٍ عاملةٍ (هذه + ستٌّ أخرى) تتشاركُ مستودعًا واحدًا.
+- **سلامةُ عملي بعدَ الموجاتِ الثلاثِ** (قيسَ 16:20–16:22): بصمةُ المساراتِ الثلاثةِ والثلاثينَ
+  بالاسمِ، تُستخرَجُ من كتلةِ ١٤-ب بالأنكورِ لا بأرقامِ الأسطرِ:
+  `awk '/^### ١٤-ب/,/^### ١٤-ج/' engineering-delivery/COMPLETE-HANDOFF-REPORT.md | sed -n '/^```$/,/^```$/p' | sed '1d;$d' | sort | xargs sha256sum | sha256sum`
+  ⇒ `c26e702f38c87d8ded0e6d2f51dba1d4a33dd6adaa28d3ebed537e1453125680` (33 ملفًّا)، وهيَ
+  البصمةُ نفسُها المقيسةُ 16:05 قبلَ الموجتَينِ؛ والأربعةُ الحسّاسةُ مفردةً لم تتغيّرْ
+  (`293e154f…`، `d327ac9d…`، `cb2983a8…`، `ed6b52a0…`).
+- **حقيقةُ HEADِ الآنَ** (`474c748`): `git grep -n "Paging\.Offset" HEAD -- '*.cs' | wc -l` ⇒ **0**،
+  `git show HEAD:Helpers/Paging.cs | wc -l` ⇒ **30**، `git stash list` ⇒ **0**. وعلى القرصِ:
+  **34** نداءَ `.Skip(Paging.Offset(` في 28 ملفًّا، و**61** نداءَ `Paging.(Offset|Size|Page|Take)(`
+  في 29 ملفًّا. المحورُ كلُّهُ ما زالَ خارجَ التاريخِ، وقد تعاقبَ على الرأسِ ثلاثةُ التزاماتٍ
+  من 14:51:48 إلى 16:17:26 دونَ أن يلمسَهُ واحدٌ منهُا.
+- **العدُّ النهائيُّ (16:22:53)**: `git status --porcelain | wc -l` = **47** = 34 `M` + 13 `??`.
+  منها **34 لي** (ثلاثةٌ وثلاثونَ `M` بالاسمِ في ١٤-ب + `tests/ISPSystem.Tests/PagingCeilingDbTests.cs`
+  غيرُ المتتبَّعِ) و**13 للجلسةِ الموازيةِ** (`engineering-delivery/CLOSURE-REPORT-20270101.md`
+  الذي عادَ فتوسَّمَ بعدَ التزامِهِ، + أحدَ عشرَ ملفَّ `qa/_*` + `qa/backups/`). لا شيءَ مُرحَّلًا:
+  `git diff --cached --name-only | wc -l` = **0**.
+- **ما يظلُّ غيرَ مُثبَتٍ رغمَ هذا الخُضارِ**: تشغيلُ 16:12 يغطّي صنفَينِ من مئةٍ واثنينِ
+  وستينَ ملفَّ اختباراتٍ، ولا يُعيدُ البوابةَ الخلفيةَ الكاملةَ (2232 حالةً ≈ 47 دقيقةً) ولا
+  بوابةَ الواجهةِ. الفجوةُ في ١٤-ح باقيةً كما هيَ: لا بوابةٌ كاملةٌ اكتملَتْ على أيِّ شجرةٍ
+  بعدَ الإصلاحِ.
 
 انتهى.
