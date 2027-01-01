@@ -20,6 +20,7 @@ namespace ISPSystem.Tests;
 /// التفسيرُ يسمّي المفتاحَ في القاعدةِ وفي البيئةِ معاً، ولا يُختلَقُ سببٌ لم تجِبْ به بطاقةٌ،
 /// واللوحةُ تعرضُ ما قالَهُ الخادمُ ولا تُعيدُ اشتقاقَ الحالةِ من علمٍ ثنائيّ.
 /// </summary>
+[Collection(EnvGlobalCollection.Name)]
 public sealed class StatusMessageTruthTests
 {
     private static readonly DateTime Now = new(2026, 12, 21, 9, 0, 0);

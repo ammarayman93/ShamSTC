@@ -24,6 +24,7 @@ namespace ISPSystem.Tests;
 /// أرقامَ فيها. كلُّ رحلةٍ تُلتقَطُ عند معالجٍ وهميٍّ: لا منفذٌ يُفتَحُ ولا خادمٌ
 /// يُقلَعُ لأجل هذه الصفحة، وما لا يصل إلى الشبكةِ لا يمكنُ أن يتسلَّلَ منها.
 /// </summary>
+[Collection(EnvGlobalCollection.Name)]
 public class AnalyticsBridgeTests : IDisposable
 {
     private const string Token = "bridge-test-token-not-a-secret-0123456789abcdef";

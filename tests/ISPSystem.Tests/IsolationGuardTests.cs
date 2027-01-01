@@ -6,6 +6,7 @@ namespace ISPSystem.Tests;
 /// الحارسُ نفسُهُ محكومٌ لا مُسلَّمٌ بهِ: كلُّ حالةٍ هنا تُثبتُ الرفضَ، لأنَّ قيمةَ
 /// الحاجزِ في ما لا يمرُّ عبرَهُ لا في ما يمرُّ.
 /// </summary>
+[Collection(EnvGlobalCollection.Name)]
 public sealed class IsolationGuardTests
 {
     [Fact]

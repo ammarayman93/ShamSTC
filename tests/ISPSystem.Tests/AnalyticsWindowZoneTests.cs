@@ -32,6 +32,7 @@ namespace ISPSystem.Tests;
 /// وعشرينَ ساعةً» ثلاثٌ وعشرونَ، والرقمُ المعروضُ لا يخطئُ في الساعةِ وحدَها بل في صاحبِها.
 /// الصفيحةُ قاعدةٌ رميةٌ لا علبةُ ذاكرةٍ: ما لا يُقرَأُ من جدولٍ حقيقيٍّ لا يُثبِتُ نافذةً.
 /// </summary>
+[Collection(EnvGlobalCollection.Name)]
 public class AnalyticsWindowZoneTests : IDisposable
 {
     private const string Token = "window-test-token-not-a-secret-0123456789abcdef";
