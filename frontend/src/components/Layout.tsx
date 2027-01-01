@@ -245,7 +245,9 @@ const menuStructure: MenuEntry[] = [
             children: [
                 { path: '/journal', label: 'دفتر اليومية', icon: <MenuBookIcon />, permissions: ['accounts.view', 'accounts.manage'] },
                 { path: '/ledger-reports', label: 'ميزان المراجعة والقوائم', icon: <LedgerReportsIcon />, permissions: ['accounts.view', 'accounts.manage'] },
-                { path: '/ledger-import', label: 'استيراد الدفاتر', icon: <FileUploadIcon />, permissions: ['accounts.manage'] },
+                // الاستيرادُ يُسمَّى برمزِ بابِهِ لا برمزِ شاشةِ الحساباتِ: «accounts.manage»
+                // يقرؤُهُ محاسبٌ كانَ يرفَضُ عليهِ الطلبُ ٤٠٣، فتُرى الشاشةُ ولا تُفتحُ.
+                { path: '/ledger-import', label: 'استيراد الدفاتر', icon: <FileUploadIcon />, permissions: ['ledger.import'] },
                 { path: '/financial', label: 'المالية', icon: <MoneyIcon />, permissions: ['reports.financial', 'reports.view'] },
                 // الذممُ شاشةُ قراءةٍ لا تحصيلٍ: من أرادَ إسقاطَ سطرٍ رجعَ إلى الفواتيرِ
                 // وسجَّلَ قبضاً، فلا رقمٌ يُعدَّلُ في عرضٍ لا مستندَ خلفَهُ.

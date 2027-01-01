@@ -15,11 +15,18 @@ namespace ISPSystem.Controllers
     /// جسر استيراد الدفاتر من نظام ShamTechPOS/LocalPOS القديم.
     /// المعاينة والتطبيق منفصلان عمداً: المعاينة لا تكتب شيئاً، والتطبيق لا يعمل إلا بعد
     /// confirm=true لأن محفظة قيد خاطئة تدخل دفتر أستاذ حياً.
-    /// الصلاحيات Admin فقط — نفس عرف AccountingController، فالاستيراد يمسح ويعيد بناء الأرصدة.
+    ///
+    /// الحارسُ رمزٌ لا اسمُ وظيفةٍ: كانَ الصنفُ كلُّهُ «Admin» نصًّا، فلا شاشةَ صلاحياتٍ
+    /// تسمّي البابَ ولا يدَ تُفتَحُ لهُ أو تُغلَقُ عنهُ قرارًا. اليومَ سياسةُ «Staff» تردُّ
+    /// توكنَ بوابةِ العميلِ قبلَ الكتالوجِ، و«ledger.import» يحمي القراءةَ والكتابةَ
+    /// و«ledger.import.undo» التراجعَ وحدَهُ — محوُ دفعةٍ من الدفترِ الحيِّ قرارٌ أوسعُ من
+    /// إضافةِ سطرٍ، فلا يُمنَحُ بالتبعةِ. لا قالبَ يحملُ الرمزَيْنِ، فالأبوابُ للإدارةِ
+    /// وحدَها كما كانتْ حرفيًّا (التكافؤُ مقصوصٌ في «RoleListRatchetTests» و
+    /// «ConvertedDoorParityTests»)، ومن أرادَ المنحَ لمن ليسَ إدارةً منحَهُ من الشاشةِ.
     /// </summary>
     [ApiController]
     [Route("api/ledger-import")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Policy = "Staff")]
     public class LedgerImportController : ControllerBase
     {
         private const long MaxBytes = 20L * 1024 * 1024;
@@ -36,6 +43,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>معاينة بلا كتابة: كم قيداً سيُضاف، وكل خطأ في الملف بسطره.</summary>
         [HttpPost("preview")]
+        [HasPermission("ledger.import")]
         public async Task<IActionResult> Preview(IFormFile file, IFormFile accounts,
             [FromQuery] string batch, [FromQuery] bool createMissingAccounts = false)
         {
@@ -57,6 +65,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>تطبيق الدفعة: قيود جديدة فقط، وما استُورد سابقاً يُتخطّى.</summary>
         [HttpPost("apply")]
+        [HasPermission("ledger.import")]
         public async Task<IActionResult> Apply(IFormFile file, IFormFile accounts,
             [FromQuery] string batch, [FromQuery] bool createMissingAccounts = false,
             [FromQuery] bool confirm = false)
@@ -87,6 +96,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>تراجع دفعة كاملة بمعرّفها، ثم إعادة احتساب الأرصدة.</summary>
         [HttpPost("undo")]
+        [HasPermission("ledger.import.undo")]
         public async Task<IActionResult> Undo([FromQuery] string batch, [FromQuery] bool confirm = false)
         {
             if (!confirm)
@@ -113,6 +123,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>ملف نموذج يشرح الصيغة بأربعة قيود متوازنة، منه ما يُرفع مباشرة للتجربة.</summary>
         [HttpGet("template")]
+        [HasPermission("ledger.import")]
         public IActionResult Template()
         {
             var csv = new StringBuilder();
