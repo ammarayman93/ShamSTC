@@ -1318,7 +1318,7 @@ public class HistoricalStockCountTests
         Assert.Equal(0, await db.CountAsync("JournalEntries"));
     }
 
-    /// <summary>الفراغُ على السلكِ فراغٌ في النموذجِ: «لم تُعَدَّ» يمشي nullًاً من الشاشةِ،
+    /// <summary>الفراغُ على السلكِ فراغٌ في النموذجِ: «لم تُعَدَّ» يمشي nullًا من الشاشةِ،
     /// لا صفرًا يصنعُهُ النقلُ. والحالةُ الشرعيّةُ تمرُّ — صفرٌ مكتوبٌ يبقى رقماً، وغيابُ
     /// الحقلِ كلِّهِ يبقى سؤالاً.</summary>
     [Fact]
@@ -1341,7 +1341,7 @@ public class HistoricalStockCountTests
             "{\"productId\":7,\"warehouseId\":3,\"reason\":\"ورقةٌ\",\"countedQuantity\":0}",
             options).CountedQuantity!.Value);
 
-        // واليدُ التي تكتبُ صفرًا تُرسِلُ صفراً، والتي تُمحو خانَتُها تُرسِلُ nullًاً لا 0:
+        // واليدُ التي تكتبُ صفرًا تُرسِلُ صفراً، والتي تُمحو خانَتُها تُرسِلُ nullًا لا 0:
         // لو سقطَ الحقلُ من الجسدِ لانقلَبَ القرارُ إلى غيابٍ، والعكسُ إلى قرارٍ.
         Assert.Contains("\"countedQuantity\":null",
             JsonSerializer.Serialize(new StockSettleRequestDto

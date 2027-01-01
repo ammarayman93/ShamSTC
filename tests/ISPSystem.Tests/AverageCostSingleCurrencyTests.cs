@@ -254,13 +254,17 @@ public class AverageCostSingleCurrencyTests
     /// <summary>سطرٌ دولارٌ وُقِّعَ على سعرٍ ساوَمَهُ صاحبُهُ ( ثلاثةَ عشرَ ألفاً وخمسمئةٍ )
     /// يُلغَى بسعرِهِ هو: لقطةُ السطرِ مالكتُهُ لا سوقُ ذلكَ التاريخِ. ولو استُعمِلَ
     /// السوقُ لكانَ الباقي مئةً وثلاثةً وثمانينَ ألفاً وخمسمئةٍ ليرةٍ بدلَ كلفةِ الرافدِ
-    /// الأصليِّ: عشرةُ دولاراتٍ بثلاثةَ عشرَ ألفاً وخمسمئةٍ = مئةٌ وخمسةٌ وثلاثونَ ألفاً.</summary>
+    /// الأصليِّ: عشرةُ دولاراتٍ بثلاثةَ عشرَ ألفاً وخمسمئةٍ = مئةٌ وخمسةٌ وثلاثونَ ألفاً.
+    /// والتوقيعُ بيدٍ تحملُ «cashboxes.rate.override» لا بيدٍ لا تُشهَدُ: السعرُ المخالِفُ
+    /// للدفترِ يُقبَلُ من سلطةٍ مسمّاةٍ ويُردُّ على غيرها ٤٠٣ (القياسُ في
+    /// «RateAuthorityDbTests»)، فاللقطةُ هنا شاهدةٌ على ترجمةِ النقضِ لا على بابِ التسعيرِ.</summary>
     [MySqlFact]
     public async Task ACancelledDollarInvoiceUsesTheRateItWasSignedAt()
     {
         await using var db = await AveragePlate.CreateAsync();
         var issued = DateTime.Today.AddDays(-10);
         await db.SeedRateAsync(issued, MarketRate);
+        var rater = await db.SeedRateHandAsync("مُوقِّعٌ على سعرِ المُساومةِ");
         var router = await db.SeedCardAsync(UsdCard, "راوترٌ بالدولارِ", 10m, "USD");
 
         int invoiceId;
@@ -277,7 +281,7 @@ public class AverageCostSingleCurrencyTests
                 {
                     new() { ProductId = router, Quantity = 10m, UnitCost = 5m }
                 }
-            }, userId: null);
+            }, userId: rater);
             invoiceId = invoice.Id;
 
             var line = Assert.Single(invoice.Items);
@@ -445,6 +449,10 @@ public class AverageCostSingleCurrencyTests
                     .Where(b => b.Code == "SHAMCASH" || b.Code == "SHAMCASH-USD").ToListAsync();
                 foreach (var wallet in wallets) wallet.IsActive = false;
                 await context.SaveChangesAsync();
+
+                // الكتالوجُ موجودٌ: اليدُ التي تُوقِّعُ على سعرٍ خارجَ الدفترِ تُسمَّى برمزٍ
+                // من الشاشةِ لا باستثناءٍ في الكودِ، فقياسُ السطرِ المُوقَّعِ يسألُ عن يدٍ.
+                PermissionSeed.Seed(context);
                 return plate;
             }
             catch
@@ -504,6 +512,38 @@ public class AverageCostSingleCurrencyTests
                 Source = "Manual", CreatedAt = DateTime.Now
             });
             await context.SaveChangesAsync();
+        }
+
+        /// <summary>
+        /// يدٌ تملكُ أن تُوقِّعَ على سعرٍ مخالِفٍ لسعرِ الدفترِ: «cashboxes.rate.override»
+        /// منحٌ فرديٌّ في القرصِ لا واسطةُ اختبارٍ — فالسعرُ الساوَمَ عليهِ صاحبُ الفاتورةِ
+        /// قرارُ سلطةٍ، واليدُ بلا رمزٍ تُرَدُّ ٤٠٣ كما تُرَدُّ في «RateAuthorityDbTests».
+        /// من أزالَ الرمزَ عن هذه اليدِ انكسرَ السطرُ المُوقَّعُ في هذا الصحنِ، لا البابُ.
+        /// </summary>
+        public async Task<int> SeedRateHandAsync(string fullName)
+        {
+            await using var context = CreateContext();
+            var user = new User
+            {
+                Username = $"rater-{Guid.NewGuid():N}".Substring(0, 24),
+                Password = "x",
+                FullName = fullName,
+                Role = "Employee",
+                Status = "Active",
+                CreatedAt = DateTime.Now
+            };
+            context.Users.Add(user);
+            await context.SaveChangesAsync();
+
+            var permissionId = await context.Permissions
+                .Where(p => p.Code == MoneyAuthority.RateOverride)
+                .Select(p => p.Id).SingleAsync();
+            context.UserPermissions.Add(new UserPermission
+            {
+                UserId = user.Id, PermissionId = permissionId, IsGranted = true
+            });
+            await context.SaveChangesAsync();
+            return user.Id;
         }
 
         /// <summary>الرافدُ يدخلُ الرفَّ بحركةٍ: بطاقةٌ نُقِصَتْ بلا واردٍ ليستْ رفّاً،
