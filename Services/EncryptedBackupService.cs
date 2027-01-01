@@ -331,7 +331,7 @@ namespace ISPSystem.Services
                 {
                     return Remember(new BackupRunReport(at, false, Path.GetFileName(plainPath), null, null,
                         true, false, false, null, Array.Empty<BackupFileResult>(), 0, 0,
-                        "Backup:Encryption:Enabled=mفعّل لكن لا كلمة مرور: اضبط Backup__Encryption__Passphrase " +
+                        "Backup:Encryption:Enabled مفعّلٌ لكن لا كلمة مرور: اضبط Backup__Encryption__Passphrase " +
                         "أو Backup__Encryption__PassphraseFile. النسخة تُركت بلا تشفير ولم يُحذف شيء.", null));
                 }
 

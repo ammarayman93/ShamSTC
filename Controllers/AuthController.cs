@@ -221,7 +221,7 @@ using System.Security.Claims;
                     Expires = DateTime.UtcNow.AddHours(_jwt.SessionHours)
                 });
 
-                // ⚠️ تعديل: إرجاع الرد بصيغةApiResponse الموحدة حتى لا تنهار واجهة الإدارة
+                // ⚠️ تعديل: إرجاع الرد بصيغة ApiResponse الموحدة حتى لا تنهار واجهة الإدارة
                 return Ok(ApiResponse<object>.Ok(new
                 {
                     token,

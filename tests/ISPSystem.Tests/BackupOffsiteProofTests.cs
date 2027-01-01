@@ -27,7 +27,7 @@ public sealed class BackupOffsiteProofTests
         Assert.Null(error);
     }
 
-    /// <summary>Bصمةٌ كبيرةُ الحروفٍ من rclone تُقرأُ كما هي: الاختلافُ في الكتابةِ ليس اختلافاً في المحتوى.</summary>
+    /// <summary>بصمةٌ كبيرةُ الحروفٍ من rclone تُقرأُ كما هي: الاختلافُ في الكتابةِ ليس اختلافاً في المحتوى.</summary>
     [Fact]
     public void UppercaseRemoteHash_StillMatches()
     {
