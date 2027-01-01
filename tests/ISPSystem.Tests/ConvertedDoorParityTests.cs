@@ -26,7 +26,8 @@ namespace ISPSystem.Tests;
 /// <summary>
 /// التكافؤُ الحيُّ لأبوابِ السجلِّ (المرحلةُ 4أ ثمَّ 4ب فالطورُ ٥ من #15): الحارسُ النصيُّ
 /// يقرَأُ الشجرةَ، وهذا يقرَأُ البابَ نفسَهُ بعدَ أن بناهُ الكتالوجُ. الأدوارُ السبعةُ تُقرَعُ بها
-/// الأبوابُ الأربعةُ والأربعونَ جميعًا، فلا بابٌ يُعلَنُ محوَّلًا وسلوكُهُ لم يُقسْ عليه.
+/// الأبوابُ الثلاثةُ والستّونَ جميعًا (القياسُ على الشجرةِ لا نسخةٌ من عددٍ قديمٍ)، فلا بابٌ
+/// يُعلَنُ محوَّلًا وسلوكُهُ لم يُقسْ عليه.
 ///
 /// المقيسُ أربعةُ أمورٍ، والقرارُ كلُّهُ في «RoleListRatchetTests.LedgerDoors» لا في نسخةٍ
 /// ثانيةٍ هنا: ١) منحُ القاعدةِ الحيَّةِ لكلِّ رمزٍ = الأدوارُ المسجَّلةُ ناقصةَ الإدارةِ،
@@ -53,9 +54,14 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     /// سطرُ المنحِ الخمسةُ قوالبَ يومَ القياسِ؛ زيادتُهُ اتساعٌ لا يراهُ أحدٌ. الرقمُ
     /// انتقلَ من ١١٧ إلى ١٢٢ بدفعَةِ 4ب وحدَها، ثمَّ إلى ١٢٥ بالدفعةِ الرابعةِ: ثلاثُ منحٍ
     /// («mikrotik.subscriber.manage» للدعمِ، و«expenses.manage» و«stock.adjust» للمحاسبِ)
-    /// تُغلِقُ أبوابًا كانتْ نصًّا — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ.
+    /// تُغلِقُ أبوابًا كانتْ نصًّا — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ. ثمَّ إلى ١٢٨ بالدفعةِ
+    /// الخامسةِ: رمزُ العهدةِ ورمزُ السعرِ ورمزُ النطاقِ الواسعِ للمحاسبِ، وهي إقرارٌ بأنَّ
+    /// ما كانَ لهُ باسمِهِ صارَ لهُ برمزِهِ، لا فتحُ يدٍ على بابٍ لم يعبرْهُ. وبابُ
+    /// «POST /api/expenses» تحوَّلَ إلى «expenses.create» بلا منحٍ جديدٍ: يدُ Employee كانتْ
+    /// في نصِّ القائمةِ لا في الشاشةِ (الواجهةُ تقرَعُ «/financial/expense»)، فالسجلُّ يقرُّ
+    /// بالتضييقِ لا بتوسيعِ رمزٍ واحدٍ على بابَيْنِ.
     /// </summary>
-    private const int SeedGrantRows = 125;
+    private const int SeedGrantRows = 128;
 
     private static ServerVersion _serverVersion;
 
@@ -124,7 +130,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(59, doors.Length);
+        Assert.Equal(64, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;

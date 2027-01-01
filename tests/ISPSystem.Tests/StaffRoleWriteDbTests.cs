@@ -56,6 +56,12 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
     private const string UntouchedHash = "placeholder-not-a-real-hash";
 
     /// <summary>
+    /// نصُّ بابِ المراكزِ كما يخرجُ منَ المتحكّمِ لا كما يُتوقَّعُ منهُ: الرفضُ يسمّي
+    /// بابَهُ، فخمسةُ أبوابٍ تُقابَلُ بسطرٍ واحدٍ لا بأربعِ رسائلِ مختلفةٍ.
+    /// </summary>
+    private const string BranchDoorMessage = "إسناد المراكز وتوسيع نطاقها متاح لمدير النظام فقط";
+
+    /// <summary>
     /// عددُ أزواجِ (دور ↔ صلاحيةِ) التي يزرعُها الكتالوجُ: مأخوذٌ من جدولِ الحارسِ
     /// («RoleListRatchetTests.SeedGrantTotal») لا من رقمٍ هنا — طبقتُ الكتابةِ تقيسُ
     /// القاعدةَ الرميَّةَ بعدَ البذرِ، والرقمُ إن تُرِكَ منفصلاً سبقَ أحدُهُما الآخرَ في
@@ -485,6 +491,87 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
         Assert.Equal("موظفُ التجهيزِ wr_esc_admin", adminRow.FullName);
         Assert.Equal(UntouchedHash, adminRow.Password);
         Assert.Equal(UntouchedHash, (await CardAsync("wr_esc_target")).Password);
+    }
+
+    /// <summary>
+    /// البابُ الخامسُ على البطاقةِ نفسِها: محورُ المراكزِ. «users.manage» تحريرُ بطاقةٍ لا
+    /// صناعةُ نطاقٍ — فبطاقةٌ نُقلَتْ إلى مركزٍ صارتْ ترى دفاترَهُ، و«All» يرفعُ الحصرَ عن
+    /// المنصةِ كلِّها، وتفويضٌ واحدٌ زائدٌ يفتحُ باباً أُغلقَ بيدِ المديرِ، وسحبُ القائمةِ
+    /// كلِّها يُطفئُ مركزاً يعملُ صاحبُهُ عليهِ اليومَ. خمسةُ أبوابٍ تُغلَقُ بأربعٍ وثلاثينَ،
+    /// والصدىُ كما هو مخزَّنٌ يمرُّ لأنَّ شاشةَ الموظفينِ تُرسِلُ المحورَ مع كلِّ تحريرٍ:
+    /// الحارسُ على الفارقِ لا على الوجودِ، وإلا انقلبَ القفلُ قفلاً على الاسمِ والهاتفِ أيضاً.
+    /// </summary>
+    [MySqlFact]
+    public async Task UsersUpdate_ByPrivilegedNonAdmin_IsRefused_OnEveryBranchDoor()
+    {
+        var home = await BranchAsync("ax-home");
+        var foreign = await BranchAsync("ax-foreign");
+        var delegated = await BranchAsync("ax-delegated");
+        var target = await ScopedStaffAsync("wr_axis_target", StaffRoles.Employee,
+            home, "Assigned", new[] { delegated });
+
+        using var scope = _root.CreateScope();
+        var clerk = ControllerOf(scope, "staff", StaffRoles.Employee);
+
+        var attempts = new (string Why, UpdateUserDto Dto)[]
+        {
+            ("نقلٌ إلى مركزٍ آخرِ", new UpdateUserDto { FullName = "اسمٌ", BranchId = foreign }),
+            ("تفريغُ المركزِ الأصلي", new UpdateUserDto { FullName = "اسمٌ", BranchId = 0 }),
+            ("توسيعُ النطاقِ", new UpdateUserDto { FullName = "اسمٌ", BranchScope = "All" }),
+            ("إسنادُ مركزٍ زائدٍ", new UpdateUserDto
+            { FullName = "اسمٌ", BranchIds = new List<int> { delegated, foreign } }),
+            ("سحبُ التفويضِ كلِّهِ", new UpdateUserDto { FullName = "اسمٌ", BranchIds = new List<int>() })
+        };
+
+        foreach (var (why, dto) in attempts)
+        {
+            var result = await clerk.Update(target, dto);
+            Assert.True(StatusOf(result) == 403, $"مسموحٌ بما ليسَ للموظفِ: {why}");
+            // والرفضُ يسمّي بابَهُ: من طُرِدَ وهو يُحرِّرُ المراكزَ لا يُطلَبُ منهُ أن يستنتجَ.
+            OrdinalText.Has(BranchDoorMessage, MessageOf(result), why);
+        }
+
+        // ولا كتابةَ من وراءِ الرفضِ: العمودانِ وسطرُ التفويضِ وبقيةُ البطاقةِ كما كانتْ
+        // حرفيّاً — الحرسُ في المتحكّمِ يسبقُ الخدمةَ، فلا تسقطُ النسخةُ المحفوظةُ من
+        // نطاقِ البطاقةِ لأنَّ الكتابةَ لم تقعْ أصلاً.
+        var untouched = await CardAsync("wr_axis_target");
+        Assert.Equal(home, untouched.BranchId);
+        Assert.Equal("Assigned", untouched.BranchScope);
+        Assert.Equal("موظفُ التجهيزِ wr_axis_target", untouched.FullName);
+        Assert.Equal(new[] { delegated }, await DelegatedAsync(target));
+        Assert.Equal(UntouchedHash, untouched.Password);
+
+        // والصدىُ يمرُّ: الاسمُ وحدَهُ مع المحورِ كما تقرأُهُ الشاشةُ، بمسافاتٍ وحالةٍ
+        // رابعةٍ لا تُحسَبُ — «assigned » و«Assigned» نطاقٌ واحدٌ، والمكرَّرُ وغيرُ الرقمِ
+        // لا يُكتبانِ أصلاً فلا يُعَدّانِ تحريكاً.
+        var echo = StatusOf(await clerk.Update(target, new UpdateUserDto
+        {
+            FullName = "اسمٌ مُحرَّرٌ",
+            BranchId = home,
+            BranchScope = " assigned ",
+            BranchIds = new List<int> { delegated, delegated, -3 }
+        }));
+        Assert.Equal(200, echo);
+        var edited = await CardAsync("wr_axis_target");
+        Assert.Equal("اسمٌ مُحرَّرٌ", edited.FullName);
+        Assert.Equal(home, edited.BranchId);
+        Assert.Equal("Assigned", edited.BranchScope);
+        Assert.Equal(new[] { delegated }, await DelegatedAsync(target));
+
+        // والمديرُ يعملُ حيثُ رُدَّ الموظفُ: البابُ للمالكِ مفتوحٌ، فلا انقلبَ الحرسُ قفلاً
+        // على الإعدادِ نفسِهِ الذي وُضِعَ ليحميَهُ.
+        Assert.Equal(200, StatusOf(await ControllerOf(scope, "boss", StaffRoles.Admin)
+            .Update(target, new UpdateUserDto
+            {
+                FullName = "اسمٌ مُحرَّرٌ",
+                BranchId = foreign,
+                BranchScope = "All",
+                BranchIds = new List<int>()
+            })));
+        var moved = await CardAsync("wr_axis_target");
+        Assert.Equal(foreign, moved.BranchId);
+        Assert.Equal("All", moved.BranchScope);
+        Assert.Empty(await DelegatedAsync(target));
     }
 
     /// <summary>
@@ -1033,6 +1120,65 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
         db.Users.Add(user);
         await db.SaveChangesAsync();
         return user.Id;
+    }
+
+    /// <summary>مركزٌ رَميٌّ باسمٍ مسمّى: القياسُ على محورِ المراكزِ يحتاجُ مركزينِ لا صفراً.</summary>
+    private async Task<int> BranchAsync(string code)
+    {
+        await using var db = Context();
+        var branch = new Branch
+        {
+            Code = code,
+            Name = "مركزُ " + code,
+            City = "قياسٌ",
+            IsActive = true,
+            CreatedAt = DateTime.Now
+        };
+        db.Branches.Add(branch);
+        await db.SaveChangesAsync();
+        return branch.Id;
+    }
+
+    /// <summary>بطاقةٌ بمحورٍ معلومٍ: فرعٌ أمُّ ونطاقٌ صريحٌ وقائمةُ تفويضٍ — لا فراغٌ يُفسَّرُ.</summary>
+    private async Task<int> ScopedStaffAsync(string username, string role, int? branchId,
+        string branchScope, IEnumerable<int> delegated)
+    {
+        await using var db = Context();
+        var user = new User
+        {
+            Username = username,
+            Password = UntouchedHash,
+            FullName = "موظفُ التجهيزِ " + username,
+            Phone = "0900000000",
+            Email = Email,
+            Role = role,
+            Status = "Active",
+            BranchId = branchId,
+            BranchScope = branchScope,
+            CreatedAt = DateTime.Now
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+        foreach (var b in delegated)
+            db.UserBranchAccesses.Add(new UserBranchAccess
+            {
+                UserId = user.Id,
+                BranchId = b,
+                CreatedAt = DateTime.Now
+            });
+        await db.SaveChangesAsync();
+        return user.Id;
+    }
+
+    /// <summary>تفويضُ البطاقةِ كما في القرصِ لا كما في الطلبِ: القائمةُ مرتَّبةٌ يقارَنُ بها ما تراه الشاشةُ.</summary>
+    private async Task<List<int>> DelegatedAsync(int userId)
+    {
+        await using var db = Context();
+        return await db.UserBranchAccesses.AsNoTracking()
+            .Where(a => a.UserId == userId)
+            .Select(a => a.BranchId)
+            .OrderBy(b => b)
+            .ToListAsync();
     }
 
     private async Task<List<AuditLog>> AuditAsync(string action)

@@ -69,6 +69,7 @@ public sealed class PermissionCatalogCoverageTests
         ("BranchesController.cs", "DeleteBranch", "branches.manage"),
         ("BranchesController.cs", "LinkClients", "branches.manage"),
         ("BranchesController.cs", "LinkTowers", "branches.manage"),
+        ("ExpensesController.cs", "Add", "expenses.create"),
         ("FinancialController.cs", "AddExpense", "expenses.create"),
         ("PaymentsController.cs", "GetAll", "payments.view"),
         ("PlansController.cs", "Get", "plans.view\", \"plans.manage"),

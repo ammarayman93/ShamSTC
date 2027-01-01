@@ -87,40 +87,45 @@ namespace ISPSystem.Services
         }
 
         /// <summary>
-        /// ما يجعلُ المخزّنَ صالحاً للاستعمالِ هو الدورُ الذي حُسِبَ عليهِ لا معرّفُ صاحبِه:
-        /// ذاكرةُ كلِّ نسخةٍ من التطبيقِ محلّية، فلا تبلغُها رسالةُ الإبطالِ من جارتِها.
-        /// من خُفِّضَتْ صلاحياتُهُ على نسخةٍ ووصلَ طلبُهُ إلى أخرى كان يقرأُ قائمةً حُسِبَتْ
-        /// لهُ مديراً، فتُمنَحُ صلاحيةٌ نزعَها المديرُ قبلَ ثوانٍ.
+        /// ما يُمنَحُ وما يُمنَعُ، محسوباً من القرصِ بلا طلبٍ الجاري.
+        ///
+        /// لماذا ثابتةٌ على «AppDbContext»؟ لأنَّ حارسَ المالِ في الخدمةِ يسألُ عن يدٍ
+        /// معروفٍ رقمُها، لا عن صاحبِ الطلبِ الذي تُقرؤُهُ الترويساتُ: عكسُ سندٍ في خدمةِ
+        /// الصناديقِ يجبُ أن يُجابَ عنهُ بالرموزِ نفسِها التي يقرأُ منها مرشَّحُ البابِ،
+        /// فلو حسَبَ كلُّ واحدٍ قائمةً بطريقَتِهِ انفصلَ «ما يملكُهُ الموظفُ» عن «ما يسمحُ
+        /// بهِ البابُ» — وهوَ الشقُّ الذي جاءتِ الجولةُ الرابعةُ لتُغلقَهُ لا لتزيدهُ.
+        ///
+        /// لا ذاكرةَ هنا: المالكُ ينزَعُ تجاوزاً من شاشةِ الأدوارِ ويُريدُ لقرارِهِ أن يسريَ
+        /// على الطلبِ التالي، وأمّا قائمةُ <see cref="GetEffectivePermissionsAsync"/> فتحملُ
+        /// مفتاحَ المرشَّحِ وعمرَهُ لأنَّ تلكَ رحلةُ قراءةٍ تسألُ محاورَ عدةً في الرحلةِ
+        /// الواحدةِ، وهذهِ حركةُ مالٍ واحدةٌ تُرادُ بالحقيقةِ لا بالحفظِ.
         /// </summary>
-        private async Task<HashSet<string>> EffectiveAsync(User user)
+        public static async Task<HashSet<string>> EffectiveCodesAsync(
+            AppDbContext db, string role, int? userId)
         {
-            var cacheKey = $"perm:user:{user.Id}";
-            if (_cache.TryGetValue(cacheKey, out Snapshot stale) && SameRole(stale.Role, user.Role))
-                return stale.Codes;
-
-            HashSet<string> result;
-            var approved = StaffRoles.Signed(user.Role);
+            var approved = StaffRoles.Signed(role);
 
             if (IsAdminRole(approved))
             {
-                var all = await _context.Permissions.Select(p => p.Code).ToListAsync();
-                result = new HashSet<string>(all, StringComparer.OrdinalIgnoreCase);
+                var all = await db.Permissions.Select(p => p.Code).ToListAsync();
+                return new HashSet<string>(all, StringComparer.OrdinalIgnoreCase);
             }
-            else
+
+            // سؤالُ المنحِ برسمِ الكتالوجِ لأنَّ الورقةَ تُحمَلُ به: حارسُ الطلبِ يسألُ هذهِ
+            // القائمةَ لا شاشةَ الصلاحياتِ، فمن خُزِّنَ « technician» فتحتِ الورقةُ أبوابَ
+            // التقنيِّ وحدَهُ وأغلقتْها هذهِ السطرُ — صلاحيٌّ عندَ البابِ ممنوعٌ عندَ
+            // التنفيذِ، وهوَ الشقُّ الذي جاءَ الطورُ الثالثُ ليُغلقَهُ لا ليُزيدهُ.
+            var roleCodes = await db.RolePermissions
+                .Where(rp => rp.Role == approved)
+                .Select(rp => rp.Permission.Code)
+                .ToListAsync();
+
+            var result = new HashSet<string>(roleCodes, StringComparer.OrdinalIgnoreCase);
+
+            if (userId != null)
             {
-                // سؤالُ المنحِ برسمِ الكتالوجِ لأنَّ الورقةَ تُحمَلُ به: حارسُ الطلبِ يسألُ هذهِ
-                // القائمةَ لا شاشةَ الصلاحياتِ، فمن خُزِّنَ « technician» فتحتِ الورقةُ أبوابَ
-                // التقنيِّ وحدَهُ وأغلقتْها هذهِ السطرُ — صلاحيٌّ عندَ البابِ ممنوعٌ عندَ
-                // التنفيذِ، وهوَ الشقُّ الذي جاءَ الطورُ الثالثُ ليُغلقَهُ لا ليُزيدهُ.
-                var roleCodes = await _context.RolePermissions
-                    .Where(rp => rp.Role == approved)
-                    .Select(rp => rp.Permission.Code)
-                    .ToListAsync();
-
-                result = new HashSet<string>(roleCodes, StringComparer.OrdinalIgnoreCase);
-
-                var overrides = await _context.UserPermissions
-                    .Where(up => up.UserId == user.Id)
+                var overrides = await db.UserPermissions
+                    .Where(up => up.UserId == userId.Value)
                     .Select(up => new { up.IsGranted, Code = up.Permission.Code })
                     .ToListAsync();
 
@@ -132,6 +137,23 @@ namespace ISPSystem.Services
                         result.Remove(o.Code);
                 }
             }
+
+            return result;
+        }
+
+        /// <summary>
+        /// ما يجعلُ المخزّنَ صالحاً للاستعمالِ هو الدورُ الذي حُسِبَ عليهِ لا معرّفُ صاحبِه:
+        /// ذاكرةُ كلِّ نسخةٍ من التطبيقِ محلّية، فلا تبلغُها رسالةُ الإبطالِ من جارتِها.
+        /// من خُفِّضَتْ صلاحياتُهُ على نسخةٍ ووصلَ طلبُهُ إلى أخرى كان يقرأُ قائمةً حُسِبَتْ
+        /// لهُ مديراً، فتُمنَحُ صلاحيةٌ نزعَها المديرُ قبلَ ثوانٍ.
+        /// </summary>
+        private async Task<HashSet<string>> EffectiveAsync(User user)
+        {
+            var cacheKey = $"perm:user:{user.Id}";
+            if (_cache.TryGetValue(cacheKey, out Snapshot stale) && SameRole(stale.Role, user.Role))
+                return stale.Codes;
+
+            HashSet<string> result = await EffectiveCodesAsync(_context, user.Role, user.Id);
 
             _cache.Set(cacheKey, new Snapshot { Role = user.Role, Codes = result }, CacheDuration);
             return result;

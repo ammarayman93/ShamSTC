@@ -79,8 +79,23 @@ public sealed class RoleListRatchetTests
     /// وسبعونَ في أربعينَ ملفًا (خرجَ «StockController» من الجدولِ لا من البابِ: بقيَ
     /// «Reconcile» برمزِهِ). الأشكالُ الاثنا عشرَ كما هي، لكنَّ «Admin,Support» بقيَ منها
     /// واحدًا فقط — تذكرةُ الدعمِ المزدوجةُ الحرسِ — و«Admin,Accountant» خمسةٌ.
+    ///
+    /// ثمَّ الجولةُ الخامسةُ: قائمةُ «Admin» الصفيحةُ على صنفِ «LedgerImportController»
+    /// تحوَّلَتْ أربعةَ أبوابٍ برمزَيْنِ («ledger.import» للعرضِ والتطبيقِ و
+    /// «ledger.import.undo» للمحوِ). لم تخرجِ الشاشةُ من يدِ الإدارةِ: لا قالبَ يملِكُ
+    /// الرمزَيْنِ، فحملةُ البابِ زائدَ تجاوزِ الإدارةِ تساوي «Admin» التي سمّتها القائمةُ
+    /// القديمةُ حرفيًّا.
+    ///
+    /// وفيها «ExpensesController.Add» أيضًا: قائمةٌ نصيَّةٌ «Admin,Accountant,Employee» فوقَ
+    /// فعلٍ يخصمُ من الصندوقِ، بينما الرمزُ «expenses.create» يُغلِقُ «/financial/expense»
+    /// الذي تقرَعُهُ صفحةُ الماليةِ فعلًا — مسارَانِ لعملٍ واحدٍ، يُغلَقُ أحدُهما من شاشةِ
+    /// الأدوارِ ولا يُغلَقُ الآخرُ إلا بالشيفرةِ. صارَ الرمزُ حارسَ الطريقَيْنِ، وخرجَتِ اليدُ
+    /// الثالثةُ بالتقييدِ لا بالمنحِ: لا شاشةَ تقرَعُ «/api/expenses» (قيسَ في
+    /// «ExpenseWriteDoorDbTests») ومنحُ Employee الرمزَ كانَ يوسّعُ بابَ الماليةِ المسجَّلَ
+    /// «Admin,Accountant». العدُّ نزلَ إلى خمسٍ وسبعينَ في ثمانيةٍ وثلاثينَ ملفًا، والسجلُّ
+    /// يسمِّي العقدَ الجديدَ حرفيًّا لا مدفونًا في رقمٍ.
     /// </summary>
-    private const int LiteralRoleListsTotal = 77;
+    private const int LiteralRoleListsTotal = 75;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
@@ -94,7 +109,6 @@ public sealed class RoleListRatchetTests
         ["ProductsController.cs"] = 3,
         ["MikroTikProfilesController.cs"] = 3,
         ["FinancialController.cs"] = 1,
-        ["ExpensesController.cs"] = 1,
         ["AccountsController.cs"] = 1,
         ["WarehousesController.cs"] = 2,
         ["SubscriptionsController.cs"] = 2,
@@ -120,7 +134,6 @@ public sealed class RoleListRatchetTests
         ["PtpLinksController.cs"] = 1,
         ["PlansController.cs"] = 1,
         ["NetworkInventoryController.cs"] = 1,
-        ["LedgerImportController.cs"] = 1,
         ["DeviceControlController.cs"] = 1,
         ["AuthController.cs"] = 1,
         ["AnalyticsController.cs"] = 1,
@@ -308,7 +321,7 @@ public sealed class RoleListRatchetTests
     private static readonly string[] ApprovedTemplates = { "Employee", "Support", "Accountant", "Technician", "SalesPerson" };
 
     /// <summary>
-    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٥ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
+    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٨ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
     /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ ثمانيةُ أسطرٍ لا تاسعَ لها، كلُّها توليدٌ يقابلُ قائمةً
     /// نصيَّةً سقَطَتْ: «quotations.manage» للموظفِ و«settlements.manage» للمحاسبِ و
     /// «subscriptions.create» للدعمِ ولموظفِ المبيعاتِ و«subscriptions.edit» للدعمِ، ثمَّ
@@ -318,6 +331,15 @@ public sealed class RoleListRatchetTests
     /// سمّتهُ نصًّا «Admin,Support,SalesPerson,Employee»، فمنحُهُ حفظٌ ليَدٍ كانتْ داخلَةً لا
     /// فتحُ يدٍ جديدةٍ، ولو مُنِعَ لخرجَ موظفٌ كانَ يُفعّلُ اشتراكًا منذُ أشهرٍ.
     ///
+    /// والدفعةُ الخامسةُ ثلاثةُ أسطرَ للمحاسبِ وحدَهُ (٥٣ ← ٥٦) وهي الأثرُ المباشَرُ لإلغاءِ
+    /// التجاوزِ الضمنيِّ: كانَ اسمُ «Accountant» في عمودِ الدورِ يفتحُ عهدةَ غيرِهِ وسعرَ
+    /// غيرِ المسجَّلِ والمركزَ كلَّهُ دونَ أن تُسمّيَ الشاشةُ يدًا، فأصبحَ كلُّ واحدٍ من
+    /// هذهِ السلطاتِ الثلاثِ رمزًا في الكتالوجِ («cashboxes.custody.override»،
+    /// «cashboxes.rate.override»، «cashboxes.scope.wide») يُمنَحُ هنا صراحةً. المنحُ إذنْ
+    /// إقرارٌ بما كانَ لا اتساعٌ: من كانَ يعبرُ باسمِهِ يعبرُ برمزِهِ، ومن نزَعَ المديرُ
+    /// رمزَهُ انغلَقَ بابُهُ — وهذا هو الفرقُ بينَ رقمٍ يعلو لأنَّ بابًا فُتِحَ ورقمٍ يعلو
+    /// لأنَّ بابًا مفتوحًا أصلًا كُتِبَ أخيرًا.
+    ///
     /// الجدولُ داخليٌّ لا خاصٍّ لأنَّ ثلاثَ طبقاتٍ أخرى تقيسُ المنحَ نفسَها على قاعدةٍ رميةٍ
     /// («StaffRoleWriteDbTests»، «RoleTemplateWriteDbTests»): رقمٌ واحدٌ للقرارِ، لا خمسةُ
     /// أرقامٍ تتحرَّكُ باليدِ وتتباعدُ في الالتزامِ التاليِ.
@@ -326,7 +348,7 @@ public sealed class RoleListRatchetTests
     {
         ["Employee"] = 31,
         ["Support"] = 32,
-        ["Accountant"] = 53,
+        ["Accountant"] = 56,
         ["Technician"] = 7,
         ["SalesPerson"] = 2,
     };
@@ -522,19 +544,41 @@ public sealed class RoleListRatchetTests
         // الرمزِ للموظفِ يفتحُ لهُ الحذفَ معهُ، وهو بابٌ لم يقرعْهُ قطُّ.
         new("PurchaseInvoicesController.cs", "method:Delete", "Admin,Accountant", "purchases.manage"),
         new("SalesInvoicesController.cs", "method:Delete", "Admin,Accountant", "sales.manage"),
+
+        // ===== الجولةُ الخامسةُ (٢٠٢٦-١٢-٣١): استيرادُ الدفاترِ من النظامِ القديمِ =====
+
+        // صفيحةُ «Admin» على الصنفِ كلِّهِ صارتْ رمزًا على كلِّ بابٍ: لا يدٌ تدخلُ لم تكنْ
+        // داخلَةً ولا يدٌ تخرجُ، لأنَّ لا قالبٍ في الكتالوجِ يملِكُ الرمزَ — فحملةُ البابِ
+        // زائدَ الإدارةِ المتجاوزةِ هي «Admin» نفسُها. والفرقُ أنَّ البابَ صارَ يُسمَّى في
+        // شاشةِ الأدوارِ، فمن قرَّرَ المديرُ منحَهُ لمحصّلٍ أو محاسبٍ منحَهُ بلا تعديلِ شيفرةٍ.
+        // التراجعُ رمزٌ مستقلٌّ لأنَّهُ محوُ قيودٍ من الدفترِ الحيِّ لا إضافةُ سطرٍ.
+        new("LedgerImportController.cs", "method:Preview", "Admin", "ledger.import"),
+        new("LedgerImportController.cs", "method:Apply", "Admin", "ledger.import"),
+        new("LedgerImportController.cs", "method:Template", "Admin", "ledger.import"),
+        new("LedgerImportController.cs", "method:Undo", "Admin", "ledger.import.undo"),
+
+        // «POST /api/expenses» كانَ نصَّ «Admin,Accountant,Employee» والرمزُ «expenses.create»
+        // يُغلِقُ «POST /api/financial/expense» — البابَ الذي تقرَعُهُ صفحةُ الماليةِ فعلِيًّا —
+        // منذَ الطورِ ٤. شطرٌ واحدٌ في الكتالوجِ لا يصلُهُ الطريقُ الثاني، فمن مُنِعَ من شاشةِ
+        // الأدوارِ ظنَّ أنَّهُ مُنعَ والمصروفُ يُكتبُ من بابٍ لا تسمِّيهِ الشاشةُ. التقييدُ هنا
+        // مقيسٌ لا مُدَّعىً: لا ملفَّ في «frontend/src» يذكُرُ «/expenses» (الحارسُ في
+        // «ExpenseWriteDoorDbTests»)، فاليدُ الثالثةُ لم تكنْ شاشةً بل مساراً خلفيَّاً، والسجلُّ
+        // يسمِّي العقدَ الجديدَ {Admin, Accountant} كما صارَ — والتضييقُ مكتوبٌ هنا لا مدفونٌ.
+        new("ExpensesController.cs", "method:Add", "Admin,Accountant", "expenses.create"),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheFiftyNineApprovedDoors()
+    public void ConversionLedger_IsTheSixtyFourApprovedDoors()
     {
-        Assert.Equal(59, LedgerDoors.Length);
+        Assert.Equal(64, LedgerDoors.Length);
         Assert.Equal(
             new[]
             {
                 "accounts.manage", "backup.manage", "branches.manage", "cashboxes.manage",
                 "clients.activate", "clients.create", "clients.delete", "clients.delete.permanent",
                 "clients.merge", "clients.suspend", "expenses.create", "expenses.manage",
-                "invoices.create", "invoices.pay", "mikrotik.subscriber.manage",
+                "invoices.create", "invoices.pay", "ledger.import", "ledger.import.undo",
+                "mikrotik.subscriber.manage",
                 "payments.view", "plans.manage", "purchases.manage", "quotations.manage", "reports.view",
                 "sales.manage", "settlements.manage", "stock.adjust", "stock.reconcile", "stock.transfer",
                 "subscriptions.create", "subscriptions.edit", "warehouses.manage",

@@ -287,18 +287,22 @@ public sealed class StaffRoleWriteGuardTests
     /// إلى منحٍ في الحسابِ النهائيِّ، وحجمُ كلِّ قالبٍ على حدةٍ، بينما يقيسُ هذا بصمةَ
     /// الأسماءِ والرموزِ معاً — تبدّلُ رمزٍ واحدٍ داخلَ قالبٍ دونَ تغييرِ عددِهِ قرارُ صلاحياتٍ
     /// لا زخرفٌ، والطورُ كلُّهُ «دونَ تغييرِ المنحِ الحاليةِ».
-    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٢٨ بعدَ الدفعةِ الرابعةِ: مئةٌ وخمسٌ وعشرونَ منحاً في
-    /// خمسةِ قوالبَ، ثلاثُها زيادةُ هذهِ الدفعةِ وحدَها («mikrotik.subscriber.manage» للدعمِ،
-    /// و«expenses.manage» و«stock.adjust» للمحاسبِ) — كلُّها تُغلِقُ باباً كانَ نصَّ الدورِ،
-    /// ولا واحدَ منها يفتحُ باباً لم يكنْ مفتوحاً. تُعادُ حسابُها بـ«qa/seed-digest.py».
+    /// البصمةُ محسوبةٌ على شجرةِ ٢٠٢٦-١٢-٣١ بعدَ الدفعةِ الخامسةِ: مئةٌ وثمانيةٌ وعشرونَ
+    /// منحاً في خمسةِ قوالبَ. الأولى (١٢٥ / «1cab62f4e32320dd») كانت بعدَ الدفعةِ الرابعةِ،
+    /// وهي تُعادُ حسابُها بنفسِ الخطواتِ على شجرةِ HEAD فتُطابِقُ الرقمَ المجمَّدَ — والدليلُ
+    /// أنَّ الطريقةَ لا الرقمَ هو ما جُمِّدَ. زادَ الآنَ ثلاثةُ أسطرَ للمحاسبِ وحدَهُ
+    /// («cashboxes.custody.override» و«cashboxes.rate.override» و«cashboxes.scope.wide»):
+    /// كلُّ واحدٍ منها كانَ لهُ باسمِهِ في عمودِ الدورِ، فالمنحُ يسمّي يداً كانتْ داخلَةً
+    /// رمزاً في الكتالوجِ، ولا واحدُ منه يفتحُ باباً لم يعبرْهُ المحاسبُ من قبلُ.
+    /// تُعادُ حسابُها بـ«qa/seed-digest.py».
     /// </summary>
     [Fact]
     public void SeededGrants_AreFrozen_AtTheMeasuredDigest()
     {
         var grants = SeededGrants().OrderBy(g => g, StringComparer.Ordinal).ToList();
 
-        Assert.Equal(125, grants.Count);
-        Assert.Equal("1cab62f4e32320dd", Digest(grants));
+        Assert.Equal(128, grants.Count);
+        Assert.Equal("dd9838ec4a28ecc7", Digest(grants));
 
         // والعدُّ لكلِّ قالبٍ مسمّىً، فبصمةٌ وحدهُ تُخفي تبادلَ منحٍ بينَ دورينِ لا يراهُ أحدٌ.
         var perTemplate = grants.GroupBy(g => g.Split('|')[0])
@@ -306,7 +310,7 @@ public sealed class StaffRoleWriteGuardTests
         Assert.Equal(
             new Dictionary<string, int>(StringComparer.Ordinal)
             {
-                ["Employee"] = 31, ["Support"] = 32, ["Accountant"] = 53,
+                ["Employee"] = 31, ["Support"] = 32, ["Accountant"] = 56,
                 ["Technician"] = 7, ["SalesPerson"] = 2,
             }.OrderBy(k => k.Key, StringComparer.Ordinal),
             perTemplate.OrderBy(k => k.Key, StringComparer.Ordinal));
@@ -375,8 +379,18 @@ public sealed class StaffRoleWriteGuardTests
         var permissions = StripComments(Read("Services", "PermissionService.cs"));
         OrdinalText.Has("StaffRoles.Signed(role)", permissions,
             "قالبُ الدورِ يُسألُ برسمٍ واحدٍ كما تُحمَلُ الورقةُ");
-        OrdinalText.Has("StaffRoles.Signed(user.Role)", permissions,
-            "وقائمةُ حارسِ الطلبِ تُسألُ بالرسمِ نفسِهِ، فلا بابَ يُفتحُ وقائمةٌ تُفرَغُ");
+        // كانَ الرسمُ يُحصَلُ عليهِ هنا من «user.Role» مباشرةً، فانتقلَ إلى نواةٍ واحدةٍ
+        // يسألُها البابُ وحارسُ المالِ معاً («EffectiveCodesAsync») — والعقدُ لم يتغيَّرْ:
+        // القائمةُ المحسوبةُ للطلبِ تُبنى على الرسمِ المعتمدِ لا على خامِ العمودِ. لذا يُثبَتُ
+        // الوصلُ من وجهيهِ: البابُ المسلوكُ يمرُّ بالنواةِ، والنواةُ تُوقِّعُ قبلَ السؤالِ.
+        OrdinalText.Has("await EffectiveCodesAsync(_context, user.Role, user.Id)", permissions,
+            "قائمةُ حارسِ الطلبِ تُحسَبُ من النواةِ الواحدةِ، فلا بابَ يُفتحُ وقائمةٌ تُفرَغُ");
+        OrdinalText.Has("var approved = StaffRoles.Signed(role);", permissions,
+            "والنواةُ تُوقِّعُ الدورَ قبلَ أن تسألَ المنحَ");
+        // والمنعُ باقٍ بحالِهِ: مقارنةُ المنحِ بخامِ العمودِ هي الشقُّ الذي أغلقَهُ الطورُ
+        // الثالثُ، فلو عادَ سطرٌ إليهِ انقلَبَتِ البصمةُ وصرَخَ هذا الحارسُ.
+        OrdinalText.Lacks("rp.Role == user.Role", permissions,
+            "لا سؤالَ عن المنحِ برسمٍ خامٍ: العمودُ يُوقَّعُ أولًا");
 
         var branches = StripComments(Read("Services", "BranchScopeService.cs"));
         OrdinalText.Lacks("StaffRoles", branches,

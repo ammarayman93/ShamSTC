@@ -231,6 +231,13 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 // الصندوق الرئيسي، ولا يفتح الصناديق ولا يحرّك عهدةَ غيره. والتراجع
                 // عن تصفيةٍ قرارٌ إشرافيٌّ يبقى خارجها.
                 P("cashboxes.settle", "تصفية العهدة الشخصية إلى الصندوق الرئيسي", "accounting"),
+                // ثلاثُ تجاوزاتٍ كانت أسماءً في عمودِ الدورِ: «Accountant» يفتحُ عهدةَ
+                // زميلٍ، وسعرُ اليومِ يُفرَضُ من الطلبِ، و«All» وكالةٌ بالنقدِ في كلِّ
+                // مركزٍ. صارتْ رموزاً تُسمَّى في الشاشةِ وتُسحَبُ منها، فقرارُ «مَن يحفظُ
+                // مالَ غيرِهِ» ملكُ المديرِ لا ملكُ الحرفِ الذي كتَبَهُ عندَ التوظيفِ.
+                P("cashboxes.custody.override", "التقييد في عهدة موظفٍ آخر وعكس ما فيها", "accounting"),
+                P("cashboxes.rate.override", "تسوية بسعر صرفٍ مخالفٍ للمسجَّل يومَ التنفيذ", "accounting"),
+                P("cashboxes.scope.wide", "حركة نقدية في مركزٍ غير مركز الموظف", "accounting"),
                 P("expenses.view", "عرض المصاريف", "accounting"),
                 P("expenses.create", "تسجيل مصروف", "accounting"),
                 // التسجيلُ قرارُ النافذةِ، أمَّا تصحيحُ السطرِ وحذفُهُ فقرارُ الدفترِ:
@@ -243,6 +250,12 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 P("purchases.manage", "إدارة المشتريات", "accounting"),
                 P("accounts.view", "عرض شجرة الحسابات", "accounting"),
                 P("accounts.manage", "إدارة الحسابات", "accounting"),
+                // استيرادُ الدفاترِ كانَ نصَّ «Admin» في صنفِ المتحكِّمِ: لا شاشةَ تسألُ عنهُ
+                // ولا يدَ تُسمَّى بهِ. صارَ رمزَيْنِ لا يمنحُ القالبُ أحدَهما — البابُ للإدارةِ
+                // كما كانَ، لكنَّهُ يُفتَحُ من شاشةِ الصلاحياتِ لمَن قرَّرَ المديرُ يدَهُ،
+                // والتراجعُ حقٌّ منفصلٌ لأنَّهُ محوُ قيودٍ من الدفترِ لا إضافةُ سطرٍ.
+                P("ledger.import", "معاينة دفاتر النظام القديم واستيرادها على الدفتر", "accounting"),
+                P("ledger.import.undo", "التراجع عن دفعة استيراد كاملة وحذف قيودها", "accounting"),
                 P("reports.view", "عرض التقارير", "accounting"),
                 P("reports.financial", "التقارير المالية", "accounting"),
 
@@ -387,6 +400,11 @@ CREATE TABLE IF NOT EXISTS `UserPermissions` (
                 "invoices.view", "invoices.view.all", "invoices.create", "invoices.pay",
                 "payments.view", "payments.view.all", "payments.create",
                 "cashboxes.view", "cashboxes.manage", "cashboxes.settle",
+                // المحاسبُ كان يتجاوزُ لأنَّ اسمَهُ «Accountant» في العمودِ؛ المنحُ هنا هو
+                // القرارُ نفسُهُ مكتوباً: يُراجِعُ نقدةَ الشركةِ كلِّها في نهايةِ اليومَ،
+                // فيدُهُ في عهدةِ غيرِهِ وبسعرِ غيرِ المسجَّلِ وعبرَ المراكزِ — لا وظيفةٌ
+                // تفتِحُ ما لا تُسمِّيهِ الشاشةُ، ومن نزَعَ المديرُ رمزَهُ انغلَقَ بابُهُ.
+                "cashboxes.custody.override", "cashboxes.rate.override", "cashboxes.scope.wide",
                 "settlements.view",
                 // اعتمادُ تسليمِ العهدةِ ورفضُهُ والتقدّمُ بها والتراجعُ عنها كانت أربعةَ
                 // أبوابٍ بـ«Admin,Accountant»: المحاسبُ يوقّعُ عليها في نهايةِ اليومَ،
