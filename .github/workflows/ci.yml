@@ -33,8 +33,13 @@ jobs:
     # لا `services.options` هنا: تلكَ الخانةُ تمرّرُ أعلامَ `docker create` وحدَها،
     # وأعلامُ mysqld (innodb*/skip-log-bin/…) مجهولةٌ لديهِ، فالخطوةُ تنفجرُ في
     # «Initialize containers» قبلَ أن تُقرأَ أيُّ شيفرةٍ — وهوَ ما أصابَ البوابةَ حيّاً:
-    # 26 تشغيلاً متتالياً مرفوضٌ من 2026-12-22 حتى 2027-01-01. الحاويةُ تُقامُ بخطوةٍ
-    # صريحةٍ، لأنَّ `docker run` يقبلُ وسومَ الخادمِ بعدَ اسمِ الصورةِ.
+    # 26 تشغيلاً متتالياً مرفوضٌ من 2026-12-22 حتى 2027-01-01 (التشغيلُ 26 = 53204850628).
+    # الحاويةُ تُقامُ بخطوةٍ صريحةٍ، لأنَّ `docker run` يقبلُ وسومَ الخادمِ بعدَ اسمِ الصورةِ.
+    # ولمّا صارَتِ الخطوةُ صريحةً كشفَت عيباً ثانياً مقيساً في 53206742583: قيمةُ
+    # innodb-flush-method المرفوعةُ من qa/isolated_mysql.py (سطرُ 71) هي unbuffered،
+    # وهيَ قيمةٌ ويندوزيةٌ لا تقبلُها لينكس، فأبى mysqld 8.0.46 التهيئةَ بالخطأِ MY-000077.
+    # لذلكَ تُستعمَلُ هنا O_DIRECT_NO_FSYNC المكافئةُ على لينكس، ويثبُتُ ما استقرَّ
+    # فعليّاً من SELECT @@innodb_flush_method في الخطوةِ التاليةِ لا من نصِّ العلمِ.
     steps:
       - uses: actions/checkout@v6
 
@@ -66,17 +71,22 @@ jobs:
             --innodb-redo-log-capacity=1G \
             --innodb-buffer-pool-size=1G \
             --innodb-flush-log-at-trx-commit=0 \
-            --innodb-flush-method=unbuffered \
+            --innodb-flush-method=O_DIRECT_NO_FSYNC \
             --skip-log-bin \
             --max-connections=400 \
             --table-definition-cache=4096 \
             --open-files-limit=8192
           # الانتظارُ اتصالٌ على TCP لا حالةُ الصحةِ: أثناءَ التهيئةِ يخدمُ الخادمُ المؤقتُ
           # على المِقبسِ وحدَهُ، فأمرُ الفحصِ ينجحُ مبكّراً والميناءُ ما زالَ مغلقاً.
+          # الموتُ مبكّراً يُرى في الحلقةِ لا بعدَ انتظارِ ستِ دقائقَ على حاويةٍ ميّتة.
           ready=0
           for i in $(seq 1 90); do
             if docker exec ci-mysql mysqladmin -h 127.0.0.1 -P 3306 -uroot ping >/dev/null 2>&1; then
               ready=1; break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' ci-mysql 2>/dev/null)" != "true" ]; then
+              echo "mysqld exited during initialization" >&2
+              break
             fi
             sleep 4
           done
@@ -91,7 +101,7 @@ jobs:
         run: |
           docker exec ci-mysql mysql -h 127.0.0.1 -P 3306 -uroot -N -e \
             "SELECT @@innodb_buffer_pool_size, @@innodb_redo_log_capacity,
-                    @@innodb_flush_log_at_trx_commit, @@log_bin,
+                    @@innodb_flush_log_at_trx_commit, @@innodb_flush_method, @@log_bin,
                     @@max_connections, @@table_definition_cache;"
 
       - name: build (no incremental; the backend project ships at zero warnings)
