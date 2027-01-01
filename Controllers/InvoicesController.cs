@@ -203,7 +203,10 @@ namespace ISPSystem.backend.Controllers
             {
                 var result = await _invoiceService.MarkAsPaid(
                     id, UserId, dto?.CashBoxId, dto?.SettlementCurrency, dto?.SettlementRate,
-                    actorIsSupervisor: true);
+                    // إذ كانَ «true» بلا سؤالٍ: كلُّ يدٍ تمرُّ من «invoices.pay» تملكُ
+                    // جيبَ زميلِها. الوكالةُ الآنَ رمزٌ تسمّيهِ شاشةُ الأدوارِ، والصندوقُ
+                    // بلا حاملٍ يمشي كما كانَ — فالمشموعُ به جيبُ الشركةِ لا اسمُ كاتبِهِ.
+                    actorIsSupervisor: await HttpContext.MayOverrideCustodyAsync(UserId));
                 return Ok(ApiResponse<object>.Ok(result));
             }
             // رفض النطاق 403 لا خطأ إدخال 400: «الفاتورة لمركزٍ آخر» قرارُ صلاحية،
@@ -211,7 +214,7 @@ namespace ISPSystem.backend.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 

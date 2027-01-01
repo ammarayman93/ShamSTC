@@ -69,6 +69,10 @@ public sealed class CustodySettlementGateTests : IAsyncLifetime
         await using var context = new AppDbContext(_options!, _secrets!);
         await context.Database.EnsureCreatedAsync();
         await SeedLedgerAccountsAsync();
+        // الكتالوجُ حاضرٌ كما في الإنتاجِ: المحاسبُ يعتمدُ السندَ لأنَّ قالبَ دورِهِ يمنحُ
+        // «cashboxes.custody.override»، لا لأنَّ اسمَهُ مكتوبٌ في عمودِ الدورِ. بلا هذهِ
+        // السطورِ يقيسُ القسمُ قاعدةً بلا صلاحياتٍ، لا قرارَ شاشةِ الأدوارِ.
+        PermissionSeed.Seed(context);
     }
 
     public async Task DisposeAsync()

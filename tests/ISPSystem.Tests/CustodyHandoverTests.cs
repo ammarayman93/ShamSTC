@@ -60,6 +60,9 @@ public sealed class CustodyHandoverTests : IAsyncLifetime
 
         await using var context = new AppDbContext(_options!, _secrets!);
         await context.Database.EnsureCreatedAsync();
+        // التراجعُ عن سندٍ يسألُ القرصَ لا العلمَ الناقِلَ، فهو يحتاجُ الكتالوجَ: الوكالةُ
+        // رمزٌ «cashboxes.custody.override» تسمّيهِ شاشةُ الأدوارِ، ومن لا سطرَ لهُ يُردُّ.
+        PermissionSeed.Seed(context);
     }
 
     public async Task DisposeAsync()
@@ -323,6 +326,8 @@ public sealed class CustodyHandoverTests : IAsyncLifetime
         var branch = await SeedBranchAsync();
         var owner = await SeedUserAsync("holder", branch);
         var accountant = await SeedUserAsync("accountant", branch);
+        var colleague = await SeedUserAsync("colleague", branch);
+        await GrantCustodyAsync(accountant);
         var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
         var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 100m, owner, branch);
         await SeedLedgerAccountsAsync();
@@ -333,6 +338,19 @@ public sealed class CustodyHandoverTests : IAsyncLifetime
             pending.Id, new ApproveHandoverDto { CountedAmount = 90m }, accountant, actorIsSupervisor: true);
         Assert.Equal(0m, await BalanceAsync(custody));
         Assert.Equal(190m, await BalanceAsync(main));
+
+        // لا رمزَ ولا عهدةَ: يدٌ ثالثةٌ لا تنقضُ سنداً في جيبِ زميلٍ — والرقمُ نفسُهُ في
+        // الطلبِ كانَ يكفيها قبلَ أن تُقرَأَ الوكالةُ من القرصِ. الأثرُ صفرٌ: لا سطرَ ولا قيدَ.
+        var intruder = await Assert.ThrowsAsync<Exception>(() => Settle().UndoAsync(
+            approved.Id, "محاولةٌ بغيرِ رمزٍ", colleague, "colleague"));
+        Assert.Contains("عهدَةُ موظّفٍ آخر", intruder.Message);
+        Assert.Equal(0m, await BalanceAsync(custody));
+        Assert.Equal(190m, await BalanceAsync(main));
+        await using (var untouched = NewContext())
+        {
+            Assert.Equal("Settled", (await untouched.BranchSettlements.SingleAsync(x => x.Id == approved.Id)).Status);
+            Assert.Equal(0, await untouched.JournalEntries.CountAsync(e => e.ReferenceNumber == $"AUTO-STL-REV-{approved.Id}"));
+        }
 
         var undone = await Settle().UndoAsync(approved.Id, "خطأ في العد", accountant, "accountant");
 
@@ -504,6 +522,7 @@ public sealed class CustodyHandoverTests : IAsyncLifetime
         var branch = await SeedBranchAsync();
         var owner = await SeedUserAsync("holder", branch);
         var accountant = await SeedUserAsync("accountant", branch);
+        await GrantCustodyAsync(accountant);
         var main = await SeedBoxAsync("ACT", "SYP", 100m, null, branch, isMain: true);
         var custody = await SeedBoxAsync("CUST-HOLDER-SYP", "SYP", 100m, owner, branch);
         await SeedLedgerAccountsAsync();
@@ -650,6 +669,25 @@ public sealed class CustodyHandoverTests : IAsyncLifetime
         db.Users.Add(user);
         await db.SaveChangesAsync();
         return user.Id;
+    }
+
+    /// <summary>
+    /// الوكالةُ كما تكتبُها الشاشةُ: سطرُ منحٍ واحدٌ للرمزِ، واليدُ تبقى «Employee» في
+    /// العمودِ — فالدليلُ على أنَّ الرمزَ هو البابُ لا اللقبُ أن يمرَّ منهُ من لا لقبَ لهُ،
+    /// ويُردَّ من يحملُ اللقبَ بلا سطرٍ.
+    /// </summary>
+    private async Task GrantCustodyAsync(int userId)
+    {
+        await using var db = NewContext();
+        var permissionId = await db.Permissions
+            .Where(p => p.Code == MoneyAuthority.CustodyOverride).Select(p => p.Id).SingleAsync();
+        db.UserPermissions.Add(new UserPermission
+        {
+            UserId = userId,
+            PermissionId = permissionId,
+            IsGranted = true
+        });
+        await db.SaveChangesAsync();
     }
 
     private async Task<int> SeedBoxAsync(string code, string currency, decimal balance,

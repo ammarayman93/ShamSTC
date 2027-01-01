@@ -1189,7 +1189,7 @@ namespace ISPSystem.Controllers
                 using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
-                    var renewalSupervisor = User.IsInRole("Admin") || User.IsInRole("Accountant");
+                    var renewalSupervisor = await HttpContext.MayOverrideCustodyAsync(ActorId);
                     receiptBox = await _cashBoxes.PickReceiptBoxAsync(
                         dto?.CashBoxId, client.BranchId, dto?.SettlementCurrency, null, "ACT",
                         actorUserId: ActorId, actorIsSupervisor: renewalSupervisor);
@@ -1313,7 +1313,9 @@ namespace ISPSystem.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                // والتجديدُ المدفوعُ بابُ مالٍ: عهدَةُ الزميلِ 403 وسعرٌ لا سجلَّ لهُ 409،
+                // ولا يُعادُ الطلبُ ظنَّاً أنَّ المبلغَ هو المخطئُ.
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 
@@ -1543,6 +1545,15 @@ namespace ISPSystem.Controllers
                 await _audit.Log("UndoRenewal", "Client", client.Id,
                     $"رُفضَ التراجعُ عن لقطةِ التجديدِ #{renewalId} خارجَ نطاقِ ({ActorName ?? "بلا هويّة"})", "Warning");
                 throw;
+            }
+            catch (Exception ex) when (Rejection.StatusOf(ex) is int refused)
+            {
+                // والعهدةُ والمركزُ رفضٌ موسومٌ بيدِ الخدمةِ: عكسُ قبضٍ في جيبِ زميلٍ
+                // 403 لا 500 «تعذّرَ التراجعُ»، فالمحاولةُ لن تنجحَ بإعادةِ الطلبِ.
+                await _audit.Log("UndoRenewal", "Client", client.Id,
+                    $"رُفضَ التراجعُ عن لقطةِ التجديدِ #{renewalId} ({ActorName ?? "بلا هويّة"}): {ex.Message}",
+                    refused == 403 ? "Denied" : "Failure");
+                return StatusCode(refused, ApiResponse<string>.Fail(ex.Message));
             }
             catch (Exception ex)
             {

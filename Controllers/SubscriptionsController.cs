@@ -106,7 +106,7 @@ namespace ISPSystem.backend.Controllers
                 using var tx = await _context.Database.BeginTransactionAsync();
                 if (amount > 0)
                 {
-                    var actSupervisor = User.IsInRole("Admin") || User.IsInRole("Accountant");
+                    var actSupervisor = await HttpContext.MayOverrideCustodyAsync(ActorId);
                     receiptBox = await _cashBoxes.PickReceiptBoxAsync(
                         dto.CashBoxId, client.BranchId, dto.SettlementCurrency, null, "ACT",
                         actorUserId: ActorId, actorIsSupervisor: actSupervisor);
@@ -230,7 +230,7 @@ namespace ISPSystem.backend.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 

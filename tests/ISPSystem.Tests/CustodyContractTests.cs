@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Xunit;
@@ -52,7 +53,7 @@ public sealed class CustodyContractTests
     }
 
     [Fact]
-    public void Settlement_GuardsBothEndsAndReservesUndoToSupervisors()
+    public void Settlement_GuardsBothEndsAndReservesUndoToTheCustodyCode()
     {
         var service = Code("Services", "SettlementService.cs");
 
@@ -64,11 +65,13 @@ public sealed class CustodyContractTests
         Assert.Contains("to.CustodianUserId != null && !actorIsSupervisor && to.CustodianUserId != userId",
             service, StringComparison.Ordinal);
 
-        // التراجعُ يحرّكُ عكسَ التصفيةِ بصفةِ مشرف، فلا يعودُ بيدِ الموظّفِ مسارٌ يمحو سندَه.
+        // التراجعُ يحرّكُ عكسَ التصفيةِ بيدِ الرمزِ لا بصفةِ «مشرفٍ» ثابتةٍ في الشيفرةِ:
+        // فلا يعودُ بيدِ الموظّفِ مسارٌ يمحو سندَه، ولا يملكُ مالَ العهدةِ كلُّ من حملَ
+        // «settlements.manage» — الوكالةُ رمزٌ تسمّيهِ شاشةُ الأدوارِ وتُسحَبُ منها.
         var undoAt = service.IndexOf("TransferPairAsync(to.Id, from.Id", StringComparison.Ordinal);
         Assert.True(undoAt > 0, "لم يُعثر على تحويلِ التراجعِ في خدمة التصفية.");
-        Assert.Contains("actorIsSupervisor: true", service[undoAt..(undoAt + 360)],
-            StringComparison.Ordinal);
+        Assert.Contains("actorIsSupervisor: await MayOverrideCustodyAsync(userId)",
+            service[undoAt..(undoAt + 360)], StringComparison.Ordinal);
     }
 
     [Fact]
@@ -78,7 +81,16 @@ public sealed class CustodyContractTests
 
         Assert.Contains("[HasPermission(\"cashboxes.settle\", \"cashboxes.manage\")]", controller,
             StringComparison.Ordinal);
-        Assert.Contains("SettleAsync(dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
+        Assert.Contains("SettleAsync(dto, CurrentUserId, await MayOverrideCustodyAsync())", controller,
+            StringComparison.Ordinal);
+
+        // البابُ لا يسألُ عمودَ الدورِ: لا «IsSupervisor» في الملفِ كلِّهِ، وخمسةُ أبوابِ
+        // مالٍ تسألُ الرمزَ — تصفيةٌ وطلبٌ واعتمادٌ ورفضٌ وسلفةٌ.
+        Assert.DoesNotContain("IsSupervisor", controller, StringComparison.Ordinal);
+        Assert.Contains(
+            "private Task<bool> MayOverrideCustodyAsync() => _service.MayOverrideCustodyAsync(CurrentUserId);",
+            controller, StringComparison.Ordinal);
+        Assert.Equal(5, Occurrences(controller, "await MayOverrideCustodyAsync()"));
 
         var undoAt = controller.IndexOf("[HttpPost(\"{id}/undo\")]", StringComparison.Ordinal);
         Assert.True(undoAt > 0, "لم يُعثر على منفذِ التراجع.");
@@ -208,7 +220,9 @@ public sealed class CustodyContractTests
 
         Assert.Contains("public async Task<(CashBox From, CashBox To, decimal BookAmount, CashBoxTransaction OutTrx, CashBoxTransaction InTrx)> HandoverPairAsync(",
             cash, StringComparison.Ordinal);
-        Assert.Contains("bool actorIsSupervisor = true, decimal? handoverAmount = null)", cash,
+        // الافتراضُ «كاذبٌ» لا «صادقٌ»: من نسِيَ Argumentَ الوكالةِ عندَ النداءِ يبقى
+        // محصوراً في عهدتِهِ، فلا يُفتَحُ جيبُ زميلٍ بنسيانٍ في سطرٍ.
+        Assert.Contains("bool actorIsSupervisor = false, decimal? handoverAmount = null)", cash,
             StringComparison.Ordinal);
         Assert.Contains("var reference = $\"AUTO-STL-{referenceId}\";", cash, StringComparison.Ordinal);
         Assert.Contains("debits[\"1402\"] = Math.Round(bookBase - countedBase, 2);", cash, StringComparison.Ordinal);
@@ -247,7 +261,8 @@ public sealed class CustodyContractTests
         Assert.True(requestAt > 0, "لم يُعثر على منفذ طلب التفريغ.");
         var request = controller[requestAt..(requestAt + 600)];
         Assert.Contains("[HasPermission(\"cashboxes.settle\", \"cashboxes.manage\")]", request, StringComparison.Ordinal);
-        Assert.Contains("RequestHandoverAsync(dto, CurrentUserId, IsSupervisor)", request, StringComparison.Ordinal);
+        Assert.Contains("RequestHandoverAsync(dto, CurrentUserId, await MayOverrideCustodyAsync())", request,
+            StringComparison.Ordinal);
 
         // الثلاثةُ أبوابُ في سجلِّ التحويلِ: الرمزُ صارَ الحاكمَ بعدَ 4ب، ومن يحملُهُ
         // هو Admin وAccountant — نفسُ القائمةِ النصيَّةِ التي حُذِفَتْ، لا توسيعَ.
@@ -260,9 +275,17 @@ public sealed class CustodyContractTests
             Assert.DoesNotContain("[Authorize(Roles", slice, StringComparison.Ordinal);
         }
 
-        Assert.Contains("ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
-        Assert.Contains("RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName, IsSupervisor)", controller, StringComparison.Ordinal);
-        Assert.Contains("RecordCustodyAdvanceAsync(dto, CurrentUserId, IsSupervisor)", controller, StringComparison.Ordinal);
+        Assert.Contains("ApproveHandoverAsync(id, dto, CurrentUserId, await MayOverrideCustodyAsync())", controller, StringComparison.Ordinal);
+        Assert.Contains("RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName,", controller, StringComparison.Ordinal);
+        Assert.Contains("RecordCustodyAdvanceAsync(dto, CurrentUserId, await MayOverrideCustodyAsync())", controller, StringComparison.Ordinal);
+
+        // الرفضُ يُقرأُ من نفسِ البابِ: السطرُ طالَ فخرجَ إلى سطرٍ ثانٍ، والحاكمُ فيهِ
+        // رمزُ العهدةِ لا اسمٌ في عمودِ الدورِ.
+        var rejectAt = controller.IndexOf(
+            "RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName,", StringComparison.Ordinal);
+        Assert.True(rejectAt > 0, "لم يُعثر على منفذِ رفضِ طلبِ التفريغِ.");
+        Assert.Contains("await MayOverrideCustodyAsync())", controller[rejectAt..(rejectAt + 220)],
+            StringComparison.Ordinal);
 
         // الطلبُ يحملُ مبلغاً اختيارياً: بلا عمودٍ جديدٍ، وبلا تغييرِ شكلِ العقدِ القديمِ.
         var dtos = Code("DTOs", "SettlementDtos.cs");
@@ -384,12 +407,24 @@ public sealed class CustodyContractTests
         var expensesController = Code("Controllers", "ExpensesController.cs");
         Assert.Contains("CreatedByName = e.CreatedBy != null ? creators.GetValueOrDefault(e.CreatedBy.Value) : null,",
             expensesController, StringComparison.Ordinal);
-        Assert.Contains("User.IsInRole(\"Admin\") || User.IsInRole(\"Accountant\")", expensesController,
-            StringComparison.Ordinal);
-        Assert.Contains("User.IsInRole(\"Admin\") || User.IsInRole(\"Accountant\")",
-            Code("Controllers", "PurchaseInvoicesController.cs"), StringComparison.Ordinal);
-        Assert.Contains("User.IsInRole(\"Admin\") || User.IsInRole(\"Accountant\")",
-            Code("Controllers", "FinancialController.cs"), StringComparison.Ordinal);
+        // أبوابُ المالِ في هذهِ الكنترولراتِ لا تسألُ اسمَ الوظيفةِ: اليدُ التي تملكُ
+        // جيبَ غيرِها رمزٌ («cashboxes.custody.override») تسألُهُ الخدمةُ عندَ التنفيذِ،
+        // فلو أبقينَا «Admin||Accountant» هنا لانفصلَ «ما يسمحُ بهِ البابُ» عن «ما تسمحُ
+        // بهِ اليدُ» — وهوَ أصلُ العيبِ في الجولةِ الرابعةِ.
+        foreach (var door in new[]
+                 {
+                     "ExpensesController.cs", "PurchaseInvoicesController.cs", "FinancialController.cs",
+                     "PaymentsController.cs", "SalesInvoicesController.cs", "QuotationsController.cs",
+                     "ClientRequestsController.cs", "SubscriptionsController.cs", "ClientsController.cs",
+                     "CashBoxesController.cs", "InvoicesController.cs", "HrPayrollController.cs",
+                     "SettlementsController.cs"
+                 })
+        {
+            var source = Code("Controllers", door);
+            Assert.DoesNotContain("User.IsInRole(\"Accountant\")", source, StringComparison.Ordinal);
+            Assert.DoesNotContain("actorIsSupervisor: true", source, StringComparison.Ordinal);
+            Assert.Contains("MayOverrideCustodyAsync", source, StringComparison.Ordinal);
+        }
 
         var purchaseDtos = Code("DTOs", "PurchaseInvoiceDtos.cs");
         Assert.Contains("public int? CreatedBy { get; set; }", purchaseDtos, StringComparison.Ordinal);
@@ -415,6 +450,151 @@ public sealed class CustodyContractTests
         Assert.Contains("{r.createdByName || '—'}", purchases, StringComparison.Ordinal);
         Assert.Contains("<Typography>المنفّذ: {detail.createdByName || '—'}</Typography>", purchases,
             StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// حاجزُ منعِ العودةِ: الشيفرةُ كلُّها تُسألُ، لا الملفاتُ التي عُرفتْ مرّةً.
+    /// «actorIsSupervisor: true» كلمةٌ واحدةٌ تُبطِلُ طوراً كلَّهُ، ومن أضافَ بابَ مالٍ
+    /// جديداً وغداً لا يُشهَدُ عليهِ إلا بهذا المسحِ الشاملِ.
+    /// </summary>
+    [Fact]
+    public void NoMoneyPath_HardcodesSupervisionOrAsksTheRoleColumn()
+    {
+        var offenders = new List<string>();
+        foreach (var dir in new[] { "Controllers", "Services" })
+        {
+            foreach (var file in Directory.GetFiles(Path.Combine(RepositoryRoot(), dir), "*.cs"))
+            {
+                var source = Code(dir, Path.GetFileName(file));
+                foreach (var banned in new[]
+                         {
+                             "actorIsSupervisor: true", "actorIsSupervisor:true",
+                             "actorIsSupervisor = true", "User.IsInRole(\"Accountant\")"
+                         })
+                {
+                    if (source.Contains(banned, StringComparison.Ordinal))
+                        offenders.Add($"{dir}/{Path.GetFileName(file)} → {banned}");
+                }
+            }
+        }
+
+        Assert.True(offenders.Count == 0,
+            "يدٌ تتجاوزُ العهدةَ باسمِ الوظيفةِ أو بثابتٍ في الشيفرةِ: " + string.Join(" | ", offenders));
+    }
+
+    /// <summary>
+    /// ثلاثةُ أبوابٍ صريحةٍ، مكتوبةٌ في الكتالوجِ ومنحُها في قالبِ المحاسبِ: تُرى في
+    /// شاشةِ الأدوارِ وتُسحَبُ منها، فلا يكونَ تجاوزُ المالِ تفسيراُ لاسمٍ في العمودِ.
+    /// </summary>
+    [Fact]
+    public void MoneyAuthority_DeclaresThreeDoorsAndTheSeedGrantsThemToTheAccountant()
+    {
+        var authority = Code("Services", "MoneyAuthority.cs");
+        Assert.Contains("public const string CustodyOverride = \"cashboxes.custody.override\";", authority,
+            StringComparison.Ordinal);
+        Assert.Contains("public const string RateOverride = \"cashboxes.rate.override\";", authority,
+            StringComparison.Ordinal);
+        Assert.Contains("public const string WideScopeWrite = \"cashboxes.scope.wide\";", authority,
+            StringComparison.Ordinal);
+        // الحسابُ الموقوفُ لا يدَ لهُ: الفراغُ في الحالةِ رفضٌ لا ترخيصٌ.
+        Assert.Contains("if (user == null || !StaffAccounts.IsActive(user.Status)) return None;", authority,
+            StringComparison.Ordinal);
+
+        var seed = Code("PermissionSeed.cs");
+        foreach (var code in new[]
+                 { "cashboxes.custody.override", "cashboxes.rate.override", "cashboxes.scope.wide" })
+        {
+            Assert.Contains($"P(\"{code}\"", seed, StringComparison.Ordinal);
+        }
+
+        // القالبُ الذي يملكُ الصناديقَ كلَّها يملكُ الأبوابَ الثلاثةَ — لا قالبٌ آخرُ.
+        var accountantAt = seed.IndexOf("[\"Accountant\"] =", StringComparison.Ordinal);
+        Assert.True(accountantAt > 0, "لم يُعثر على قالبِ المحاسبِ في البذرةِ.");
+        var accountant = seed[accountantAt..(accountantAt + 1_600)];
+        Assert.Contains("\"cashboxes.custody.override\"", accountant, StringComparison.Ordinal);
+        Assert.Contains("\"cashboxes.rate.override\"", accountant, StringComparison.Ordinal);
+        Assert.Contains("\"cashboxes.scope.wide\"", accountant, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// سعرُ الصرفِ يُقرأُ من دفترِ الأسعارِ، والطلبُ لا يفرضُهُ: الجولةُ الرابعةُ (T6)
+    /// قاستْهُ حيّاً — «settlementRate» في الجسمِ كانَ يُقبَلُ كما هو. الموضعُ الذي كانَ
+    /// يأخذُ سعرَ العميلِ بلا سؤالٍ صارَ يسألُ «cashboxes.rate.override»، والقبضُ في
+    /// المعاملاتِ يمرُّ من «BookedRateAsync» لا من «LatestRateAsync» مباشرةً.
+    /// </summary>
+    [Fact]
+    public void RateIsBookedByTheLedgerAndOnlyTheCodeMovesIt()
+    {
+        var cash = Code("Services", "CashBoxService.cs");
+        Assert.Contains("private async Task<(decimal Rate, bool Overrode)> ResolveRateAsync(", cash,
+            StringComparison.Ordinal);
+        Assert.Contains("if (await MayQuoteRateAsync(userId)) return (quoted, true);", cash,
+            StringComparison.Ordinal);
+        Assert.Contains("var booked = await _accounting.LatestRateAsync(cur, moment);", cash,
+            StringComparison.Ordinal);
+        // السعرُ المرسَلُ مطابقٌ للمسجَّلِ يُقبَلُ كما هو، ومخالفٌ بلا رمزٍ 403، وبلا
+        // سعرٍ في الدفترِ 409 لا اختراعٌ من الطلبِ.
+        Assert.Contains("if (Math.Round(quoted, 4) == Math.Round(booked, 4)) return (booked, false);", cash,
+            StringComparison.Ordinal);
+        Assert.Contains("throw Rejection.Forbidden(", cash, StringComparison.Ordinal);
+        var noRateAt = cash.IndexOf("if (booked <= 0m)", StringComparison.Ordinal);
+        Assert.True(noRateAt > 0, "لم يُعثر على فرعِ الدفترِ الخاليِ من السعرِ في حارسِ التسعيرِ.");
+        Assert.Contains("لا سعرَ صرفٍ مسجَّلٌ", cash[noRateAt..(noRateAt + 480)], StringComparison.Ordinal);
+        Assert.Contains("throw Rejection.Conflict(", cash[noRateAt..(noRateAt + 480)],
+            StringComparison.Ordinal);
+        // ومن يحملُ الرمزَ يمرُّ بسعرِهِ حيثُ لا سعرَ في الدفترِ — وإلا كانَ غيابُ سطرٍ
+        // في دفترِ الأسعارِ عقوبةً على كلِّ بيعٍ، والرمزُ هو المخرجُ لا العطلُ.
+        Assert.Contains("if (quoted > 0m && await MayQuoteRateAsync(userId))",
+            cash[noRateAt..(noRateAt + 480)], StringComparison.Ordinal);
+        // والتجاوزُ في السعرِ المسجَّلِ لا يُمرُّ إلا بالرمزِ، وإلا كانَ الطلبُ يسمُّ سعرَهُ.
+        Assert.Contains("if (await MayQuoteRateAsync(userId)) return (quoted, true);", cash,
+            StringComparison.Ordinal);
+        // والتجاوزُ المقبولُ يُشهَدُ عليهِ بحركةِ المالِ نفسِها، لا بجملةٍ عامةٍ.
+        Assert.Contains("\"SettlementRateOverride\"", cash, StringComparison.Ordinal);
+        Assert.Contains("public async Task<decimal> BookedRateAsync(", cash, StringComparison.Ordinal);
+        Assert.Contains("MoneyAuthority.RateOverride", cash, StringComparison.Ordinal);
+
+        // وباباُ الفاتورتينِ يسألانِ الدفترَ عبرَ الحارسِ لا الدفترَ مباشرةً: لا سعرَ في
+        // الخدمةِ يُقرأُ ثمَّ يُستبدَلُ برقمٍ من الطلبِ.
+        foreach (var doc in new[] { "SalesInvoiceService.cs", "PurchaseInvoiceService.cs" })
+        {
+            var source = Code("Services", doc);
+            Assert.Contains("await _cashBoxes.BookedRateAsync(currency, moment,", source,
+                StringComparison.Ordinal);
+            Assert.Contains("dto.ExchangeRate > 0 ? dto.ExchangeRate : (decimal?)null, userId);", source,
+                StringComparison.Ordinal);
+            Assert.Contains("await _cashBoxes.BookedRateAsync(settleCurrency, moment,", source,
+                StringComparison.Ordinal);
+            Assert.DoesNotContain("_accounting.LatestRateAsync(", source, StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>بابُ الطلبِ يقرأُ الرمزَ من نفسِ الدالةِ التي تقرأُها الخدمةُ، مرّةً واحدةً.</summary>
+    [Fact]
+    public void CustodyDoor_AsksTheSameCodeOncePerRequest()
+    {
+        var door = Code("Helpers", "CustodyDoor.cs");
+        Assert.Contains("public static async Task<bool> MayOverrideCustodyAsync(this HttpContext context, int? userId)",
+            door, StringComparison.Ordinal);
+        Assert.Contains("if (context == null || userId == null) return false;", door, StringComparison.Ordinal);
+        Assert.Contains("await MoneyAuthority.HasAsync(db, userId, MoneyAuthority.CustodyOverride)", door,
+            StringComparison.Ordinal);
+        Assert.Contains("context.Items[ItemKey] = allowed;", door, StringComparison.Ordinal);
+        // لا اسمَ وظيفةٍ في البابِ: لا «IsInRole» ولا «Accountant» في الملفِ كلِّهِ.
+        Assert.DoesNotContain("IsInRole", door, StringComparison.Ordinal);
+        Assert.DoesNotContain("Accountant", door, StringComparison.Ordinal);
+    }
+
+    private static int Occurrences(string haystack, string needle)
+    {
+        var count = 0;
+        var at = haystack.IndexOf(needle, StringComparison.Ordinal);
+        while (at >= 0)
+        {
+            count++;
+            at = haystack.IndexOf(needle, at + needle.Length, StringComparison.Ordinal);
+        }
+        return count;
     }
 
     private static string Code(params string[] parts)

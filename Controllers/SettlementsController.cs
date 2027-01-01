@@ -12,8 +12,9 @@ namespace ISPSystem.Controllers
 {
     /// <summary>
     /// تصفية عُهد المراكز والموظفين إلى الصندوق الرئيسي. حاملُ العهدة يصفّي عهدتَه
-    /// بصلاحية cashboxes.settle، والمشرف (إدارةٌ ومحاسبة) يصفّي عهدةَ غيره؛ والتراجع
-    /// للمشرف وحده لأنها إغلاقُ مسؤوليةٍ عن نقد. والقراءة محصورةٌ بالنطاق — كشفُ
+    /// بصلاحية cashboxes.settle، ومن تحملُ يدُهُ رمزَ «cashboxes.custody.override» يصفّي
+    /// عهدةَ غيرِهِ — لا لأنَّهُ سُمِّيَ محاسباً أو إدارةً في عمودِ الدورِ؛ والتراجعُ كذلكَ
+    /// بيدِ الرمزِ لأنَّهُ إغلاقُ مسؤوليةٍ عن نقد. والقراءة محصورةٌ بالنطاق — كشفُ
     /// مركزٍ ماليّتُه، لا ماليةَ من يفتح الصفحة.
     /// </summary>
     [ApiController]
@@ -45,10 +46,11 @@ namespace ISPSystem.Controllers
         private string CurrentUserName => User.FindFirstValue(ClaimTypes.Name);
 
         /// <summary>
-        /// المشرفُ يصفّي عهدةَ غيره: إدارةً ومحاسبةً، وهو من يملك التراجع أصلاً.
+        /// المشرفُ يصفّي عهدةَ غيره: لا لأنَّ اسمَهُ في العمودِ «Admin» أو «Accountant»، بل
+        /// لأنَّ يدَهُ تحملُ رمزَ «cashboxes.custody.override» الذي تسمّيهِ شاشةُ الصلاحياتِ.
         /// أما حاملُ العهدة فيمرّ من بوّابة الصلاحية لا من هنا.
         /// </summary>
-        private bool IsSupervisor => User.IsInRole("Admin") || User.IsInRole("Accountant");
+        private Task<bool> MayOverrideCustodyAsync() => _service.MayOverrideCustodyAsync(CurrentUserId);
 
         /// <summary>
         /// رفضُ محاولةٍ برمزِه وأثرِهِ في السجلِّ.
@@ -113,7 +115,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var s = await _service.SettleAsync(dto, CurrentUserId, IsSupervisor);
+                var s = await _service.SettleAsync(dto, CurrentUserId, await MayOverrideCustodyAsync());
                 await _audit.Log("SettleCustody", "BranchSettlement", s.Id,
                     $"تصفية {s.Number}: {s.Amount:N2} من {s.FromCashBoxName} إلى {s.ToCashBoxName}" +
                     (string.IsNullOrWhiteSpace(s.Notes) ? "" : $" — {s.Notes}"));
@@ -136,7 +138,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var s = await _service.RequestHandoverAsync(dto, CurrentUserId, IsSupervisor);
+                var s = await _service.RequestHandoverAsync(dto, CurrentUserId, await MayOverrideCustodyAsync());
                 await _audit.Log("RequestHandover", "BranchSettlement", s.Id,
                     $"طلب تفريغ عهدة {s.Number}: {s.FromCashBoxName} — الرصيد الدفتري {s.BalanceBefore:N2}" +
                     (s.Amount > 0m ? $" — المطلوب {s.Amount:N2}" : " — كلُّ الرصيد"));
@@ -160,7 +162,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var s = await _service.ApproveHandoverAsync(id, dto, CurrentUserId, IsSupervisor);
+                var s = await _service.ApproveHandoverAsync(id, dto, CurrentUserId, await MayOverrideCustodyAsync());
                 if (s == null) return NotFound(ApiResponse<string>.Fail("سند التفريغ غير موجود"));
                 await _audit.Log("ApproveHandover", "BranchSettlement", s.Id,
                     $"اعتماد استلام عهدة {s.Number}: معدود {s.CountedAmount:N2} من كتابي {s.BalanceBefore:N2}" +
@@ -186,7 +188,8 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var s = await _service.RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName, IsSupervisor);
+                var s = await _service.RejectHandoverAsync(id, dto?.Reason, CurrentUserId, CurrentUserName,
+                    await MayOverrideCustodyAsync());
                 if (s == null) return NotFound(ApiResponse<string>.Fail("سند التفريغ غير موجود"));
                 await _audit.Log("RejectHandover", "BranchSettlement", s.Id,
                     $"رفض طلب تفريغ عهدة {s.Number} — {dto?.Reason}");
@@ -209,7 +212,7 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var r = await _service.RecordCustodyAdvanceAsync(dto, CurrentUserId, IsSupervisor);
+                var r = await _service.RecordCustodyAdvanceAsync(dto, CurrentUserId, await MayOverrideCustodyAsync());
                 await _audit.Log("CustodyAdvance", "CashBox", r.CashBoxId,
                     $"سلفة/عهدة إضافية {r.Amount:N2} {r.Currency} — الرصيد بعدها {r.BalanceAfter:N2} — {dto?.Notes}");
                 return Ok(ApiResponse<CustodyAdvanceResultDto>.Ok(r, "سُجّلت السلفة/العهدة الإضافية حركةً واردةً مقابل ذمة الموظف"));

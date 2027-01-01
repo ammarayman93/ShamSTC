@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Linq.Expressions;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Helpers;
@@ -51,6 +52,20 @@ namespace ISPSystem.Controllers
             _guard = guard;
             _branches = branches;
         }
+
+        // الرسمُ كما يقرؤُهُ «PermissionService» في تخطّي الأدمنِ: من ورقةِ الطلبِ لا من
+        // تخمينِ الشاشةِ، فلا يعلنَ موظفٌ نفسَهُ مديراً في سلسلةِ الاستعلامِ.
+        private bool IsAdmin => PermissionService.IsAdminRole(User.FindFirstValue(ClaimTypes.Role));
+
+        // والرفضُ يسمّي بابَهُ: من طُرِدَ وهو يفكُّ قفلَ حسابٍ لا يُطلَبُ منهُ أن يستنتجَ
+        // أنَّ العيبَ في نوعِ الحسابِ لا في اسمِهِ.
+        private ObjectResult NotAdminUnlocker(string what) => StatusCode(
+            StatusCodes.Status403Forbidden,
+            ApiResponse<string>.Fail($"فكّ قفل {what} متاح لمدير النظام فقط"));
+
+        private ObjectResult UnattributableUnlocker() => StatusCode(
+            StatusCodes.Status403Forbidden,
+            ApiResponse<string>.Fail("لا يُنسَبُ هذا الحسابُ إلى مركزٍ تراه، فلا يفكُّ قفلَهُ إلا مديرُ النظام"));
 
         [HttpGet]
         public async Task<IActionResult> Get(
@@ -289,6 +304,12 @@ namespace ISPSystem.Controllers
         /// <summary>
         /// فكّ قفلٍ يدوي: القفل يزول وحده بعد ربع ساعة، لكن من أغلق بابَه خطأً وهو
         /// في صالة انتظار لا يملك ربع ساعة — والباب خلف هذا الزرّ، لا خلف تعديلٍ في القاعدة.
+        ///
+        /// محورُ الفاعلِ عليهِ: قفلُ التخمينِ هو الحارسُ الأخيرُ على حسابٍ تتكشّفُ عليهِ
+        /// كلماتُ المرور، فمَن يملكُ رمزَ قراءةٍ في دفترِ الدخولِ («audit.view») كانَ يفتحُ
+        /// قفلَ حسابِ المديرِ بيدِهِ — وهوَ البابُ الذي يُعادُ سَدُّهُ هنا. حسابُ الموظفِ
+        /// امتيازٌ فلا يُفَكُّ إلا بيدِ مديرِ النظامِ (ككلمةِ مرورِهِ ودورِهِ في «UsersController»)،
+        /// وحسابُ العميلِ يُفَكُّ في مراكزِ المُقيَّدِ وحدَها، لأنَّ فكَّ القفلِ كتابةٌ لا قراءة.
         /// </summary>
         [HttpPost("auth/unlock")]
         [HasPermission("users.manage", "clients.password.reset")]
@@ -298,14 +319,40 @@ namespace ISPSystem.Controllers
                 return BadRequest(ApiResponse<string>.Fail("اسم الحساب مطلوب"));
 
             var type = string.Equals(accountType, "user", StringComparison.OrdinalIgnoreCase) ? "user" : "client";
-            var removed = await _guard.UnlockAsync(type, username);
+            var name = username.Trim();
+
+            if (type == "user")
+            {
+                if (!IsAdmin) return NotAdminUnlocker("حسابات الموظفين");
+            }
+            else
+            {
+                // النطاقُ من طلبِ هذه الرحلةِ لا من المتتبِّعِ المحيطِ: «CurrentAsync» يسألُ
+                // «IHttpContextAccessor»، فإذا خلا ذلكَ المتتبِّعُ رجَعَ النطاقُ غيرَ مُقيَّدٍ
+                // فسادَ الحارسُ على لا شيءٍ — والبابُ يكتبُ حذفًا، فليحكمْ ورقَتَهُ هو.
+                var scope = await _branches.ResolveAsync(User);
+                if (!scope.Unrestricted)
+                {
+                    // الفرعُ المخزَّنُ هو الحكمُ لا ما وصلَ في الطلب: اسمُ العميلِ فريدٌ
+                    // في جدولِهِ («Data/AppDbContext.cs») فالصفُّ الواحدُ يُنسَبُ إليهِ
+                    // القفلُ، وغيابُ الصفِّ قفلٌ يتيمٌ (عميلٌ حُذفَ) لا يُعرَفُ مركزُهُ.
+                    var owner = await _context.Clients.AsNoTracking()
+                        .Where(c => c.Username == name)
+                        .Select(c => new { c.Id, c.BranchId })
+                        .FirstOrDefaultAsync();
+                    if (owner == null) return UnattributableUnlocker();
+                    _branches.EnsureVisible(scope, owner.BranchId, "حساب العميل");
+                }
+            }
+
+            var removed = await _guard.UnlockAsync(type, name);
             if (removed == 0)
                 return BadRequest(ApiResponse<string>.Fail("لا قفل مسجّل لهذا الحساب"));
 
             return Ok(ApiResponse<string>.Ok("",
                 type == "user"
-                    ? $"فُكّ قفل حساب الموظف {username.Trim()}"
-                    : $"فُكّ قفل حساب العميل {username.Trim()}"));
+                    ? $"فُكّ قفل حساب الموظف {name}"
+                    : $"فُكّ قفل حساب العميل {name}"));
         }
 
         /// <summary>عدد الصفوف في الجدول وأحدث/أقدم تاريخ — لليطمأن أن السجل يكتب فعلاً.</summary>

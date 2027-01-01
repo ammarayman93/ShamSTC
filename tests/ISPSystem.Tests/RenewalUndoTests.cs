@@ -665,8 +665,11 @@ public sealed class RenewalUndoTests : IAsyncLifetime
     {
         var controller = Path.Combine(RepositoryRoot(), "Controllers", "ClientsController.cs");
         var source = File.ReadAllText(controller);
+        // النافذةُ مقيَسةٌ لا مُخمَّنةٌ: جسمُ المنفذِ 4057 حرفاً بعدَ أن حملَ حارسَ العهدةِ
+        // وشاهدَ السعرِ (كانَ 3.9 ألفاً قبلَ الجولةِ الخامسةِ)، فثمانيةُ آلافٍ تُغطي Methodَ
+        // كلَّهُ وتُبقي القفلَ على «\n        }» — أيُّ منفذٍ آخرَ بعدَهُ لا يدخلُ النطاقُ.
         var undo = Regex.Match(source,
-            @"\[HttpPost\(""[^""]*undo""\)\][\s\S]{0,4000}?\n        \}");
+            @"\[HttpPost\(""[^""]*undo""\)\][\s\S]{0,8000}?\n        \}");
         Assert.True(undo.Success, "لم يُعثرْ على نقطةِ الرجوعِ في متحكمِ العملاءِ.");
         Assert.Contains("ScopedClientAsync(preview.ClientId)", undo.Value, StringComparison.Ordinal);
         Assert.DoesNotContain("ScopedClientAsync(renewalId", undo.Value, StringComparison.Ordinal);

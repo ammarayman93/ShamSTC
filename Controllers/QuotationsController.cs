@@ -96,7 +96,7 @@ namespace ISPSystem.Controllers
             try
             {
                 var invoice = await _service.ConvertToInvoice(id, dto, UserId, _invoices,
-                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
+                    await HttpContext.MayOverrideCustodyAsync(UserId));
                 if (invoice == null)
                     return NotFound(ApiResponse<string>.Fail("عرض السعر غير موجود"));
                 return Ok(ApiResponse<object>.Ok(invoice, $"أُنشئت فاتورة البيع {invoice.InvoiceNumber}"));
@@ -104,7 +104,7 @@ namespace ISPSystem.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 

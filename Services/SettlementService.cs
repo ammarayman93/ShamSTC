@@ -44,6 +44,17 @@ namespace ISPSystem.Services
             _logger = logger;
         }
 
+        /// <summary>
+        /// يدٌ تحملُ رمزَ التجاوزِ الصريحِ، لا اسماً في عمودِ الدورِ. التراجعُ عن سندٍ
+        /// يحرّكُ عكسَ تصفيةٍ في عهدةِ غيرِ الطالبِ، و«اعتمادُ التسوياتِ والتراجعُ عنها»
+        /// («settlements.manage») وعدٌ على السندِ لا وكالةٌ في جيبِ زميلٍ: الرمزُ الثاني
+        /// («cashboxes.custody.override») هو الوكالةُ، يُرى في شاشةِ الأدوارِ ويُسحَبُ منها.
+        /// عامٌّ لأنَّ المتحكِّمَ يسألُهُ قبلَ أن يندُدَ، فيردَّ 403 بالرمزِ المسمّى لا 400
+        /// يظنُّ معها الموظفُ أنَّ المبلغَ الذي كتبَهُ خاطئٌ.
+        /// </summary>
+        public Task<bool> MayOverrideCustodyAsync(int? userId) =>
+            _cash.MayOverrideCustodyAsync(userId);
+
         // ==================== القراءة ====================
 
         /// <summary>
@@ -321,7 +332,8 @@ namespace ISPSystem.Services
             // صندوقٍ ليس له.
             if (from.CustodianUserId != null && !actorIsSupervisor && from.CustodianUserId != userId)
                 throw Rejection.Forbidden($"«{from.Name}» عهدَةُ موظّفٍ آخر — لا تصفيتها إلا لمشرف");
-            _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
+            await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                "صندوق العهدة", userId, actorIsSupervisor);
             if (!from.IsActive) throw Rejection.Conflict($"«{from.Name}» صندوقٌ معطّل");
             if (from.IsMain)
                 throw Rejection.Conflict("الصندوق الرئيسي هو وجهّة التحصيل — لا يُصفّى إلى نفسه");
@@ -330,10 +342,13 @@ namespace ISPSystem.Services
             if (toId == from.Id) throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
             var to = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == toId);
             if (to == null) throw Rejection.BadRequest("صندوق الاستلام غير موجود");
-            _branches.EnsureAssetVisible(scope, to.BranchId, "صندوق الاستلام", to.CustodianUserId);
             if (!to.IsActive) throw Rejection.Conflict($"«{to.Name}» صندوقٌ معطّل");
             if (to.CustodianUserId != null && !actorIsSupervisor && to.CustodianUserId != userId)
                 throw Rejection.Forbidden($"«{to.Name}» عهدَةُ موظّفٍ آخر — لا يُودَع فيها إلا لمشرف");
+            // العهدةُ تُسمَّى قبلَ المركزِ: رسالةُ «ليس ضمن مراكزَكَ» على جيبِ زميلٍ
+            // ترمي بالخطئِ على المحورِ الخطأ، والحاجزُ الذي ردَّ الطالبَ هو العهدةُ.
+            await EnsureBoxSightAsync(scope, to.BranchId, to.CustodianUserId,
+                "صندوق الاستلام", userId, actorIsSupervisor);
 
             // الانتماءُ يُقرأ من الصندوق لا من الطلب: مُقيَّدٌ يختم تصفيةَ مركزٍ في
             // صندوقِ جارٍ يجعل مالَ الجار في دفترِه.
@@ -419,6 +434,10 @@ namespace ISPSystem.Services
         /// تراجعٌ عن تصفية: المالُ يعود إلى صندوق العهدة كما خرج، والقيدُ يُرحَّل مرآةً
         /// بقدرٍ معاكس. تمرّ حتى لو فرغ صندوق الاستلام بعدها — منعُها يعني أن يبقى
         /// الانحراف في الدفتر دائماً، والإلغاءُ قرارٌ لا حركةٌ جديدة.
+        ///
+        /// لا علمَ ناقِلَ هنا عمداً: الوكالةُ تُقرأُ من القرصِ على معرّفِ الطالبِ، فلا
+        /// يستطيعُ ندٌّ أن يمرّرَ «true» بيدهِ ويُنقصَ جيبَ زميلِهِ — البابُ الوحيدُ لهذا
+        /// المسارِ هو «cashboxes.custody.override» المكتوبُ في شاشةِ الأدوارِ.
         /// </summary>
         public async Task<SettlementDto> UndoAsync(int id, string reason, int? userId, string username)
         {
@@ -433,8 +452,10 @@ namespace ISPSystem.Services
             var from = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.FromCashBoxId);
             var to = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.ToCashBoxId);
             if (from == null || to == null) throw Rejection.Conflict("أحد صندوقَي التصفية غير موجود");
-            _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
-            _branches.EnsureAssetVisible(scope, to.BranchId, "صندوق الاستلام", to.CustodianUserId);
+            await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                "صندوق العهدة", userId);
+            await EnsureBoxSightAsync(scope, to.BranchId, to.CustodianUserId,
+                "صندوق الاستلام", userId);
             if (!IsSupervisorScope(scope))
                 _branches.EnsureVisible(scope, s.BranchId, "المركز");
 
@@ -447,7 +468,7 @@ namespace ISPSystem.Services
             {
                 (_, _, inTrx) = await _cash.TransferPairAsync(to.Id, from.Id, s.Amount, "Settlement",
                     s.Id, $"تراجع عن تصفية {s.Number}" + (why.Length == 0 ? "" : $": {why}"),
-                    userId, requireFunds: false, actorIsSupervisor: true);
+                    userId, requireFunds: false, actorIsSupervisor: await MayOverrideCustodyAsync(userId));
 
                 s.Status = "Reverted";
                 s.UndoneAt = DateTime.Now;
@@ -488,7 +509,8 @@ namespace ISPSystem.Services
                 throw Rejection.BadRequest("طلب تفريغ العهدة خاصٌّ بصناديق عهدة الموظفين — تصفية المركز تمرّ من التصفية المباشرة");
             if (!actorIsSupervisor && from.CustodianUserId != userId)
                 throw Rejection.Forbidden($"«{from.Name}» عهدَةُ موظّفٍ آخر — لا يُطلب تفريغها إلا حاملُها أو مشرف");
-            _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
+            await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                "صندوق العهدة", userId, actorIsSupervisor);
             if (!from.IsActive) throw Rejection.Conflict($"«{from.Name}» صندوقٌ معطّل");
             if (from.IsMain)
                 throw Rejection.Conflict("الصندوق الرئيسي هو وجهة التحصيل — لا يُفرَّغ إلى نفسه");
@@ -592,8 +614,10 @@ namespace ISPSystem.Services
                 var to = await _context.CashBoxes.FirstOrDefaultAsync(b => b.Id == s.ToCashBoxId);
                 if (from == null || to == null)
                     throw Rejection.Conflict("أحد صندوقَي التفريغ غير موجود");
-                _branches.EnsureAssetVisible(scope, from.BranchId, "صندوق العهدة", from.CustodianUserId);
-                _branches.EnsureAssetVisible(scope, to.BranchId, "صندوق الاستلام", to.CustodianUserId);
+                await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                    "صندوق العهدة", userId, actorIsSupervisor);
+                await EnsureBoxSightAsync(scope, to.BranchId, to.CustodianUserId,
+                    "صندوق الاستلام", userId, actorIsSupervisor);
                 if (s.BranchId != null && !IsSupervisorScope(scope))
                     _branches.EnsureVisible(scope, s.BranchId, "المركز");
 
@@ -602,7 +626,7 @@ namespace ISPSystem.Services
                 var approvalNote = (dto.Notes ?? "").Trim();
 
                 var result = await _cash.HandoverPairAsync(from.Id, to.Id, counted, s.Id,
-                    $"سند {s.Number}", userId, actorIsSupervisor: true,
+                    $"سند {s.Number}", userId, actorIsSupervisor: actorIsSupervisor,
                     handoverAmount: s.Amount > 0m ? s.Amount : (decimal?)null);
 
                 var book = result.BookAmount;
@@ -691,7 +715,8 @@ namespace ISPSystem.Services
             if (box.CustodianUserId == null)
                 throw Rejection.Conflict("السلفة/العهدة الإضافية تُسجَّل على صندوق عهدة موظّف فقط");
             if (!box.IsActive) throw Rejection.Conflict($"«{box.Name}» صندوقٌ معطّل");
-            _branches.EnsureAssetVisible(scope, box.BranchId, "صندوق العهدة", box.CustodianUserId);
+            await EnsureBoxSightAsync(scope, box.BranchId, box.CustodianUserId,
+                "صندوق العهدة", userId, actorIsSupervisor);
 
             var receivable = await _context.Accounts.FirstOrDefaultAsync(a => a.Code == "1402");
             if (receivable == null || !receivable.IsActive)
@@ -700,7 +725,7 @@ namespace ISPSystem.Services
             var trx = await _cash.SettleReferenceAsync(
                 box.Id, "In", amount, box.Currency, box.Currency, receivable.Id,
                 "CustodyAdvance", null, Truncate($"سلفة/عهدة إضافية — {note}", 240), userId,
-                actorIsSupervisor: true);
+                actorIsSupervisor: actorIsSupervisor);
 
             return new CustodyAdvanceResultDto
             {
@@ -726,7 +751,7 @@ namespace ISPSystem.Services
                 await _cash.ReverseHandoverAsync(from.Id, to.Id, handed, counted,
                     s.ShortageAmount, s.SurplusAmount, s.Id,
                     $"تراجع عن سند {s.Number}" + (why.Length == 0 ? "" : $": {why}"),
-                    userId, actorIsSupervisor: true);
+                    userId, actorIsSupervisor: await MayOverrideCustodyAsync(userId));
 
                 s.Status = "Reverted";
                 s.UndoneAt = DateTime.Now;
@@ -747,6 +772,19 @@ namespace ISPSystem.Services
         }
 
         // ==================== أدوات داخلية ====================
+
+        /// <summary>
+        /// سؤالُ الرؤيةِ في مسارِ التصفيةِ يُجابُ من الرمزِ الذي تُجابُ منهُ اليدُ
+        /// («cashboxes.custody.override»)، لا من لقبٍ في عمودِ الوظيفةِ: من يملكُ أن يفرّغَ
+        /// جيبَ زميلِهِ لا يُغلَقُ الصندوقُ في وجهِهِ برسالةٍ تسمّي المركزَ والسببُ العهدةُ،
+        /// ومن نُزِعَ عنهُ الرمزُ رُدَّ بالسؤالينِ معاً.
+        /// </summary>
+        private async Task EnsureBoxSightAsync(BranchScope scope, int? branchId, int? custodianId,
+            string what, int? userId, bool custodyAuthorized = false)
+        {
+            var opens = custodyAuthorized || await MayOverrideCustodyAsync(userId);
+            _branches.EnsureAssetVisible(scope, branchId, what, custodianId, opens);
+        }
 
         /// <summary>المدير والمحاسب (أو سياق نظامي بلا هوية) مشرفون يرون كل العهد.</summary>
         private static bool IsSupervisorScope(BranchScope scope) =>

@@ -54,7 +54,7 @@ namespace ISPSystem.Controllers
             try
             {
                 var inv = await _service.Create(dto, UserId,
-                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
+                    await HttpContext.MayOverrideCustodyAsync(UserId));
                 return Ok(ApiResponse<object>.Ok(inv, "تم حفظ فاتورة المبيعات"));
             }
             // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود
@@ -62,7 +62,7 @@ namespace ISPSystem.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 
@@ -84,7 +84,9 @@ namespace ISPSystem.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                // والنقضُ الذي يرفضُهُ جيبُ العهدةِ 403 لا 400: إعادةُ الإرسالِ لن تفتحَ
+                // عهدَةَ زميلٍ، والمالُ بقيَ حيثُ كانَ بلا أثرٍ جزئيٍّ.
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
     }

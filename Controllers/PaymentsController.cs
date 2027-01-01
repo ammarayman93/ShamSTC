@@ -56,16 +56,16 @@ namespace ISPSystem.backend.Controllers
                     referenceNumber: dto.ReferenceNumber,
                     settlementCurrency: dto.SettlementCurrency,
                     settlementRate: dto.SettlementRate,
-                    actorIsSupervisor: User.IsInRole("Admin") || User.IsInRole("Accountant"));
+                    actorIsSupervisor: await HttpContext.MayOverrideCustodyAsync(UserId));
 
                 return Ok(ApiResponse<object>.Ok(payment, ReceiptMessage(payment)));
             }
             // رفض النطاق 403 لا خطأ إدخال 400: «العميل ليس في مراكزك» قرار صلاحية،
-            // واللوحة تعرضه كحجبٍ لا كحقلٍ أحمر.
+            // واللوحة تعرضه كحجبٍ لا كحقلٍ أحمر. وكذلك عهدَةُ الزميلِ وسعرُ لا سجلَّ له.
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 

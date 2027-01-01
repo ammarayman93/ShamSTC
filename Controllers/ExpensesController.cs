@@ -105,13 +105,19 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        // كانتِ القائمةُ النصيَّةُ «Admin,Accountant,Employee» تسمِّي يديِ التسجيلِ، بينما
+        // الرمزُ «expenses.create» يُغلِقُ «/financial/expense» — البابَ الذي تقرَعُهُ صفحةُ
+        // الماليةِ فعلًا: مسارَانِ إلى فعلٍ ماليٍّ واحدٍ، أحدهما يُغلَقُ من شاشةِ الأدوارِ
+        // والآخرُ لا يُغلَقُ إلا بتعديلِ الشيفرةِ. الحارسُ رمزٌ الآنَ، ولا منحَ جديدًا: لا
+        // شاشةَ تقرَعُ هذا المسارَ، فاليدُ الثالثةُ كانتْ نصًّا لا عملًا (القياسُ في
+        // «ExpenseWriteDoorDbTests»)، والسجلُّ في «RoleListRatchetTests» يسمِّي العقدَ الجديدَ.
+        [HasPermission("expenses.create")]
         public async Task<IActionResult> Add([FromBody] CreateExpenseDto dto)
         {
             try
             {
                 var expense = await _expenses.Create(dto, UserId,
-                    User.IsInRole("Admin") || User.IsInRole("Accountant"));
+                    await HttpContext.MayOverrideCustodyAsync(UserId));
                 return Ok(ApiResponse<object>.Ok(expense, "تم تسجيل المصروف وخصمه من الصندوق"));
             }
             // رفض النطاق 403 لا خطأ إدخال: إعادة رفعه تصل بالرسالة العربية وبالكود
@@ -119,7 +125,9 @@ namespace ISPSystem.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                // وعهدَةُ الزميلِ 403 كذلكَ وسعرٌ لا سجلَّ لهُ 409: لا يُعادُ إرسالُ
+                // سندٍ ظنَّاً أنَّ المبلغَ هو المخطئُ.
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 

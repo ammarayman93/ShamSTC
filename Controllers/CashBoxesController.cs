@@ -32,9 +32,11 @@ namespace ISPSystem.Controllers
             }
         }
 
-        // الحركةُ اليدوية والتحويل هنا مقفولان على الإدارة والمحاسبة، فمن يمرّ منهما
-        // مشرفٌ على العُهد: يحرّك في عهدةِ غيره بصفته لا بادّعاءٍ في الطلب.
-        private bool IsSupervisor => User.IsInRole("Admin") || User.IsInRole("Accountant");
+        // الحركةُ اليدوية والتحويل هنا مقفولان على من تحملُ يدُهُ الوكالةَ على العُهد:
+        // رمزٌ في شاشةِ الأدوارِ لا اسمٌ في عمودِ الدورِ، فالوظيفَةُ لا تُحرّكُ جيبَ غيرِها.
+        // والخدمةُ تسألُ الرمزَ نفسَهُ عندَ التنفيذِ، فلا يُفتحَ بابٌ ويُغلقَ درجٌ.
+        private Task<bool> MayOverrideCustodyAsync() =>
+            HttpContext.MayOverrideCustodyAsync(CurrentUserId);
 
         [HttpGet]
         public async Task<IActionResult> GetAll()
@@ -188,7 +190,8 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                var trx = await _service.ManualMovement(dto, CurrentUserId, IsSupervisor);
+                var trx = await _service.ManualMovement(dto, CurrentUserId,
+                    await MayOverrideCustodyAsync());
 
                 // trx.CashBox.Transactions يرجع لنفس الكائن — تسلسل الكيان هنا يُسقط
                 // استجابة 500 بعد أن تكون الحركة قد حُفظت فعلياً في الصندوق.
@@ -215,7 +218,9 @@ namespace ISPSystem.Controllers
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                // رفضُ العهدةِ 403 ورفضُ المركزِ 403 وسعرٌ بلا سجلٍّ 409: تسويتُها في 400
+                // تجعلُ الموظفَ يُعيدُ المحاولةَ على قرارٍ صلاحيٍّ لن ينجحَ بالمحاولةِ.
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 
@@ -226,13 +231,13 @@ namespace ISPSystem.Controllers
         {
             try
             {
-                await _service.Transfer(dto, CurrentUserId, IsSupervisor);
+                await _service.Transfer(dto, CurrentUserId, await MayOverrideCustodyAsync());
                 return Ok(ApiResponse<string>.Ok("تم التحويل بنجاح"));
             }
             catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
     }
