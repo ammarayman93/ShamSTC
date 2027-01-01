@@ -8,6 +8,28 @@
 
 **Status (2027-01-01):** superseded as a grant, kept as a record. The owner's standing word on this work is «لا Push ولا Merge ولا Deploy» (engineering-delivery/CLOSURE-REPORT-20270101.md §9). Nothing in this repo has been pushed, merged or deployed by the closing session; `prod_ip_hits=0` in `qa/logs/env-evidence-final-20270101-0436.txt`.
 
+**Status (2027-01-01 19:10, receipt round — the word above is no longer the last one):** the closing
+session's blanket ban was written while its own tree was still uncommitted. The owner then issued a
+written receipt-and-delivery mandate for this repository — inspect, protect, integrate, close the open
+items, re-run the gates, then commit / push / merge / deploy and deliver a closure report — which
+supersedes that ban **for this round and this round only**. Two of its clauses outrank any green
+result: no grant is widened to make a test pass, and no money-axis behaviour changes without a measured
+effect; and on a genuine data risk or an undecidable conflict the agent stops at the danger point and
+documents it instead of choosing.
+
+State measured at 19:10:54 on this tree:
+- HEAD `c09e00d`, branch `feat/goods-history-reconciliation-20261229`, no upstream configured.
+- Three local commits carry the paging axis that §١٤ of the handoff report found only on disk:
+  `97b6b7a` (32 files, +732/−39), `88ec064` (CHANGELOG.md, +161/0), `c09e00d` (handoff report, +386/−1).
+- The paging family is green **on the committed tree**: `qa/logs/pg494-c09e00d-20270101-190000.trx`
+  → `62 total, 62 passed, 0 failed, 0 notExecuted` (`PagingHelperTests` 42, `PagingCeilingDbTests` 20);
+  zero skipped is also the proof that the isolated plate on `127.0.0.1:3316` answered, since
+  `[MySqlFact]` self-skips when `SHAMSTC_TEST_MYSQL` is absent.
+- `git status --porcelain` → 12 paths, every one untracked and owned by the parallel session
+  (`qa/_*` × 11 and `qa/backups/`); no tracked file differs from HEAD, so the tree tested is the tree committed.
+- Not pushed, not merged, not deployed **as of this measurement**. `engineering-delivery/FINAL-PROJECT-COMPLETION-REPORT.md`
+  is where the push, merge and deploy results get recorded, each with its own output.
+
 ## Verified Capabilities
 Historical reachability checks, not standing grants. Every one of them requires a fresh owner
 ruling per session; the closing session of 2027-01-01 executed none of them.
@@ -124,7 +146,13 @@ Evidence, measured on the tree documented here:
 Left open with a named reason: an unknown `branchId` on the **admin** path still returns 500,
 because `ApplyBranchAsync` throws an untagged exception (`Services/UserService.cs:252`). That is a
 defect, not a door, and tagging it touches every throw in the service rather than this endpoint.
-Nothing in this item is committed, pushed, merged or deployed.
+
+**Correction (2027-01-01):** this line used to read «Nothing in this item is committed, pushed, merged
+or deployed.» The first word was false by the time it was signed. Re-measured on HEAD `c09e00d`:
+`git grep -n "MovesBranchAxis" HEAD -- Controllers/UsersController.cs` → `:64` and `:191`, i.e. the
+guard and its call site are both in history, and `git status --porcelain` lists no modified tracked
+path, so nothing this item describes differs from HEAD. What remains true is the second half: not
+pushed, not merged, not deployed.
 
 ## Manual unlock door: the scope was read from the ambient context (#473)
 
@@ -414,4 +442,43 @@ endpoint under `ledger.import.undo` returning the count and the references a `co
 delete; (2) refuse a *new* batch name that begins with an existing batch name plus `-`; (3) store the
 batch id on the entry. The gate written in this item proves the two-batch case with two names that
 cannot nest — which is exactly why the remaining gap needs its own decision.
-Nothing in these four items is committed, pushed, merged or deployed.
+
+**Correction (2027-01-01), and the ruling that closes #476:** the sentence that ended this file —
+«Nothing in these four items is committed, pushed, merged or deployed.» — was false in its first
+word when the tree was signed. All four items are in HEAD `c09e00d` and their cited line numbers
+still measure: `git grep -n '"ledger.import.undo"' HEAD -- Controllers/LedgerImportController.cs` →
+`:99`; `git grep -n 'Roles = "Admin,Accountant"' HEAD -- Controllers/MaterialsController.cs
+Controllers/ProductsController.cs Controllers/ResellersController.cs` → `Materials:139`,
+`Materials:183`, `Products:68`, `Resellers:14`. Push, merge and deploy remain unexecuted as of the
+19:10 measurement above.
+
+#476 is closed as **adjudicated, not converted**. Re-measured on this tree with the same method as
+`RoleListRatchetTests`: 75 literal role lists in 38 controller files, 13 of them double-guarded
+alongside a `[HasPermission]`, catalog 104 codes of which 19 carry no template grant. For each of the
+13 wider doors, the codes whose holders already equal the door's list — `holders(code) ∪ Admin ==
+recorded list`, computed from `DesiredRoleGrants()` — are semantically unrelated to the work behind
+the door:
+
+| Door | Recorded list | Codes with exact parity today |
+|---|---|---|
+| `Sales/Sell` | Admin,Accountant,SalesPerson,Employee | none |
+| `SalesInvoices/Create`, `Purchases/Create`, `PurchaseInvoices/Create`, `Materials/Create`, `Products/Create` | Admin,Accountant,Employee | `quotations.manage`, `stock.movements`, `stock.transfer`, `stock.view`, `warehouses.view` |
+| `Materials/Update`, `Materials/PosImport`, `Products/Update`, `ResellersController` (class) | Admin,Accountant | 42 money/HR codes, e.g. `invoices.create`, `sales.manage`, `cashboxes.manage` |
+| `Clients/UpdateSubscriptionDates`, `Clients/BulkAssignBranch` | Admin,Employee | `clients.create`, `radius.boost` |
+| `SubscriberOverviewController` (class, read) | Admin,Employee,Support,Technician | none |
+
+Reusing any of those codes would hand the door to every future holder of an unrelated permission —
+a widening written into the catalog, which the mandate forbids. Minting a door-named code instead
+(`materials.update`, `products.update`, `resellers.manage`, `subscriber.overview.view`, …) is the
+correct shape and the precedent exists (19 zero-grant codes, used for the ledger import), but its
+parity is provable only against the **seed**, not against production: `PUT /api/permissions/roles/{role}`
+rewrites a whole `RolePermissions` row set from the screen, so a live template may already differ
+from `DesiredRoleGrants()`, and a door converted to a code that the live template lacks closes on a
+hand that works today. `EffectiveCodesAsync` (`Services/PermissionService.cs:103-142`) is template
+*union* per-user overrides, so a stale template — not an override — is the failure mode. The
+read-only production survey that would settle it is run by the owner's hand, not from this session.
+
+Until that survey answers, the doors stay name-lists, and that is not an unguarded state:
+`RoleListRatchetTests` pins their count per file in both directions, pins the set of legal shapes by
+membership rather than by size, and the conversion ledger refuses any door that enters without its own
+recorded hands. A silent widening of these 13 fails the build, not the review.
