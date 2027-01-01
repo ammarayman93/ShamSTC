@@ -258,7 +258,10 @@ namespace ISPSystem.Controllers
             {
                 // لا صندوقَ مطلقاً: المسيرُ يُدفع من صندوق عمله، ومن يريد «الدفع بالسوري»
                 // يختار صندوق الليرة ويُرفق سعرَ اللحظة.
-                var run = await _hr.PayRunAsync(id, dto, UserId ?? 0, actorIsSupervisor: true);
+                // واليدُ التي تملكُ جيبَ غيرِها رمزٌ لا «true»: «hr.payroll.pay» بابُ
+                // الصرفِ، أما الوكالةُ في عُهَدِ الموظفينَ فرمزٌ تسمّيهِ شاشةُ الأدوارِ.
+                var run = await _hr.PayRunAsync(id, dto, UserId ?? 0,
+                    actorIsSupervisor: await HttpContext.MayOverrideCustodyAsync(UserId));
                 return Ok(ApiResponse<object>.Ok(new
                 {
                     run.Id,
@@ -276,9 +279,12 @@ namespace ISPSystem.Controllers
                     run.CashBoxId
                 }, "تم صرف الرواتب وتسجيلها في الصندوق والدفتر العام"));
             }
+            // رفضُ النطاقِ قرارٌ لا عطلٌ: يُترَكُ للموسِطةِ رمزُ 403، فالشاشةُ تُسمّي
+            // المانعَ بدلَ أن ترمِيَ نصَّ القاعدةِ أمامَ الموظفِ.
+            catch (BranchScopeException) { throw; }
             catch (Exception ex)
             {
-                return BadRequest(ApiResponse<string>.Fail(ex.Message));
+                return StatusCode(Rejection.StatusOf(ex) ?? 400, ApiResponse<string>.Fail(ex.Message));
             }
         }
 

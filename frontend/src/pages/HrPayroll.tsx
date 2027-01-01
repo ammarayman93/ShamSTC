@@ -19,7 +19,7 @@ import {
     ADJUSTMENT_CATEGORIES, MONTHS_AR, RUN_STATUS, adjustmentLabel, apiError, fmtDateTime, fmtDay,
     fmtNum, runStatusLabel, todayIso,
 } from '../services/hrMeta';
-import { SETTLEMENT_CHOICES, currencyLabel, currencySymbol, boxCurrency, isForeign, priced, useLatestRate } from '../services/money';
+import { SETTLEMENT_CHOICES, currencyLabel, currencySymbol, boxCurrency, isForeign, priced, useLatestRate, useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT } from '../services/money';
 import { ConfirmDialog } from './HrEmployees';
 import InlineError from '../components/InlineError';
 
@@ -94,6 +94,9 @@ export default function HrPayroll() {
     const paySettleCur = selectedPayBox ? boxCurrency(selectedPayBox) : paySettlementCurrency;
     const { rate: settleRate } = useLatestRate(paySettleCur);
     const { rate: payDocRate } = useLatestRate(payCurrency);
+    // راتبٌ بالدولار يُدفَعُ من جيبٍ بالليرة بسعرِ الدفترِ، لا بسعرٍ يكتبُهُ من يضغطُ
+    // «صرف»: المستطيلُ للعرضِ إلا بيدٍ تسمّي رمزَ التسعيرِ.
+    const maySetRate = useRateAuthority();
     const [confirm, setConfirm] = useState<{ title: string; message: string; runId: number; action: 'approve' | 'cancel' } | null>(null);
 
     // ===== الإضافات والخصومات =====
@@ -870,9 +873,12 @@ export default function HrPayroll() {
                                 <Grid item xs={6}>
                                     <TextField fullWidth size="small" type="number"
                                         label={`سعر ${currencySymbol(payCurrency)} في الدفتر`} value={payExchangeRate}
+                                        disabled={!maySetRate}
                                         onChange={(e) => setPayExchangeRate(e.target.value)}
                                         placeholder={payDocRate ? String(payDocRate) : ''}
-                                        helperText={payDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظة الصرف' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض الصرف'} />
+                                        helperText={maySetRate
+                                          ? (payDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظة الصرف' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض الصرف')
+                                          : (payDocRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
                                 </Grid>
                             </Grid>
                         )}
@@ -894,9 +900,12 @@ export default function HrPayroll() {
                                     {isForeign(paySettleCur) && (
                                         <Grid item xs={6}>
                                             <TextField fullWidth size="small" type="number" label="سعر التسوية" value={paySettlementRate}
+                                                disabled={!maySetRate}
                                                 onChange={(e) => setPaySettlementRate(e.target.value)}
                                                 placeholder={settleRate ? String(settleRate) : ''}
-                                                helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                                                helperText={maySetRate
+                                                  ? (settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل')
+                                                  : (settleRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
                                         </Grid>
                                     )}
                                 </Grid>

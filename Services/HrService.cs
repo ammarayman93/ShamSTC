@@ -986,9 +986,16 @@ namespace ISPSystem.Services
                 .FirstOrDefaultAsync(r => r.Id == id);
 
             if (run == null) throw new Exception("المسير غير موجود");
-            if (run.Status == "Paid") throw new Exception("هذا المسير مدفوع مسبقاً");
-            if (run.Status == "Cancelled") throw new Exception("مسير ملغى لا يُصرف");
-            if (run.Items == null || run.Items.Count == 0) throw new Exception("المسير فارغ");
+            if (run.Status == "Paid") throw Rejection.Conflict("هذا المسير مدفوع مسبقاً");
+            if (run.Status == "Cancelled") throw Rejection.Conflict("مسير ملغى لا يُصرف");
+            // الاعتمادُ شرطٌ لا زينةٌ: الشاشةُ لا تعرضُ زرَّ الصرفِ إلا على مسيرٍ
+            // «Approved»، فمن أرسلَ الطلبَ بيدِهِ كان يصرفُ مسوّدةً لم يقرأها أحدٌ —
+            // «hr.payroll.pay» إذنٌ بالمالِ، و«hr.payroll.manage» إذنٌ بالرقمِ، ولا
+            // يجمعُهُما سطرٌ واحدٌ في الدفترِ.
+            if (run.Status != "Approved")
+                throw Rejection.Conflict(
+                    $"لا يُصرفُ مسيرٌ حالَتُهُ «{StatusLabel(run.Status)}» — اعتمدْهُ أولاً من شاشةِ الرواتبِ");
+            if (run.Items == null || run.Items.Count == 0) throw Rejection.Conflict("المسير فارغ");
 
             var currency = SalaryPricing.Effective(run.Currency);
             var askedSettlement = string.IsNullOrWhiteSpace(dto?.SettlementCurrency)
@@ -1029,6 +1036,20 @@ namespace ISPSystem.Services
             var paidAt = DateTime.Now;
 
             using var tx = await _context.Database.BeginTransactionAsync();
+
+            // القفلُ ثمَّ إعادةُ القراءةِ على ما كتبَهُ صاحبُ المعاملةِ السابقة: صرْفانِ
+            // متزامنانِ قرآ «Approved» قبلَ أن يُكتبَ أيُّهما، فأنزلا حركةً لكلِّ موظفٍ
+            // مرّتينِ من الصندوقِ نفسِهِ. الذمّةُ تُدفَعُ مرّةً أو لا تُدفَع — والحالةُ
+            // تُعادُ قراءتُها بعدَ القفلِ لا قبلَهُ.
+            await _context.PayrollRuns
+                .FromSqlInterpolated($"SELECT * FROM `PayrollRuns` WHERE `Id` = {id} LIMIT 1 FOR UPDATE")
+                .FirstOrDefaultAsync();
+            await _context.Entry(run).ReloadAsync();
+            if (run.Status == "Paid")
+                throw Rejection.Conflict("سبقتْ يدٌ أخرى إلى صرفِ هذا المسير في اللحظةِ نفسِها — الثاني لم يُدفَع");
+            if (run.Status != "Approved")
+                throw Rejection.Conflict(
+                    $"لا يُصرفُ مسيرٌ حالَتُهُ «{StatusLabel(run.Status)}» — اعتمدْهُ أولاً من شاشةِ الرواتبِ");
 
             foreach (var item in run.Items.Where(i => i.Net > 0).OrderBy(i => i.EmployeeId))
             {
