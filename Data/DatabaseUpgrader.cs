@@ -2987,6 +2987,43 @@ namespace ISPSystem.Data
                     Exec("ALTER TABLE Payments DROP INDEX IX_Payments_InvoiceId");
                 }
 
+                // رقمُ الفاتورةِ يُقرأُ ويُطبعُ ويُتحصَّلُ به: تكرارُهُ يجعلُ دفعةً واحدةً
+                // تُنسَبُ لفاتورتينِ في التقريرِ نفسِه. NextNumberُ يحرسُ نفسَهُ بالقراءةِ
+                // قبلَ الكتابةِ لا بالمخزنِ، فسطرانِ متزامنانِ يحملانِ الرقمَ نفسَه. العدُّ
+                // أولاً كما في UX_Payments_InvoiceId، والفراغُ («») يُعَدُّ تكراراً لأنَّ
+                // MySQL يستثني NULLَ وحدَهُ من الفهرسِ الفريدِ — فلا يُبنى فهرسٌ على دفترٍ
+                // فيه رقمٌ فارغٌ مرتينِ، بل يُسجَّلُ العطلُ ويُصحَّحُ يدويّاً. القاعدةُ التي
+                // ورثت أرقاماً مكرَّرةً تبقى بلا فهرسٍ ولا يقفُ الإقلاعُ على دفترٍ.
+                // والعمودُ في القاعدةِ القديمةِ longtext لا varchar، فيرفضُ MySQL مفتاحاً
+                // عليهِ بلا طولٍ (الخطأُ 1170): العبارةُ تُسجَّلُ في قائمةِ الإخفاقِ والفهرسُ
+                // لا يُبنى — وهذا عينُهُ ما احتَرَسَهُ «CreateIndex» من قبلُ. الطولُ مُشترَكٌ
+                // بين العدِّ والبناءِ لا مفروضٌ فيهما، لأنَّ الفهرسَ المبدوءَ بقطعةٍ يفرِّقُ
+                // على القطعةِ: لو عادَ العدُّ إلى القيمةِ كلِّها لمرَّ رقمٌ يشاركُ غيرَهُ
+                // بادئتَهُ ثمَّ ردَّ CREATE بالخطأِ 1062 لا بالرسالةِ العربيةِ.
+                if (TableExists("Invoices") && !IndexExists("Invoices", "UX_Invoices_InvoiceNumber"))
+                {
+                    const int invoiceKeyPrefix = 64;
+                    var numberKey = IsLongText("Invoices", "InvoiceNumber")
+                        ? $"LEFT(InvoiceNumber, {invoiceKeyPrefix})"
+                        : "InvoiceNumber";
+                    cmd.CommandText = $@"SELECT COUNT(*) FROM (
+                        SELECT {numberKey} AS k FROM Invoices WHERE InvoiceNumber IS NOT NULL
+                        GROUP BY k HAVING COUNT(*) > 1) AS dups";
+                    cmd.Parameters.Clear();
+                    var invoiceNumberDups = Convert.ToInt32(cmd.ExecuteScalar());
+                    if (invoiceNumberDups == 0)
+                    {
+                        Exec($"CREATE UNIQUE INDEX UX_Invoices_InvoiceNumber ON Invoices " +
+                             $"({Indexed("Invoices", "InvoiceNumber", invoiceKeyPrefix)})");
+                    }
+                    else
+                    {
+                        Fail("CREATE UNIQUE INDEX UX_Invoices_InvoiceNumber skipped",
+                            new InvalidOperationException(
+                                $"{invoiceNumberDups} رقمُ فاتورةٍ مكرَّرٌ في Invoices — الفهرسُ الفريدُ مؤجَّلٌ حتى تُصحَّحَ الدفاتر"));
+                    }
+                }
+
                 // ===== دقة أعمدة المال =====
                 // EF يبني أي decimalٍ بلا طولٍ محددٍ على DECIMAL(65,30): تسعةٌ وعشرون بايتاً
                 // للقيمة الواحدة، و«1200.0000000000000000000000000000» في كل CSV، ونصفُ سطرٍ

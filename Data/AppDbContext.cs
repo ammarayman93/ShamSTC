@@ -615,6 +615,24 @@ namespace ISPSystem.Data
             modelBuilder.Entity<Invoice>().Property(p => p.Tax).HasPrecision(18, 2);
             modelBuilder.Entity<Invoice>().Property(p => p.Discount).HasPrecision(18, 2);
             modelBuilder.Entity<Invoice>().Property(p => p.Total).HasPrecision(18, 2);
+            // رقمُ الفاتورةِ هو مفتاحُها على الورقةِ وفي فمِ الموظفِ، والناسخُ وحدَهُ
+            // (InvoiceService.NextNumber) يعملُ «اقرأْ العدَّ ثم زِدْ» في الذاكرةِ: سطرانِ
+            // في الجزءِ نفسِهِ من الثانيةِ — تجديدٌ من شاشةٍ ومؤقّتُ BillingAutomationJobُ
+            // خلفَهُ — يقرآنِ العددَ نفسَهُ ويخرجانِ برقمٍ واحدٍ لفاتورتينِ، فلا يُكشفُ إلا
+            // حين تُدفَعُ إحداهما فتُغلقُ الأخرى. الأختانِ الحديثتانِ مُعلَّقتا الرقمِ من
+            // قبلُ، وهذا يُعلَّقُ مثلَهما. NULL يتكرّرُ بلا حدٍّ في فهرسِ MySQL الفريدِ
+            // فسطورُ ما قبلَ الوسمِ لا تُقصى، والقاعدةُ القائمةُ تُفحَصُ في DatabaseUpgrader.
+            // والاسمُ مسمّىً كاسمِ الترقيةِ لا مُولَّداً: لو تُرِكَ الافتراضيُّ (IX_…) لَرأى
+            // المرقّعُ الفهرسَ غائباً فبنى UX_… فوقَ العمودِ نفسِهِ، ففهرسانِ متكرّرانِ
+            // يُعادُ ترتيبُهُما مع كلِّ فاتورةٍ — كما سُمِّيَ UX_UsageHourly من قبلُ.
+            // والطولُ مسمّىً لأنَّ القاعدةَ القديمةَ تحملُ العمودَ longtext (قيسَ سؤالُ
+            // information_schema على لقطةِ المخططِ 2026-12-31): مفتاحٌ فريدٌ بلا طولٍ على
+            // عمودٍ طويلٍ يردُّهُ MySQL برقمِ 1170 فلا يُبنى الفهرسُ ولا يسألُهُ أحدٌ، والعددُ
+            // هنا هو عددُ المرقّعِ نفسِهِ لأنَّ مفتاحينِ مختلفينِ على عمودٍ واحدٍ فهرسانِ
+            // يُدفَعُ ترتيبُهُما مع كلِّ فاتورةٍ.
+            modelBuilder.Entity<Invoice>().HasIndex(i => i.InvoiceNumber).IsUnique()
+                .HasDatabaseName("UX_Invoices_InvoiceNumber")
+                .HasPrefixLength(64);
             modelBuilder.Entity<InvoiceItem>().Property(p => p.Price).HasPrecision(18, 2);
             modelBuilder.Entity<Payment>().Property(p => p.Amount).HasPrecision(18, 2);
             // دفعةٌ واحدة للفاتورةِ الواحدة: فهرس FK التلقائيُّ كان غيرَ فريد فيمرُّ
