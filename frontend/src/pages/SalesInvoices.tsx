@@ -10,7 +10,7 @@ import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import BarcodeScanner from '../components/BarcodeScanner';
 import DeleteReasonDialog, { type DeletionTarget } from '../components/DeleteReasonDialog';
-import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate } from '../services/money';
+import { CURRENCIES, CHANNELS, settleChoices, currencySymbol, boxCurrency, channelLabel, walletTarget, isForeign, amount, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate, useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT } from '../services/money';
 import PriceMirror from '../components/PriceMirror';
 import { printHtml, receiptHtml } from '../services/printing';
 
@@ -67,6 +67,9 @@ export default function SalesInvoices() {
   const selectedBox = cashBoxes.find((b) => String(b.id) === String(form.cashBoxId));
   const settleCur = selectedBox ? boxCurrency(selectedBox) : form.settlementCurrency;
   const { rate: settleRate } = useLatestRate(settleCur);
+  // من لا يملكُ رمزَ التسعيرِ لا يكتبُ سعرًا: المستطيلُ للعرضِ، والقيمةُ تُرسَلُ صفرًا
+  // ليأخذَ الخادمُ سعرَ الدفترِ نفسِهِ الذي تعرضُهُ الشاشةُ.
+  const maySetRate = useRateAuthority();
 
   const load = async () => {
     setLoading(true);
@@ -272,10 +275,12 @@ export default function SalesInvoices() {
         paymentStatus: d.paymentStatus || 'Paid', paidAmount: '',
         cashBoxId: d.cashBoxId ? String(d.cashBoxId) : form.cashBoxId,
         notes: '', currency: d.currency || 'SYP',
-        exchangeRate: d.exchangeRate && d.currency !== 'SYP' ? String(d.exchangeRate) : '',
+        // ومن ينسخُ فاتورةً لا ينسخُ سوقَها: سعرُ الأمسِ رقمٌ في الطلبِ، فمن لا يملكُ
+        // رمزَ التسعيرِ يُترَكُ المستطيلُ فارغًا ليقرَأَ الخادمُ سعرَ الدفترِ يومَ التنفيذِ.
+        exchangeRate: maySetRate && d.exchangeRate && d.currency !== 'SYP' ? String(d.exchangeRate) : '',
         paymentChannel: d.paymentChannel || 'Cash', paymentReference: '',
         settlementCurrency: d.settlementCurrency || 'SYP',
-        settlementRate: d.settlementRate ? String(d.settlementRate) : '',
+        settlementRate: maySetRate && d.settlementRate ? String(d.settlementRate) : '',
       });
       setLines((d.items || []).map((i: any) => ({
         productId: String(i.productId), quantity: String(i.quantity), unitPrice: String(i.unitPrice),
@@ -535,9 +540,12 @@ export default function SalesInvoices() {
                   {isForeign(settleCur) && (
                     <Grid item xs={2}>
                       <TextField fullWidth type="number" label="سعر التسوية" value={form.settlementRate}
+                        disabled={!maySetRate}
                         onChange={(e) => setForm({ ...form, settlementRate: e.target.value })}
                         placeholder={settleRate ? String(settleRate) : ''}
-                        helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                        helperText={maySetRate
+                          ? (settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل')
+                          : (settleRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
                     </Grid>
                   )}
                 </>
@@ -552,9 +560,12 @@ export default function SalesInvoices() {
             {isForeign(form.currency) && (
               <Grid item xs={2}>
                 <TextField fullWidth type="number" label="سعر الصرف" value={form.exchangeRate}
+                  disabled={!maySetRate}
                   onChange={(e) => setForm({ ...form, exchangeRate: e.target.value })}
                   placeholder={latestRate ? String(latestRate) : ''}
-                  helperText={latestRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل — أعدّه'} />
+                  helperText={maySetRate
+                    ? (latestRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل — أعدّه')
+                    : (latestRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
               </Grid>
             )}
             <Grid item xs={isForeign(form.currency) ? 3 : 6}>

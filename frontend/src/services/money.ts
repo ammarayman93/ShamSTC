@@ -4,6 +4,7 @@
 import { useEffect, useState } from 'react';
 import api from './api';
 import { noteRead, noteUnread } from './readState';
+import { useAuth } from '../context/AuthContext';
 
 export const CURRENCIES = [
   { value: 'SYP', label: 'ليرة سورية', symbol: 'ل.س' },
@@ -141,6 +142,26 @@ export function useLatestRate(currency?: string) {
     return () => { alive = false; };
   }, [currency]);
   return { rate, loading };
+}
+
+// سعرُ الدفترِ هو المرجعُ، واليدُ التي تملكُ سعراً خلافَهُ تُسمّى برمزِها لا باسمِ
+// وظيفتِها. المستطيلُ هنا راحةُ عينٍ لا حارسٌ: الحارسُ في «CashBoxService.ResolveRateAsync»،
+// فمن كتبَ سعراً في الطلبِ بلا «cashboxes.rate.override» رُدَّ 403 أو أُخِذَ لهُ سعرُ
+// الدفترِ — والإخفاءُ لا يُغني عن ذلكَ، والشاشةُ تُسمّي الرمزَ حتى لا يظنَّ الموظفُ أنَّ
+// المبلغَ خطأٌ فيعيدُ كتابتَهُ.
+export const RATE_OVERRIDE_CODE = 'cashboxes.rate.override';
+export const BOOKED_RATE_HINT =
+  'يُقبَضُ أو يُدفَعُ بسعرِ الدفترِ، والشاشةُ تعرضُهُ ولا تُحرِّرُهُ — '
+  + 'ولتسعيرٍ خلافَهُ رمزُ «cashboxes.rate.override» بيدِ من يملكُهُ.';
+// والدفترُ فارغٌ حالةٌ غيرُ سعَرٍ لا يرضاهُ الموظفُ: بلا هذهِ الكلمةِ يقفُ المستطيلُ
+// مقفولاً بلا سببٍ، فيظنُّ أنَّ الرقمَ خاطئٌ فيعيدُ كتابتَهُ أو يُلغي المبيعَ.
+export const MISSING_BOOKED_RATE_HINT =
+  'لا سعرَ مسجَّلٌ في الدفترِ لهذا اليومِ — تُطلَبُ تسعيرُهُ من الإدارةِ أولًا، '
+  + 'أو يمرُّ سعرٌ مكتوبٌ بيدِ من يملكُ «cashboxes.rate.override»';
+
+export function useRateAuthority() {
+  const { hasPermission } = useAuth();
+  return hasPermission(RATE_OVERRIDE_CODE);
 }
 
 // صندوقٌ كما يصل من /cash-boxes أو /hr/payroll/cashboxes. بلا currency يعني صندوقاً

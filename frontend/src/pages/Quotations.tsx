@@ -8,7 +8,7 @@ import { Add, Refresh, Delete, Visibility, Autorenew } from '@mui/icons-material
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
-import { CHANNELS, amount, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
+import { CHANNELS, amount, boxCurrency, currencyLabel, currencySymbol, isForeign, priced, settleChoices, useLatestRate, useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT, walletTarget } from '../services/money';
 
 interface Line {
   productId: string;
@@ -115,6 +115,9 @@ export default function Quotations() {
   // الفاتورةُ المولّدة تُقيَّم بسعرِ يومِها: بلا سعرٍ مسجَّل يرفضُ الخادمُ التحويل،
   // فلا مناصَ من أن يُدخله الموظّفُ هنا لا أن يُفاجأ بالرفضِ بعد الضغط.
   const { rate: convertDocRate } = useLatestRate(convertCurrency);
+  // تحويلُ العرضِ فاتورةً يقبلُ سعراً من الطلبِ، والحارسُ في الخادمِ يأباهُ إلا على يدٍ
+  // تملكُ الرمزَ — فالمستطيلُ للعرضِ إلا ليدٍ تملكُهُ، فلا رقمٌ على الشاشةِ يُفاجَأُ بهِ الدفترُ.
+  const maySetRate = useRateAuthority();
   // الجيبُ يسيرُ خلف الصندوق: بلاهُ التسويةُ عملةُ العرض كما يقرّرُها الخادم، ومن
   // سمّى صندوقاً فقد سمّى جيبَه — فلا يُعرضُ عليه ما يخالفُه فيُرفضَ بعد الضغط.
   const convertSettleCur = convertBox
@@ -531,9 +534,12 @@ export default function Quotations() {
               <Grid item xs={12}>
                 <TextField fullWidth type="number" label={`سعر ${currencySymbol(convertCurrency)} يومَ التحويل`}
                   value={convert.exchangeRate}
+                  disabled={!maySetRate}
                   onChange={(e) => setConvert({ ...convert, exchangeRate: e.target.value })}
                   placeholder={convertDocRate ? String(convertDocRate) : ''}
-                  helperText={convertDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظةَ التحويل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التحويل'} />
+                  helperText={maySetRate
+                    ? (convertDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظةَ التحويل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التحويل')
+                    : (convertDocRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
               </Grid>
             )}
             {convertClash && (

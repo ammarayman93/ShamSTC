@@ -253,6 +253,10 @@ public class MultiCurrencyAccountingTests
             new GeneratePayrollOptions { DeductForAbsence = false }, userId: 1);
         Assert.Equal("USD", run.Currency);
 
+        // المسيرُ لا يُصرفُ مسوّدةً: شاشةُ الرواتبِ لا تعرضُ زرَّ الدفعِ إلا بعدَ الاعتمادِ،
+        // والخادمُ يُعيدُ الشرطَ نفسَهُ — فلا يُقاسُ أثرُ السعرِ على مسارٍ مرفوضٍ سببُهُ غيرُ السعرِ.
+        await hr.ApproveRunAsync(run.Id);
+
         var paid = await hr.PayRunAsync(run.Id, new PayPayrollDto { CashBoxId = cashBox }, userId: 1);
 
         Assert.Equal("SYP", paid.SettlementCurrency);
@@ -279,7 +283,7 @@ public class MultiCurrencyAccountingTests
     }
 
     [MySqlFact]
-    public async Task UsdSalary_WithoutStoredRate_LeavesRunDraftAndBoxUntouched()
+    public async Task UsdSalary_WithoutStoredRate_LeavesRunUnpaidAndBoxUntouched()
     {
         await using var db = await MoneyDb.CreateAsync();
         var cashBox = await db.AddBoxAsync("CASH", "SYP", Lira(2_000m));
@@ -291,6 +295,7 @@ public class MultiCurrencyAccountingTests
             var hr = db.CreateHr(context);
             runId = (await hr.GenerateRunAsync(DateTime.Today.Year, DateTime.Today.Month,
                 new GeneratePayrollOptions { DeductForAbsence = false }, userId: 1)).Id;
+            await hr.ApproveRunAsync(runId);
 
             var exception = await Assert.ThrowsAnyAsync<Exception>(() =>
                 hr.PayRunAsync(runId, new PayPayrollDto { CashBoxId = cashBox }, userId: 1));
@@ -299,7 +304,9 @@ public class MultiCurrencyAccountingTests
 
         await using (var verify = db.CreateContext())
         {
-            Assert.Equal("Draft", await verify.PayrollRuns
+            // «Approved» لا «Paid»: الرفضُ في منتصفِ المسارِ لا يتركُ نصفاً — الحالةُ كما
+            // كانتْ، والصندوقُ كما كانَ، والدفترُ لم يُولَدْ فيهِ سطرٌ.
+            Assert.Equal("Approved", await verify.PayrollRuns
                 .Where(r => r.Id == runId).Select(r => r.Status).SingleAsync());
             Assert.Equal(0, await verify.CashBoxTransactions.CountAsync());
             Assert.Equal(0, await verify.JournalEntries.CountAsync());

@@ -67,7 +67,7 @@ import { noteRead, noteUnread } from '../services/readState';
 import { ReceivePointFields } from '../components/ReceivePointFields';
 import UndoRenewalDialog from '../components/UndoRenewalDialog';
 import { useAuth } from '../context/AuthContext';
-import { boxCurrency, currencySymbol, isForeign, lira, priced, settleChoices, settleNote, useCashBoxes, useLatestRate } from '../services/money';
+import { boxCurrency, currencySymbol, isForeign, lira, priced, settleChoices, settleNote, useCashBoxes, useLatestRate, useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT } from '../services/money';
 
 interface Plan {
     id: number;
@@ -699,6 +699,9 @@ export default function Clients() {
     const renewSettleCur = renewSelectedBox ? boxCurrency(renewSelectedBox) : renewPay.settlementCurrency;
     const renewPlan = plans.find((p) => String(p.id) === String(renewPlanId));
     const { rate: renewSettleRate } = useLatestRate(renewSettleCur);
+    // تجديدٌ بسعرٍ من المتصفّحِ ≠ تجديدٌ بسعرِ الدفترِ: المستطيلُ يقبلُ الكتابةَ بيدٍ
+    // تسمّي رمزَها، وغيرُها يُرسَلُ بلا سعرٍ ليُحاسَبَ على الدفترِ.
+    const maySetRate = useRateAuthority();
     // أيامُ «24 ساعة» المعلَّقةُ على العميل: تُقصَرُ بها الدورةُ المدفوعةُ القادمة.
     const tempDaysPending = selectedClient?.activeSubscription?.tempDaysGranted ?? 0;
     const renewPlanDays = renewPlan?.durationDays || 30;
@@ -2053,9 +2056,12 @@ const handleResetPasswordConfirm = async () => {
                             <Grid item xs={6}>
                                 <TextField fullWidth size="small" type="number" label="سعر التسوية"
                                     value={renewPay.settlementRate}
+                                    disabled={!maySetRate}
                                     onChange={(e) => setRenewPay({ ...renewPay, settlementRate: e.target.value })}
                                     placeholder={renewSettleRate ? String(renewSettleRate) : ''}
-                                    helperText={renewSettleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التجديد'} />
+                                    helperText={maySetRate
+                                      ? (renewSettleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التجديد')
+                                      : (renewSettleRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
                             </Grid>
                         )}
                     </Grid>

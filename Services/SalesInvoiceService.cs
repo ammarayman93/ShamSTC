@@ -253,9 +253,11 @@ namespace ISPSystem.Services
 
                 var channel = InvoiceCurrency.NormalizeChannel(dto.PaymentChannel);
                 var moment = dto.Date ?? DateTime.Now;
-                var rate = dto.ExchangeRate > 0
-                    ? dto.ExchangeRate
-                    : await _accounting.LatestRateAsync(currency, moment);
+                // السعرُ من بابٍ واحدٍ: من كتبَهُ في الطلبِ لا يملِكُهُ إلا برمزٍ صريحٍ،
+                // ومن تركَهُ مُفارغاً أخَذَ سعرَ الدفترِ — والفاتورةُ تُقيَّمُ بسعرِ ما
+                // دُفِعَ لا بسعرِ ما شاءَ القابضُ.
+                var rate = await _cashBoxes.BookedRateAsync(currency, moment,
+                    dto.ExchangeRate > 0 ? dto.ExchangeRate : (decimal?)null, userId);
                 if (InvoiceCurrency.IsForeign(currency) && rate <= 0m)
                     throw new Exception(
                         $"لا سعر صرفٍ مسجَّل لـ{InvoiceCurrency.Label(currency)} بتاريخ {moment:yyyy-MM-dd} — " +
@@ -336,9 +338,8 @@ namespace ISPSystem.Services
                 var settleCurrency = InvoiceCurrency.Normalize(box?.Currency ?? askedSettle ?? currency);
                 var settleRate = settleCurrency == money.Currency
                     ? money.Rate
-                    : (dto.SettlementRate is > 0
-                        ? dto.SettlementRate.Value
-                        : await _accounting.LatestRateAsync(settleCurrency, moment));
+                    : await _cashBoxes.BookedRateAsync(settleCurrency, moment,
+                        dto.SettlementRate, userId);
                 var settleAmount = paid > 0
                     ? CurrencyConverter.Convert(paid, money.Currency, money.Rate, settleCurrency, settleRate)
                     : 0m;

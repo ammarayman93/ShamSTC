@@ -91,13 +91,16 @@ public class LineRateSnapshotWriteTests
 
     /// <summary>سطرٌ يُوقَّعُ على سعرٍ صريحٍ في المستندِ يحملُ ذلكَ السعرَ لا سعرَ السوقِ:
     /// «من سعرِ المستندِ نفسِهِ» تعني أنَّ اللقطةَ تُؤخذُ ممَّا خُتمَ بهِ الرأسُ، ولو خالفَ
-    /// آخرَ تسجيلٍ. وإلّا كانَ للسطرِ مالِكانِ يقرَّانِ رقمَهُ في وقتٍ واحدٍ.</summary>
+    /// آخرَ تسجيلٍ. وإلّا كانَ للسطرِ مالِكانِ يقرَّانِ رقمَهُ في وقتٍ واحدٍ.
+    /// والتوقيعُ هاهنا بيدٍ تحملُ رمزَ التسعيرِ المخالِفِ للدفترِ، لا بيدٍ مجهولةٍ — فمن
+    /// كتبَ سعراً لا في الدفترِ ولا في يدِهِ رمزٌ يُرَدُّ ٤٠٣ ولا يُكتَبُ سطرٌ.</summary>
     [MySqlFact]
     public async Task ADocumentsOwnRateIsWhatItsLinesCarry()
     {
         await using var db = await SnapshotPlate.CreateAsync();
         await db.SeedCardsAsync();
         await db.SeedRateAsync(SignedRate);
+        var rater = await db.SeedRateHandAsync("مُوقِّعٌ على سعرِ المُساومةِ");
         var router = await db.CardIdAsync(UsdCard);
 
         await using var context = db.CreateContext();
@@ -111,7 +114,7 @@ public class LineRateSnapshotWriteTests
             {
                 new() { ProductId = router, Quantity = 2m, UnitPrice = 100m }
             }
-        }, userId: null);
+        }, userId: rater);
 
         var line = Assert.Single(created.Items);
         Assert.Equal(13_500m, line.ExchangeRate);
@@ -335,6 +338,10 @@ public class LineRateSnapshotWriteTests
                     .Where(b => b.Code == "SHAMCASH" || b.Code == "SHAMCASH-USD").ToListAsync();
                 foreach (var wallet in wallets) wallet.IsActive = false;
                 await context.SaveChangesAsync();
+
+                // الكتالوجُ والقوالبُ كما تكتبُها شاشةُ الأدوارِ: التوقيعُ على سعرٍ خارجِ
+                // الدفترِ رمزٌ لا اسمُ وظيفةٍ، واليدُ التي تُوقِّعُهُ تُسمَّى في القرصِ.
+                PermissionSeed.Seed(context);
                 return plate;
             }
             catch
@@ -389,6 +396,38 @@ public class LineRateSnapshotWriteTests
         public Task SeedRateAsync(decimal rate)
         {
             return UpsertRateAsync(rate, first: true);
+        }
+
+        /// <summary>
+        /// يدٌ تحملُ «cashboxes.rate.override» منحاً فردياً على صفٍّ في القرصِ: المستندُ
+        /// الذي يوقِّعُ على سعرٍ غيرِ سعرِ الدفترِ قرارُ سلطةٍ لا طلبٌ بلا صاحبٍ، فاللقطةُ
+        /// تُقاسُ بيدٍ تُعرَفُ. ومن نزَعَ الرمزَ رُدَّ ٤٠٣ قبلَ أن يُكتَبَ سطرٌ — القياسُ
+        /// في «RateAuthorityDbTests»، وهذا الصحنُ لا يُعيدُ قياسَ البابِ بل ترجمةَ السطرِ.
+        /// </summary>
+        public async Task<int> SeedRateHandAsync(string fullName)
+        {
+            await using var context = CreateContext();
+            var user = new User
+            {
+                Username = $"rater-{Guid.NewGuid():N}".Substring(0, 24),
+                Password = "x",
+                FullName = fullName,
+                Role = "Employee",
+                Status = "Active",
+                CreatedAt = DateTime.Now
+            };
+            context.Users.Add(user);
+            await context.SaveChangesAsync();
+
+            var permissionId = await context.Permissions
+                .Where(p => p.Code == MoneyAuthority.RateOverride)
+                .Select(p => p.Id).SingleAsync();
+            context.UserPermissions.Add(new UserPermission
+            {
+                UserId = user.Id, PermissionId = permissionId, IsGranted = true
+            });
+            await context.SaveChangesAsync();
+            return user.Id;
         }
 
         /// <summary>سعرُ اليومِ يتغيَّرُ كما يغيِّرُهُ المشغِّلُ: البطاقةُ اليوميَّةُ واحدةٌ

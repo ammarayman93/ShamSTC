@@ -70,6 +70,116 @@ namespace ISPSystem.Services
         public void EnsureCustody(CashBox box, int? actorUserId, bool actorIsSupervisor = false)
             => EnsureCustodyAllowed(box, actorUserId, actorIsSupervisor);
 
+        /// <summary>
+        /// أبوابُ يدِ المالِ محمولةٌ مرةً واحدةً في الرحلةِ: عكسُ تسويةٍ يسألُ عن أربعةِ
+        /// صناديقَ، فلا معنى لأن يُعيدَ قراءةَ صفِّ الموظفِ وقالبِهِ ومنحِهِ أربعَ مراتٍ
+        /// ليُجابَ عن قرارٍ واحدٍ. والفارغُ هنا ليس «لا إذنَ»: إنَّهُ لا إذنَتْ لأنَّ لا
+        /// يدَ — ومن لا معرّفَ في الطلبِ لا يتجاوزُ عهدةَ أحدٍ.
+        /// </summary>
+        private readonly Dictionary<int?, (bool Custody, bool Wide, bool Rate)> _moneyDoors = new();
+
+        private async Task<(bool Custody, bool Wide, bool Rate)> MoneyDoorsAsync(int? userId)
+        {
+            // لا يدَ ⇒ لا وكالةَ: مسارُ النظامِ (بلا مستخدمٍ في الطلبِ) يُجابُ بلا صفرٍ،
+            // فلا يُستفتحُ بابٌ باسمِ صفٍّ غيرِ موجودٍ في القاموسِ.
+            if (userId == null) return (false, false, false);
+
+            if (_moneyDoors.TryGetValue(userId, out var cached)) return cached;
+
+            var codes = await MoneyAuthority.CodesAsync(_context, userId);
+            var doors = (codes.Contains(MoneyAuthority.CustodyOverride),
+                         codes.Contains(MoneyAuthority.WideScopeWrite),
+                         codes.Contains(MoneyAuthority.RateOverride));
+            _moneyDoors[userId] = doors;
+            return doors;
+        }
+
+        /// <summary>
+        /// بابُ الكنترولراتِ: اليدُ التي تملكُ عكسَ مالٍ في عهدةِ غيرِها. لا تُقرأُ من اسمِ
+        /// الوظيفةِ في العمودِ ولا من <c>User.IsInRole</c>، بل من الرمزِ الذي تسمّيهِ شاشةُ
+        /// الصلاحياتِ — فتُغلَقُ بيدِ مديرٍ ينزعُها وتُفتَحُ بيدٍ يمنحُها، بلا تعديلِ شيفرةٍ.
+        /// </summary>
+        public async Task<bool> MayOverrideCustodyAsync(int? userId)
+        {
+            var doors = await MoneyDoorsAsync(userId);
+            return doors.Custody;
+        }
+
+        /// <summary>
+        /// المحورُ الثاني من حركةِ المالِ — مركزُ الصندوقِ — بسؤالٍ واحدٍ لا ثمانيةٍ:
+        /// النطاقُ الشاملُ قراءةٌ، أما الكتابةُ النقديةُ في مركزٍ غيرِ مركزِ الموظفِ
+        /// فَرمزٌ صريحٌ «cashboxes.scope.wide». لا يُسألُ القرصُ حين لا طلبَ مُدارٌ
+        /// (سياقُ النظامِ)، ولا حين لا مركزَ للصندوقِ (جيبُ الشركةِ مشاعٌ).
+        /// </summary>
+        private async Task EnsureCenterWritableAsync(int? branchId, int? userId, string what)
+        {
+            if (branchId == null) return;
+            var doors = await MoneyDoorsAsync(userId);
+            _branches.EnsureCenterWritable(await _branches.CurrentAsync(), branchId, what, doors.Wide);
+        }
+
+        private async Task EnsureCenterWritableAsync(CashBox box, int? userId, string what)
+        {
+            if (box == null) return;
+            await EnsureCenterWritableAsync(box.BranchId, userId, what);
+        }
+
+        /// <summary>
+        /// سؤالُ الرؤيةِ في مسارِ المالِ يُجابُ من الرمزِ نفسِهِ الذي يُجابُ منهُ سؤالُ
+        /// اليدِ، لا من لقبٍ في عمودِ الوظيفةِ: من نُزِعَ عنهُ الرمزُ لا يلمسُ الجيبَ ولا
+        /// يراهُ، ومن أُعطيَهُ يمرُّ من السؤالينِ معاً. بلا هذا كانَ الرمزُ يفتحُ البابَ
+        /// ويُغلِقُ الصندوقُ في وجهِ حامِلِهِ برسالةٍ تسمّي المركزَ والسببُ العهدةُ.
+        /// </summary>
+        private async Task EnsureBoxSightAsync(BranchScope scope, int? branchId, int? custodianId,
+            string what, int? actorUserId, bool custodyAuthorized = false)
+        {
+            var opens = custodyAuthorized || (await MoneyDoorsAsync(actorUserId)).Custody;
+            _branches.EnsureAssetVisible(scope, branchId, what, custodianId, opens);
+        }
+
+        /// <summary>
+        /// الحارسُ الواحدُ لكلِّ حركةِ مالٍ في صندوقٍ معروفٍ: العهدةُ برمزٍ صريحٍ، والمركزُ
+        /// بنطاقٍ مصرَّحٍ بهِ لا باسمِ وظيفةٍ.
+        ///
+        /// لِمَ كانَ هذا الحارسُ ناقصاً في مساراتِ العكسِ؟ لأنَّ العكسَ وُلِدَ لاحقاً على
+        /// أطرافِ الإلغاءِ (حذفُ فاتورةٍ، تراجعُ تجديدٍ) لا في جسدِ الإثباتِ، فبقيَ
+        /// «PostReferenceInTransactionAsync» يسألُ «أنتَ صاحبُ اليدِ؟» وتُجيبُ كنسةُ
+        /// العكسِ بلا سؤالٍ: موظفٌ يقرعُ «DELETE /sales-invoices/5» يُخرجُ نقداً من عهدةِ
+        /// زميلِهِ لأنَّ البابَ الذي قبضَ محروسٌ والبابَ الذي نقَضَ غيرُهُ. القياسُ على
+        /// الصفيحةِ (الجولةُ الرابعةُ T1/T2/T3): الرصيدُ نقصَ والقيدُ انعكسَ والسندُ محِيَ،
+        /// بيدٍ لا تحملُ العهدةَ ولا الرمزَ.
+        /// </summary>
+        private async Task EnsureMoneyDoorAsync(CashBox box, int? userId, bool actorIsSupervisor, string what)
+        {
+            EnsureCustodyAllowed(box, userId, actorIsSupervisor);
+            await EnsureCenterWritableAsync(box, userId, what);
+        }
+
+        private async Task EnsureMoneyPathAsync(CashBox box, int? userId, string what)
+        {
+            var doors = await MoneyDoorsAsync(userId);
+            await EnsureMoneyDoorAsync(box, userId, doors.Custody, what);
+        }
+
+        /// <summary>
+        /// كلُّ صندوقٍ يلمسُهُ العكسُ يُفحصُ، لا أولُها: فاتورةٌ قُبِضَت في عهدةٍ ثم حُوِّلَ
+        /// مقابلُها إلى صندوقِ المركزِ حركةٌ في جيبينِ، وحارسٌ ينظرُ إلى واحدٍ منهما يتركُ
+        /// الآخرَ بلا سؤالٍ. والفحصُ كلُّهُ قبلَ أيِّ قلمٍ — الرفضُ الذي بعدَ أن نقصَ
+        /// الرصيدُ يتركُ نصفَ حركةٍ لا عكسَها ولا أصلَها.
+        /// </summary>
+        private async Task EnsureMoneyPathsAsync(IEnumerable<CashBox> boxes, int? userId, string what)
+        {
+            var distinct = new List<CashBox>();
+            foreach (var box in boxes)
+            {
+                if (box == null || distinct.Any(b => b.Id == box.Id)) continue;
+                distinct.Add(box);
+            }
+
+            foreach (var box in distinct)
+                await EnsureMoneyPathAsync(box, userId, what);
+        }
+
         public async Task<List<CashBoxDto>> GetAll()
         {
             var scope = await _branches.CurrentAsync();
@@ -99,7 +209,8 @@ namespace ISPSystem.Services
         {
             var c = await _context.CashBoxes.Include(x => x.Account).FirstOrDefaultAsync(x => x.Id == id);
             if (c == null) return null;
-            _branches.EnsureAssetVisible(await _branches.CurrentAsync(), c.BranchId, "الصندوق", c.CustodianUserId);
+            var seen = await _branches.CurrentAsync();
+            await EnsureBoxSightAsync(seen, c.BranchId, c.CustodianUserId, "الصندوق", seen?.UserId);
             return (await MapAsync(new List<CashBox> { c })).First();
         }
 
@@ -117,7 +228,7 @@ namespace ISPSystem.Services
                 .Select(b => new { b.BranchId, b.CustodianUserId })
                 .FirstOrDefaultAsync();
             if (box == null) return;
-            _branches.EnsureAssetVisible(scope, box.BranchId, "الصندوق", box.CustodianUserId);
+            await EnsureBoxSightAsync(scope, box.BranchId, box.CustodianUserId, "الصندوق", scope.UserId);
         }
 
         private async Task<List<CashBoxDto>> MapAsync(List<CashBox> rows)
@@ -205,7 +316,8 @@ namespace ISPSystem.Services
             var box = await _context.CashBoxes.FindAsync(id);
             if (box == null) return null;
             var scope = await _branches.CurrentAsync();
-            _branches.EnsureAssetVisible(scope, box.BranchId, "الصندوق", box.CustodianUserId);
+            await EnsureBoxSightAsync(scope, box.BranchId, box.CustodianUserId, "الصندوق",
+                scope?.UserId);
 
             var (custodian, custodianBranch) = await ResolveCustodianAsync(dto.CustodianUserId, scope);
             if (dto.IsMain || box.IsMain) await GuardMainAsync(dto.IsMain, id);
@@ -270,7 +382,9 @@ namespace ISPSystem.Services
                 throw Rejection.BadRequest("الصندوق غير موجود أو غير نشط");
             // الحركة يدٌ تدخل الصندوق: لا تُقرأ دفاترُ الجار فحسب، لا تُكتب أيضاً.
             EnsureCustodyAllowed(box, userId, actorIsSupervisor);
-            _branches.EnsureAssetVisible(await _branches.CurrentAsync(), box.BranchId, "الصندوق", box.CustodianUserId);
+            await EnsureBoxSightAsync(await _branches.CurrentAsync(), box.BranchId,
+                box.CustodianUserId, "الصندوق", userId, actorIsSupervisor);
+            await EnsureCenterWritableAsync(box, userId, "حركةُ صندوقٍ يدويةٌ");
 
             var dir = dto.Direction?.Trim();
             if (dir != "In" && dir != "Out")
@@ -364,8 +478,12 @@ namespace ISPSystem.Services
             EnsureCustodyAllowed(from, userId, actorIsSupervisor);
             EnsureCustodyAllowed(to, userId, actorIsSupervisor);
             var scope = await _branches.CurrentAsync();
-            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
-            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
+            await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                "الصندوق المُصدِر", userId, actorIsSupervisor);
+            await EnsureBoxSightAsync(scope, to.BranchId, to.CustodianUserId,
+                "الصندوق المستلِم", userId, actorIsSupervisor);
+            await EnsureCenterWritableAsync(from, userId, "تحويلٌ صادرٌ");
+            await EnsureCenterWritableAsync(to, userId, "تحويلٌ واردٌ");
             if (!from.IsActive || !to.IsActive)
                 throw Rejection.Conflict("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
@@ -417,7 +535,7 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<(CashBox From, CashBox To, decimal BookAmount, CashBoxTransaction OutTrx, CashBoxTransaction InTrx)> HandoverPairAsync(
             int fromId, int toId, decimal countedAmount, int referenceId,
-            string notes, int? userId, bool actorIsSupervisor = true, decimal? handoverAmount = null)
+            string notes, int? userId, bool actorIsSupervisor = false, decimal? handoverAmount = null)
         {
             if (fromId == toId)
                 throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
@@ -432,8 +550,14 @@ namespace ISPSystem.Services
             EnsureCustodyAllowed(from, userId, actorIsSupervisor);
             EnsureCustodyAllowed(to, userId, actorIsSupervisor);
             var scope = await _branches.CurrentAsync();
-            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
-            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
+            await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                "الصندوق المُصدِر", userId, actorIsSupervisor);
+            await EnsureBoxSightAsync(scope, to.BranchId, to.CustodianUserId,
+                "الصندوق المستلِم", userId, actorIsSupervisor);
+            // سندُ العهدةِ يحرّكُ جيبينِ في مركزينِ قد يفترقانِ: الطرفانِ يُسألانِ، لا
+            // مصدرُ المالِ وحدَهُ.
+            await EnsureCenterWritableAsync(from, userId, "تفريغُ عهدةٍ صادرٌ");
+            await EnsureCenterWritableAsync(to, userId, "تفريغُ عهدةٍ واردٌ");
             if (!from.IsActive || !to.IsActive)
                 throw Rejection.Conflict("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
@@ -517,7 +641,9 @@ namespace ISPSystem.Services
         public async Task ReverseHandoverAsync(
             int fromId, int toId, decimal bookAmount, decimal countedAmount,
             decimal shortageAmount, decimal surplusAmount, int referenceId,
-            string notes, int? userId, bool actorIsSupervisor = true)
+            // الافتتاحُ مغلقٌ لا مفتوحٌ: من نسِيَ العلمَ عندَ النداءِ يقفُ عندَ بابِ العهدةِ،
+            // ولا يُمحى أثرُ سندٍ بصفةٍ لم تُسمَّ.
+            string notes, int? userId, bool actorIsSupervisor = false)
         {
             if (fromId == toId)
                 throw Rejection.BadRequest("لا يمكن التحويل لنفس الصندوق");
@@ -533,8 +659,14 @@ namespace ISPSystem.Services
             EnsureCustodyAllowed(from, userId, actorIsSupervisor);
             EnsureCustodyAllowed(to, userId, actorIsSupervisor);
             var scope = await _branches.CurrentAsync();
-            _branches.EnsureAssetVisible(scope, from.BranchId, "الصندوق المُصدِر", from.CustodianUserId);
-            _branches.EnsureAssetVisible(scope, to.BranchId, "الصندوق المستلِم", to.CustodianUserId);
+            await EnsureBoxSightAsync(scope, from.BranchId, from.CustodianUserId,
+                "الصندوق المُصدِر", userId, actorIsSupervisor);
+            await EnsureBoxSightAsync(scope, to.BranchId, to.CustodianUserId,
+                "الصندوق المستلِم", userId, actorIsSupervisor);
+            // سندُ العهدةِ يحرّكُ جيبينِ في مركزينِ قد يفترقانِ: الطرفانِ يُسألانِ، لا
+            // مصدرُ المالِ وحدَهُ.
+            await EnsureCenterWritableAsync(from, userId, "تفريغُ عهدةٍ صادرٌ");
+            await EnsureCenterWritableAsync(to, userId, "تفريغُ عهدةٍ واردٌ");
             if (!from.IsActive || !to.IsActive)
                 throw Rejection.Conflict("أحد الصندوقين غير نشط");
             if (InvoiceCurrency.Normalize(from.Currency) != InvoiceCurrency.Normalize(to.Currency))
@@ -679,6 +811,9 @@ namespace ISPSystem.Services
                         "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
                 InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
                 EnsureCustodyAllowed(chosen, actorUserId, actorIsSupervisor);
+                // الرفضُ عندَ الانتقاءِ لا بعدَ كتابةِ المستندِ: قبضٌ يُرفَضُ في آخرِ
+                // سطرٍ من معاملةٍ يتركُ فاتورةً بلا مالٍ وذمّةً مفتوحة.
+                await EnsureCenterWritableAsync(chosen, actorUserId, "قبضٌ في صندوقٍ من");
                 return chosen;
             }
 
@@ -767,6 +902,7 @@ namespace ISPSystem.Services
                         "اختر صندوقَ عملته أو اتركه ليُختار تلقائياً");
                 InvoiceCurrency.EnsureWalletBoxMatches(chosen.Code, chosenCurrency);
                 EnsureCustodyAllowed(chosen.CustodianUserId, chosen.Code, actorUserId, actorIsSupervisor);
+                await EnsureCenterWritableAsync(chosen.BranchId, actorUserId, "تسويةٌ في صندوقٍ من");
                 return new SettlementBox
                 { Id = chosen.Id, Code = chosen.Code, Currency = chosenCurrency, BranchId = chosen.BranchId };
             }
@@ -830,10 +966,13 @@ namespace ISPSystem.Services
             var sourceCurrency = InvoiceCurrency.Normalize(documentCurrency);
             var boxCurrency = InvoiceCurrency.Normalize(settlementCurrency);
             var moment = date ?? DateTime.Now;
-            var sourceRate = await ResolveRateAsync(sourceCurrency, moment, documentRate);
-            var boxRate = sourceCurrency == boxCurrency
-                ? sourceRate
-                : await ResolveRateAsync(boxCurrency, moment, settlementRate);
+            // السعرُ يُحسَمُ قبلَ القفلِ: رفضٌ بعدَ أن يُقفلَ الصندوقُ ويُنقَصَ رصيدُهُ
+            // تركَ نصفَ حركةٍ، ورفضٌ قبلَهُ لم يتركْ أثراً يُراجَعُ.
+            var (sourceRate, sourceOverrode) =
+                await ResolveRateAsync(sourceCurrency, moment, documentRate, userId);
+            var (boxRate, boxOverrode) = sourceCurrency == boxCurrency
+                ? (sourceRate, sourceOverrode)
+                : await ResolveRateAsync(boxCurrency, moment, settlementRate, userId);
             var sourceMoney = CurrencyConverter.ToBase(amount, sourceCurrency, sourceRate);
             var boxAmount = CurrencyConverter.Convert(
                 sourceMoney.Amount, sourceCurrency, sourceRate, boxCurrency, boxRate);
@@ -848,8 +987,11 @@ namespace ISPSystem.Services
                 if (box == null || !box.IsActive)
                     throw Rejection.Conflict("الصندوق غير موجود أو غير نشط");
                 EnsureCustodyAllowed(box, userId, actorIsSupervisor);
-                _branches.EnsureAssetVisible(await _branches.CurrentAsync(),
-                    box.BranchId, "الصندوق", box.CustodianUserId);
+                await EnsureBoxSightAsync(await _branches.CurrentAsync(), box.BranchId,
+                    box.CustodianUserId, "الصندوق", userId, actorIsSupervisor);
+                // كلُّ مالٍ في النظام يمرُّ من هنا تقريباً، فحارسُ المركزِ هُنا يُغطّي ما
+                // لا تُغطّيه الشاشةُ: من يختارُ صندوقَ مركزٍ آخر برقمِهِ لا بسطرٍ في القائمة.
+                await EnsureCenterWritableAsync(box, userId, "قبضٌ أو صرفٌ");
                 if (direction == "Out" && box.Balance < boxAmount)
                     throw Rejection.Conflict($"رصيد {box.Name} غير كافٍ");
 
@@ -876,6 +1018,17 @@ namespace ISPSystem.Services
                 };
                 _context.CashBoxTransactions.Add(trx);
                 await _context.SaveChangesAsync();
+
+                // تجاوزٌ مُصرَّحٌ به يجب أن يُشهَدَ عليه لا أن يُترَكَ للقارئِ يخمِنُ من
+                // الفرقِ بينَ الحركةِ والدفترِ: السطرُ هنا يحملُ الرقمينِ واليدَ والرمزَ،
+                // فيقعُ معَ الحركةِ في المعاملةِ نفسِها — إمّا مالٌ بسجلِّهِ أو لا هذا ولا ذاكَ.
+                if (sourceOverrode || boxOverrode)
+                {
+                    await _audit.Log("SettlementRateOverride", "CashBoxTransaction", trx.Id,
+                        $"{referenceType}#{referenceId}: قُيِّمَ المالُ بسعرٍ من الطلبِ لا من دفترِ الأسعارِ — " +
+                        $"{sourceCurrency} @ {sourceRate:N4}{(boxOverrode ? $"، {boxCurrency} @ {boxRate:N4}" : "")} " +
+                        $"برمزِ «{MoneyAuthority.RateOverride}» بيدِ الموظفِ {userId}.", "Success");
+                }
 
                 var counterFallback = CounterFallback(direction, referenceType);
                 var (boxCode, counterCode) = await ResolveAccountCodesAsync(
@@ -929,15 +1082,73 @@ namespace ISPSystem.Services
             return box;
         }
 
-        private async Task<decimal> ResolveRateAsync(string currency, DateTime moment, decimal? explicitRate)
+        /// <summary>
+        /// سعرُ اليومِ من دفترِ الأسعارِ، لا من فمِ الطلبِ.
+        ///
+        /// الجولةُ الرابعةُ (T6) قاستْهُ حيّاً: «settlementRate» في جسمِ الطلبِ كانَ يُقبَلُ
+        /// كما هو، فالدافعُ يختارُ كم تساوي ليرتُهُ — بخمسِ القيمةِ المسجَّلةِ خرجَ من الصندوقِ
+        /// خمسُ ما خرجَ بالأمسِ، والقيدُ والحركةُ والرصيدُ كلُّها موافقةٌ لأنَّ الكلَّ يُحسَبُ
+        /// من هذا الرقمِ الواحدِ. المخزنُ كانَ يحفظُ السعرَ (ExchangeRate/SettlementRate في
+        /// الحركةِ) لكنَّ الحفظَ لا يحمي من كتبَهُ.
+        ///
+        /// القرارُ ثلاثُ حالاتٍ لا حالتينِ:
+        /// • لا سعرَ في الدفترِ ⇒ رفضٌ (409): عجزُ إعدادٍ لا يدٌ مأجورة، وحلُّهُ سجلُ سعرٍ
+        ///   من «/api/accounting/exchange-rates» وهي للإدارةِ وحدَها (مقيسٌ في
+        ///   «RoleListRatchetTests.ExchangeRateWrite_IsStillAdminOnly»).
+        /// • سعرُ الطلبِ يطابقُ الدفترَ (أربعةَ عشرَاتٍ) ⇒ يُحفَظُ رقمُ الدفترِ: الشاشةُ
+        ///   تعرضُ السعرَ فتُرسِلُهُ، ومنعُ ذلكَ يعطّلُ البيعَ بلا سببٍ، والاحتكامُ هنا للقرصِ.
+        /// • مخالفٌ ⇒ يدٌ تحملُ «cashboxes.rate.override» تمرُّ ويُشهَدُ عليها في السجلِّ
+        ///   بالحركةِ نفسِها، ومن لا يحملُها يُردُّ 403 برسالةٍ تسمّي الرمزَ، فلا يظنُّ أنَّ
+        ///   المبلغَ خاطئٌ فيعيدُ الكتابةَ.
+        /// </summary>
+        private async Task<(decimal Rate, bool Overrode)> ResolveRateAsync(
+            string currency, DateTime moment, decimal? quotedRate, int? userId)
         {
             var cur = InvoiceCurrency.Normalize(currency);
-            if (cur == InvoiceCurrency.Base) return 1m;
-            if (explicitRate.HasValue && explicitRate.Value > 0m) return explicitRate.Value;
+            if (cur == InvoiceCurrency.Base) return (1m, false);
 
-            var rate = await _accounting.LatestRateAsync(cur, moment);
-            if (rate <= 0m)
-                throw new Exception($"لا سعر صرف مسجَّل لـ {cur} بتاريخ {moment:yyyy-MM-dd}");
+            var booked = await _accounting.LatestRateAsync(cur, moment);
+            var quoted = quotedRate ?? 0m;
+
+            if (booked <= 0m)
+            {
+                if (quoted > 0m && await MayQuoteRateAsync(userId))
+                    return (quoted, true);
+                throw Rejection.Conflict(
+                    $"لا سعرَ صرفٍ مسجَّلٌ لـ{InvoiceCurrency.Label(cur)} في دفترِ الأسعارِ بتاريخ " +
+                    $"{moment:yyyy-MM-dd} — تُقرَأُ قيمةُ السندِ من الدفترِ وحدَهُ، فسجّل سعرَ اليومِ " +
+                    "أو اطلب من الإدارةِ تسعيرَهُ");
+            }
+
+            if (quoted <= 0m) return (booked, false);
+            if (Math.Round(quoted, 4) == Math.Round(booked, 4)) return (booked, false);
+
+            if (await MayQuoteRateAsync(userId)) return (quoted, true);
+
+            throw Rejection.Forbidden(
+                $"السعرُ المرسَلُ ({quoted:N4}) مخالفٌ لسعرِ الدفترِ يومَ التنفيذِ ({booked:N4}) — " +
+                $"يُقبَضُ أو يُدفَعُ بسعرِ الدفترِ، ومن أرادَ تسعيراً آخرَ فبيدِهِ رمزُ «{MoneyAuthority.RateOverride}»");
+        }
+
+        /// <summary>
+        /// اليدُ التي تملكُ أن تسعّرَ خلافاً للدفترِ: رمزٌ صريحٌ في الكتالوجِ، لا اسمُ وظيفةٍ.
+        /// الرحلةُ الواحدةُ تُسألُ مرةً واحدةً كما في أبوابِ العهدةِ والمركزِ.
+        /// </summary>
+        private async Task<bool> MayQuoteRateAsync(int? userId)
+        {
+            var doors = await MoneyDoorsAsync(userId);
+            return doors.Rate;
+        }
+
+        /// <summary>
+        /// البابُ الوحيدُ من سعرٍ في طلبٍ إلى سعرٍ في دفترٍ: تستدعيهُ الخدماتُ التي تُقيّمُ
+        /// مستنداً (ثمنُ المادةِ وقيدُهُ) قبلَ أن تكتبَ سطراً، فلا يُسعَّرُ المستندُ بيدٍ
+        /// ويُقيَّمُ صندوقُها بيدٍ أخرى.
+        /// </summary>
+        public async Task<decimal> BookedRateAsync(
+            string currency, DateTime moment, decimal? quotedRate, int? userId)
+        {
+            var (rate, _) = await ResolveRateAsync(currency, moment, quotedRate, userId);
             return rate;
         }
 
@@ -970,6 +1181,7 @@ namespace ISPSystem.Services
             if (box == null || !box.IsActive)
                 throw new Exception("الصندوق غير موجود أو غير نشط");
             EnsureCustodyAllowed(box, userId, false);
+            await EnsureCenterWritableAsync(box, userId, "حركةُ صندوقٍ داخلَ معاملةِ الوثيقةِ");
             if (direction == "Out" && box.Balance < amount)
                 throw new Exception($"رصيد {box.Name} غير كافٍ");
 
@@ -1046,6 +1258,17 @@ namespace ISPSystem.Services
             // يومَها لا يُرَدّ بألفٍ وأربعمئة لأن السوق تحرّك بعدها.
             var rate = origin.ExchangeRate > 0 ? origin.ExchangeRate : 1m;
 
+            // طبقةُ العملةِ لا رصيدَ صندوقٍ لها، لكنَّها مالٌ يُنقَضُ في الدفترِ: الحسابُ
+            // الذي خرجَ منهُ السطرُ يُدلُّ على جيبِهِ، ومن لا يملكُ الجيبَ لا ينقُضُ ما فيهِ.
+            var foreignCodes = rows.Select(e => e.AccountCode)
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Distinct()
+                .ToList();
+            var wallets = await _context.CashBoxes.AsNoTracking()
+                .Where(b => b.Account != null && foreignCodes.Contains(b.Account.Code))
+                .ToListAsync();
+            await EnsureMoneyPathsAsync(wallets, userId, "عملةٌ أجنبيةٌ لوثيقةٍ تُلغى");
+
             _context.CashBoxEntries.Add(new CashBoxEntry
             {
                 AccountCode = origin.AccountCode,
@@ -1098,6 +1321,11 @@ namespace ISPSystem.Services
                     boxes[id] = box;
                 }
 
+                // الحارسُ بعدَ القفلِ وقبلَ أولِ سطرٍ: القفلُ وحدهُ لا يقولُ لصاحبِ اليدِ
+                // إنَّ هذهِ العهدةَ ليسَت لَهُ، والعكسُ الذي يُرفَضُ في وسطِهِ يتركُ
+                // تسويةً ناقصةً في دفترٍ لا يُقرأُ نصفُهُ.
+                await EnsureMoneyPathsAsync(boxes.Values, userId, "تسويةُ وثيقةٍ تُعكَسُ");
+
                 var ids = candidates.Select(t => t.Id).ToList();
                 var alreadyReversed = (await _context.CashBoxTransactions
                     .Where(t => t.ReversesTransactionId != null && ids.Contains(t.ReversesTransactionId.Value))
@@ -1144,6 +1372,7 @@ namespace ISPSystem.Services
             {
                 var box = await LockBoxAsync(original.CashBoxId);
                 if (box == null) throw new Exception("صندوق الحركة غير موجود");
+                await EnsureMoneyPathAsync(box, userId, "حركةُ صندوقٍ تُعكَسُ");
 
                 await ReverseOneTransactionAsync(original, box, userId, reason);
 
@@ -1231,29 +1460,64 @@ namespace ISPSystem.Services
         /// </summary>
         public async Task<bool> ReverseReferenceAsync(string referenceType, int referenceId, int? userId, string reason)
         {
-            var rows = await _context.CashBoxTransactions
+            // البصمةُ أولاً بلا قفلٍ: إن لم تكنِ الوثيقةُ حرَّكتْ ليرةً قطُّ فلا صندوقَ
+            // يُقفلُ ولا معاملةَ تُفتَحُ، ويخرجُ المستدعي كما دخلَ.
+            var boxIds = await _context.CashBoxTransactions.AsNoTracking()
                 .Where(t => t.ReferenceType == referenceType && t.ReferenceId == referenceId
                             && t.SourceCurrency == null)
+                .Select(t => t.CashBoxId)
+                .Distinct()
+                .OrderBy(id => id)
                 .ToListAsync();
+            if (boxIds.Count == 0) return false;
 
-            var reversed = false;
-            foreach (var group in rows.GroupBy(t => t.CashBoxId))
+            var ownsTransaction = _context.Database.CurrentTransaction == null;
+            using var tx = ownsTransaction
+                ? await _context.Database.BeginTransactionAsync()
+                : null;
+            try
             {
-                var net = Math.Round(group.Sum(t => t.Direction == "In" ? t.Amount : -t.Amount), 2);
-                if (net == 0) continue;
+                var boxes = new Dictionary<int, CashBox>();
+                foreach (var id in boxIds)
+                {
+                    var box = await LockBoxAsync(id);
+                    if (box == null) continue;
+                    boxes[id] = box;
+                }
+                await EnsureMoneyPathsAsync(boxes.Values, userId, "أثرُ وثيقةٍ يُعكَسُ");
 
-                var box = await _context.CashBoxes.FindAsync(group.Key);
-                if (box == null) continue;
+                // الحركاتُ تُقرأُ بعدَ القفلِ لا قبلَهُ: يدانِ تُلغيانِ الوثيقةَ نفسَها
+                // قرأتا صافياً واحداً ثم دفعتا عكسينِ، والرصيدُ ينقصُ مرتينِ بقدرِ ما خرجَ
+                // مرةً. والقفلُ على الصفِّ يجعلُ الثانيةَ تنتظرُ ثم ترى الصفرَ فتكفُّ.
+                var rows = await _context.CashBoxTransactions
+                    .Where(t => t.ReferenceType == referenceType && t.ReferenceId == referenceId
+                                && t.SourceCurrency == null)
+                    .ToListAsync();
 
-                // الاتجاه معاكس للصافي، وبلا حاجر «الرصيد غير كافٍ»: الإلغاء يجب أن يمرّ
-                // ولو كان الصندوق قد فرّغ بعد الفاتورة، وإلا بقي الانحراف.
-                await AddTransactionInternal(box, net > 0 ? "Out" : "In", Math.Abs(net),
-                    await CounterAccountOfAsync(group.ToList(), net > 0 ? "In" : "Out"),
-                    referenceType, referenceId, $"عكس — {reason}", userId, unified: false);
-                reversed = true;
+                var reversed = false;
+                foreach (var group in rows.GroupBy(t => t.CashBoxId))
+                {
+                    if (!boxes.TryGetValue(group.Key, out var box)) continue;
+
+                    var net = Math.Round(group.Sum(t => t.Direction == "In" ? t.Amount : -t.Amount), 2);
+                    if (net == 0) continue;
+
+                    // الاتجاه معاكس للصافي، وبلا حاجر «الرصيد غير كافٍ»: الإلغاء يجب أن يمرّ
+                    // ولو كان الصندوق قد فرّغ بعد الفاتورة، وإلا بقي الانحراف.
+                    await AddTransactionInternal(box, net > 0 ? "Out" : "In", Math.Abs(net),
+                        await CounterAccountOfAsync(group.ToList(), net > 0 ? "In" : "Out"),
+                        referenceType, referenceId, $"عكس — {reason}", userId, unified: false);
+                    reversed = true;
+                }
+
+                if (ownsTransaction) await tx.CommitAsync();
+                return reversed;
             }
-
-            return reversed;
+            catch
+            {
+                if (ownsTransaction) await tx.RollbackAsync();
+                throw;
+            }
         }
 
         /// <summary>

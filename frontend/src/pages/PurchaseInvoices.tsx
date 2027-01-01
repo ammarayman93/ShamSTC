@@ -12,6 +12,7 @@ import { useConfirm } from '../components/Confirm';
 import {
   CURRENCIES, CHANNELS, settleChoices, currencyLabel, currencySymbol, boxCurrency, channelLabel,
   walletTarget, isForeign, amount, dualValue, lira, priced, LINE_SNAPSHOT_MISSING, useLatestRate,
+  useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT,
 } from '../services/money';
 import PriceMirror from '../components/PriceMirror';
 import DeleteReasonDialog, { type DeletionTarget } from '../components/DeleteReasonDialog';
@@ -64,6 +65,9 @@ export default function PurchaseInvoices() {
   const selectedBox = cashBoxes.find((b) => String(b.id) === String(form.cashBoxId));
   const settleCur = selectedBox ? boxCurrency(selectedBox) : form.settlementCurrency;
   const { rate: settleRate } = useLatestRate(settleCur);
+  // السعرُ يُقرَأُ من الدفترِ ويُعرضُ، ولا يُحرَّرُ إلا بيدٍ تسمّي رمزَها: فمن لا يملكُ
+  // «cashboxes.rate.override» يُرسَلُ لهُ سعرُ الدفترِ لا رقمٌ كتبَهُ المتصفّحُ.
+  const maySetRate = useRateAuthority();
 
   const load = async () => {
     setLoading(true);
@@ -215,11 +219,13 @@ export default function PurchaseInvoices() {
       cashBoxId: detail.cashBoxId ? String(detail.cashBoxId) : form.cashBoxId,
       notes: '',
       currency: detail.currency || 'SYP',
-      exchangeRate: detail.exchangeRate && detail.currency !== 'SYP' ? String(detail.exchangeRate) : '',
+      // النسخةُ تُكرِّرُ البضاعةَ لا سوقَها: سعرُ المستندِ القديمِ رقمٌ في الطلبِ، فمن لا
+      // يملكُ رمزَ التسعيرِ يُترَكُ ليأخذَ الخادمُ سعرَ الدفترِ يومَ التنفيذِ.
+      exchangeRate: maySetRate && detail.exchangeRate && detail.currency !== 'SYP' ? String(detail.exchangeRate) : '',
       paymentChannel: detail.paymentChannel || 'Cash',
       paymentReference: '',
       settlementCurrency: detail.settlementCurrency || 'SYP',
-      settlementRate: detail.settlementRate ? String(detail.settlementRate) : '',
+      settlementRate: maySetRate && detail.settlementRate ? String(detail.settlementRate) : '',
     });
     const copied = (detail.items || []).map((it: any) => ({
       productId: String(it.productId), quantity: String(it.quantity), unitCost: String(it.unitCost),
@@ -386,11 +392,16 @@ export default function PurchaseInvoices() {
             {isForeign(form.currency) && (
               <Grid item xs={4}>
                 <TextField fullWidth type="number" label="سعر الصرف" value={rateInput}
+                  disabled={!maySetRate}
                   onChange={(e) => setForm({ ...form, exchangeRate: e.target.value })}
                   error={noRate}
                   helperText={noRate
-                    ? `لا سعرٍ مسجَّلٍ لـ${form.currency} — أعدّه أو سجّّله من شاشة الصناديق`
-                    : 'من آخر سعرٍ مسجَّل — عدّله إن كان سعر صفقتك غير ذلك'} />
+                    ? (maySetRate
+                      ? `لا سعرٍ مسجَّلٍ لـ${form.currency} — أعدّه أو سجّّله من شاشة الصناديق`
+                      : MISSING_BOOKED_RATE_HINT)
+                    : (maySetRate
+                      ? 'من آخر سعرٍ مسجَّل — عدّله إن كان سعر صفقتك غير ذلك'
+                      : BOOKED_RATE_HINT)} />
               </Grid>
             )}
 
@@ -500,9 +511,12 @@ export default function PurchaseInvoices() {
                   {isForeign(settleCur) && (
                     <Grid item xs={2}>
                       <TextField fullWidth type="number" label="سعر التسوية" value={form.settlementRate}
+                        disabled={!maySetRate}
                         onChange={(e) => setForm({ ...form, settlementRate: e.target.value })}
                         placeholder={settleRate ? String(settleRate) : ''}
-                        helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                        helperText={maySetRate
+                          ? (settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل')
+                          : (settleRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
                     </Grid>
                   )}
                 </>

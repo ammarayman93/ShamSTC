@@ -44,7 +44,7 @@ import { useAuth } from '../context/AuthContext';
 import { noteRead, noteUnread } from '../services/readState';
 import { useConfirm } from '../components/Confirm';
 import { printHtml, receiptHtml, type PaperWidth } from '../services/printing';
-import { currencySymbol, boxCurrency, isForeign, lira, settleChoices, useLatestRate } from '../services/money';
+import { currencySymbol, boxCurrency, isForeign, lira, settleChoices, useLatestRate, useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT } from '../services/money';
 import InlineError from '../components/InlineError';
 
 interface Client {
@@ -110,6 +110,8 @@ export default function Invoices() {
   const paySelectedBox = cashBoxes.find((b) => String(b.id) === String(payForm.cashBoxId));
   const paySettleCur = paySelectedBox ? boxCurrency(paySelectedBox) : payForm.settlementCurrency;
   const { rate: settleRate } = useLatestRate(paySettleCur);
+  // التحصيلُ يُقبَضُ بسعرِ الدفترِ، والمستطيلُ للعرضِ إلا بيدٍ تسمّي رمزَها.
+  const maySetRate = useRateAuthority();
 
   const [formData, setFormData] = useState({
     clientId: '',
@@ -652,9 +654,12 @@ export default function Invoices() {
               {isForeign(paySettleCur) && (
                 <Grid item xs={6}>
                   <TextField fullWidth type="number" label="سعر التسوية" value={payForm.settlementRate}
+                    disabled={!maySetRate}
                     onChange={(e) => setPayForm({ ...payForm, settlementRate: e.target.value })}
                     placeholder={settleRate ? String(settleRate) : ''}
-                    helperText={settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل'} />
+                    helperText={maySetRate
+                      ? (settleRate ? 'من آخر سعرٍ مسجَّل' : 'لا سعرٌ مسجَّل')
+                      : (settleRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)} />
                 </Grid>
               )}
             </Grid>

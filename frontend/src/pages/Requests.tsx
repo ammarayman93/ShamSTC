@@ -8,7 +8,7 @@ import { Search as SearchIcon, Visibility as VisibilityIcon } from '@mui/icons-m
 import api from '../services/api';
 import { noteRead, noteUnread } from '../services/readState';
 import { useAuth } from '../context/AuthContext';
-import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, lira, priced, settleChoices, useLatestRate, walletTarget } from '../services/money';
+import { CHANNELS, boxCurrency, currencyLabel, currencySymbol, isForeign, lira, priced, settleChoices, useLatestRate, useRateAuthority, BOOKED_RATE_HINT, MISSING_BOOKED_RATE_HINT, walletTarget } from '../services/money';
 
 interface OrderSummary {
   id: number;
@@ -381,6 +381,8 @@ export default function Requests() {
     : (convertForm.settlementCurrency || orderCurrency).toUpperCase();
   const showConvertSettle = isForeign(orderCurrency) || convertSettleCur !== orderCurrency;
   const { rate: orderDocRate } = useLatestRate(orderCurrency);
+  // الطلبُ يتحوّلُ فاتورةً بسعرِ الدفترِ، إلا على يدٍ تسمّي رمزَ التسعيرِ.
+  const maySetRate = useRateAuthority();
 
   const openInstall = async (id: number) => {
     setInstallLoading(true);
@@ -979,9 +981,12 @@ export default function Requests() {
                 type="number"
                 label={`سعر ${currencySymbol(orderCurrency)} يومَ التحويل`}
                 value={convertForm.exchangeRate}
+                disabled={!maySetRate}
                 onChange={(e) => setConvertForm({ ...convertForm, exchangeRate: e.target.value })}
                 placeholder={orderDocRate ? String(orderDocRate) : ''}
-                helperText={orderDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظةَ التحويل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التحويل'}
+                helperText={maySetRate
+                  ? (orderDocRate ? 'من آخر سعرٍ مسجَّل — يُبقي الدفترُ عليه لحظةَ التحويل' : 'لا سعرٌ مسجَّل — أدخله وإلا رُفض التحويل')
+                  : (orderDocRate ? BOOKED_RATE_HINT : MISSING_BOOKED_RATE_HINT)}
               />
             )}
             <Grid container spacing={1.5}>
