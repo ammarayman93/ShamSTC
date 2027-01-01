@@ -122,7 +122,7 @@ export default function DeviceDrawer({ open, info, onClose }: Props) {
         const cmd = command.trim();
         if (!cmd || running) return;
         if (!deviceId) {
-            setConsoleError('هذا الجهاز غير مربوط بمايكروتيك مسجّل في النظام — لا يمكن فتح konsول إليه');
+            setConsoleError('هذا الجهاز غير مربوط بمايكروتيك مسجّل في النظام — لا يمكن فتح الكونسول إليه');
             return;
         }
         setRunning(true);

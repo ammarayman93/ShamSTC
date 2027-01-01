@@ -12,7 +12,7 @@ export const HEALTH: Record<string, { color: string; label: string }> = {
     empty: { color: HEALTH_COLORS.empty, label: 'بلا راوترات' },
 };
 
-// الوسائطُ الستةُ التي تُرسمُ على الخريطةِ: «غيرُ معروفةٍ» حالةُfallbackَ لا تُعرَضُ مفتاحاً.
+// الوسائطُ الستةُ التي تُرسمُ على الخريطةِ: «غيرُ معروفةٍ» حالةُ fallback لا تُعرَضُ مفتاحاً.
 export const HEALTH_LEGEND = ['up', 'down', 'saturated', 'degraded', 'stale', 'empty'];
 
 export const healthOf = (key?: string | null) => HEALTH[key ?? ''] ?? HEALTH.unknown;

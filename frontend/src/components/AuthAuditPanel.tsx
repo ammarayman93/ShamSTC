@@ -101,8 +101,11 @@ const who = (t?: string) => (t === 'user' ? 'موظف' : 'عميل');
 
 export default function AuthAuditPanel() {
     const theme = useTheme();
-    const { hasAnyPermission } = useAuth();
+    const { hasAnyPermission, isAdmin } = useAuth();
     const canAct = hasAnyPermission('users.manage', 'clients.password.reset');
+    // قفلُ الموظفِ حارسُ الصعودِ إلى اللوحةِ نفسِها، فلا يُفَكُّ إلا بيدِ مديرِ النظامِ:
+    // الزرُّ يُطفاُ حيثُ يُرفَضُ البابُ، فلا تُعرَضُ دعوةٌ تعرفُ الشاشةُ أنَّ الخادمَ سيردُّها.
+    const canUnlock = (row: Lock) => canAct && (row.accountType !== 'user' || isAdmin);
 
     const [tab, setTab] = useState(0);
 
@@ -332,7 +335,7 @@ export default function AuthAuditPanel() {
                                                         {l.lastIp ? ` · ${l.lastIp}` : ''}
                                                     </Typography>
                                                 </Box>
-                                                {canAct && (
+                                                {canUnlock(l) && (
                                                     <Tooltip title="فكّ القفل الآن بدل انتظار المدة">
                                                         <span>
                                                             <IconButton
@@ -350,6 +353,11 @@ export default function AuthAuditPanel() {
                                             </Stack>
                                         ))}
                                     </Stack>
+                                )}
+                                {canAct && !isAdmin && locks.some((l) => l.accountType === 'user') && (
+                                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+                                        أقفالُ حسابات الموظفين يفتحُها مديرُ النظامِ وحدَهُ.
+                                    </Typography>
                                 )}
                                 <Divider sx={{ my: 1.25 }} />
                                 <Typography variant="caption" fontWeight={700} color="text.secondary">
