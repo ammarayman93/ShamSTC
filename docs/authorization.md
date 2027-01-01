@@ -6,9 +6,11 @@
 **Exceptions:** Stop points only (test failure after 2 fixes, deploy health check failure, data loss risk, security regression).
 **Persistence:** This file records history only. It is never, by itself, an authorization to deploy.
 
-**Status (2027-01-01):** superseded as a grant, kept as a record. The owner's standing word on this work is «لا Push ولا Merge ولا Deploy» (engineering-delivery/CLOSURE-REPORT-20270101.md §5). Nothing in this repo has been pushed, merged or deployed by the closing session; `prod_ip_hits=0` in `qa/logs/env-evidence-final-20270101-0436.txt`.
+**Status (2027-01-01):** superseded as a grant, kept as a record. The owner's standing word on this work is «لا Push ولا Merge ولا Deploy» (engineering-delivery/CLOSURE-REPORT-20270101.md §9). Nothing in this repo has been pushed, merged or deployed by the closing session; `prod_ip_hits=0` in `qa/logs/env-evidence-final-20270101-0436.txt`.
 
 ## Verified Capabilities
+Historical reachability checks, not standing grants. Every one of them requires a fresh owner
+ruling per session; the closing session of 2027-01-01 executed none of them.
 - SSH to production: ✓
 - GitHub push (dev/engineering-mandate-20261218): ✓
 - Local file modifications: ✓
