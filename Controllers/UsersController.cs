@@ -37,6 +37,12 @@ namespace ISPSystem.backend.Controllers
             StatusCodes.Status403Forbidden,
             ApiResponse<string>.Fail("تغيير الأدوار أو كلمات المرور أو الصلاحيات متاح لمدير النظام فقط"));
 
+        // والرفضُ يسمّي بابَهُ: من طُرِدَ وهو يُحرِّرُ المراكزَ لا يقرؤُ في الجوابِ «كلمةُ
+        // مرورٍ» لم يرسلْها، فيبحثُ في غيرِ ما طُرِدَ عليهِ.
+        private ObjectResult NotAxisOwner() => StatusCode(
+            StatusCodes.Status403Forbidden,
+            ApiResponse<string>.Fail("إسناد المراكز وتوسيع نطاقها متاح لمدير النظام فقط"));
+
         // بطاقةُ الموظف خريطةُ وصولٍ كاملة: اسمٌ وهاتفٌ ودورٌ ومراكزٌ مُسندة إليه.
         // والحارسُ يقرأ المركزَ المخزَّنَ للبطاقةِ لا ما يقوله الطلب، فـ GET و DELETE
         // لا يحملان فرعاً أصلَين — وكتابةٌ على معرّفٍ جارٍ تُعطّل حسابَ موظفٍ في
@@ -45,6 +51,50 @@ namespace ISPSystem.backend.Controllers
         {
             if (user == null) return;
             _branches.EnsureVisible(await _branches.CurrentAsync(), user.BranchId, what);
+        }
+
+        // محورُ المراكزِ امتيازٌ مستقلٌّ لا حقلُ تعريفٍ في البطاقة: بطاقةٌ نُقلتْ إلى مركزٍ
+        // صارتْ ترى دفاترَ ذلكَ المركز، ونطاقُ «All» يرفعُ الحصرَ عن كلِّ ما في المنصة،
+        // وتفويضٌ واحدٌ زائدٌ يفتحُ باباً أُغلقَ بيدِ المديرِ — وموظفُ «users.manage» الذي
+        // يملكُ البابَ كلَّهُ يصنعُ من نفسِهِ مالكاً بلا دورِ Admin.
+        //
+        // والقياسُ على الفارقِ لا على الوجودِ: شاشةُ الموظفينَ تُرسِلُ branchId وbranchScope
+        // وbranchIds مع كلِّ تحريرٍ («Users.tsx»)، فرفضُ الحاملِ كان يقفلُ الاسمَ والهاتفَ
+        // والبَريدَ كلّها. الصدىُ كما هو مخزَّنٌ يمرُّ، وما يتحرَّك رداً 403 كما يُرَدُّ الدورُ.
+        private async Task<bool> MovesBranchAxis(User target, UpdateUserDto dto)
+        {
+            // لا يُسألُ عن شيءٍ حين لا يحملُ الطلبُ المحورَ كلَّهُ (عقدُ الاختباراتِ القائمةِ:
+            // اسمٌ ودورٌ وحالةٌ فقط).
+            if (!dto.BranchId.HasValue && string.IsNullOrWhiteSpace(dto.BranchScope)
+                && dto.BranchIds == null)
+                return false;
+
+            // الفرعُ الأمُّ كما تكتبُهُ الخدمةُ حرفيّاً: غائبٌ = لا تبديلَ، و0/سالِبٌ = بلا
+            // فرعٍ، وإلا الرقمُ نفسُهُ — فالرسائلُ تُقالُ على ما سيُخبَرُ لا على ما كُتبَ.
+            if (dto.BranchId.HasValue)
+            {
+                var home = dto.BranchId.Value <= 0 ? (int?)null : dto.BranchId.Value;
+                if (home != target.BranchId) return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(dto.BranchScope)
+                && !string.Equals(UserService.NormalizeScope(dto.BranchScope),
+                    UserService.NormalizeScope(target.BranchScope), StringComparison.Ordinal))
+                return true;
+
+            if (dto.BranchIds == null) return false;
+
+            // القائمةُ تُستبدلُ لا تُضافُ إليهِ، فلا بدَّ من مقارنةِ المجموعةِ كلِّها بما
+            // هو مخزَّنٌ: صفٌّ زائدٌ أو ناقصٌ كلاهما تحريكٌ للمحورِ ولو بقيَ الآخرانِ ثابتَينِ.
+            var stored = await _service.BranchAccessIdsAsync(target.Id);
+            var wanted = new HashSet<int>();
+            foreach (var b in dto.BranchIds)
+            {
+                // ما ليسَ رقماً موجباً لا يُكتبُ أصلاً في التفويضِ، فلا يُعَدُّ تحريكاً.
+                if (b <= 0 || !wanted.Add(b)) continue;
+                if (!stored.Contains(b)) return true;
+            }
+            return wanted.Count != stored.Count;
         }
 
         // 👥 عرض كل المستخدمين والموظفين في النظام مع دعم الفلترة (Async)
@@ -135,6 +185,10 @@ namespace ISPSystem.backend.Controllers
 
                 if (touchesPrivilege) return NotAdmin();
                 if (PermissionService.IsAdminRole(target.Role)) return NotAdmin();
+
+                // الحرسُ بعدَ الدورِ مباشرةً وقبلَ الخدمةِ: الرفضُ قرارٌ لا نصفُ تنفيذٍ،
+                // فالبطاقةُ لا تُلمَسُ ولا تسقطُ نسخةُ نطاقِها المحفوظةُ لأنَّ الكتابةَ لم تقعْ.
+                if (await MovesBranchAxis(target, dto)) return NotAxisOwner();
             }
 
             User updated;

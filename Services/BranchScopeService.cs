@@ -615,24 +615,71 @@ namespace ISPSystem.Services
         /// العهدةُ استثناءٌ صريح: صندوقٌ في يدِ موظّفٍ لا يراه إلا حاملُه أو المشرفُ
         /// (المدير أو المحاسب)، ولو كان زميلَه في المركز نفسه. السياق النظامي بلا هوية
         /// موظّف يبقى مفتوحاً للمهام الخلفية.
+        ///
+        /// «custodyAuthorized» جوابٌ ثانٍ على العهدةِ لا يُشتَرَطُ فيهِ لقبٌ: رمزٌ مكتوبٌ
+        /// في الكتالوجِ يمنحُهُ شاشةُ الصلاحياتِ. من يملكُ أن يُخرجَ ليرةً من جيبِ زميلِهِ
+        /// لا يُعقَلُ أن يُحجَبَ عن رؤيتِهِ، وإلا كانَ الرمزُ مفتوحاً في البابِ مُغلَقاً
+        /// في الخدمةِ، وكانَ الرفضُ يسمّي المركزَ والسببُ العهدةُ. اللقبُ باقٍ للسطرِ
+        /// الافتراضيِّ — الشاشةُ القائمةُ — لأنَّ الحركةَ لا تُفتَحُ بلقبٍ بل برمزٍ يُسألُ قبلَها.
         /// </summary>
-        public static bool SeesAsset(BranchScope scope, int? branchId, int? custodianId = null)
+        public static bool SeesAsset(BranchScope scope, int? branchId, int? custodianId = null,
+            bool custodyAuthorized = false)
         {
             if (scope == null) return true;
             if (custodianId != null)
             {
                 if (scope.UserId == null) return true;
                 if (custodianId.Value == scope.UserId.Value) return true;
-                return IsSupervisorRole(scope.Role);
+                return custodyAuthorized || IsSupervisorRole(scope.Role);
             }
             if (scope.Unrestricted) return true;
             return branchId == null || scope.BranchIds.Contains(branchId.Value);
         }
 
-        public void EnsureAssetVisible(BranchScope scope, int? branchId, string what, int? custodianId = null)
+        public void EnsureAssetVisible(BranchScope scope, int? branchId, string what,
+            int? custodianId = null, bool custodyAuthorized = false)
         {
-            if (!SeesAsset(scope, branchId, custodianId))
+            if (!SeesAsset(scope, branchId, custodianId, custodyAuthorized))
                 throw new BranchScopeException($"{what} ليس ضمن مراكزك المصرّح بها");
+        }
+
+        /// <summary>
+        /// مركزٌ تُدفَعُ منهُ نقودٌ أو تُقبَضُ: سؤالٌ غيرُ سؤالِ الشاشةِ التي تُعرِضُ.
+        ///
+        /// «All» في عمودِ النطاقِ وعدٌ بالقراءةِ لا وكالةٌ باليدِ: المديرُ يضبطُهُ ليقرأَ
+        /// الميزانَ كلَّهُ، فمن قرأَ ميزانَ شركةٍ من عشرينَ مركزاً لم يصِرْ يملكُ أن يُخرجَ
+        /// ليرةً من مركزٍ لم يُسنَدْ إليهِ. الاتساعُ هنا إذنٌ مكتوبٌ
+        /// (<see cref="MoneyAuthority.WideScopeWrite"/>) لا نتيجةُ ضبطِ صفٍّ،
+        /// ولا اسمُ وظيفةٍ في العمودِ: المحاسبُ يمرُّ لأنَّ أحداً منَحَهُ الرمزَ في الشاشةِ
+        /// لا لأنَّهُ قرأَ «Accountant».
+        ///
+        /// ثلاثُ حالاتٍ لا تُسألُ فيها يدٌ عن إذنٍ واسعٍ، لأنَّ لا مركزَ يُتجاوَزُ أصلاً:
+        /// لا طلبَ مُدارٌ (سياقُ نظامٍ: مؤقّتٌ وترقيةُ قاعدةٍ)، وصندوقٌ بلا مركزٍ (جيبُ
+        /// الشركةِ المشاعُ)، وموظفٌ مُطلَقُ النطاقِ بلا مركزٍ لهُ (يدُ الإدارةِ العامةِ لا
+        /// جارٌ لها). ومن كانَ المركزُ من <c>UserBranchAccesses</c> صراحةً مرَّ بلا رمزٍ:
+        /// ذلكَ تفويضٌ مكتوبٌ بقدرِ هذا، لا أوسعُ منهُ.
+        ///
+        /// الموظفُ المُقيَّدُ («Assigned») لا يشمَلُهُ إعفاءُ بلا-مركزٍ: من تُسمّي الشاشةُ
+        /// مراكزَهُ سطوراً فقد بطلَ أن يكونَ غيابُ المركزِ الأمِّ دعوةً لكلِّ المراكزِ
+        /// الأخرى، وإلا كانَ التقييدُ يحجبُ القراءةَ ويفتحُ الجيبَ — وهوَ الشقُّ الذي
+        /// جاءت الجولةُ لتُغلِقَهُ (محورُ الفروعِ لا يُورَثُ من فراغِ صفٍّ).
+        /// </summary>
+        public void EnsureCenterWritable(BranchScope scope, int? branchId, string what, bool wideAuthorized)
+        {
+            if (scope == null || scope.UserId == null) return;
+            if (branchId == null) return;
+            if (branchId.Value == scope.HomeBranchId) return;
+            if (scope.BranchIds != null && scope.BranchIds.Contains(branchId.Value)) return;
+            if (scope.HomeBranchId == null && scope.Unrestricted) return;
+
+            if (!scope.Unrestricted)
+                throw new BranchScopeException($"{what} في مركزٍ {branchId} ليس من مراكزكَ المسندة");
+
+            if (!wideAuthorized)
+                throw new BranchScopeException(
+                    $"{what} في مركزٍ غيرِ مركزِكَ (مركزُكَ {scope.HomeBranchId}، والصندوقُ في {branchId}): " +
+                    "النطاقُ الشاملُ قراءةٌ، والكتابةُ النقديةُ عبرَ المراكزِ تحتاجُ رمزَ «" +
+                    MoneyAuthority.WideScopeWrite + "»");
         }
 
         /// <summary>

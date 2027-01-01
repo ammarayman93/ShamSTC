@@ -219,9 +219,22 @@ namespace ISPSystem.Services{
         /// كلمة واحدة تقبلها المنصة: All أو Assigned. ما عداها يُرد All لا يُخزَّن
         /// كما كُتب، لأن «assigned» بحرف صغير أو «all » بمسافة تسقط الموظّف في نطاقٍ
         /// لا يريده المدير بالضبط لا في وضعٍ يقصده.
+        /// وهي كلمةٌ عامِدةٌ لأن حارسَ البابِ يسألُ «هل تحرَّك النطاقُ؟» بنفسِ المقياسِ:
+        /// لو نُقلَ الشرطُ إلى المتحكّمِ بحرفِهِ انفصلَ الحارسُ عنِ الكاتبِ عندَ حالةٍ رابعةٍ.
         /// </summary>
-        private static string NormalizeScope(string s) =>
+        public static string NormalizeScope(string s) =>
             string.Equals((s ?? "").Trim(), "Assigned", StringComparison.OrdinalIgnoreCase) ? "Assigned" : "All";
+
+        /// <summary>
+        /// المراكزُ المفوَّضُ بها صراحةً دونَ الفرعِ الأمِّ: هو عينُ ما تُرجعُهُ قائمةُ
+        /// الموظفينَ تحتَ «accessBranchIds»، فُسؤالُ البابِ «هل حرَّكَ الطلبُ تفويضاً؟»
+        /// يُقاسُ على ما تراه الشاشةُ لا على ما تُخمِّنُهُ طبقةٌ أخرى. قراءةٌ بلا كتابةٍ.
+        /// </summary>
+        public async Task<List<int>> BranchAccessIdsAsync(int userId) =>
+            await _context.UserBranchAccesses.AsNoTracking()
+                .Where(a => a.UserId == userId)
+                .Select(a => a.BranchId)
+                .ToListAsync();
 
         /// <summary>
         /// الإسناد والتقييد في موضعٍ واحد يمرّ منه الإنشاء والتعديل: مسارٌ يقبل الفرع
@@ -777,7 +790,7 @@ namespace ISPSystem.Services{
         }
 
         /// <summary>
-        /// هل أخذت بطاقةٌ هذه الهوية؟ الاسمُ كما كُتب و مجرَّدُ realmه كلاهما هويةٌ
+        /// هل أخذت بطاقةٌ هذه الهوية؟ الاسمُ كما كُتب ومجرَّدُ realmِه كلاهما هويةٌ
         /// واحدة عند اللوحة وعند الراوتر، فمقارنةُ العمود وحدها تترك بطاقتين لاشتراكٍ واحد.
         /// </summary>
         private async Task<bool> IdentityTakenByCardAsync(string username)

@@ -189,6 +189,7 @@ services.AddHostedService<HrFridayGrantWorker>();
             services.AddScoped<RadiusClientService>();
             services.AddScoped<AuditService>();
             services.AddScoped<InvoiceService>();
+            services.AddScoped<ReceivablesService>();
             services.AddScoped<SaleService>();
             services.AddScoped<PaymentService>();
             services.AddScoped<SubscriptionService>();

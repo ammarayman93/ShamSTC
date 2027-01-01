@@ -452,6 +452,10 @@ export default function Users() {
     }
   };
 
+  // محورُ المراكزِ امتيازٌ كالدورِ لا حقلُ تعريفٍ: البابُ الخلفيُّ يردُّ تحريكَهُ على غيرِ
+  // المديرِ 403، فالشاشةُ تُطفئُ ما لا يُقبَلُ لا تُرسلُهُ ثم تعرضُ رقماً أحمرَ.
+  const canMoveAxis = permIsAdmin || !editingUser;
+
   const grouped = useMemo(() => {
     const map: Record<string, PermRow[]> = {};
     permRows.forEach((p) => {
@@ -792,10 +796,12 @@ export default function Users() {
               <Typography variant="body2" color="text.secondary">
                 المركزُ الأصلي يوسمُ مستنداتِ الموظّف، والنطاقُ يقرّرُ ما يراه: «كلُّ
                 المراكز» قرارٌ صريح لا نتيجةٌ لغياب الفرع.
+                {!canMoveAxis &&
+                  ' — وإسنادُ المراكزِ بيدِ مديرِ النظامِ، فلا تُحرَّكُ من هنا.'}
               </Typography>
             </Grid>
             <Grid item xs={12} sm={6}>
-              <FormControl fullWidth disabled={branches.length === 0}>
+              <FormControl fullWidth disabled={branches.length === 0 || !canMoveAxis}>
                 <InputLabel>المركز الأصلي</InputLabel>
                 <Select
                   value={formData.branchId}
@@ -817,7 +823,7 @@ export default function Users() {
               </FormControl>
             </Grid>
             <Grid item xs={12} sm={6}>
-              <FormControl fullWidth>
+              <FormControl fullWidth disabled={!canMoveAxis}>
                 <InputLabel>نطاق الرؤية</InputLabel>
                 <Select
                   value={formData.branchScope}
@@ -845,6 +851,7 @@ export default function Users() {
                           control={
                             <Checkbox
                               size="small"
+                              disabled={!canMoveAxis}
                               checked={on}
                               onChange={() =>
                                 setFormData({

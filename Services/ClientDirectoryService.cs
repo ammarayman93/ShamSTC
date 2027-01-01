@@ -82,7 +82,7 @@ namespace ISPSystem.Services
         public ClientBrief Winner { get; set; }
         public List<MergeMove> Moves { get; } = new();
         public int TotalRows => Moves.Sum(m => m.Count);
-        /// <summary>حواجز تُرفع بقرار صريح (تصريح + سبب)، لا byرةٍ من الواجهة.</summary>
+        /// <summary>حواجز تُرفع بقرار صريح (تصريح + سبب)، لا بضغطةِ زرٍّ من الواجهة.</summary>
         public List<string> Blockers { get; } = new();
         /// <summary>حقائق تُعرض ولا تمنع: ما لن يتغيّر مهما طُبّق الدمج.</summary>
         public List<string> Notes { get; } = new();
