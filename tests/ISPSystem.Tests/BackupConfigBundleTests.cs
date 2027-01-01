@@ -55,7 +55,10 @@ public sealed class BackupConfigBundleTests
             // .git ليس أرشيفاً ولا يُدفَعُ إلى الوجهةِ مع الإعدادِ.
             Assert.DoesNotContain(".git/config", names, StringComparer.Ordinal);
             // الأسماءُ نسبيّةٌ بميلَةٍ أماميٍّ: هي مسارُ الدخولِ في zip عندَ الاستعادةِ.
-            Assert.All(names, n => Assert.False(n.Contains(Path.DirectorySeparatorChar), $"اسمٌ بميلَةٍ خلفيَّةٍ في الحزمةِ: {n}"));
+            // الممنوعُ هو الميلُ الخلفيُّ بعينِهِ لا «فاصلُ المنصّةِ»؛ فـ Path.DirectorySeparatorChar
+            // ميلٌ أماميٌّ على لينكس، فلو استُعمِلَ هنا لرفضَ كلَّ اسمٍ مشروعٍ وأخفقتِ البوابةُ
+            // على المُشغِّلِ المُستضافِ لا محلّيّاً. الخدمةُ تُطبِّعُ إلى '/' (EncryptedBackupService:197).
+            Assert.All(names, n => Assert.False(n.Contains('\\'), $"اسمٌ بميلَةٍ خلفيَّةٍ في الحزمةِ: {n}"));
         }
         finally { TryDelete(root); }
     }
