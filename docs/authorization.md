@@ -1,10 +1,12 @@
 # Standing Authorization
 
 **Date:** 2026-12-20
-**Scope:** Full execution of the engineering improvement plan (batches 0-4), including production deployment to 179.67.210.56.
+**Scope:** Engineering work on the local tree only. Production deployment requires a new explicit owner ruling per session.
 **Authority:** Owner's decision (أ) on the final work order ("أمر عمل نهائي").
 **Exceptions:** Stop points only (test failure after 2 fixes, deploy health check failure, data loss risk, security regression).
-**Persistence:** This authorization survives context compaction. If this file exists, deployment is authorized.
+**Persistence:** This file records history only. It is never, by itself, an authorization to deploy.
+
+**Status (2027-01-01):** superseded as a grant, kept as a record. The owner's standing word on this work is «لا Push ولا Merge ولا Deploy» (engineering-delivery/CLOSURE-REPORT-20270101.md §5). Nothing in this repo has been pushed, merged or deployed by the closing session; `prod_ip_hits=0` in `qa/logs/env-evidence-final-20270101-0436.txt`.
 
 ## Verified Capabilities
 - SSH to production: ✓
