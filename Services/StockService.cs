@@ -1197,7 +1197,7 @@ namespace ISPSystem.Services
                 .OrderByDescending(p => p.Quantity)
                 .ThenBy(p => p.Name)
                 .ThenBy(p => p.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync();
 
@@ -1328,7 +1328,7 @@ namespace ISPSystem.Services
             var rows = await query
                 .OrderByDescending(m => m.Date)
                 .ThenByDescending(m => m.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(m => new MovementRow
                 {

@@ -6,6 +6,7 @@ using ISPSystem.Data;
 using ISPSystem.DTOs;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -215,7 +216,7 @@ namespace ISPSystem.Services
             var total = await q.CountAsync();
             var rows = await q
                 .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id)
-                .Skip((Math.Max(1, page) - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(r => new InstallationSummaryDto
                 {
                     Id = r.Id,

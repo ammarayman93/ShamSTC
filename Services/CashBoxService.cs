@@ -722,6 +722,11 @@ namespace ISPSystem.Services
 
         public async Task<List<CashBoxTransactionDto>> GetTransactions(int cashBoxId, int page = 1, int pageSize = 50)
         {
+            // البابُ هنا يُرجعُ قائمةً عاريةً فلا يُرى في الجوابِ إلا عددُ الأسطرِ: «pageSize=0»
+            // كانت «لا حركةَ في الصندوقِ» لا «صفحتي الافتراضيةُ»، و«-5» LIMIT سالبةٌ فاستثناءٌ.
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 50);
+
             await EnsureBoxVisibleAsync(cashBoxId);
             return await _context.CashBoxTransactions
                 .Include(t => t.CashBox)
@@ -729,7 +734,7 @@ namespace ISPSystem.Services
                 .Where(t => t.CashBoxId == cashBoxId)
                 .OrderByDescending(t => t.Date)
                 .ThenByDescending(t => t.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(t => new CashBoxTransactionDto
                 {

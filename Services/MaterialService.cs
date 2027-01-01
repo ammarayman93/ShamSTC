@@ -35,6 +35,9 @@ namespace ISPSystem.Services
         public async Task<object> GetAll(string search = null, string category = null, int page = 1,
             int pageSize = 20, int? warehouseId = null, bool lowOnly = false)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+
             await _stock.EnsureWarehouseFilterAsync(warehouseId);
 
             var shelf = warehouseId is > 0 ? warehouseId.Value : (int?)null;
@@ -80,7 +83,7 @@ namespace ISPSystem.Services
             var data = await query
                 .OrderByDescending(p => p.CreatedAt)
                 .ThenByDescending(p => p.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(p => MapExpr(p))
                 .ToListAsync();

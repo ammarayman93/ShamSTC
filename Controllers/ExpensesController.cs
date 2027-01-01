@@ -45,6 +45,11 @@ namespace ISPSystem.Controllers
         public async Task<IActionResult> GetAll([FromQuery] int page = 1, [FromQuery] int pageSize = 20,
             [FromQuery] int? branchId = null)
         {
+            // لا خدمةَ وسطى هنا فالحارسُ عندَ البابِ: «page=0» كانت OFFSET=(-pageSize) أي
+            // سؤالٌ آخرُ غيرُ مفهومٍ لا صفحةٌ أولى، و«pageSize=-5» LIMIT سالبةٌ ف٥٠٠.
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+
             // العدّ بعد التصفية: «42 سنداً» لموظّفٍ يرى أربعة منها يموّل زرّ «تصدير
             // الكل» بأرقامٍ لا يملكها.
             var scope = await _branches.ResolveAsync(User);
@@ -60,7 +65,7 @@ namespace ISPSystem.Controllers
                 .Include(e => e.Account)
                 .OrderByDescending(e => e.Date)
                 .ThenByDescending(e => e.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(e => new
                 {

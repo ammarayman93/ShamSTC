@@ -58,7 +58,7 @@ namespace ISPSystem.Services{
                 // لا ترتيبَ قبل القطع هنا إطلاقاً: القاعدةُ تُعيد الصفوفَ بأيّ ترتيب،
                 // فتتبدّل الصفحةُ الأولى بين نقرتين.
                 .OrderBy(u => u.Id)
-                .Skip((query.Page - 1) * query.PageSize)
+                .Skip(Paging.Offset(query.Page, query.PageSize))
                 .Take(query.PageSize)
                 .Select(u => new
                 {
@@ -332,7 +332,7 @@ namespace ISPSystem.Services{
 
             var data = clients
                 .OrderBy(c => c.Id)
-                .Skip((query.Page - 1) * query.PageSize)
+                .Skip(Paging.Offset(query.Page, query.PageSize))
                 .Take(query.PageSize)
                 .Select(c => new
                 {

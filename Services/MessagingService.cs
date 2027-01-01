@@ -13,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -875,7 +876,7 @@ namespace ISPSystem.Services
             var rows = await query
                 .OrderByDescending(m => m.CreatedAt)
                 .ThenByDescending(m => m.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(m => new OutboxMessageDto
                 {

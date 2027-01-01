@@ -39,6 +39,12 @@ namespace ISPSystem.Services
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20, int? branchId = null)
         {
+            // «page=0» كانت OFFSET سالباً فيريدُ MySQL لا صفحةً فارغةً، و«pageSize=-5» LIMIT
+            // سالبةٌ ف٥٠٠ على سؤالٍ خاطئٍ، و«pageSize=10⁷» جدولٌ كاملٌ إلى الذاكرةِ: الحجمُ
+            // قرارُ مُدخَلٍ لا قرارُ صلاحيّةٍ، فيُردُّ إلى الافتراضيِّ المكتوبِ في التوقيعِ.
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+
             var scope = await _branches.CurrentAsync();
             var q = _branches.Filter(_context.PurchaseInvoices, scope, i => i.BranchId)
                 .Include(i => i.CashBox)
@@ -64,7 +70,7 @@ namespace ISPSystem.Services
             var data = await q
                 .OrderByDescending(i => i.Date)
                 .ThenByDescending(i => i.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(i => new PurchaseInvoiceListDto
                 {

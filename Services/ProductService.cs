@@ -27,6 +27,9 @@ namespace ISPSystem.Services
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+
             var query = _context.Products.AsQueryable();
 
             if (!string.IsNullOrWhiteSpace(search))
@@ -43,7 +46,7 @@ namespace ISPSystem.Services
             var data = await query
                 .OrderByDescending(p => p.CreatedAt)
                 .ThenByDescending(p => p.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(p => new
                 {

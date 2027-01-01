@@ -194,7 +194,7 @@ namespace ISPSystem.Services
 
             var total = await q.CountAsync();
             var rows = await q.OrderByDescending(o => o.CreatedAt).ThenByDescending(o => o.Id)
-                .Skip((Math.Max(1, page) - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(o => new ClientOrderSummaryDto
                 {
                     Id = o.Id,

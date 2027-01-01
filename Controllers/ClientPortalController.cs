@@ -91,7 +91,7 @@ namespace ISPSystem.backend.Controllers
             var items = await query
                 .OrderBy(p => p.Name)
                 .ThenBy(p => p.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(p => new
                 {

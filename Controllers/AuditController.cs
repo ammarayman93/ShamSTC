@@ -107,7 +107,7 @@ namespace ISPSystem.Controllers
             var total = await query.CountAsync();
             var rows = await query
                 .OrderByDescending(a => a.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(a => new
                 {
@@ -224,7 +224,7 @@ namespace ISPSystem.Controllers
             var total = await query.CountAsync();
             var rows = await query
                 .OrderByDescending(a => a.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(a => new
                 {

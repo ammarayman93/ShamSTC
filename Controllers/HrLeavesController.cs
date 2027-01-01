@@ -61,7 +61,7 @@ namespace ISPSystem.Controllers
 
             var total = await q.CountAsync();
             var rows = await q.OrderByDescending(l => l.StartDate).ThenByDescending(l => l.Id)
-                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(l => new LeaveRow
                 {
                     Id = l.Id,

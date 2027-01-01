@@ -138,13 +138,14 @@ namespace ISPSystem.Controllers
         [HttpGet("recent")]
         public async Task<IActionResult> Recent([FromQuery] int take = 30)
         {
+            take = Paging.Take(take, 30, 100);
             var visible = await _branches.VisibleCashBoxIdsAsync(await _branches.CurrentAsync());
             var q = _context.CashBoxTransactions.Include(t => t.CashBox).AsQueryable();
             if (visible != null) q = q.Where(t => visible.Contains(t.CashBoxId));
 
             var txs = await q
                 .OrderByDescending(t => t.Date)
-                .Take(Math.Min(take, 100))
+                .Take(take)
                 .Select(t => new
                 {
                     t.Id,

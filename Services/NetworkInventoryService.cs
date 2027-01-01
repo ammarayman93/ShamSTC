@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -390,6 +391,9 @@ namespace ISPSystem.Services
             int? towerId = null, int? accessPointId = null, string search = null,
             int page = 1, int pageSize = 100)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 100);
+
             // الأبراجُ والنقاطُ بنيةُ شركةٍ كلها، أما جهازُ المشترك فهو بطاقةٌ باسمه
             // وعنوانُ إدارةٍ ورقمٌ تسلسلي — فتصفيته على مركز صاحبِه لا على مركز البرج.
             var q = _branches.FilterByClient(
@@ -414,7 +418,7 @@ namespace ISPSystem.Services
             return await q
                 .OrderByDescending(c => c.CreatedAt)
                 .ThenByDescending(c => c.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync();
         }

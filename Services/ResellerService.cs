@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -165,11 +166,14 @@ namespace ISPSystem.Services
         public async Task<List<WalletTransaction>> GetWallet(int resellerId,
             int page = 1, int pageSize = 50)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 50);
+
             return await _context.WalletTransactions
                 .Where(w => w.ResellerId == resellerId)
                 .OrderByDescending(w => w.CreatedAt)
                 .ThenByDescending(w => w.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync();
         }

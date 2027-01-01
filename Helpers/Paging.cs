@@ -24,7 +24,36 @@ namespace ISPSystem.Helpers
         public static int Size(int requested, int fallback) =>
             requested < 1 || requested > MaxSize ? fallback : requested;
 
+        /// <summary>
+        /// «take» بابٌ آخرَ لا «pageSize»: السقفُ هنا محليٌّ بالضرورةِ، فما تطلبُهُ شاشةُ
+        /// حركةِ صناديقٍ مئةٌ لا ألفٌ، ومن رفعَ السقفَ إلى «MaxSize» كانَ قدْ فتحَ على جدولِ
+        /// الحركاتِ باباً كانَ مُغلقاً. فالقاعدةُ تُرجِعُ الخارجَ عن «1..ceiling» إلى
+        /// افتراضيِّ الدالةِ، ولا تتركُ السالبَ يعبرُ كما عبَرَ «Math.Min(take, 100)» لأنَّ
+        /// أصغرَ الرقمينِ هوَ السالبُ نفسُهُ — فـ«-5» LIMIT مرفوضٌ، أي ٥٠٠ لا ٤٠٠.
+        /// </summary>
+        public static int Take(int requested, int fallback, int ceiling) =>
+            Math.Min(requested < 1 ? fallback : requested, ceiling);
+
         /// <summary>لا صفحةَ صفرَ ولا سالبةَ: القفزةُ الأولى هي الأولى.</summary>
         public static int Page(int requested) => requested < 1 ? 1 : requested;
+
+        /// <summary>
+        /// القفزةُ محسوبةٌ لا مضمونةٌ: «(page - 1) * pageSize» ضربٌ في «int»، و«page» وحدَهُ
+        /// يصلُ من عنوانِ الطلبِ بلا سقفٍ، فيتجاوَزُ رقمٌ كـ٢١٤٧٤٨٣٦٤٧ المدى وينعطفَ الناتجُ
+        /// سالِباً (بخمسينَ يعطي سالبَ مئةٍ، وبمئةٍ سالبَ مئتينِ، وبألفٍ سالبَ ألفينِ).
+        /// وMySQL يرفضُ OFFSET السالبَ، فيسقطُ استثناءٌ أي ٥٠٠ على طلبٍ لا يملكُ إلا أنْ
+        /// يردَّ صفحةً فارغةً.
+        ///
+        /// السدُّ هنا لا عندَ سقفِ صفحاتٍ: التشبّعُ عندَ أقصى صحيحٍ يردُّ صفحةً فارغةً صادقةً
+        /// لكلِّ قفزةٍ بعدَ آخرِ صفٍ، أمّا خفضُ «page» إلى حدٍّ أقصى فكانَ يردُّ نافذةً غيرَ
+        /// التي طُلبتْ إنِ امتلأَ الجدولُ — والفارغُ الصادقُ خيرٌ من الممتلئِ الكاذبِ.
+        /// </summary>
+        public static int Offset(int page, int size)
+        {
+            if (page < 1) page = 1;
+            if (size < 1) size = 1;
+            var skipped = (long)(page - 1) * size;
+            return skipped > int.MaxValue ? int.MaxValue : (int)skipped;
+        }
     }
 }

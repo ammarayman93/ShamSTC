@@ -44,6 +44,9 @@ namespace ISPSystem.Services
 
         public async Task<object> GetAll(int page = 1, int pageSize = 20)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+
             var scope = await _branches.CurrentAsync();
             var query = await ScopedAsync(scope);
 
@@ -52,7 +55,7 @@ namespace ISPSystem.Services
             var data = await query
                 .OrderByDescending(p => p.Date)
                 .ThenByDescending(p => p.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(p => new
                 {

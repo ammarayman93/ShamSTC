@@ -285,7 +285,7 @@ namespace ISPSystem.Controllers
 
                 connectionTotal = matched.Count;
                 connectionPageIds = matched
-                    .Skip((query.Page - 1) * query.PageSize)
+                    .Skip(Paging.Offset(query.Page, query.PageSize))
                     .Take(query.PageSize)
                     .ToList();
                 clientsQuery = clientsQuery.Where(c => connectionPageIds.Contains(c.Id));
@@ -333,7 +333,7 @@ namespace ISPSystem.Controllers
             // الثانيةِ لأنَّ القائمةَ صارتْ عشرةً لا ألفاً.
             var clients = connectionPageIds != null
                 ? await projected.ToListAsync()
-                : await projected.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync();
+                : await projected.Skip(Paging.Offset(query.Page, query.PageSize)).Take(query.PageSize).ToListAsync();
 
             var clientIds = clients.Select(c => c.Id).ToList();
 
@@ -2220,7 +2220,7 @@ namespace ISPSystem.Controllers
 
             return Ok(ApiResponse<object>.Ok(new
             {
-                items = filtered.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
+                items = filtered.Skip(Paging.Offset(page, pageSize)).Take(pageSize).ToList(),
                 total = filtered.Count,
                 page,
                 pageSize,

@@ -199,7 +199,7 @@ namespace ISPSystem.Services
 
             var total = await q.CountAsync();
             var rows = await q.OrderByDescending(s => s.Date).ThenByDescending(s => s.Id)
-                .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync();
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize).ToListAsync();
 
             return new { items = await MapAsync(rows), total, page, pageSize };
         }

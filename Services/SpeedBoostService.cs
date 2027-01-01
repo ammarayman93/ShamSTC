@@ -12,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using MySqlConnector;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -68,6 +69,9 @@ namespace ISPSystem.Services
             int? clientId = null, string status = null, string search = null,
             int page = 1, int pageSize = 25)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 25);
+
             var scope = await _branches.CurrentAsync();
             var q = _branches.FilterByClient(
                 _db.SpeedBoosts.Include(b => b.Client).AsNoTracking(), scope, b => b.ClientId);
@@ -83,7 +87,7 @@ namespace ISPSystem.Services
 
             var total = await q.CountAsync();
             var items = await q.OrderByDescending(b => b.Id)
-                .Skip((Math.Max(1, page) - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync();
             return (items, total);

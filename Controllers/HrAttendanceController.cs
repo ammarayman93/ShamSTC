@@ -58,7 +58,7 @@ namespace ISPSystem.Controllers
 
             var total = await q.CountAsync();
             var items = await q.OrderByDescending(a => a.CheckDate).ThenBy(a => a.Employee.FullName).ThenBy(a => a.Id)
-                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(a => new
                 {
                     a.Id,
@@ -291,7 +291,7 @@ namespace ISPSystem.Controllers
 
             var total = await q.CountAsync();
             var items = await q.OrderByDescending(l => l.PunchTime).ThenByDescending(l => l.Id)
-                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(l => new
                 {
                     l.Id,

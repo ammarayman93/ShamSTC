@@ -359,7 +359,7 @@ namespace ISPSystem.Controllers
             var deductions = await q.Where(a => a.Type == "Deduction").SumAsync(a => (decimal?)a.Amount) ?? 0m;
 
             var items = await q.OrderByDescending(a => a.Date).ThenByDescending(a => a.Id)
-                .Skip((page - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(a => new
                 {
                     a.Id,

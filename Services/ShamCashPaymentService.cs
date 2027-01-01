@@ -370,7 +370,7 @@ namespace ISPSystem.Services
             var rows = await q
                 .OrderBy(p => p.Status == "Pending" ? 0 : 1)
                 .ThenByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id)
-                .Skip((Math.Max(1, page) - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Include(p => p.Client)
                 .Include(p => p.Plan)
                 .Include(p => p.SalesInvoice)

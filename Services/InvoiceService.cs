@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -176,7 +177,7 @@ namespace ISPSystem.Services
             var pageRows = await query
                 .OrderByDescending(i => i.Date)
                 .ThenByDescending(i => i.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(i => new
                 {

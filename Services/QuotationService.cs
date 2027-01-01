@@ -35,6 +35,11 @@ namespace ISPSystem.Services
         public async Task<object> List(string status, string search, int page, int pageSize,
             int? branchId = null)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+            // بابُ القوائمِ يسقّفُ الأعلى وحدَهُ («Math.Min(pageSize, 100)»)، فـ«0» و«-5»
+            // تعبرانِهِ كما هما: السقفُ عندَ البابِ لا يُغني عن حاجزٍ عندَ القراءةِ.
+
             // لا Include: الإسقاط يحوّل q.Items.Count إلى استعلام فرعي، والـ Include فوقه
             // يحمّل أسطر كل عرض في الذاكرة لصفحة من عشرين عرضاً.
             var scope = await _branches.CurrentAsync();
@@ -56,7 +61,7 @@ namespace ISPSystem.Services
 
             var total = await q.CountAsync();
             var rows = await q.OrderByDescending(x => x.Date).ThenByDescending(x => x.Id)
-                .Skip((Math.Max(1, page) - 1) * pageSize).Take(pageSize)
+                .Skip(Paging.Offset(page, pageSize)).Take(pageSize)
                 .Select(x => new QuotationListDto
                 {
                     Id = x.Id,

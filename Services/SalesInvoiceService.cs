@@ -36,6 +36,11 @@ namespace ISPSystem.Services
 
         public async Task<object> GetAll(string search = null, int page = 1, int pageSize = 20, int? branchId = null)
         {
+            // نفسُ عقدِ الشراءِ: السالبُ لا يعبرُ إلى LIMIT، والصفرُ لا يُقرأ صفحةً فارغةً،
+            // والرقمُ السليمُ (٧ مثلاً) لا يُقلَّمُ — الحارسُ يردُّ المتطرّفَ لا العاملَ.
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 20);
+
             var scope = await _branches.CurrentAsync();
             var q = _branches.Filter(_context.SalesInvoices, scope, i => i.BranchId)
                 .Include(i => i.CashBox)
@@ -61,7 +66,7 @@ namespace ISPSystem.Services
             var data = await q
                 .OrderByDescending(i => i.Date)
                 .ThenByDescending(i => i.Id)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .Select(i => new SalesInvoiceListDto
                 {

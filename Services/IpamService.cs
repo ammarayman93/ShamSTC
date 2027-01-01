@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using ISPSystem.Data;
 using ISPSystem.Models;
 using Microsoft.EntityFrameworkCore;
+using ISPSystem.Helpers;
 
 namespace ISPSystem.Services
 {
@@ -377,6 +378,9 @@ namespace ISPSystem.Services
         public async Task<List<StaticIpAssignment>> GetAssignments(int? poolId, string search,
             int? clientId, bool onlyAssigned, int page = 1, int pageSize = 100)
         {
+            page = Paging.Page(page);
+            pageSize = Paging.Size(pageSize, 100);
+
             var scope = await _branches.CurrentAsync();
             var q = _branches.FilterOptionalClient(
                 _context.StaticIpAssignments
@@ -397,7 +401,7 @@ namespace ISPSystem.Services
 
             return await q
                 .OrderBy(a => a.IpPoolId).ThenBy(a => a.Address)
-                .Skip((page - 1) * pageSize)
+                .Skip(Paging.Offset(page, pageSize))
                 .Take(pageSize)
                 .ToListAsync();
         }
