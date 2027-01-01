@@ -1,6 +1,6 @@
 # البندُ 3.1 — بوابةُ الجودةِ على GitHub Actions، لا نافذةَ نشرٍ.
-# وظيفتانِ: بناءٌ خلفيٌّ مع طبقتيِ الاختبارِ (وحدةٌ بلا قاعدةٍ، وقاعدةٌ على حاويةِ خدمةٍ)
-# ثم الواجهةُ (بناءٌ + vitest). لا `docker compose up` هنا ولا ssh ولا نشرَ:
+# وظيفتانِ: بناءٌ خلفيٌّ مع طبقتيِ الاختبارِ (وحدةٌ بلا قاعدةٍ، وقاعدةٌ على حاويةٍ مُقامةٍ
+# بخطوةِ `docker run`) ثم الواجهةُ (بناءٌ + vitest). لا `docker compose up` هنا ولا ssh ولا نشرَ:
 # النشرُ قرارُ صاحبِ المستودعِ بخطواتِهِ الموثّقةِ في DEPLOY-AR.md، لا أثرٌ جانبيٌّ لـpush.
 # النسخُ كلُّها node24 مقيسةً من action.yml نفسه على GitHub (checkout@v4 = node20،
 # @v6 = node24؛ وكذلك setup-dotnet@v6 وsetup-python@v7 وsetup-node@v7 وupload-artifact@v7):
@@ -27,29 +27,14 @@ jobs:
   backend:
     name: backend · dotnet test (unit + db)
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    services:
-      # بيئةُ الاختبارِ المعزولةُ نفسها لكنْ على حاويةٍ: الأعلامُ منقولةٌ من
-      # qa/isolated_mysql.py:68-74 لأنَّ قياسَ تلكَ الآلةِ أثبتَ أنَّ السقوفَ
-      # الافتراضيةَ تُجوّعُ redo فتتحوّلُ الدوراتُ الثقيلةُ إلى فشلِ مهلةٍ لا إلى خطأِ كودٍ.
-      mysql:
-        image: mysql:8.0
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=20
-          --innodb-redo-log-capacity=1G
-          --innodb-buffer-pool-size=1G
-          --innodb-flush-log-at-trx-commit=0
-          --innodb-flush-method=unbuffered
-          --skip-log-bin
-          --max-connections=400
-          --table-definition-cache=4096
+    # 90 لا 60: قياسُ الطبقتينِ على الشجرةِ نفسِها محليّاً 54.8 دقيقةً (21:04:53 ← 21:59:39،
+    # 2261 اختباراً)، والمشغّلُ المستضافُ أربعُ نوى، فالسقفُ القديمُ يقتلُ الجريَ لا الاختبارَ.
+    timeout-minutes: 90
+    # لا `services.options` هنا: تلكَ الخانةُ تمرّرُ أعلامَ `docker create` وحدَها،
+    # وأعلامُ mysqld (innodb*/skip-log-bin/…) مجهولةٌ لديهِ، فالخطوةُ تنفجرُ في
+    # «Initialize containers» قبلَ أن تُقرأَ أيُّ شيفرةٍ — وهوَ ما أصابَ البوابةَ حيّاً:
+    # 26 تشغيلاً متتالياً مرفوضٌ من 2026-12-22 حتى 2027-01-01. الحاويةُ تُقامُ بخطوةٍ
+    # صريحةٍ، لأنَّ `docker run` يقبلُ وسومَ الخادمِ بعدَ اسمِ الصورةِ.
     steps:
       - uses: actions/checkout@v6
 
@@ -61,16 +46,92 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: mysql client (legacy-snapshot builder shells out to it)
+        run: |
+          set -e
+          if ! command -v mysql >/dev/null 2>&1 || ! command -v mysqldump >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq default-mysql-client
+          fi
+          mysql --version
+          mysqldump --version
+
+      - name: start tuned mysql container
+        run: |
+          set -e
+          docker run -d --name ci-mysql \
+            -e MYSQL_ALLOW_EMPTY_PASSWORD=yes \
+            -p 127.0.0.1:3306:3306 \
+            mysql:8.0 \
+            --innodb-redo-log-capacity=1G \
+            --innodb-buffer-pool-size=1G \
+            --innodb-flush-log-at-trx-commit=0 \
+            --innodb-flush-method=unbuffered \
+            --skip-log-bin \
+            --max-connections=400 \
+            --table-definition-cache=4096 \
+            --open-files-limit=8192
+          # الانتظارُ اتصالٌ على TCP لا حالةُ الصحةِ: أثناءَ التهيئةِ يخدمُ الخادمُ المؤقتُ
+          # على المِقبسِ وحدَهُ، فأمرُ الفحصِ ينجحُ مبكّراً والميناءُ ما زالَ مغلقاً.
+          ready=0
+          for i in $(seq 1 90); do
+            if docker exec ci-mysql mysqladmin -h 127.0.0.1 -P 3306 -uroot ping >/dev/null 2>&1; then
+              ready=1; break
+            fi
+            sleep 4
+          done
+          if [ "$ready" != 1 ]; then
+            docker logs --tail 120 ci-mysql 2>&1 || true
+            echo "mysql never accepted a TCP ping on 3306" >&2
+            exit 1
+          fi
+          echo "mysql ready after roughly $((i * 4))s"
+
+      - name: prove the tuning landed (not a silent default)
+        run: |
+          docker exec ci-mysql mysql -h 127.0.0.1 -P 3306 -uroot -N -e \
+            "SELECT @@innodb_buffer_pool_size, @@innodb_redo_log_capacity,
+                    @@innodb_flush_log_at_trx_commit, @@log_bin,
+                    @@max_connections, @@table_definition_cache;"
+
       - name: build (no incremental; the backend project ships at zero warnings)
         run: dotnet build ISPSystem.csproj -c Release --no-incremental -p:TreatWarningsAsErrors=true
 
       - name: unit tier — no database touched
         run: bash qa/run-tests.sh unit
 
-      - name: db tier — against the service container
+      - name: db tier — against the tuned container
         env:
           QA_MYSQL_EXTERNAL: "Server=127.0.0.1;Port=3306;Uid=root;Pwd=;Connect Timeout=60"
         run: bash qa/run-tests.sh db
+
+      - name: gate honesty — every counted test ran and passed
+        if: always()
+        run: |
+          python - <<'PY'
+          import glob, sys
+          import xml.etree.ElementTree as ET
+          NS = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
+          trxs = sorted(glob.glob("qa/logs/backend-*.trx"))
+          if not trxs:
+              print("لا ملفَّ TRXٍ واحدٍ: الطبقتانِ لم تقعا أصلاً.", file=sys.stderr)
+              sys.exit(1)
+          bad = 0
+          for f in trxs:
+              c = ET.parse(f).getroot().find(f"{NS}ResultSummary/{NS}Counters")
+              got = {k: int(c.get(k, "0")) for k in ("total", "executed", "passed", "failed", "skipped", "notExecuted")}
+              clean = (got["failed"] == 0 and got["skipped"] == 0 and got["notExecuted"] == 0
+                       and got["executed"] == got["total"] and got["passed"] == got["total"] and got["total"] > 0)
+              print(f, got, "OK" if clean else "RED", flush=True)
+              bad |= 0 if clean else 1
+          if bad:
+              print("بوابةٌ فيها تخطٍّ أو عدٌّ ناقصٌ ليست خضراءَ: انظرْ سطرَ OK/RED أعلاه.", file=sys.stderr)
+          sys.exit(bad)
+          PY
+
+      - name: container logs on failure
+        if: failure()
+        run: docker logs --tail 200 ci-mysql 2>&1 || true
 
       - name: test logs
         if: always()
