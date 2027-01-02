@@ -118,7 +118,11 @@ jobs:
           # هو إقرارُ المشغِّلِ بأنَّ هذا الخادمَ رَمِيٌّ لهذهِ الوظيفةِ وحدَها.
           # بدونِ الإقرارِ تخرجُ البوابةُ بـ2 بدلَ أن تكتبَ في خادمٍ لا تملِكُهُ.
           QA_EXTERNAL_OWNED: "1"
-        run: bash qa/run-tests.sh db
+        # pipefail يُبقيَ المردودَ من run-tests.sh لا من tee، والنصُّ يُحفَظُ في ملفٍ
+        # يقرؤهُ خطوةُ الوسومِ: السببُ المكتوبُ («مرفوضٌ: …») هو الدليلُ لا الرقمُ 3.
+        run: |
+          set -o pipefail
+          bash qa/run-tests.sh db 2>&1 | tee qa/logs/db-console.log
 
       # تسميةُ الفاشلِ في قناةٍ تُقرأُ بلا دخولٍ: سجلُّ المشغِّلِ ومردودُهُ خلفَ توثيقٍ
       # (401 للآثارِ و403 للسجلّاتِ)، فلا سبيلَ إلى اسمِ الفاشلِ المستضافِ إلا الوسومُ
@@ -135,6 +139,19 @@ jobs:
           def esc(s):
               return (str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
                       .replace(",", "%2C").replace(":", "%3A"))
+
+          # السببُ المكتوبُ لا الرقمُ: الطبقةُ قد تموتُ قبلَ أن تكتبَ TRX واحدًا (فالحارسُ
+          # يرفضُ أو لقطةُ المخططِ القديمِ تفشلُ)، وعندَئذٍ لا اسمَ للفاشلِ إلاconsoleُ
+          # السكربتِ نفسِهِ. آخرُ مئةِ سطرٍ تكفي، لأنَّ السببَ يُطبعُ عندَ السقوطِ.
+          for f in sorted(glob.glob("qa/logs/db-console.log")) + sorted(glob.glob("qa/logs/legacy-snapshot-*.log")):
+              try:
+                  with open(f, "r", encoding="utf-8", errors="replace") as fh:
+                      tail = fh.read().splitlines()[-100:]
+              except OSError as ex:
+                  print("::error title=Unreadable log::%s" % esc("%s: %s" % (f, ex)), flush=True)
+                  continue
+              body = "\n".join(tail) or "(empty)"
+              print("::error title=tail %s::%s" % (esc(os.path.basename(f)), esc(body[:6000])), flush=True)
 
           trxs = sorted(glob.glob("qa/logs/backend-*.trx"))
           if not trxs:
@@ -184,6 +201,14 @@ jobs:
           if not trxs:
               print("لا ملفَّ TRXٍ واحدٍ: الطبقتانِ لم تقعا أصلاً.", file=sys.stderr)
               sys.exit(1)
+          # الصدقُ أنَّ كلَّ طبقةٍ صُرِحَ لها أن تجريَ تركَتْ بصمتَهُ: وعاءُ mysqld حيٌّ
+          # في هذا السريانِ، فغيابُ طبقةِ القاعدةِ ليس تخطّياً مشروعاً بل موتٌ في التهيئةِ.
+          # من قَبْلُ كانت البوابةُ تُحصي ما وُجِدَ وحدَهُ فتُصفِّرَ على وحدةٍ خضراءَ وقاعدةٍ
+          # لم تبدأْ (قياسُ 53308237975: TRX واحدٌ و1438 اختباراً ومردودُ الطبقةِ 3).
+          for want in ("backend-unit-", "backend-db-"):
+              if not any(want in t for t in trxs):
+                  print("طبقةٌ صُرِحَ لها لم تكتبْ TRXاً: " + want, file=sys.stderr)
+                  sys.exit(1)
           bad = 0
           for f in trxs:
               c = ET.parse(f).getroot().find(f"{NS}ResultSummary/{NS}Counters")

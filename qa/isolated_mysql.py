@@ -25,6 +25,23 @@ import uuid
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(BASE)
 MYSQL_BIN = r"C:\Program Files\MySQL\MySQL Server 8.0\bin"
+
+
+def client(tool):
+    """عميلُ MySQL اسماً وموضعاً: على ويندوزَ يُثبَّتُ المسارُ المطلقُ أولاً لأنَّ PATH فيهِ
+    قد يقودُ إلى نسخةٍ أقدمَ من نسخةِ الخادمِ، وعلى لينكسَ (بوابةُ CI) لا يوجدُ هذا المسارُ
+    أصلاً فالعميلُ من PATH كما تُثبّتُهُ خطوةُ default-mysql-client. المسارُ الميّتُ المكتوبُ
+    حرفياً كانَ يقتلُ الطبقةَ المستضافةَ في أقلَّ من ثانيةٍ بمردودِ 3: FileNotFoundError في
+    server_facts تُترجَمُ إلى «لا خادمَ»، فلا علامةَ ولا TRX ولا اختبارٌ واحدٌ جرى — وهيَ
+    علّةُ حمرةِ ci على لينكسَ من يومِ عزلِ MySQL (#423) لا علّةُ الشيفرةِ تحتَ الاختبارِ.»"""
+    exe = tool + (".exe" if os.name == "nt" else "")
+    pinned = os.path.join(MYSQL_BIN, exe)
+    if os.path.isfile(pinned):
+        return pinned
+    if os.name == "nt":
+        die({"reason": "لا %s تحتَ MYSQL_BIN" % exe, "tried": pinned}, code=3)
+    return tool
+
 LEGACY_STATE = os.path.join(BASE, "instance.json")
 # النطاقُ 3340–3399 لا يزاحمُ المنفذينِ التاريخيينِ 3316 و3317، ولا يُفترَضُ فيهِ خادمٌ.
 PORT_BASE, PORT_SPAN = 3340, 60
@@ -105,17 +122,19 @@ def listener_pids(port):
 
 
 def base_args(datadir):
-    return [
-        os.path.join(MYSQL_BIN, "mysqld.exe"),
-        "--no-defaults",
-        "--basedir=" + MYSQL_BIN.replace("\\", "/").rsplit("/bin", 1)[0],
-        "--datadir=" + datadir,
-    ]
+    exe = client("mysqld")
+    args = [exe, "--no-defaults"]
+    if exe.endswith("mysqld.exe"):
+        # basedirُ قرصٍ مثبتٍ لا PATH: على لينكسَ يستنتجُ الخادمُ نفسَهُ، والقيمةُ الخاطئةُ
+        # هنا تُفشلُ التهيئةَ لا تُبطئُها.
+        args.append("--basedir=" + MYSQL_BIN.replace("\\", "/").rsplit("/bin", 1)[0])
+    args.append("--datadir=" + datadir)
+    return args
 
 
 def mysqlcli(port, sql):
     return [
-        os.path.join(MYSQL_BIN, "mysql.exe"),
+        client("mysql"),
         "--no-defaults", "--protocol=TCP", "--host=127.0.0.1", "--port=%d" % port,
         "--user=root", "-N", "-B", "-e", sql,
     ]
@@ -127,7 +146,7 @@ def server_facts(port):
         res = subprocess.run(mysqlcli(port, "SELECT @@port, @@datadir, @@pid_file"),
                              capture_output=True, text=True, encoding="utf-8", errors="replace")
     except OSError as ex:
-        die({"reason": "mysql.exe غيرُ موجودٍ في MYSQL_BIN", "error": str(ex)}, code=3)
+        die({"reason": "لا clientَ MySQL: لا مثبتٌ ولا من PATH", "error": str(ex)}, code=3)
     if res.returncode != 0:
         return None
     lines = (res.stdout or "").strip().splitlines()
