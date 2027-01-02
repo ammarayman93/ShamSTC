@@ -105,7 +105,9 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        // التعديلُ على الشجرةِ للمحاسبِ، وقلعُ عقدةٍ منها كانَ «Admin» وحدَهُ لأنَّ تحتهَ
+        // قيودًا جرتْ: اسمٌ لا قالبَ لهُ يُبقي القرارَ كما كانَ بلا توسيعٍ ولا تضييقٍ.
+        [HasPermission("accounts.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             try

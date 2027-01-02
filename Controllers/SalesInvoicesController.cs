@@ -48,7 +48,10 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        // م٦ من #422: فاتورةُ المبيعاتِ كانَ نصُّها «Admin,Accountant,Employee» يسمّي
+        // النافذةَ، و«sales.manage» على بابِ ما بعدَها لا يسمّيهما معًا بالوساعةِ نفسِها؛
+        // اسمٌ لكلِّ بابٍ هو ما يُبقي اليدَ اليومَ يدَ بالأمسِ.
+        [HasPermission("sales.invoice.create")]
         public async Task<IActionResult> Create([FromBody] CreateSalesInvoiceDto dto)
         {
             try

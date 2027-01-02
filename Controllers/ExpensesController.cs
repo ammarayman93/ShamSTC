@@ -110,13 +110,15 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        // كانتِ القائمةُ النصيَّةُ «Admin,Accountant,Employee» تسمِّي يديِ التسجيلِ، بينما
-        // الرمزُ «expenses.create» يُغلِقُ «/financial/expense» — البابَ الذي تقرَعُهُ صفحةُ
-        // الماليةِ فعلًا: مسارَانِ إلى فعلٍ ماليٍّ واحدٍ، أحدهما يُغلَقُ من شاشةِ الأدوارِ
-        // والآخرُ لا يُغلَقُ إلا بتعديلِ الشيفرةِ. الحارسُ رمزٌ الآنَ، ولا منحَ جديدًا: لا
-        // شاشةَ تقرَعُ هذا المسارَ، فاليدُ الثالثةُ كانتْ نصًّا لا عملًا (القياسُ في
-        // «ExpenseWriteDoorDbTests»)، والسجلُّ في «RoleListRatchetTests» يسمِّي العقدَ الجديدَ.
+        // مسارَانِ إلى فعلٍ ماليٍّ واحدٍ: هذا البابُ و«/api/financial/expense» يناديانِ
+        // «ExpenseService.Create» نفسَهُ، فالعمليةُ واحدةٌ ورمزُها واحدٌ — من سُحِبَ منهُ
+        // «expenses.create» في شاشةِ الأدوارِ انغلقَ عليهِ الطريقانِ معًا، ولا يبقى بابٌ
+        // مفتوحًا لأنَّ الشاشةَ تقرَعُ سواهُ (الحارسُ في «ExpenseWriteDoorDbTests»).
         [HasPermission("expenses.create")]
+        // اليدُ الثالثةُ التي سمتها القائمةُ النصيَّةُ «Admin,Accountant,Employee» لم تكنْ
+        // شاشةً بل مسارًا خلفيًّا، فبقيَ لهُ اسمٌ مستقلٌّ يُسحَبُ وحدَهُ: سِمةٌ ثانيةٌ فوقَ
+        // البابِ تعني «العمليَّةُ وهذا المسارُ معًا»، فسحبُها يُضيِّقُ ولا يُوسِّعُ.
+        [HasPermission("expenses.voucher.create")]
         public async Task<IActionResult> Add([FromBody] CreateExpenseDto dto)
         {
             try

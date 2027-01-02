@@ -24,7 +24,11 @@ namespace ISPSystem.Controllers
     /// </summary>
     [ApiController]
     [Route("api/subscribers")]
-    [Authorize(Roles = "Admin,Employee,Support,Technician")]
+    // م٨ من #422: كانَ نصَّ الصنفِ يسمّي أربعَ أيَدٍ حرفًا حرفًا — الإدارةُ والنافذةُ
+    // والدائرةُ والتقنيُّ — فورثَ الرمزُ الأيَدَ الأربعَ في ثلاثةِ قوالبَ والإدارةُ
+    // تتجاوزُ. ولا خامسةَ: المحاسبُ وموظفُ المبيعاتِ لم يسمِّهُما النصُّ قطُّ.
+    [Authorize(Policy = "Staff")]
+    [HasPermission("clients.overview.view")]
     public class SubscriberOverviewController : ControllerBase
     {
         private readonly AppDbContext _context;

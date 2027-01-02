@@ -16,7 +16,13 @@ namespace ISPSystem.Controllers
     /// </summary>
     [ApiController]
     [Route("api/network")]
-    [Authorize(Roles = "Admin,Technician")]
+    [Authorize(Policy = "Staff")]
+    // بابٌ واحدٌ باثنينِ وعشرينَ غرفةً: الأبراجُ والراوتراتُ ونقاطُ الوصولِ ومجمّعاتُ التوزيعِ
+    // وأجهزةُ المشتركين — قراءةً وكتابةً وحذفاً. لم يُفرَّقْ بينَ القراءةِ والكتابةِ هنا لأنَّ
+    // النصَّ القديمَ كانَ «Admin,Technician» وحدهُ يقرَعُهُما معاً، فتقسيمُ الرمزِ كانَ يمنحُ
+    // الشاشةَ خانةً لا تُغيّرُ شيئاً. صاحبُ الرمزِ اليومَ هو صاحبُ القائمةِ القديمةِ:
+    // القالبُ التقنيُّ وحدَهُ (والإدارةُ تتجاوزُ)، ولا قالبٍ ثانٍ يملِكُهُ.
+    [HasPermission("network.inventory.manage")]
     public class NetworkInventoryController : ControllerBase
     {
         private readonly NetworkInventoryService _service;

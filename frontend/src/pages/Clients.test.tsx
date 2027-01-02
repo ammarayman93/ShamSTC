@@ -383,6 +383,52 @@ describe('Clients edit', () => {
         expect(api.put).not.toHaveBeenCalled();
     });
 
+    // بابُ كلمةِ المرورِ `[Authorize(Roles = "Admin")]` فوقَ رمزٍ أوسعَ منه، والجوابُ
+    // كلمةٌ نصّاً: سؤالُ الموظفِ عن الطريقِ يسألُ الشاشةَ لا عن الرمزِ الممنوحِ له.
+    it('hides the reveal entry from an employee who is not the manager', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openSpeedMenu(user);
+        await screen.findByRole('menuitem', { name: 'إعادة تعيين كلمة المرور' });
+        expect(screen.queryByRole('menuitem', { name: 'عرض كلمة المرور' })).toBeNull();
+        expect(api.get).not.toHaveBeenCalledWith('/clients/7/password');
+    });
+
+    it('reveals the password to the manager through the same entry', async () => {
+        auth.isAdmin = true;
+        api.get.mockImplementation(async (url: string) => {
+            if (url === '/clients/7/password') {
+                return { data: { success: true, data: { password: 'Qa-Sir-4213' } } };
+            }
+            if (url === '/clients') {
+                return { data: { success: true, data: { data: [client], total: 1 } } };
+            }
+            if (url === '/clients/7') return { data: { success: true, data: client } };
+            if (url === '/clients/7/live-stats') return { data: { data: null } };
+            if (url === '/branches/scope') {
+                return { data: { data: { options: [], unrestricted: true } } };
+            }
+            return { data: { data: [] } };
+        });
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <Clients />
+            </MemoryRouter>,
+        );
+
+        await openSpeedMenu(user);
+        await user.click(await screen.findByRole('menuitem', { name: 'عرض كلمة المرور' }));
+
+        expect(await screen.findByText('Qa-Sir-4213')).toBeInTheDocument();
+        expect(api.get).toHaveBeenCalledWith('/clients/7/password');
+    });
+
     // الفلاترُ الجديدةُ تُمسَكُ من بطاقتِها العربيةِ لا من ترتيبِها في الشريطِ: لو
     // سبقَها صندوقٌ أو تأخّرَ بقِيَ الاختبارُ يضغطُ على نفسِ السؤالِ الخطأِ ويخبرُنا أنَّ
     // الشاشةَ سليمةٌ وهي كاذبةٌ.

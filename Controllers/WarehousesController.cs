@@ -87,7 +87,7 @@ namespace ISPSystem.Controllers
         /// تشير إليه لا يُمحى: سجل الحركة لا يُبنى على مرجعٍ مفقود.
         /// </summary>
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("warehouses.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             try

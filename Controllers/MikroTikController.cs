@@ -190,7 +190,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("user/{username}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.subscriber.delete")]
         public async Task<IActionResult> DeleteUser(string username, [FromQuery] int? deviceId = null)
         {
             var validation = ValidateSubscriberRequest(username, deviceId);
@@ -358,7 +358,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("profile")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.ppp.profile.create")]
         public async Task<IActionResult> AddProfile([FromBody] AddProfileRequest request)
         {
             if (request == null)

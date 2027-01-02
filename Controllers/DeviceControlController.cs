@@ -16,7 +16,13 @@ namespace ISPSystem.Controllers
     /// </summary>
     [ApiController]
     [Route("api/device-control")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Policy = "Staff")]
+    // ثلاثُ غرفٍ خلفَ بابٍ واحدٍ: فصلُ جلسةٍ حيّةٍ بـCoA، وتغييرُ السرعةِ بفصلٍ فوريٍّ،
+    // وأمرُ SSH على الجهازِ. كانتْ نصَّ «Admin» وحدَهُ فصارَ رمزاً لا يملِكُهُ قالبٌ —
+    // من يُعطِهِ لا يُعطِي غيرَ ما كانتْ تعطيهِ الإدارةُ، واليدُ تُرى في شاشةِ الصلاحياتِ
+    // بدلَ أن تكونَ اسمَ دورٍ. أدواتُ قوّةٍ عاليةٍ: فصلٌ يقطعُ خدمةً حيّةً وSSHٌ يكتبُ في
+    // الجهازِ ما لا يقيدهُ RouterOS API، فلا يُمنَحُ على اتّساعِهِ لأحدٍ بغيرِ قرارِ المالكِ.
+    [HasPermission("mikrotik.device.control")]
     public class DeviceControlController : ControllerBase
     {
         private readonly DeviceControlService _control;

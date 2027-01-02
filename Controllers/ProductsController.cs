@@ -50,7 +50,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        [HasPermission("products.create")]
         public async Task<IActionResult> Create([FromBody] CreateProductDto dto)
         {
             try
@@ -65,7 +65,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("products.update")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateProductDto dto)
         {
             try
@@ -80,7 +80,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("products.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             var result = await _service.Delete(id);

@@ -63,7 +63,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.profile.save")]
         public async Task<IActionResult> Save([FromBody] UpsertProvisionProfileRequest dto)
         {
             try
@@ -79,7 +79,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.profile.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             try
@@ -99,7 +99,7 @@ namespace ISPSystem.Controllers
         /// لا شيءَ من هذا يُخزَّن، والنتيجةُ سطرٌ سطرٌ لأن «تم» لا تكفي.
         /// </summary>
         [HttpPost("apply")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("mikrotik.profile.apply")]
         public async Task<IActionResult> Apply([FromBody] ApplyProvisionRequest dto)
         {
             try

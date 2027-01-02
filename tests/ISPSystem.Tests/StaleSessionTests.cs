@@ -758,8 +758,16 @@ namespace ISPSystem.Tests
             var inventory = EndpointBlock(c, "[HttpGet(\"stale-sessions\")]");
             var apply = EndpointBlock(c, "[HttpPost(\"stale-sessions/close\")]");
 
-            Assert.Contains("[Authorize(Roles = \"Admin\")]", inventory, StringComparison.Ordinal);
-            Assert.Contains("[Authorize(Roles = \"Admin\")]", apply, StringComparison.Ordinal);
+            // م١ من #422 نقلَ البابَينِ من نصِّ الأدوارِ إلى رمزِ الكتالوجِ، فشرطُ «بيدِ
+            // الإدارةِ وحدَها» يُثبَتُ الآنَ بحلقتينِ لا بسطرٍ: السمةُ على البابِ، والرمزُ لا
+            // يملِكُهُ قالبٌ في المنحِ — وإلا أوسعَ تحويلٌ البابَ لموظفٍ لم يكنْ داخلًا.
+            Assert.Contains("[HasPermission(\"radius.stale.view\")]", inventory, StringComparison.Ordinal);
+            Assert.Contains("[HasPermission(\"radius.stale.close\")]", apply, StringComparison.Ordinal);
+            Assert.DoesNotContain("Roles =", inventory, StringComparison.Ordinal);
+            Assert.DoesNotContain("Roles =", apply, StringComparison.Ordinal);
+            var templates = RoleListRatchetTests.SeedGrants();
+            foreach (var code in new[] { "radius.stale.view", "radius.stale.close" })
+                Assert.DoesNotContain(code, templates.Values.SelectMany(c2 => c2), StringComparer.Ordinal);
             Assert.Contains("RunAsync(false, take)", inventory, StringComparison.Ordinal);
             Assert.Contains("RunAsync(true, take)", apply, StringComparison.Ordinal);
             Assert.DoesNotContain("_audit.Log", inventory, StringComparison.Ordinal);

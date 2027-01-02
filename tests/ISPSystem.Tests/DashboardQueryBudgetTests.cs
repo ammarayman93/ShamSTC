@@ -265,6 +265,9 @@ public sealed class DashboardQueryBudgetTests : IAsyncLifetime
         Assert.Equal(expected.ExpiringToday, clients.GetProperty("expiringToday").GetInt32());
         Assert.Equal(expected.ExpiringSoon, clients.GetProperty("expiringSoon").GetInt32());
         Assert.Equal(expected.Expired, clients.GetProperty("expired").GetInt32());
+        // والنافذةُ التي عُدَّ بها الرقمُ مسمّاةٌ في الجوابِ، لا في بالِ الشاشةِ: البذرُ
+        // يجعلُها خمسةً، فلو كتبَتِ الواجهةُ ثلاثةً لكانَ العدُّ من خمسةٍ والتسميةُ ثلاثةً.
+        Assert.Equal($"{ExpiryDays} أيام", clients.GetProperty("expiringSoonWindow").GetString());
         Assert.Equal(expected.TodayRevenue, financial.GetProperty("todayRevenue").GetDecimal());
         Assert.Equal(expected.MonthRevenue, financial.GetProperty("monthRevenue").GetDecimal());
         Assert.Equal(expected.MonthExpenses, financial.GetProperty("monthExpenses").GetDecimal());

@@ -11,6 +11,14 @@ const api = vi.hoisted(() => ({
 
 vi.mock('../services/api', () => ({ default: api }));
 
+// البطاقةُ الأخيرةُ في تبويب التشغيل تكتبُ في تواريخِ الاشتراكِ، وبابُها في الخادمِ دورٌ
+// نصّيٌّ لا رمزٌ: راويةُ الدورِ مقلوبةُ الافتراضِ حتى يقرأَ كلُّ وصفٍ شاشةَ من يملكُ الأمرَ.
+const auth = vi.hoisted(() => ({ isAdmin: true }));
+
+vi.mock('../context/AuthContext', () => ({
+    useAuth: () => ({ isAdmin: auth.isAdmin, hasPermission: () => false }),
+}));
+
 // الوجهةُ كما ترسمُها الخلفيةُ في «/backup/drive»: ما في اللوحةِ، وما وراءَهُ من
 // البيئةِ، وأيُّهما يحكمُ — والاختبارُ يقرأُ الشاشةَ كما يقرؤها المديرُ لا الدوالَ.
 const driveFixture = {
@@ -68,6 +76,7 @@ function mountBackupTab(drive = driveFixture) {
 describe('Settings — وجهة Google Drive في تبويب النسخ', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        auth.isAdmin = true;
     });
 
     it('shows the saved destination and refuses to save before anything changed', async () => {
@@ -189,6 +198,7 @@ async function mountRuntimeTab(post: (apply: boolean) => unknown) {
 describe('Settings — لحظةُ قطعِ الاشتراكِ في تبويب التشغيل', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        auth.isAdmin = true;
     });
 
     it('keeps the rewrite shut until the count is read, and shut on a true zero', async () => {
@@ -259,5 +269,21 @@ describe('Settings — لحظةُ قطعِ الاشتراكِ في تبويب ا
         expect(await screen.findByText('تعذّر العدُّ.')).toBeInTheDocument();
         expect(screen.queryByText(/لا سطرَ ينتهي فجراً/)).not.toBeInTheDocument();
         expect(screen.getByRole('button', { name: /وحّدِ اللحظةَ على الظهرِ/ })).toBeDisabled();
+    });
+
+    it('hides the rewrite card from a hand that is not the manager', async () => {
+        // بابُ التوحيدِ في الخادمِ دورٌ نصّيٌّ لا رمزٌ: بطاقةٌ تُعرَضُ لموظفٍ ثم يُردُّ طلبُهُ 403
+        // أصدقُ أن تُطوى، والمطبويُّ بطاقةُ الكتابةِ وحدَها لا شاشةُ القراءةِ التي فوقَها.
+        auth.isAdmin = false;
+        mountBackupTab();
+        const user = userEvent.setup();
+        await screen.findByLabelText(/اسم الاتصال/);
+        await user.click(await screen.findByRole('tab', { name: /قيم التشغيل/ }));
+
+        expect(screen.queryByText('لحظةُ قطعِ الاشتراك')).toBeNull();
+        expect(screen.queryByRole('button', { name: /كم سطراً ينتهي فجراً/ })).toBeNull();
+        expect(screen.queryByRole('button', { name: /وحّدِ اللحظةَ على الظهرِ/ })).toBeNull();
+        expect(api.post).not.toHaveBeenCalledWith(EXPIRY_URL, null, { params: { apply: false } });
+        expect(screen.getByText(/هذه قيمٌ من appsettings\.json/)).toBeInTheDocument();
     });
 });

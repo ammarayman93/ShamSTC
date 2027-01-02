@@ -80,40 +80,117 @@ public sealed class RoleListRatchetTests
     /// «Reconcile» برمزِهِ). الأشكالُ الاثنا عشرَ كما هي، لكنَّ «Admin,Support» بقيَ منها
     /// واحدًا فقط — تذكرةُ الدعمِ المزدوجةُ الحرسِ — و«Admin,Accountant» خمسةٌ.
     ///
-    /// ثمَّ الجولةُ الخامسةُ: قائمةُ «Admin» الصفيحةُ على صنفِ «LedgerImportController»
-    /// تحوَّلَتْ أربعةَ أبوابٍ برمزَيْنِ («ledger.import» للعرضِ والتطبيقِ و
-    /// «ledger.import.undo» للمحوِ). لم تخرجِ الشاشةُ من يدِ الإدارةِ: لا قالبَ يملِكُ
-    /// الرمزَيْنِ، فحملةُ البابِ زائدَ تجاوزِ الإدارةِ تساوي «Admin» التي سمّتها القائمةُ
-    /// القديمةُ حرفيًّا.
+    /// ثمَّ م١ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابِ تشخيصِ الراديوس كانتْ كلُّها نصَّ
+    /// «Admin» لا يقرَأُ أحدٌ رمزًا على بابِها، فصارتْ ثمانيةَ رموزٍ مسمّاةٍ لا يملِكُها
+    /// قالبٌ — فأصحابُ البابِ في مصفوفةِ التكافؤِ الإدارةُ وحدَها قبلَ التحويلِ وبعدَهُ،
+    /// والمنحُ لم يزدْ سطرًا واحدًا. سبعةٌ وستونَ في تسعةٍ وثلاثينَ ملفًا (خرجَ
+    /// «RadiusController» من الجدولِ لا من البابِ).
     ///
-    /// وفيها «ExpensesController.Add» أيضًا: قائمةٌ نصيَّةٌ «Admin,Accountant,Employee» فوقَ
-    /// فعلٍ يخصمُ من الصندوقِ، بينما الرمزُ «expenses.create» يُغلِقُ «/financial/expense»
-    /// الذي تقرَعُهُ صفحةُ الماليةِ فعلًا — مسارَانِ لعملٍ واحدٍ، يُغلَقُ أحدُهما من شاشةِ
-    /// الأدوارِ ولا يُغلَقُ الآخرُ إلا بالشيفرةِ. صارَ الرمزُ حارسَ الطريقَيْنِ، وخرجَتِ اليدُ
-    /// الثالثةُ بالتقييدِ لا بالمنحِ: لا شاشةَ تقرَعُ «/api/expenses» (قيسَ في
-    /// «ExpenseWriteDoorDbTests») ومنحُ Employee الرمزَ كانَ يوسّعُ بابَ الماليةِ المسجَّلَ
-    /// «Admin,Accountant». العدُّ نزلَ إلى خمسٍ وسبعينَ في ثمانيةٍ وثلاثينَ ملفًا، والسجلُّ
-    /// يسمِّي العقدَ الجديدَ حرفيًّا لا مدفونًا في رقمٍ.
+    /// ثمَّ م٢ من #422 (٢٠٢٦-١٢-٣٠): اثنا عشرَ بابًا لبطاقةِ السيرفرِ واكتشافِها — ستةٌ
+    /// في «MikroTikDevicesController» (إنشاءٌ وتعديلٌ وحذفٌ وقراءةُ إعداداتٍ وإبراجٌ
+    /// ومزامنةُ NAS) وستةٌ في «MikroTikDiscoveryController» (مسحٌ وفحصٌ وسطرٌ يدويٌّ
+    /// وتجاهلٌ وإرجاعٌ وتسجيلٌ). كلُّها كانَ نصَّ «Admin» وحدَهُ، فكلُّ رمزٍ لا قالبَ
+    /// لهُ، والمنحُ ثابتٌ على مئةٍ وخمسةٍ وعشرينَ. سبعةٌ وخمسونَ في سبعةٍ وثلاثينَ ملفًا.
+    ///
+    /// ثمَّ م٣ من #422 (٢٠٢٦-١٢-٣٠): خمسةُ أبوابٍ تُلامِسُ الراوترَ مباشرةً — ثلاثةٌ
+    /// لقالبِ التجهيزِ (حفظٌ وحذفٌ ودفعٌ إلى جهازٍ حيٍّ) واثنانِ في «MikroTikController»
+    /// (حذفُ حسابِ مشتركٍ من الراوترِ، وصفُّ سرعةٍ جديدٌ فيه). كانَ كلُّها «Admin» وحدَهُ
+    /// فصارَ خمسةَ رموزٍ لا قالبَ لهُا، والمنحُ ثابتٌ كما هو. اثنانِ وخمسونَ في
+    /// خمسةٍ وثلاثينَ ملفًا (خرجَ «MikroTikProfilesController» من الجدولِ لا من البابِ).
+    ///
+    /// ثمَّ م٤ من #422 (٢٠٢٦-١٢-٣٠): خمسةُ أبوابَ للعميلِ في «ClientsController» — أربعةٌ
+    /// نصُّها «Admin,Employee» (ترشيحُ المعرّفاتِ، وإسنادُ المركزِ لمجموعةٍ، وتاريخا
+    /// الاشتراكِ، وإصدارُ كلمةِ مرورٍ جديدةٍ) وواحدٌ «Admin» وحدَهُ (الضبطُ اليدويُّ للسرِّ).
+    /// فخمسةُ رموزٍ: أربعةٌ تُمنَحُ لقالبِ الموظفِ وحدَهُ لأنَّهُ كانَ داخلَ البابِ نصًّا،
+    /// وخامسٌ لا قالبَ لهُ. والمنحُ 125 ← 129 سطرًا، زيادةٌ تقابلُ أربعةَ أبوابٍ لا
+    /// بابًا جديدًا. سبعٌ وأربعونَ قائمةً في خمسةٍ وثلاثينَ ملفًا، وبقيَتْ ثلاثُ قوائمَ في
+    /// الملفِ كلُّها مزدوجةَ الحرسِ: Update برمزِ «clients.edit»، وUpdateSpeed برمزِ
+    /// «clients.speed»، وGetPassword برمزِ «clients.password.view» — والقوائمُ الثلاثُ
+    /// أضيقُ من منحِ رمزِها، فتُرِكَتْ حاجزًا ثانيًا يقرَأُهُ «DoubleGuardedDoors».
+    ///
+    /// ثمَّ م٥ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابٍ للرفوفِ — أربعةٌ في
+    /// «MaterialsController» (استيرادُ نسخةِ النقطةِ، وإنشاءٌ وتعديلٌ وحذفٌ) وثلاثةٌ في
+    /// «ProductsController» (إنشاءٌ وتعديلٌ وحذفٌ) وواحدٌ في «WarehousesController»
+    /// (الحذفُ). خمسةٌ منَ الثمانيةِ كانتْ تسمّي المحاسبَ فورثَ خمسَ منحٍ، واثنانِ
+    /// زادَ عليهما الموظفُ فورثَتِ النافذةُ إنشاءَ المادةِ والمنتجِ، وثلاثةٌ «Admin»
+    /// وحدَها فرموزُها بلا قالبٍ: ١٢٩ ← ١٣٦. تسعٌ وثلاثونَ قائمةً في ثلاثةٍ وثلاثينَ
+    /// ملفًا (خرجَ الملفانِ الأولانِ من الجدولِ)، ولم يبقَ في الثلاثةِ إلا قائمةُ
+    /// «Warehouses/GetAll» لأنَّ «warehouses.view» في «CatalogOnlyRegister» بقرارِ المالكِ.
+    /// الأشكالُ اثنا عشرَ عضويَّتُها لم تتغيّرْ، لكنَّ عدَّها نزلَ: «Admin» ٢٥ ← ٢٢،
+    /// و«Admin,Accountant,Employee» ٦ ← ٤، و«Admin,Accountant» ٥ ← ٢.
+    ///
+    /// ثمَّ م٦ من #422 (٢٠٢٦-١٢-٣٠): سبعةُ أبوابٍ للمالِ — سندُ صرفٍ من صفحةِ
+    /// المصاريفِ، وحذفُ سندٍ من سجلِّ الماليةِ، وقلعُ حسابٍ من الشجرةِ، وتسجيلُ شراءٍ
+    /// وفاتورَةُ شراءٍ، وتسجيلُ بيعٍ وفاتورَةُ بيعٍ. أربعةٌ من سبعةٍ نصُّها
+    /// «Admin,Accountant,Employee» وخامسٌ «Admin,Accountant,SalesPerson,Employee»
+    /// وبابانِ «Admin» وحدَهُما، فخمسةُ منحٍ للمحاسبِ ومثلُها للنافذةِ وواحدةٌ
+    /// لموظفِ المبيعاتِ (١٣٦ ← ١٤٧) ورمزانِ لا قالبَ لهُا. اثنتانِ وثلاثونَ قائمةً
+    /// في ستةٍ وعشرينَ ملفًا (خرجتْ سبعةُ ملفاتٍ من الجدولِ كلُّها). والأشكالُ عشرةٌ لا اثنا عشرَ: «Admin,Accountant,Employee» سقطَ
+    /// بانتقالِ آخرِ أربعِ قوائمَ منهُ، و«Admin,Accountant,SalesPerson,Employee» سقطَ
+    /// ببيعِ النافذةِ — عضويَّتُهُما خرجَتْ لا عدُّهُما، لأنَّ الشكلَ الذي لا قائمةَ فيهِ
+    /// لا يُبطِلُ شرطَ العضويةِ لكنَّهُ يُغني عن حملِهِ.
+    ///
+    /// ثمَّ م٧ من #422 (٢٠٢٦-١٢-٣٠): أربعةُ حواجزَ صنفيةٌ — ثلاثةٌ منها كانتْ تغطي
+    /// كلَّ غرفِ الملفِ بلا رمزٍ على بابٍ («NetworkInventoryController» ببابٍ واحدٍ
+    /// واثنينِ وعشرينَ فعلاً، و«DeviceControlController» بثلاثٍ، و«LedgerImportController»
+    /// بأربعةٍ). الأولُ «Admin,Technician» فورِثَهُ القالبُ التقنيُّ برمزٍ جديدٍ واحدٍ
+    /// لم يُفرَّقْ بينَ قراءةٍ وكتابةٍ لأنَّ النصَّ القديمَ لم يفرّقْ، والثانيانِ «Admin»
+    /// وحدَها فرمزُهما بلا قالبٍ. أمَّا الرابعُ «PtpLinksController» فحاجزُهُ الصنفِيُّ
+    /// كانَ زائدًا: كلُّ بابٍ فيهِ يحملُ «ptp.view» أو «ptp.manage» وحدَهُ، وحاملُو
+    /// الرمزينِ هما القالبُ التقنيُّ مع الإدارةِ المتجاوزةِ — نفسُ قائمةِ الأدوارِ
+    /// حرفيًّا، فسقطَ الحاجزُ بلا رمزٍ جديدٍ وسِترَتْ السياسةُ «Staff» توكنَ العميلِ.
+    /// المنحُ ١٤٧ ← ١٤٨ (منحةٌ تقنيةٌ واحدةٌ) والأشكالُ تسعةٌ: خرجَ «Admin,Technician»
+    /// باستنفادِ قائمتِهِ الوحيدتَيْنِ، ونزلَ «Admin» ٢٠ ← ١٨. ثمانٌ وعشرونَ قائمةً في
+    /// اثنينِ وعشرينَ ملفًا، والسجلُّ ١٠٤ ← ١١٣ بابًا لأنَّ الستَّةَ الصغارَ سطورٌ مستقلَّةٌ.
+    ///
+    /// ثمَّ م٨ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابٍ للإدارةِ والضبطِ — أربعةُ حواجزَ
+    /// صنفيةٍ («Resellers» و«SubscriberImport» و«SubscriberOverview» و«SystemSettings»)
+    /// وأربعةُ أبوابِ أفعالٍ («Analytics/Rebuild» و«Auth/ResetPassword» و«Plans/SpeedGroups»
+    /// و«Reports/Employees»). الكتالوجُ ١٤٧ ← ١٥٣: ستةُ رموزٍ جديدةٍ ورمزانِ قائمانِ
+    /// يقرَعُهُما البابُ لأولِ مرةٍ («plans.manage» و«settings.manage») ولا قالبَ لأيِّ
+    /// الثلاثةِ إلا ما يسمّيهِ النصُّ، فالتحويلُ يُبقي يدَ البابِ واحدةً ويُسكِتُ
+    /// تناقضَ الشاشةِ معهُ. المنحُ ١٤٨ ← ١٥٢: ثلاثُ منحٍ للبطاقةِ الجامعةِ (النافذةُ
+    /// والدائرةُ والتقنيُّ) ومنحةٌ للموزّعينَ بيدِ المحاسبِ. والأشكالُ ثمانيةٌ: خرجَ
+    /// «Admin,Employee,Support,Technician» باستنفادِ قائمتِهِ الوحيدةِ، ونزلَ «Admin»
+    /// ١٨ ← ١٢ و«Admin,Accountant» ٢ ← ١. عشرونَ قائمةً في أربعةَ عشرَ ملفًا، والسجلُّ
+    /// ١١٣ ← ١٢١ بابًا.
+    /// ثمَّ دمجُ شجرةِ #15 في هذهِ السجلِّ (٢٠٢٧-٠١-٠٢): حارسُ الجولةِ الخامسةِ بقيَ كما
+    /// وُضِعَ هناك — «LedgerImportController» أربعةُ أبوابٍ برمزَيْنِ («ledger.import»
+    /// للمعاينةِ والتطبيقِ والقالبِ، و«ledger.import.undo» للمحوِ وحدَهُ)، و
+    /// «ExpensesController.Add» خلفَ رمزَيْنِ معًا لأنَّ الطريقَيْنِ يكتبانِ سندًا واحدًا:
+    /// «expenses.create» هو الفعلُ الذي يقرَعُهُ البابانِ، و«expenses.voucher.create» اسمُ
+    /// المسارِ الخلفيِّ وحدَهُ، فسحبُ الأولِ يُغلقُ الطريقَيْنِ وسحبُ الثاني يُضيِّقُ ولا
+    /// يُوسِّعُ. العدُّ لم يتغيَّرْ لأنَّ الملفيْنِ خرجا من الجدولِ في موجتَيْها؛ والمنحُ
+    /// ١٥٢ ← ١٥٥ بأربعةِ رموزَ لا بابًا: ثلاثةُ أسطرَ للمحاسبِ («cashboxes.custody.override»
+    /// و«cashboxes.rate.override» و«cashboxes.scope.wide») هي أثرُ إلغاءِ التجاوزِ
+    /// الضمنيِّ — من كانَ يعبرُ باسمِهِ يعبرُ برمزِهِ — ورابعٌ «ledger.import.undo» لا
+    /// قالبَ لهُ كما كانَ بابُهُ. والكتالوجُ ١٥٣ ← ١٥٧، والسجلُّ ١٢١ ← ١٢٤ بابًا: أربعةُ
+    /// أبوابِ الاستيرادِ حلَّتْ محلَّ حاجزِ الصنفِ، وبابُ السندِ سطرانِ لا سطرٌ لأنَّ
+    /// الحارسَ يقرَأُ كلَّ رمزٍ على حِدَّةٍ وقارئُ التكافؤِ يقطَعُ بينَهُما.
     /// </summary>
-    private const int LiteralRoleListsTotal = 75;
+    private const int LiteralRoleListsTotal = 20;
 
     /// <summary>ملفٌّ → كمُّ قوائمهِ. التساويُ صارمٌ في الاتجاهينِ: كلُّ تحويلٍ تعديلٌ مرئيٌّ في هذا الجدولِ.</summary>
     private static readonly Dictionary<string, int> LiteralRoleListsPerFile = new(StringComparer.Ordinal)
     {
-        ["ClientsController.cs"] = 8,
-        ["MikroTikController.cs"] = 2,
-        ["RadiusController.cs"] = 8,
-        ["MikroTikDiscoveryController.cs"] = 6,
-        ["MikroTikDevicesController.cs"] = 6,
-        ["MaterialsController.cs"] = 4,
-        ["ProductsController.cs"] = 3,
-        ["MikroTikProfilesController.cs"] = 3,
-        ["FinancialController.cs"] = 1,
-        ["AccountsController.cs"] = 1,
-        ["WarehousesController.cs"] = 2,
+        ["ClientsController.cs"] = 3,
+        // م٦: سبعةُ أبوابٍ للمالِ صارتْ رموزًا، فخرجَ أصحابُها السبعةُ من الجدولِ كلُّهُم.
+        // لم يبقَ في المستودعاتِ إلا قائمةُ «GetAll» لأنَّ «warehouses.view» في
+        // «CatalogOnlyRegister» بقرارِ المالكِ.
+        //
+        // م٧: أربعةُ حواجزَ صنفيةٍ خرجَتْ من الجدولِ (الأبراجُ والوصلاتُ والتحكمُ
+        // والاستيرادُ).
+        //
+        // م٨: ثمانيةُ ملفاتٍ خرجَتْ — أربعةُ حواجزَ صنفيةٍ (الموزّعونَ واستيرادُ
+        // المشتركينَ والبطاقةُ الجامعةُ والإعداداتُ) وأربعةُ أفعالٍ (إعادةُ بناءِ
+        // النافذةِ، وإعادةُ ضبطِ سرِّ الزبونِ، وشرائحُ السرعةِ، وتقريرُ الأدوارِ).
+        // فلم يبقَ في الشجرةِ ملفٌ بحاجزٍ صنفيٍّ مُجمَّدٌ بحارسٍ إلا ثلاثةٌ:
+        // «SchemaStatus» و«Secrets» (بابا أسرارٍ لا يقرآنِ رمزَ كتالوجٍ) و«Test»
+        // (تشخيصٌ ميّتٌ لا مسارَ لهُ)؛ والتفصيلُ في «FrozenRoleListDoors».
+        // وأمَّا «Accounting» فحاجزُهُ قائمٌ لركيزةِ المالكِ ج، وحارسُهُ
+        // «ExchangeRateWrite_IsStillAdminOnly».
+        ["WarehousesController.cs"] = 1,
         ["SubscriptionsController.cs"] = 2,
-        ["SalesInvoicesController.cs"] = 1,
-        ["PurchaseInvoicesController.cs"] = 1,
         ["PermissionsController.cs"] = 2,
         ["PaymentsController.cs"] = 1,
         ["InvoicesController.cs"] = 2,
@@ -121,45 +198,33 @@ public sealed class RoleListRatchetTests
         ["UsersController.cs"] = 1,
         ["TicketsController.cs"] = 1,
         ["TestController.cs"] = 1,
-        ["SystemSettingsController.cs"] = 1,
-        ["SubscriberOverviewController.cs"] = 1,
-        ["SubscriberImportController.cs"] = 1,
         ["SecretsController.cs"] = 1,
         ["SchemaStatusController.cs"] = 1,
-        ["SalesController.cs"] = 1,
-        ["ResellersController.cs"] = 1,
-        ["ReportsController.cs"] = 1,
         ["QuotationsController.cs"] = 1,
-        ["PurchasesController.cs"] = 1,
-        ["PtpLinksController.cs"] = 1,
-        ["PlansController.cs"] = 1,
-        ["NetworkInventoryController.cs"] = 1,
-        ["DeviceControlController.cs"] = 1,
-        ["AuthController.cs"] = 1,
-        ["AnalyticsController.cs"] = 1,
         ["AccountingController.cs"] = 1,
     };
 
     /// <summary>
-    /// الأشكالُ اثنا عشرَ التي بقيتْ في الشجرةِ بعدَ الطورِ ٥: كانت أربعةَ عشرَ، فسقطَ منها
-    /// «Admin,Support,SalesPerson,Employee» لأنَّ بابَ الاشتراكِ الذي كانَ يسمّيها تحوَّلَ إلى
+    /// الأشكالُ ثمانيةٌ التي بقيتْ في الشجرةِ بعدَ م٨ من #422: كانت أربعةَ عشرَ في الطورِ ٥،
+    /// فسقطَ منها «Admin,Support,SalesPerson,Employee» لأنَّ بابَ الاشتراكِ الذي كانَ يسمّيها تحوَّلَ إلى
     /// رمزٍ، وسقطَ «Admin,Support,Employee» لأنَّ التعليقَ والتفعيلَ تحوَّلا معًا (التعليقُ
     /// برمزَيْنِ لأنَّ حاملَيِ الرمزِ وحدَهُ ليسا أصحابَ البابِ، والتفصيلُ في السجلِّ).
     /// القائمةُ مغلقةٌ بالعضويةِ لا بالعدِّ: شكلٌ جديدٌ ولو كانَ أقصرَ يُسألُ عنهُ صاحبُهُ،
-    /// لا عن عددِ الأسطرِ.
+    /// لا عن عددِ الأسطرِ. والسقوطُ بالعدِّ لا يُلزِمُ بحذفِ العضويةِ — لكنَّ كلَّ شكلٍ
+    /// خرجَتْ عضويتُهُ استنفدَتْ شجرتَهُ قائمةً قائمةً: م٦ أخرجَتْ «Admin,Accountant,Employee»
+    /// بأربعِ قائماتٍ و«Admin,Accountant,SalesPerson,Employee» بواحدةٍ، وم٧ أخرجَتْ
+    /// «Admin,Technician» بقائمتِها الصنفيتينِ (الأبراجُ والوصلاتُ) — فالبقيَةُ في الشجرةِ صفرٌ،
+    /// وم٨ أخرجَتْ «Admin,Employee,Support,Technician» بقائمتِها الصنفيةِ الوحيدةِ
+    /// (البطاقةُ الجامعةُ) فصارَتِ الأشكالُ ثمانيةً.
     /// </summary>
     private static readonly HashSet<string> KnownRoleListShapes = new(StringComparer.Ordinal)
     {
         "Admin",
         "Admin,Accountant",
-        "Admin,Accountant,Employee",
         "Admin,Support",
         "Admin,Employee",
-        "Admin,Technician",
         "Admin,Accountant,Support,Employee,Client",
         "Admin,Support,Accountant",
-        "Admin,Employee,Support,Technician",
-        "Admin,Accountant,SalesPerson,Employee",
         "Admin,Accountant,Employee,Support",
         "Admin,Accountant,Employee,SalesPerson,Support",
     };
@@ -178,7 +243,13 @@ public sealed class RoleListRatchetTests
             if (n > 0) live[Path.GetFileName(file)] = n;
         }
 
-        Assert.True(live.Count > 30, $"لم تُقرأِ المتحكِّماتُ كما يُفترضُ ({live.Count} ملفًا فيه قوائمَ).");
+        // حارسُ قراءةٍ لا عقدُ عدٍّ: غرضُهُ أن يُثبِتَ أنَّ المسحَ قرأَ المجلدَ كلَّهُ، لا أن
+        // يُجمِّدَ عددَ الملفاتِ — فعددُها هو بالضبطِ ما ينزِلُ في كلِّ موجةٍ من #422، ورقمٌ
+        // ثابتٌ كانَ ينكسرُ لأنَّهُ يقفُ في وجهِ هدفِ العملِ نفسِهِ. الصارمُ هنا أدنى: ملفٌّ
+        // ناقصٌ من المسحِ يُخالِفُ جدولَ الأساسِ، والجدولُ نفسُهُ مقيسٌ سطرًا سطرًا على الشجرةِ
+        // في السطرِ التاليِ، فلا رخاءَ في هذا الشرطِ لم يكنْ موجودًا قبلَهُ.
+        Assert.True(live.Count >= LiteralRoleListsPerFile.Count,
+            $"لم تُقرأِ المتحكِّماتُ كما يُفترضُ ({live.Count} ملفًا فيه قوائمَ، والجدولُ {LiteralRoleListsPerFile.Count}).");
 
         var drift = live
             .Where(kv => LiteralRoleListsPerFile.GetValueOrDefault(kv.Key) != kv.Value)
@@ -221,7 +292,7 @@ public sealed class RoleListRatchetTests
     /// (رمزُ «users.manage» + سمةُ الإدارةِ)، لأنَّ موظفًا بالرمزِ كانَ يستطيعُ أن يمنحَ نفسَهُ أيَّ
     /// كودٍ في الكتالوجِ — ومن يكتبُ قالبَ دورٍ يكتبُهُ لكلِّ حاملٍ لا لصاحبِهِ وحدَهُ.
     ///
-    /// والسبعةُ الباقيةُ بقيتْ مزدوجةً لأنَّ القياسَ منعَ حذفَها لا لأنَّ القياسَ لم
+    /// والعشرةُ الباقيةُ بقيتْ مزدوجةً لأنَّ القياسَ منعَ حذفَها لا لأنَّ القياسَ لم
     /// يقرأْها، وهيَ وجهُ السجلِّ المعكوسُ: بابٌ فيهِ رمزٌ وقائمةٌ معًا، والقائمةُ أضيقُ
     /// أو البابُ أوسعُ من قائمةٍ واحدةٍ —
     ///  • «Payments/Pay»: رمزُهُ «payments.create» تحمِلُهُ بوابةٌ في
@@ -240,6 +311,13 @@ public sealed class RoleListRatchetTests
     ///  • «Tickets/UpdateStatus» (الطورُ ٥): قائمةُ البابِ «Admin,Support» و«tickets.manage»
     ///    بيدِ الموظفِ مع الدعمِ لأنَّهُ يخدمُ الشاشةَ كلَّها، فالتحويلُ وحدهُ كانَ يجعلُ
     ///    الموظفَ يُقفلُ تذكرةً لم يكنْ يقفلُها.
+    ///  • «Clients/Update» (م٤ من #422): البابُ «Admin,Employee» و«clients.edit» بيدِ الدعمِ
+    ///    معهُ لأنَّ التعليقَ والتفعيلَ يخدمانِ الشاشةَ نفسَها، فنزْعُ القائمةِ كانَ يفتحُ
+    ///    تعديلَ بطاقةِ المشتركِ ويدًا لم تسمِّها القائمةُ يومَ القرارِ.
+    ///  • «Clients/UpdateSpeed»: البابُ «Admin» وحدَهُ و«clients.speed» في قالبَيِ الموظفِ
+    ///    والدعمِ — التحويلُ وحدهُ كانَ يقلبُ بابَ رفعِ السرعةِ من الإدارةِ إلى النافذةِ.
+    ///  • «Subscriptions/GetAll»: قائمةُ البابِ «Admin,Support,Accountant» و«subscriptions.view»
+    ///    يقرعُ بهِ الموظفُ شاشةَ العميلِ، فنزْعُ القائمةِ كانَ يوسّعُ القراءةَ الرابعةَ.
     /// لا يمسُّها تحويلٌ ولا «تنظيفٌ»، وهيَ خارجَ سجلِّ التحويلِ لأنَّ حارسَ السجلِّ يطلبُ
     /// بابًا بلا قائمةَ، ولأنَّ مصفوفةَ التكافؤِ الحيَّةِ تشتقُّ أصحابَ الرمزِ من قوائمِ
     /// السجلِّ فلو دخلَتْ لانتظرَتْ من القاعدةِ منحًا لا يملكُهُ صاحبُهُ.
@@ -254,6 +332,9 @@ public sealed class RoleListRatchetTests
     [InlineData("CashBoxesController.cs", "AuditBalances", "Admin", "cashboxes.manage")]
     [InlineData("SubscriptionsController.cs", "NormalizeExpiryTime", "Admin", "subscriptions.edit")]
     [InlineData("ClientsController.cs", "GetPassword", "Admin", "clients.password.view")]
+    [InlineData("ClientsController.cs", "Update", "Admin,Employee", "clients.edit")]
+    [InlineData("ClientsController.cs", "UpdateSpeed", "Admin", "clients.speed")]
+    [InlineData("SubscriptionsController.cs", "GetAll", "Admin,Support,Accountant", "subscriptions.view")]
     [InlineData("TicketsController.cs", "UpdateStatus", "Admin,Support", "tickets.manage")]
     public void DoubleGuardedDoors_KeepBothTheCodeAndTheRecordedRoles(string file, string action, string roles, string code)
     {
@@ -278,6 +359,38 @@ public sealed class RoleListRatchetTests
         OrdinalText.Lacks("Roles =", rate, "AccountingController.PostExchangeRate");
         OrdinalText.Lacks("AllowAnonymous", rate, "AccountingController.PostExchangeRate");
         OrdinalText.Lacks("HasPermission", rate, "AccountingController.PostExchangeRate");
+    }
+
+    /// <summary>
+    /// ثلاثةُ أبوابٍ تُترَكُ نصَّ الصنفِ بالقرارِ لا بالغفلةِ، والحارسُ يمنَعُ أن يأكُلَها
+    /// «تنظيفٌ» لاحقٌ أو تحويلٌ متسرّعٌ يفقدُ كلُّ بابٍ معهُ سببَهُ:
+    ///  • «SchemaStatus»: القراءةُ مفتوحةٌ بلا هويّةٍ عمدًا («[AllowAnonymous]» على «Status»)
+    ///    لأنَّ تسجيلَ الدخولَ نفسَهُ يلمسُ القاعدةَ، فإن ماتَت لم يُقرَأْ سببُ موتِها؛ وتفاصيلُ
+    ///    الفشلِ يفرزُها «User.IsInRole("Admin")» في الشيفرةِ لا وسمٌ في الكتالوجِ. ربطُ البابِ
+    ///    برمزٍ يقلبُ فحصَ الإقلاعِ العامَّ إلى منحةٍ، ولا رمزَ في الكتالوجِ معناهُ «لا شيءَ».
+    ///  • «Secrets»: بابٌ يُخرِجُ سرًّا من الخادمِ، فلا يُفتَحُ بمنحةٍ من شاشةِ الصلاحياتِ بل
+    ///    بحاجزِ الإدارةِ و«SECRETS_REVEAL_ENABLED» مطفأٌ افتراضيةً؛ تحويلُهُ رمزًا يجعلُ
+    ///    الكشفَ قرارَ موظفٍ في اللوحةِ لا قرارَ تشغيلٍ على الخادمِ.
+    ///  • «Test»: الصنفُ كلُّهُ «[NonController]» فلا مسارَ منهُ يُدارُ أصلًا، والحاجزُ باقٍ
+    ///    عليهِ إن أيقظَهُ أحدٌ؛ ولا معنى لرمزٍ في الكتالوجِ لبابٍ لا يقرَعُهُ أحدٌ.
+    /// الثلاثةُ خارجَ سجلِّ التحويلِ لأنَّ حارسَ السجلِّ يطلبُ بابًا بلا قائمةَ، ولأنَّ
+    /// مصفوفةَ التكافؤِ لا تُسألُ عن بابٍ لم يُحوَّل.
+    /// </summary>
+    [Theory]
+    [InlineData("SchemaStatusController.cs", "SchemaStatusController", "[AllowAnonymous]", "IsInRole(\"Admin\")")]
+    [InlineData("SecretsController.cs", "SecretsController", "SECRETS_REVEAL_ENABLED")]
+    [InlineData("TestController.cs", "TestController", "[NonController]")]
+    public void FrozenRoleListDoors_KeepTheBarrierAndGainNoCode(string file, string className, params string[] hallmarks)
+    {
+        var block = GuardBlock(file, ClassAnchor(className));
+        OrdinalText.Has("[Authorize(Roles = \"Admin\")]", block, $"{file} (class)");
+        OrdinalText.Lacks("HasPermission", block, $"{file} (class)");
+
+        var source = StripComments(File.ReadAllText(RepoFile("Controllers", file)));
+        // لا رمزَ معَ القائمةِ المُجمَّدةِ: وسمٌ ثانٍ فوقَها يوسّعُ البابَ لمن لا يقرَأُ الشرحَ،
+        // ثمَّ إنَّ الكتالوجَ كلَّهُ لا يملِكُ معنىً لفتحِ هذينِ البابَينِ.
+        OrdinalText.Lacks("HasPermission", source, file);
+        foreach (var needle in hallmarks) OrdinalText.Has(needle, source, file);
     }
 
     /// <summary>
@@ -321,8 +434,9 @@ public sealed class RoleListRatchetTests
     private static readonly string[] ApprovedTemplates = { "Employee", "Support", "Accountant", "Technician", "SalesPerson" };
 
     /// <summary>
-    /// حجمُ كلِّ قالبٍ يومَ القياسِ (المجموعُ ١٢٨ منحًا). الزيادةُ اتساعٌ، والنزولُ قرارٌ
-    /// يُذكَرُ سببُهُ. ما بعدَ ١١٧ ثمانيةُ أسطرٍ لا تاسعَ لها، كلُّها توليدٌ يقابلُ قائمةً
+    /// حجمُ كلِّ قالبٍ بعدَ الدمجِ (المجموعُ ١٥٥ منحةً مقيسةً بـ«qa/seed-digest.py»).
+    /// الزيادةُ اتساعٌ، والنزولُ قرارٌ يُذكَرُ سببُهُ. ما بعدَ ١١٧ يومَ الطورِ ٥ كانَ
+    /// ثمانيةَ أسطرٍ لا تاسعَ لها، كلُّها توليدٌ يقابلُ قائمةً
     /// نصيَّةً سقَطَتْ: «quotations.manage» للموظفِ و«settlements.manage» للمحاسبِ و
     /// «subscriptions.create» للدعمِ ولموظفِ المبيعاتِ و«subscriptions.edit» للدعمِ، ثمَّ
     /// الدفعةُ الرابعةُ: «mikrotik.subscriber.manage» للدعمِ و«expenses.manage» و«stock.adjust»
@@ -343,14 +457,39 @@ public sealed class RoleListRatchetTests
     /// الجدولُ داخليٌّ لا خاصٍّ لأنَّ ثلاثَ طبقاتٍ أخرى تقيسُ المنحَ نفسَها على قاعدةٍ رميةٍ
     /// («StaffRoleWriteDbTests»، «RoleTemplateWriteDbTests»): رقمٌ واحدٌ للقرارِ، لا خمسةُ
     /// أرقامٍ تتحرَّكُ باليدِ وتتباعدُ في الالتزامِ التاليِ.
+    /// ثمَّ م٤ من #422 (٢٠٢٦-١٢-٣٠): الموظفُ ٣١ ← ٣٥، أربعةُ أسطرٍ لأربعةِ أبوابٍ كانَ نصُّها
+    /// يسمّي الموظفَ حرفيًّا «Admin,Employee» — ترشيحُ المعرّفاتِ، وإسنادُ المركزِ لمجموعةٍ، وتاريخا
+    /// الاشتراكِ، وإصدارُ كلمةِ السرِّ. ولا قالبًا آخرَ نالَ منهُا شيئًا، وأمَّا خامسةُ م٤
+    /// («clients.password.set») فلا قالبَ لها لأنَّ بابَها كانَ «Admin» وحدَهُ.
+    /// ثمَّ م٥ من #422 (٢٠٢٦-١٢-٣٠): ١٢٩ ← ١٣٦ سطرًا — المحاسبُ ٥٣ ← ٥٨ والموظفُ ٣٥ ← ٣٧.
+    /// الخمسُ للمحاسبِ هي أبوابُها التي كانتْ تسمّيهِ نصًّا: استيرادُ نسخةِ النقطةِ وإنشاءُ
+    /// المادةِ والمنتجِ وتعديلُهما؛ والاثنتانِ للموظفِ إنشاءُ المادةِ وإنشاءُ المنتجِ فقط،
+    /// لأنَّ قائمتَيْ التعديلِ لم تسمّياهُ. وحذفُ الثلاثةِ لم ينلْهُ أحدٌ لأنَّ أبوابَها
+    /// كانتْ «Admin» وحدَها. لا رقمَ هنا يُخمَّنُ: يقيسُهُ «qa/seed-digest.py».
+    /// ثمَّ م٦ من #422 (٢٠٢٦-١٢-٣٠): ١٣٦ ← ١٤٧ سطرًا — المحاسبُ ٥٨ ← ٦٣ والموظفُ ٣٧ ← ٤٢
+    /// وموظفُ المبيعاتِ ٢ ← ٣. خمسةُ أسطرٍ لهما مشتركةٌ (بيعٌ وفاتورةُ بيعٍ وشراءٌ
+    /// وفاتورةُ شراءٍ وسندُ صرفٍ) لأنَّ قوائمَ أبوابِها الخمسِ سمَّتِ الاثنيْنِ معًا،
+    /// والسادسُ لموظفِ المبيعاتِ هو «sales.create» لأنَّ بيعَ النافذةِ كانَ النصُّ فيهِ
+    /// يسمّيهِ — ولا فاتورتَهُ ولا دفترَ المشترياتِ لأنَّهُ لم يكنْ في قائمتِهِما. وبابا
+    /// الحذفِ («accounts.delete» و«expenses.voucher.delete») لا قالبَ لهما.
+    /// ثمَّ م٧ من #422 (٢٠٢٦-١٢-٣٠): ١٤٧ ← ١٤٨ سطرًا — التقنيُّ ٧ ← ٨ وحدهُ، بمنحةٍ
+    /// واحدةٍ «network.inventory.manage» لأنَّ حاجزَ جردِ الشبكةِ كانَ يسمّينَ نصًّا.
+    /// وسقطَ حاجزُ الوصلاتِ بلا سطرٍ لأنَّ «ptp.view» و«ptp.manage» كانا ممنوحَيْنِ لهُ
+    /// سلفًا، وبقيَ «mikrotik.device.control» و«ledger.import» بلا قالبٍ كما كانَ باباهُما.
+    /// ثمَّ م٨ من #422 (٢٠٢٦-١٢-٣٠): ١٤٨ ← ١٥٢ سطرًا — النافذةُ ٤٢ ← ٤٣ والدائرةُ ٣٢ ← ٣٣
+    /// والمحاسبُ ٦٣ ← ٦٤ والتقنيُّ ٨ ← ٩. ثلاثةُ أسطرٍ للبطاقةِ الجامعةِ لأنَّ حاجزَها
+    /// سمَّى ثلاثَ أيَدٍ في القوالبَ نصًّا، وواحدٌ للموزّعينَ لأنَّ حاجزَهم سمَّى المحاسبَ.
+    /// وسقطَ ستةُ أبوابٍ بلا سطرٍ لأنَّ رموزَها لا قالبَ لهُا كما كانَ بابُها «Admin»:
+    /// البناءُ والاستيرادُ وإعادةُ الضبطِ وتقريرُ الأدوارِ والإعداداتُ وشرائحُ السرعةِ،
+    /// فرمزا الأخيرتَيْنِ قائمانِ في الكتالوجِ ولا يملِكُهُما دورٌ.
     /// </summary>
     internal static readonly Dictionary<string, int> GrantCountBaseline = new(StringComparer.Ordinal)
     {
-        ["Employee"] = 31,
-        ["Support"] = 32,
-        ["Accountant"] = 56,
-        ["Technician"] = 7,
-        ["SalesPerson"] = 2,
+        ["Employee"] = 43,
+        ["Support"] = 33,
+        ["Accountant"] = 67,
+        ["Technician"] = 9,
+        ["SalesPerson"] = 3,
     };
 
     /// <summary>مجموعُ أسطرِ المنحِ في القوالبِ الخمسةِ — الرقمُ الذي تتجمَّدُ عليهِ البصمةُ.</summary>
@@ -403,14 +542,29 @@ public sealed class RoleListRatchetTests
     /// («Clients/Suspend»): قائمةُ حملَةِ «clients.suspend» وحدها أدنى من أصحابِ البابِ
     /// الذينَ سمّتهمُ القائمةُ النصيَّةُ، فثُمَّ رمزٌ ثانٍ يُبقي اليدَ الثالثةَ بلا منحٍ جديدٍ
     /// في القالبِ. ولا بابَ بلا «Also» يقرَأُ هذا الحقلَ، فسلوكُ السجلِّ القديمِ كما هو.
+    ///
+    /// و«And» للبابِ الذي يقفُ عليهِ سِمتانِ راكبتانِ: «AllowMultiple = true» في الحاجزِ
+    /// معناهُ عندَ MVC أنَّ كلَّ سِمةٍ شرطٌ مستقلٌّ، فالبابُ لا يُفتَحُ إلا لمن يقرَعُ
+    /// السماتِ كلَّها — تقاطعٌ لا اتحادٌ. بابٌ واحدٌ اليومَ كذلكَ («Expenses/Add»):
+    /// «expenses.create» هو الفعلُ الذي يقرَعُ الطريقَيْنِ، و«expenses.voucher.create» اسمُ
+    /// المسارِ الخلفيِّ وحدَهُ، فسحبُ الأولِ يُغلقُ الطريقَيْنِ معًا ولا يبقى بابٌ لا تُغلِقُهُ
+    /// الشاشةُ. ولا بابَ بلا «And» يقرَأُ هذا الحقلَ، فسلوكُ السجلِّ القديمِ كما هو.
     /// </summary>
-    internal sealed record Door(string File, string Anchor, string RecordedRoles, string Code, string[]? Also = null)
+    internal sealed record Door(string File, string Anchor, string RecordedRoles, string Code,
+        string[]? Also = null, string[]? And = null)
     {
-        /// <summary>رموزُ البابِ كلُّها بترتيبِها في السمةِ: رمزٌ واحدٌ فالبابُ رمزُهُ، ورمزانِ فمعناهُ OR.</summary>
-        internal string[] Codes => Also is null ? new[] { Code } : new[] { Code }.Concat(Also).ToArray();
+        /// <summary>رموزُ السمةِ الأولى وحدَها: رمزٌ واحدٌ فالبابُ رمزُهُ، ورمزانِ فمعناهُ OR.</summary>
+        internal string[] OrCodes => Also is null ? new[] { Code } : new[] { Code }.Concat(Also).ToArray();
 
-        /// <summary>سطرُ الحاجزِ كما يجبُ أن يُقرَأَ في الشجرةِ حرفيًّا، لا رمزًا رمزًا.</summary>
-        internal string AttributeText => "[HasPermission(\"" + string.Join("\", \"", Codes) + "\")]";
+        /// <summary>رموزُ البابِ كلُّها — ما في السمةِ الأولى وما في السماتِ الراكبةِ فوقَها.</summary>
+        internal string[] Codes => And is null ? OrCodes : OrCodes.Concat(And).ToArray();
+
+        /// <summary>سطرُ السمةِ الأولى كما يجبُ أن يُقرَأَ في الشجرةِ حرفيًّا، لا رمزًا رمزًا.</summary>
+        internal string AttributeText => "[HasPermission(\"" + string.Join("\", \"", OrCodes) + "\")]";
+
+        /// <summary>سطورُ السماتِ الراكبةِ: كلُّها واجبةٌ على البابِ، وواحدُها غيرُ كافٍ.</summary>
+        internal string[] AndAttributeTexts => (And ?? Array.Empty<string>())
+            .Select(c => "[HasPermission(\"" + c + "\")]").ToArray();
     }
 
     internal static readonly Door[] LedgerDoors =
@@ -518,7 +672,8 @@ public sealed class RoleListRatchetTests
 
         // سبعةُ أبوابِ مشتركٍ كانتْ نصَّ «Admin,Support»: رمزٌ جديدٌ لا يملِكُهُ إلا الدعمُ
         // مع الإدارةِ المتجاوزةِ، فلا يدً تُفتَحُ ولا يدً تُخرَجُ. الحذفُ (DeleteUser)
-        // وتعريفُ الباقةِ (AddProfile) بقيا «Admin»: لا قالبَ يملِكُ رمزًا يساويها.
+        // وتعريفُ الباقةِ (AddProfile) بقيا «Admin» يومَها ثمَّ تحوَّلا في م٣ من #422
+        // برمزَينِ لا قالبَ لهُما — لأنَّ محوَ المشتركِ من الراوترِ ليس تصحيحَ بطاقةٍ.
         new("MikroTikController.cs", "method:DisableUser", "Admin,Support", "mikrotik.subscriber.manage"),
         new("MikroTikController.cs", "method:EnableUser", "Admin,Support", "mikrotik.subscriber.manage"),
         new("MikroTikController.cs", "method:AddUser", "Admin,Support", "mikrotik.subscriber.manage"),
@@ -545,43 +700,243 @@ public sealed class RoleListRatchetTests
         new("PurchaseInvoicesController.cs", "method:Delete", "Admin,Accountant", "purchases.manage"),
         new("SalesInvoicesController.cs", "method:Delete", "Admin,Accountant", "sales.manage"),
 
-        // ===== الجولةُ الخامسةُ (٢٠٢٦-١٢-٣١): استيرادُ الدفاترِ من النظامِ القديمِ =====
+        // ===== م١ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابِ تشخيصِ الراديوس =====
+        //
+        // كلها كانت نصَّ «Admin» وحدهُ، فكلُّ رمزٍ منها لا يُمنَحُ لأيِّ قالبٍ: أصحابُ
+        // البابِ بعدَ التحويلِ هم حملةُ الرمزِ (لا أحدَ) + الإدارةُ المتجاوزةُ = الإدارةُ
+        // وحدَها، وهوَ ما تقيسُهُ مصفوفةُ التكافؤِ لا هذا الشرحُ. الرمزُ مُسمًّى لكلِّ بابٍ
+        // لا رمزٌ واحدٌ للثمانيةِ، لأنَّ الشاشةَ تُريدُ أن تُعطيَ القراءةَ (مَن اتصلَ الآنَ؟
+        // ما سياسةُ هذا الراوترِ؟) دونَ أن تُعطيَ الكتابةَ التي تُرسِلُ ثلاثَ مئةِ CoA.
+        new("RadiusController.cs", "method:Authenticate", "Admin", "radius.auth.probe"),
+        new("RadiusController.cs", "method:TestConnection", "Admin", "radius.connection.test"),
+        new("RadiusController.cs", "method:GetSessionPolicy", "Admin", "radius.policy.view"),
+        new("RadiusController.cs", "method:ApplySessionPolicy", "Admin", "radius.policy.apply"),
+        new("RadiusController.cs", "method:GetReconcile", "Admin", "radius.reconcile.view"),
+        new("RadiusController.cs", "method:ApplyReconcile", "Admin", "radius.reconcile.apply"),
+        new("RadiusController.cs", "method:GetStaleSessions", "Admin", "radius.stale.view"),
+        new("RadiusController.cs", "method:CloseStaleSessions", "Admin", "radius.stale.close"),
 
-        // صفيحةُ «Admin» على الصنفِ كلِّهِ صارتْ رمزًا على كلِّ بابٍ: لا يدٌ تدخلُ لم تكنْ
-        // داخلَةً ولا يدٌ تخرجُ، لأنَّ لا قالبٍ في الكتالوجِ يملِكُ الرمزَ — فحملةُ البابِ
-        // زائدَ الإدارةِ المتجاوزةِ هي «Admin» نفسُها. والفرقُ أنَّ البابَ صارَ يُسمَّى في
-        // شاشةِ الأدوارِ، فمن قرَّرَ المديرُ منحَهُ لمحصّلٍ أو محاسبٍ منحَهُ بلا تعديلِ شيفرةٍ.
-        // التراجعُ رمزٌ مستقلٌّ لأنَّهُ محوُ قيودٍ من الدفترِ الحيِّ لا إضافةُ سطرٍ.
+        // ===== م٢ من #422 (٢٠٢٦-١٢-٣٠): بطاقةُ السيرفرِ واكتشافُها =====
+        //
+        // الاثنا عشرَ كانت نصَّ «Admin» وحدَهُ، فكلُّ رمزٍ منها لا يُمنَحُ قالبًا: اليدُ
+        // الخارجةُ من مصفوفةِ التكافؤِ هي الإدارةُ وحدَها قبلَ التحويلِ وبعدَهُ. الرمزُ
+        // لكلِّ بابٍ لا رمزٌ واحدٌ للاثني عشرَ، لأنَّ البطاقةَ أربعةُ أفعالٍ مختلفةِ
+        // الخطرِ: التعديلُ يغيّرُ عنوانَ API، والحذفُ يُخرِجُ الراوترَ من الجردِ، والإبراجُ
+        // يكتبُ في جدولِ الأبراجِ، ومزامنةُ NAS تُحدِّثُ ما يفصلُ الجلساتِ. وقراءةُ
+        // الإعداداتِ رمزٌ وحدَها لأنَّ الجوابَ يحملُ أسطرَ PPP بأسماءِ مستخدمينَ.
+        new("MikroTikDevicesController.cs", "method:Create", "Admin", "mikrotik.device.create"),
+        new("MikroTikDevicesController.cs", "method:Update", "Admin", "mikrotik.device.update"),
+        new("MikroTikDevicesController.cs", "method:Delete", "Admin", "mikrotik.device.delete"),
+        new("MikroTikDevicesController.cs", "method:Configuration", "Admin", "mikrotik.device.config.view"),
+        new("MikroTikDevicesController.cs", "method:ScanTower", "Admin", "mikrotik.device.tower.adopt"),
+        new("MikroTikDevicesController.cs", "method:SyncNas", "Admin", "mikrotik.nas.sync"),
+
+        // الاكتشافُ كتابةٌ في الجردِ لا قراءةٌ: المسحُ يفتحُ منافذَ على الشبكةِ،
+        // والتسجيلُ يفتحُ وصلةَ API دائمةً على راوتر، والتجاهلُ والإرجاعُ يحرِّكُما.
+        new("MikroTikDiscoveryController.cs", "method:Sweep", "Admin", "mikrotik.discovery.sweep"),
+        new("MikroTikDiscoveryController.cs", "method:Probe", "Admin", "mikrotik.discovery.probe"),
+        new("MikroTikDiscoveryController.cs", "method:AddManual", "Admin", "mikrotik.discovery.manual.add"),
+        new("MikroTikDiscoveryController.cs", "method:Ignore", "Admin", "mikrotik.discovery.ignore"),
+        new("MikroTikDiscoveryController.cs", "method:Restore", "Admin", "mikrotik.discovery.restore"),
+        new("MikroTikDiscoveryController.cs", "method:Register", "Admin", "mikrotik.discovery.register"),
+
+        // ===== م٣ من #422 (٢٠٢٦-١٢-٣٠): قالبُ التجهيزِ والراوترُ مباشرةً =====
+        //
+        // خمسةُ أبوابٍ كانتِ الإدارةَ وحدَها، فخمسةُ رموزٍ لا قالبَ يملِكُها. القالبُ
+        // ثلاثتُها على حدةٍ لأنَّ الخطرَ فيها ثلاثُ درجاتٍ: الحفظُ نصٌّ في جدولٍ، والحذفُ
+        // سطرٌ يخرجُ، والدفعُ أوامرُ تُنفَّذُ على جهازٍ حيٍّ يجرُّ خلفَهُ مشتركينَ.
+        new("MikroTikProfilesController.cs", "method:Save", "Admin", "mikrotik.profile.save"),
+        new("MikroTikProfilesController.cs", "method:Delete", "Admin", "mikrotik.profile.delete"),
+        new("MikroTikProfilesController.cs", "method:Apply", "Admin", "mikrotik.profile.apply"),
+
+        // حذفُ المشتركِ من الراوترِ أعمقُ من فصلِ جلستِهِ: الفصلُ يُعيدُهُ الطلبُ، والحذفُ
+        // يُمحو السطرَ الذي يقرَأُراهُ RADIUS. وصفُّ السرعةِ يقرِّرُ سقفَ من يقرَأُهُ.
+        new("MikroTikController.cs", "method:DeleteUser", "Admin", "mikrotik.subscriber.delete"),
+        new("MikroTikController.cs", "method:AddProfile", "Admin", "mikrotik.ppp.profile.create"),
+
+        // ===== م٤ من #422 (٢٠٢٦-١٢-٣٠): خمسةُ أبوابَ للعميلِ في النافذةِ =====
+        //
+        // أربعةٌ منها كانتْ نصَّ «Admin,Employee» يسمّي يدَ النافذةِ حرفًا حرفًا، فكلُّ
+        // رمزٍ من أربعتِها مُمنَحٌ لقالبِ الموظفِ وحدَهُ: التوسيعُ ممنوعٌ والتضييقُ مثلُهُ،
+        // فلو تُرِكَتْ بلا منحٍ لخرجَتْ يدٌ كانتْ داخلَ البابِ. أمَّا الخامسُ
+        // («clients.password.set») فبابُهُ كانَ نصَّ «Admin» وحدَهُ، فرمزُهُ لا قالبَ لهُ.
+        new("ClientsController.cs", "method:GetNextIdentifiers", "Admin,Employee", "clients.identifiers.view"),
+        new("ClientsController.cs", "method:BulkAssignBranch", "Admin,Employee", "clients.branch.assign"),
+        new("ClientsController.cs", "method:UpdateSubscriptionDates", "Admin,Employee", "clients.subscription.dates"),
+        new("ClientsController.cs", "method:ResetPassword", "Admin,Employee", "clients.password.issue"),
+        new("ClientsController.cs", "method:SetPassword", "Admin", "clients.password.set"),
+
+        // ===== م٥ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابٍ للرفوفِ في المخزونِ =====
+        //
+        // سبعةٌ منها في «Materials» و«Products» وثامنٌ في «Warehouses». التقسيمُ باليدِ
+        // لا بالموضوعِ: قائمةُ الإنشاءِ «Admin,Accountant,Employee» وقائمةُ التعديلِ
+        // «Admin,Accountant»، فرمزٌ واحدٌ يجمعهما كانَ إمَّا أن يُوسّعَ التعديلَ
+        // للنافذةِ وإمَّا أن يقطعَ الإنشاءَ عنها — والمالكُ منعَ الأمرينِ معًا. ثلاثةُ
+        // أبوابٍ كانتْ «Admin» وحدَها (حذفُ مادةٍ وحذفُ منتجٍ وحذفُ مستودعٍ) فرموزُها
+        // لا قالبَ لهُا. ولم يبقَ في هذهِ الملفاتِ الثلاثةِ قائمةٌ نصيَّةٌ إلا قراءةَ
+        // «Warehouses/GetAll»: «warehouses.view» في «CatalogOnlyRegister»
+        // بقرارِ المالكِ، فلا بابَ يربطُهُ، والقائمةُ حاجزُهُ الوحيدُ.
+        new("MaterialsController.cs", "method:PosImport", "Admin,Accountant", "materials.import"),
+        new("MaterialsController.cs", "method:Create", "Admin,Accountant,Employee", "materials.create"),
+        new("MaterialsController.cs", "method:Update", "Admin,Accountant", "materials.update"),
+        new("MaterialsController.cs", "method:Delete", "Admin", "materials.delete"),
+        new("ProductsController.cs", "method:Create", "Admin,Accountant,Employee", "products.create"),
+        new("ProductsController.cs", "method:Update", "Admin,Accountant", "products.update"),
+        new("ProductsController.cs", "method:Delete", "Admin", "products.delete"),
+        new("WarehousesController.cs", "method:Delete", "Admin", "warehouses.delete"),
+
+        // ===== م٦ من #422 (٢٠٢٦-١٢-٣٠): سبعةُ أبوابٍ للمالِ في الدفاترِ =====
+        //
+        // خمسةٌ منها كانتْ تسمّي النافذةَ مع المحاسبِ («Admin,Accountant,Employee» أربعٌ،
+        // و«Admin,Accountant,SalesPerson,Employee» واحدةٌ لمبيعِ النافذةِ) فخمسةُ رموزٍ
+        // تُمنَحُ حيثُ سمَّى النصُّ. وبابانِ كانا «Admin» وحدَهُما — حذفُ سندٍ من سجلِّ
+        // الماليةِ أضيقَ من «expenses.manage» الذي يقرَأُهُ المحاسبُ على بابِ المصاريفِ،
+        // وقلعُ عقدةٍ من الشجرةِ أضيقُ من «accounts.manage» — فرمزَاهُ بلا قالبٍ،
+        // ودمجُ أيِّهما في رمزِ التعديلِ اتساعٌ منعَهُ المالكُ.
+        new("FinancialController.cs", "method:DeleteExpense", "Admin", "expenses.voucher.delete"),
+        new("AccountsController.cs", "method:Delete", "Admin", "accounts.delete"),
+        new("PurchaseInvoicesController.cs", "method:Create", "Admin,Accountant,Employee", "purchases.invoice.create"),
+        new("PurchasesController.cs", "method:Create", "Admin,Accountant,Employee", "purchases.create"),
+        new("SalesInvoicesController.cs", "method:Create", "Admin,Accountant,Employee", "sales.invoice.create"),
+        new("SalesController.cs", "method:Sell", "Admin,Accountant,SalesPerson,Employee", "sales.create"),
+
+        // ===== م٧ من #422 (٢٠٢٦-١٢-٣٠): أربعةُ حواجزَ صنفيةٍ =====
+        //
+        // حاجزٌ واحدٌ على الصنفِ يغطي عشرينَ فعلاً أو أكثر، فلا سطرَ لكلِّ بابٍ يسمّي
+        // قائمةً: السجلُّ يقرأُ الحواجزَ نفسَها لا غرفَها، و«PtpLinks» استثناءٌ لأنَّ كلَّ
+        // غرفتِهِ كانتْ تسمّي رمزَها تحتَ الحاجزِ — فسطرٌ لكلِّ غرفةٍ وحاجزٌ سقطَ.
+
+        // الجردُ برجٌ وراوترٌ ونقطةُ وصولٍ ومجمّعُ توزيعٍ وجهازُ مشتركٍ: قراءةً وكتابةً
+        // وحذفاً في اثنينِ وعشرينَ فعلاً. النصُّ القديمُ «Admin,Technician» لم يفرّقْ بينَ
+        // النظرِ واليدِ، فتقسيمُ الرمزِ كانَ يمنحُ الشاشةَ خانةً لا تُغيّرُ سلوكًا — فبقيَ
+        // رمزٌ واحدٌ يملِكُهُ القالبُ التقنيُّ وحدَهُ، والشجرةُ تُثبتُ أنَّ لا قالبًا ثانٍ.
+        new("NetworkInventoryController.cs", "class:NetworkInventoryController", "Admin,Technician", "network.inventory.manage"),
+
+        // الوصلاتُ الستُّ: الحاجزُ الصنفِيُّ كانَ «Admin,Technician» وفوقَهُ على كلِّ بابٍ
+        // رمزُهُ — «ptp.view» للقراءاتِ الثلاثِ و«ptp.manage» للكتاباتِ الثلاثِ، وحاملُو
+        // الرمزينِ في الكتالوجِ هما القالبُ التقنيُّ مع الإدارةِ المتجاوزةِ، أيْ نفسُ
+        // الأيديِ حرفيًّا. فسقطَ الحاجزُ بلا رمزٍ جديدٍ: لا منحٌ زادَ ولا يدٌ نَقَصَتْ.
+        new("PtpLinksController.cs", "method:GetLinks", "Admin,Technician", "ptp.view"),
+        new("PtpLinksController.cs", "method:GetLink", "Admin,Technician", "ptp.view"),
+        new("PtpLinksController.cs", "method:Discover", "Admin,Technician", "ptp.view"),
+        new("PtpLinksController.cs", "method:CreateLink", "Admin,Technician", "ptp.manage"),
+        new("PtpLinksController.cs", "method:UpdateLink", "Admin,Technician", "ptp.manage"),
+        new("PtpLinksController.cs", "method:DeleteLink", "Admin,Technician", "ptp.manage"),
+
+        // ثلاثُ غرفٍ عاليةُ القدرةِ: فصلُ جلسةٍ حيّةٍ بـCoA، وسرعةٌ جديدةٌ بقطعٍ فوريٍّ،
+        // وأمرُ SSH على الراوترِ. كانَ «Admin» وحدَهُ فرمزُهُ لا قالبَ لهُ؛ ومن يُعطِهِ
+        // إيّاهُ يُعطِ ما كانتِ الإدارةُ تستأثرُ بهِ، لا أكثرَ ولا أقلَّ.
+        new("DeviceControlController.cs", "class:DeviceControlController", "Admin", "mikrotik.device.control"),
+
+        // الاستيرادُ يمسحُ الأرصدةَ ويعيدُ بناءَها من ملفِ POS: معاينةٌ وتطبيقٌ وتراجعٌ
+        // وقالبٌ. بابانِ كانَ «Admin» (الاستيرادُ والدفاترُ)، فرمزُهُ بلا قالبٍ، ولا
+        // قالبٍ يملكُ أن يقرَبَ دفترَ أستاذٍ حيًّا.
+
+        // ===== م٨ من #422 (٢٠٢٦-١٢-٣٠): ثمانيةُ أبوابٍ للإدارةِ والضبطِ =====
+        //
+        // أربعةُ حواجزَ صنفيةٍ وأربعةُ أفعالٍ. خمسةٌ من الثمانيةِ كانتْ «Admin» وحدَها
+        // فرموزُها لا قالبَ لهُا، وواحدةٌ «Admin,Accountant» فورثَها المحاسبُ،
+        // وواحدةٌ سمَّتْ ثلاثَ أيَدٍ في القوالبَ فورثتْها، وأمَّا السابعةُ والثامنةُ
+        // فراحتْ لرمزَيْنِ قائمَيْنِ لا يملِكُهُما قالبٌ («plans.manage» و
+        // «settings.manage») لأنَّ البابَ كانَ يدًا واحدةً والرمزَ كذلكَ.
+
+        // البناءُ يمسحُ ساعاتٍ ويعيدُ حسابَها من radacct: من يملِكُ الزرَّ يملِكُ
+        // القاعدةَ، فلا قالبَ يقرَعُهُ اليومَ ومن يُسنَدْ إليهِ يُسنَدُ باسمِهِ.
+        new("AnalyticsController.cs", "method:Rebuild", "Admin", "analytics.rebuild"),
+
+        // البطاقةُ الجامعةُ كانتْ نصَّ الصنفِ يسمّي أربعَ أيَدٍ حرفًا حرفًا، فوراها
+        // رمزٌ واحدٌ في ثلاثةِ قوالبَ والإدارةُ تتجاوزُ: المحاسبُ وموظفُ المبيعاتِ
+        // لم يسمِّهِما النصُّ، فلا خامسةَ لهُما.
+        new("SubscriberOverviewController.cs", "class:SubscriberOverviewController", "Admin,Employee,Support,Technician", "clients.overview.view"),
+
+        // الاستيرادُ بالآلةِ يكتبُ مشتركينَ ويدخلُ RADIUSَ باسمِهِم: معاينةٌ وتطبيقٌ
+        // وتراجعٌ وسجلُّ الدفعاتِ وقالبٌ وتصديرٌ خلفَ حاجزٍ واحدٍ كانَ «Admin».
+        new("SubscriberImportController.cs", "class:SubscriberImportController", "Admin", "clients.import"),
+
+        // الموزّعونَ والمحفظاتُ: ثمانيةُ أبوابٍ تحتَ حاجزٍ يسمّي المحاسبَ على
+        // القراءةِ والكتابةِ وشحنِ الحافظةِ والخصمِ منها، فلا تقسيمَ يُغيّرُ سلوكًا.
+        new("ResellersController.cs", "class:ResellersController", "Admin,Accountant", "resellers.manage"),
+
+        // إعادةُ الضبطِ القسريةُ تكشفُ السرَّ في الردِّ: بابٌ رابعٌ لكلمةِ مرورِ
+        // الزبونِ لا يُجمَعُ معَ الإصدارِ ولا معَ التغييرِ، لأنَّ كلاًّ منهُما يسمّي
+        // يدًا لم تسمِّها هذهِ القائمةُ، ولا قالبَ لهُ.
+        new("AuthController.cs", "method:ResetPassword", "Admin", "clients.password.override"),
+
+        // شرائحُ السرعةِ تُحصي ما في radreply لا ما في الدفترِ: كانتْ «Admin»،
+        // و«plans.manage» لا قالبَ لهُ، فاليدُ واحدةٌ والشاشةُ (UnifyPlanDialog)
+        // التي كانتْ تطلبُ الرمزَ تُجابُ الآنَ بهِ.
+        new("PlansController.cs", "method:SpeedGroups", "Admin", "plans.manage"),
+
+        // تقريرُ الأدوارِ يُسمّي الناسَ وأدوارَهُم: أوسعُ من قراءةِ اللوائحِ، فرمزُهُ
+        // لا قالبَ لهُ، وحاجزُ الصنفِ «reports.view» باقٍ فوقَهُ كما كانَ.
+        new("ReportsController.cs", "method:GetEmployeesReport", "Admin", "reports.employees.view"),
+
+        // الإعداداتُ العامةُ صنفٌ كلُّهُ «Admin» بستِّ غرفٍ: الرمزُ قائمٌ في الكتالوجِ
+        // لا يملِكُهُ قالبٌ، والشاشةُ كانتْ تُسمّيهِ في القائمةِ والبابُ يردُّهُ —
+        // فالتحويلُ يُسكِتُ التناقضَ ولا يُوسّعُ يدًا.
+        new("SystemSettingsController.cs", "class:SystemSettingsController", "Admin", "settings.manage"),
+
+        // ===== الجولةُ الخامسةُ من #15، كما دُمِجَتْ في هذهِ الشجرةِ (٢٠٢٧-٠١-٠٢) =====
+
+        // صفيحةُ «Admin» على صنفِ «LedgerImportController» صارتْ رمزًا على كلِّ بابٍ،
+        // والتراجعُ رمزَهُ المستقلَّ لأنَّهُ محوُ قيودٍ من الدفترِ الحيِّ لا إضافةُ سطرٍ:
+        // لا قالبَ يملِكُ الرمزَيْنِ، فحملةُ البابِ زائدَ الإدارةِ المتجاوزةِ هي «Admin»
+        // نفسُها التي سمتْها القائمةُ القديمةُ حرفيًّا.
         new("LedgerImportController.cs", "method:Preview", "Admin", "ledger.import"),
         new("LedgerImportController.cs", "method:Apply", "Admin", "ledger.import"),
         new("LedgerImportController.cs", "method:Template", "Admin", "ledger.import"),
         new("LedgerImportController.cs", "method:Undo", "Admin", "ledger.import.undo"),
 
-        // «POST /api/expenses» كانَ نصَّ «Admin,Accountant,Employee» والرمزُ «expenses.create»
-        // يُغلِقُ «POST /api/financial/expense» — البابَ الذي تقرَعُهُ صفحةُ الماليةِ فعلِيًّا —
-        // منذَ الطورِ ٤. شطرٌ واحدٌ في الكتالوجِ لا يصلُهُ الطريقُ الثاني، فمن مُنِعَ من شاشةِ
-        // الأدوارِ ظنَّ أنَّهُ مُنعَ والمصروفُ يُكتبُ من بابٍ لا تسمِّيهِ الشاشةُ. التقييدُ هنا
-        // مقيسٌ لا مُدَّعىً: لا ملفَّ في «frontend/src» يذكُرُ «/expenses» (الحارسُ في
-        // «ExpenseWriteDoorDbTests»)، فاليدُ الثالثةُ لم تكنْ شاشةً بل مساراً خلفيَّاً، والسجلُّ
-        // يسمِّي العقدَ الجديدَ {Admin, Accountant} كما صارَ — والتضييقُ مكتوبٌ هنا لا مدفونٌ.
-        new("ExpensesController.cs", "method:Add", "Admin,Accountant", "expenses.create"),
+        // «POST /api/expenses» صارَ خلفَ سِمتَيْنِ راكبتَيْنِ (AND) لا سِمةٍ واحدةٍ برمزَيْنِ:
+        // «expenses.create» يحمي الفعلَ في الطريقَيْنِ معًا فلا يبقى بابٌ لا تُغلِقُهُ الشاشةُ،
+        // و«expenses.voucher.create» يسمِّي المسارَ الخلفيَّ وحدَهُ. التكافؤُ هُنا تضييقٌ
+        // مقيسٌ لا مدَّعىً: لا ملفَّ في «frontend/src» يذكُرُ «/expenses» (الواجهةُ تقرَعُ
+        // «/financial/expense» وحدها — مقيسٌ في Financial.tsx)، فاليدُ الثالثةُ التي سمتْها
+        // القائمةُ القديمةُ لم تكنْ شاشةً بل مسارًا. والسطرُ واحدٌ لأنَّ البابَ بابٌ، وأمَّا
+        // أصحابُهُ فالتقاطعُ لا الاتحادُ: {حَمَلةُ create} ∩ {حَمَلةُ voucher} = {Accountant}
+        // زائدَ الإدارةِ المتجاوزةِ. والسجلُّ يسمِّي ما انغلَقَ عليهِ البابُ {Admin,
+        // Accountant} لا ما سمتْهُ القائمةُ القديمةُ «Admin,Accountant,Employee» (5668ad1):
+        // اليدُ الثالثةُ اسمٌ في قالبِ «expenses.voucher.create» لا زرٌّ في شاشةٍ،
+        // والتضييقُ مكتوبٌ هنا لا مدفونٌ — والقرارُ فيهِ بيدِ المالكِ لا اجتهادُ الدمجِ.
+        new("ExpensesController.cs", "method:Add", "Admin,Accountant", "expenses.create",
+            And: new[] { "expenses.voucher.create" }),
     };
 
     [Fact]
-    public void ConversionLedger_IsTheSixtyFourApprovedDoors()
+    public void ConversionLedger_IsTheOneHundredTwentyFourApprovedDoors()
     {
-        Assert.Equal(64, LedgerDoors.Length);
+        // سطرٌ لكلِّ بابٍ لا لكلِّ رمزٍ: بابٌ برمزٍ واحدٍ وسِمةٍ واحدةٍ، وبابٌ برمزَيْنِ
+        // في سِمةٍ واحدةٍ («Also») أو في سِمتَيْنِ راكبتَيْنِ («And») يظلُّ سطرًا واحدًا،
+        // لأنَّ القرارَ الذي يُراجَعُ هو البابُ.
+        Assert.Equal(124, LedgerDoors.Length);
+        Assert.Equal(124, LedgerDoors.Select(d => (d.File, d.Anchor)).Distinct().Count());
         Assert.Equal(
             new[]
             {
-                "accounts.manage", "backup.manage", "branches.manage", "cashboxes.manage",
-                "clients.activate", "clients.create", "clients.delete", "clients.delete.permanent",
-                "clients.merge", "clients.suspend", "expenses.create", "expenses.manage",
-                "invoices.create", "invoices.pay", "ledger.import", "ledger.import.undo",
-                "mikrotik.subscriber.manage",
-                "payments.view", "plans.manage", "purchases.manage", "quotations.manage", "reports.view",
-                "sales.manage", "settlements.manage", "stock.adjust", "stock.reconcile", "stock.transfer",
-                "subscriptions.create", "subscriptions.edit", "warehouses.manage",
+                "accounts.delete", "accounts.manage", "analytics.rebuild", "backup.manage", "branches.manage",
+                "cashboxes.manage",
+                "clients.activate", "clients.branch.assign", "clients.create", "clients.delete",
+                "clients.delete.permanent", "clients.identifiers.view", "clients.import", "clients.merge",
+                "clients.overview.view", "clients.password.issue", "clients.password.override",
+                "clients.password.set", "clients.subscription.dates", "clients.suspend", "expenses.create",
+                "expenses.manage", "expenses.voucher.create", "expenses.voucher.delete", "invoices.create",
+                "invoices.pay", "ledger.import", "ledger.import.undo", "materials.create",
+                "materials.delete", "materials.import",
+                "materials.update", "mikrotik.device.config.view", "mikrotik.device.control",
+                "mikrotik.device.create", "mikrotik.device.delete", "mikrotik.device.tower.adopt",
+                "mikrotik.device.update", "mikrotik.discovery.ignore", "mikrotik.discovery.manual.add",
+                "mikrotik.discovery.probe", "mikrotik.discovery.register", "mikrotik.discovery.restore",
+                "mikrotik.discovery.sweep", "mikrotik.nas.sync", "mikrotik.ppp.profile.create",
+                "mikrotik.profile.apply", "mikrotik.profile.delete", "mikrotik.profile.save",
+                "mikrotik.subscriber.delete", "mikrotik.subscriber.manage", "network.inventory.manage",
+                "payments.view", "plans.manage", "products.create", "products.delete", "products.update",
+                "ptp.manage", "ptp.view", "purchases.create", "purchases.invoice.create", "purchases.manage",
+                "quotations.manage", "radius.auth.probe", "radius.connection.test", "radius.policy.apply",
+                "radius.policy.view", "radius.reconcile.apply", "radius.reconcile.view", "radius.stale.close",
+                "radius.stale.view", "reports.employees.view", "reports.view", "resellers.manage",
+                "sales.create", "sales.invoice.create", "sales.manage", "settings.manage", "settlements.manage",
+                "stock.adjust", "stock.reconcile", "stock.transfer", "subscriptions.create",
+                "subscriptions.edit", "warehouses.delete", "warehouses.manage",
             },
             LedgerDoors.SelectMany(d => d.Codes).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToArray());
 
@@ -686,6 +1041,9 @@ public sealed class RoleListRatchetTests
     /// كانَ أو رمزَيْنِ بمعنى OR — ولا قائمةَ أدوارٍ نصيَّةٍ على ذلكَ البابِ. بلا هذا الشرطِ
     /// يبقى الحارسُ أخضرَ على بابٍ لم يُحوَّلْ بعدُ لأنَّ قائمتَهُ النصيَّةَ تساوي نفسَها،
     /// فيُقرَأُ السجلُّ نجاحًا وهو انتظارٌ.
+    ///
+    /// وشرطُ «And» معكوسُ هذا الانتظارِ: سِمةٌ راكبةٌ ثانيةٌ يجبُ أن تُقرَأَ في الشجرةِ
+    /// سطرًا مستقلًّا، فلو اكتُفِيَ بالأولى لكانَ البابُ أوسعَ ممّا يقرؤُهُ الحارسُ.
     /// </summary>
     [Fact]
     public void ConversionLedger_EveryDoor_IsGuardedByItsCodesAlone()
@@ -697,6 +1055,14 @@ public sealed class RoleListRatchetTests
 
             OrdinalText.Has(door.AttributeText, block, where);
             OrdinalText.Lacks("[Authorize(Roles =", block, where);
+
+            foreach (var stacked in door.AndAttributeTexts)
+                OrdinalText.Has(stacked, block, where);
+
+            // كمُّ السماتِ جزءٌ من العقدِ: سِمةٌ ثالثةٌ تُزادُ على البابِ بلا سطرٍ في
+            // السجلِّ شرطٌ رابعٌ لا يقرؤُهُ أحدٌ، وسِمةٌ تُحذَفُ تجعلُ AND اتحادًا.
+            var attrs = Regex.Matches(block, @"\[HasPermission\(").Count;
+            Assert.Equal(1 + door.AndAttributeTexts.Length, attrs);
         }
     }
 
@@ -936,7 +1302,7 @@ public sealed class RoleListRatchetTests
     private static bool SetsEqual(HashSet<string> a, HashSet<string> b) => a.SetEquals(b);
 
     /// <summary>«[\"Role\"] = new[] { \"code\", … }» في قالبِ المنحِ، بلا وسومِ الصنفِ ولا شروحٍ.</summary>
-    private static Dictionary<string, HashSet<string>> SeedGrants()
+    internal static Dictionary<string, HashSet<string>> SeedGrants()
     {
         var source = StripComments(File.ReadAllText(RepoFile("PermissionSeed.cs")));
         var block = Regex.Match(source, @"DesiredRoleGrants\(\)\s*=>\s*new[^{]*\{(?<body>.*)", RegexOptions.Singleline);

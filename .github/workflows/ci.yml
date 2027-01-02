@@ -113,6 +113,11 @@ jobs:
       - name: db tier — against the tuned container
         env:
           QA_MYSQL_EXTERNAL: "Server=127.0.0.1;Port=3306;Uid=root;Pwd=;Connect Timeout=60"
+          # وعاءُ الخدمةِ يُعلَّمُ بمتغيّرٍ صريحٍ، لا يُحجَبُ عن الحاجزِ (#423):
+          # run-tests.sh يقرأُ الاثنينِ معاً — السلسلةُ هنا كافيةٌ، وQA_EXTERNAL_OWNED
+          # هو إقرارُ المشغِّلِ بأنَّ هذا الخادمَ رَمِيٌّ لهذهِ الوظيفةِ وحدَها.
+          # بدونِ الإقرارِ تخرجُ البوابةُ بـ2 بدلَ أن تكتبَ في خادمٍ لا تملِكُهُ.
+          QA_EXTERNAL_OWNED: "1"
         run: bash qa/run-tests.sh db
 
       - name: gate honesty — every counted test ran and passed

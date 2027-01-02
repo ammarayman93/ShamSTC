@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import PtpLinks from './PtpLinks';
@@ -184,5 +184,165 @@ describe('PtpLinks — اكتشافُ أطرافِ PTP', () => {
 
         await waitFor(() => expect(api.get).toHaveBeenCalledWith('/network/ptp-links/discover',
             expect.objectContaining({ params: expect.objectContaining({ onlyUnlinked: true }) })));
+    });
+});
+
+describe('PtpLinks — دورةُ حياةِ الحوارِ: إغلاقٌ وفتحٌ ثانٍ ورقائقُ تبديلٍ', () => {
+    // سطرٌ واحدٌ بلا جهازَ مرتبطٍ، فصفُّهُ لا يحملُ زرَّينِ سواهُما (تعديلٌ ثمَّ حذفٌ):
+    // يُلتقطُ زرُّ التعديلِ من داخلِ الصفِّ بلا حاجةٍ إلى تسميةٍ في الشيفرةِ الإنتاجيةِ.
+    const lifecycleLink = {
+        id: 11, name: 'وصلةُ المزةِ القديمة',
+        fromTowerId: 3, toTowerId: 4, fromTowerName: 'برج المزة', toTowerName: 'برج صحنايا',
+        fromDeviceId: null, toDeviceId: null, fromLinked: false, toLinked: false,
+        linkRole: 'Distribution', status: 'Degraded',
+        band: '11 GHz', frequency: '11245', channelWidth: '56 MHz', modulation: '128 QAM',
+        distanceKm: 7.4, capacityMbps: 300, notes: 'ملاحظةٌ مخزَّنةٌ عن المشغّل',
+        isBackup: false, isExternalTower: true, relationReview: false,
+        txMbps: null, rxMbps: null, utilizationPercent: null, lastDownAt: null,
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        api.get.mockImplementation((url: string) => {
+            if (url === '/network/ptp-links') {
+                return Promise.resolve({ data: { success: true, data: [lifecycleLink] } });
+            }
+            if (url === '/network/towers') return Promise.resolve({ data: { success: true, data: towers } });
+            if (url === '/radios') return Promise.resolve({ data: { success: true, data: radios } });
+            if (url === '/network/ptp-links/discover') {
+                return Promise.resolve({
+                    data: {
+                        success: true,
+                        data: { devices: [], staleMinutes: 15, summary: { total: 0, unlinked: 0, linked: 0, stale: 0, readFromBox: 0 } },
+                    },
+                });
+            }
+            return Promise.resolve({ data: { success: true, data: [] } });
+        });
+        api.post.mockResolvedValue({ data: { success: true, data: { id: 12 } } });
+        api.put.mockResolvedValue({ data: { success: true, data: { id: 11 } } });
+    });
+
+    it('closes on cancel and never writes the typed name anywhere', async () => {
+        const user = userEvent.setup();
+        render(<PtpLinks />);
+        await screen.findByText('وصلةُ المزةِ القديمة');
+
+        await user.click(screen.getByRole('button', { name: 'وصلة جديدة' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(screen.getByRole('heading', { name: 'وصلة PTP جديدة' })).toBeInTheDocument();
+        await user.type(screen.getByLabelText('اسم الوصلة'), 'اسمٌ لم يُحفَظ');
+        expect(screen.getByLabelText('اسم الوصلة')).toHaveValue('اسمٌ لم يُحفَظ');
+
+        await user.click(within(dialog).getByRole('button', { name: 'إلغاء' }));
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        // الإلغاءُ قرارُ مشغّلٍ لا طلبُ شبكةٍ: لا POST ولا PUT، ولا رسالةُ نجاحٍ زائفةٍ
+        expect(api.post).not.toHaveBeenCalled();
+        expect(api.put).not.toHaveBeenCalled();
+        expect(screen.queryByText('تمت إضافة الوصلة')).not.toBeInTheDocument();
+        expect(screen.getByText('وصلةُ المزةِ القديمة')).toBeInTheDocument();
+    });
+
+    it('closes through the dialog onClose path: Escape and backdrop', async () => {
+        const user = userEvent.setup();
+        render(<PtpLinks />);
+        await screen.findByText('وصلةُ المزةِ القديمة');
+
+        await user.click(screen.getByRole('button', { name: 'وصلة جديدة' }));
+        await screen.findByRole('dialog');
+        await user.type(screen.getByLabelText('اسم الوصلة'), 'كتابةٌ بمفتاحِ الهروبِ');
+        await user.keyboard('{Escape}');
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(api.post).not.toHaveBeenCalled();
+        expect(api.put).not.toHaveBeenCalled();
+
+        // الحجابُ الخلفيُّ بابٌ ثانٍ لنفسِ onClose، والسطرُ خلفَ الحوارِ لم يتغيّرْ
+        await user.click(screen.getByRole('button', { name: 'وصلة جديدة' }));
+        await screen.findByRole('dialog');
+        await user.type(screen.getByLabelText('اسم الوصلة'), 'كتابةٌ بنقرِ الخلفيةِ');
+        const backdrop = document.querySelector('.MuiBackdrop-root');
+        expect(backdrop).not.toBeNull();
+        await user.click(backdrop as Element);
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(api.post).not.toHaveBeenCalled();
+        expect(api.put).not.toHaveBeenCalled();
+        expect(screen.getByText('وصلةُ المزةِ القديمة')).toBeInTheDocument();
+    });
+
+    it('re-opens clean after an edited row was cancelled, with no residue of either', async () => {
+        const user = userEvent.setup();
+        render(<PtpLinks />);
+        const row = (await screen.findByText('وصلةُ المزةِ القديمة')).closest('tr') as HTMLElement;
+
+        await user.click(within(row).getAllByRole('button')[0]);
+        const editDialog = await screen.findByRole('dialog');
+        expect(screen.getByRole('heading', { name: 'تعديل الوصلة: وصلةُ المزةِ القديمة' })).toBeInTheDocument();
+        // النموذجُ يُعبَّأُ من السطرِ: نصٌّ وأرقامٌ وبرجٌ مختارٌ ورقائقُ تعكسُ المخزَّنَ
+        expect(screen.getByLabelText('اسم الوصلة')).toHaveValue('وصلةُ المزةِ القديمة');
+        expect(screen.getByLabelText('ملاحظات')).toHaveValue('ملاحظةٌ مخزَّنةٌ عن المشغّل');
+        expect(screen.getByLabelText('المسافة (كم)')).toHaveValue('7.4');
+        expect(screen.getByLabelText('السعة (Mbps)')).toHaveValue('300');
+        expect(screen.getByLabelText('البرج الأول')).toHaveTextContent('برج المزة');
+        expect(screen.getAllByLabelText('اسم الطرف')[0]).toHaveValue('');
+        expect(screen.getByRole('button', { name: 'مسار احتياطي' })).toHaveClass('MuiChip-colorDefault');
+        expect(screen.getByRole('button', { name: 'برج غير مملوك' })).toHaveClass('MuiChip-colorWarning');
+        expect(screen.getByLabelText('الحالة')).toHaveTextContent('متدهور');
+        expect(screen.getByLabelText('الدور')).toHaveTextContent('توزيع');
+
+        await user.click(within(editDialog).getByRole('button', { name: 'إلغاء' }));
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+        expect(api.put).not.toHaveBeenCalled();
+        expect(api.post).not.toHaveBeenCalled();
+
+        // فتحٌ جديدٌ بعدَ إلغاءِ تعديلٍ: emptyForm لا بقايا السطرِ ولا بقايا الكتابةِ
+        await user.click(screen.getByRole('button', { name: 'وصلة جديدة' }));
+        await screen.findByRole('dialog');
+        expect(screen.getByLabelText('اسم الوصلة')).toHaveValue('');
+        expect(screen.getByLabelText('ملاحظات')).toHaveValue('');
+        expect(screen.getByLabelText('المسافة (كم)')).toHaveValue('');
+        expect(screen.getByLabelText('السعة (Mbps)')).toHaveValue('');
+        expect(screen.getByLabelText('البرج الأول')).not.toHaveTextContent('برج المزة');
+        expect(screen.getByLabelText('الحالة')).toHaveTextContent('لم تُقرأ');
+        expect(screen.getByLabelText('الدور')).toHaveTextContent('عمود فقري');
+        expect(screen.getByRole('button', { name: 'مسار احتياطي' })).toHaveClass('MuiChip-colorDefault');
+        expect(screen.getByRole('button', { name: 'برج غير مملوك' })).toHaveClass('MuiChip-colorDefault');
+    });
+
+    it('toggles both chips into the payload: one click on, two clicks off, notes on two lines', async () => {
+        const user = userEvent.setup();
+        render(<PtpLinks />);
+        await screen.findByText('وصلةُ المزةِ القديمة');
+
+        await user.click(screen.getByRole('button', { name: 'وصلة جديدة' }));
+        await screen.findByRole('dialog');
+        await user.type(screen.getByLabelText('اسم الوصلة'), 'خيارانِ');
+
+        // الحالتانِ على الرقاقةِ نفسِها: نقرةٌ تُوقِدُها، ونقرتانِ تُعيدانِها — فلا الرقاقةُ
+        // مثبَّتةٌ على لونٍ ولا الكاتبُ يُلغِي ما قبلَهُ. والرقاقتانِ معاً تعطيَانِ قيمتَينِ
+        // مختلفتَينِ في الحِملِ نفسِه، فكلُّ رقاقةٍ تكتبُ مفتاحَها وحدَهُ لا مفتاحَ أُختِها.
+        const backupChip = screen.getByRole('button', { name: 'مسار احتياطي' });
+        const externalChip = screen.getByRole('button', { name: 'برج غير مملوك' });
+        await user.click(backupChip);
+        expect(backupChip).toHaveClass('MuiChip-colorInfo');
+        await user.click(externalChip);
+        expect(externalChip).toHaveClass('MuiChip-colorWarning');
+        await user.click(externalChip);
+        expect(externalChip).toHaveClass('MuiChip-colorDefault');
+
+        // متعدّدُ الأسطرِ: حقلٌ مُركَّبٌ لا سطرٌ واحدٌ، و{Enter} سطرٌ جديدٌ لا حفظٌ
+        const notes = screen.getByLabelText('ملاحظات');
+        expect(notes.tagName).toBe('TEXTAREA');
+        await user.type(notes, 'سطرٌ{Enter}آخرُ');
+        expect(notes).toHaveValue('سطرٌ\nآخرُ');
+
+        await user.click(screen.getByRole('button', { name: 'حفظ' }));
+        await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+        expect(api.post).toHaveBeenCalledWith('/network/ptp-links', expect.objectContaining({
+            name: 'خيارانِ', isBackup: true, isExternalTower: false, notes: 'سطرٌ\nآخرُ',
+        }));
+        expect(api.put).not.toHaveBeenCalled();
     });
 });

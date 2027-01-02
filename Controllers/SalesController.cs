@@ -41,7 +41,10 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("sell")]
-        [Authorize(Roles = "Admin,Accountant,SalesPerson,Employee")]
+        // البيعُ من النافذةِ أوسعُ من قراءةِ الدفترِ وأضيقُ من إدارتِهِ: كانَ نصُّهُ
+        // «Admin,Accountant,SalesPerson,Employee» يسمّي موظفَ المبيعاتِ حيثُ لا تسمّيه
+        // فاتورةُ المبيعاتِ، فاسمٌ مستقلٌّ ينقلُ اليدَ الأربعَ كما هي إلى الرموزِ.
+        [HasPermission("sales.create")]
         public async Task<IActionResult> Sell([FromBody] CreateSaleDto dto)
         {
             if (dto == null)

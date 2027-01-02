@@ -658,7 +658,7 @@ namespace ISPSystem.Controllers
         /// POST /api/clients بعد لحظات — تسريبٌ للمزيدٍ من اللواحق مقابل لا شيء.
         /// </summary>
         [HttpGet("next-identifiers")]
-        [Authorize(Roles = "Admin,Employee")]
+        [HasPermission("clients.identifiers.view")]
         public async Task<IActionResult> GetNextIdentifiers([FromQuery] string nationalId)
         {
             try
@@ -1404,7 +1404,7 @@ namespace ISPSystem.Controllers
         /// قبل الكتابة، والمركزُ نفسه لا يُعاد كتابتُه على من هو فيه سلفاً.
         /// </summary>
         [HttpPost("bulk-branch")]
-        [Authorize(Roles = "Admin,Employee")]
+        [HasPermission("clients.branch.assign")]
         public async Task<IActionResult> BulkAssignBranch([FromBody] BulkBranchDto dto)
         {
             if (dto?.ClientIds == null || dto.ClientIds.Count == 0)
@@ -1928,7 +1928,7 @@ namespace ISPSystem.Controllers
 
         /// <summary>تعديل تاريخ بداية ونهاية الاشتراك</summary>
         [HttpPut("{id}/subscription-dates")]
-        [Authorize(Roles = "Admin,Employee")]
+        [HasPermission("clients.subscription.dates")]
         public async Task<IActionResult> UpdateSubscriptionDates(int id, [FromBody] UpdateSubscriptionDatesDto dto)
         {
             if (dto == null)
@@ -2064,7 +2064,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost("{id}/reset-password")]
-        [Authorize(Roles = "Admin,Employee")]
+        [HasPermission("clients.password.issue")]
         public async Task<IActionResult> ResetPassword(int id)
         {
             var (client, outsideScope) = await ScopedClientAsync(id);
@@ -2099,7 +2099,7 @@ namespace ISPSystem.Controllers
         /// (بصمةٌ في القاعدةِ + سطرُ Cleartextَ في radcheck) ولا ترجعُ القيمةَ في الجوابِ ولا في السجلِ.
         /// </summary>
         [HttpPut("{id}/password")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("clients.password.set")]
         public async Task<IActionResult> SetPassword(int id, [FromBody] SetClientPasswordDto dto)
         {
             // الجوابُ لا يحملُ السرَّ، والطلبُ هو وحدَهُ موضعُ كتابتِهِ: ترويسةُ منعِ

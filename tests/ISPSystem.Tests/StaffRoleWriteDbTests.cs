@@ -637,13 +637,17 @@ public sealed class StaffRoleWriteDbTests : IAsyncLifetime
                 "DELETE FROM RolePermissions WHERE Role = 'Technician' LIMIT 2");
         }
 
+        // الرقمُ يُقرأُ من القالبِ المجمَّدِ لا من حرفٍ منقوشٍ: موجةُ م٨ زادتِ الفنيَّ رمزاً
+        // (البطاقةُ الجامعةُ كانت تسمِّيهِ نصاً)، فأساسُ «ثمانيةٍ» صارَ كاذباً على السطرينِ
+        // معاً. الصفةُ المُثبَتةُ هي الصفةُ الأولى: سطرانِ مقطوعانِ يرجعانِ لا يزيدانِ.
+        int technicianBaseline = RoleListRatchetTests.GrantCountBaseline["Technician"];
         Assert.Equal(5, (await RoleValuesAsync()).Count(r => r == "employee"));
-        Assert.Equal(5, await GrantCountAsync("Technician"));
+        Assert.Equal(technicianBaseline - 2, await GrantCountAsync("Technician"));
 
         await using (var reseed = Context()) PermissionSeed.Seed(reseed);
 
         // الناقصُ عادَ، والقديمُ لم يُمسَّ: لا حذْفٌ ولا إعادةُ تسميةٍ لصفٍّ قائمٍ.
-        Assert.Equal(7, await GrantCountAsync("Technician"));
+        Assert.Equal(technicianBaseline, await GrantCountAsync("Technician"));
         Assert.Equal(SeededGrants, (await RoleValuesAsync()).Count);
         Assert.Equal(5, (await RoleValuesAsync()).Count(r => r == "employee"));
         Assert.Empty((await GrantsAsync()).GroupBy(g => g, StringComparer.Ordinal).Where(g => g.Count() > 1));

@@ -26,13 +26,15 @@ namespace ISPSystem.Tests;
 /// <summary>
 /// التكافؤُ الحيُّ لأبوابِ السجلِّ (المرحلةُ 4أ ثمَّ 4ب فالطورُ ٥ من #15): الحارسُ النصيُّ
 /// يقرَأُ الشجرةَ، وهذا يقرَأُ البابَ نفسَهُ بعدَ أن بناهُ الكتالوجُ. الأدوارُ السبعةُ تُقرَعُ بها
-/// الأبوابُ الثلاثةُ والستّونَ جميعًا (القياسُ على الشجرةِ لا نسخةٌ من عددٍ قديمٍ)، فلا بابٌ
-/// يُعلَنُ محوَّلًا وسلوكُهُ لم يُقسْ عليه.
+/// أبوابُ السجلِّ كلُّها، فلا بابٌ يُعلَنُ محوَّلًا وسلوكُهُ لم يُقسْ عليه. والعددُ يُقرَأُ من
+/// «LedgerDoors» نفسِها في الأسفلِ لا من هذا الشرحِ، لئلا يهرمَ رقمٌ هنا مع كلِّ موجةٍ.
 ///
 /// المقيسُ أربعةُ أمورٍ، والقرارُ كلُّهُ في «RoleListRatchetTests.LedgerDoors» لا في نسخةٍ
 /// ثانيةٍ هنا: ١) منحُ القاعدةِ الحيَّةِ لكلِّ رمزٍ = الأدوارُ المسجَّلةُ ناقصةَ الإدارةِ،
-/// فلا اتساعَ ولا تضييقَ — والبابُ ذو الرمزينِ يُقاسُ باتحادِ رمزيهِ لا برمزِهِ وحدَهُ،
-/// لأنَّ «OR» في السمةِ هو البابُ. ٢) لكلِّ بابٍ × دورٍ: مَن كانَ يقرَعُ يعبرُ، ومَن لم يكن يُرفَضُ
+/// فلا اتساعَ ولا تضييقَ. والبابُ يُقاسُ كما يُقرَعُ: الرموزُ داخلَ السمةِ الواحدةِ اتحادٌ
+/// («OR» في «HasPermission»)، والسماتُ الراكَبةُ على الفعلِ الواحدِ تقاطعٌ («AllowMultiple»
+/// عندَ MVC: كلُّ سمةٍ شرطٌ مستقلٌّ)، فسطرُ «And» في السجلِّ يُحاسَبُ بمَن يقرَعُ السماتِ
+/// كلَّها لا بأحدِها. ٢) لكلِّ بابٍ × دورٍ: مَن كانَ يقرَعُ يعبرُ، ومَن لم يكن يُرفَضُ
 /// ب٤٠٣ تسمي رموزَ بابِهِ. ٣) عقدُ العميلِ لم يتأثرْ: مجهولٌ ← ٤٠١، وتوكنُ بوابةٍ ← رفضٌ قبلَ
 /// الكتالوجِ ولو كانتِ البطاقةُ بطاقةَ إدارةٍ. ٤) البابُ صارَ بيدِ شاشةِ الصلاحياتِ: «لا»
 /// فرديةٌ تُغلِقُهُ عمّن منحتْهُ إيّاهُ القالبُ، و«نعم» فرديةٌ تفتحُهُ لمَن لا قالبَ لهُ.
@@ -51,17 +53,25 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
         { "Admin", "Employee", "Support", "Accountant", "Technician", "SalesPerson", "Supervisor" };
 
     /// <summary>
-    /// سطرُ المنحِ الخمسةُ قوالبَ يومَ القياسِ؛ زيادتُهُ اتساعٌ لا يراهُ أحدٌ. الرقمُ
-    /// انتقلَ من ١١٧ إلى ١٢٢ بدفعَةِ 4ب وحدَها، ثمَّ إلى ١٢٥ بالدفعةِ الرابعةِ: ثلاثُ منحٍ
-    /// («mikrotik.subscriber.manage» للدعمِ، و«expenses.manage» و«stock.adjust» للمحاسبِ)
-    /// تُغلِقُ أبوابًا كانتْ نصًّا — لا بابٌ يُترَكُ بلا يدٍ تملكُهُ. ثمَّ إلى ١٢٨ بالدفعةِ
-    /// الخامسةِ: رمزُ العهدةِ ورمزُ السعرِ ورمزُ النطاقِ الواسعِ للمحاسبِ، وهي إقرارٌ بأنَّ
-    /// ما كانَ لهُ باسمِهِ صارَ لهُ برمزِهِ، لا فتحُ يدٍ على بابٍ لم يعبرْهُ. وبابُ
-    /// «POST /api/expenses» تحوَّلَ إلى «expenses.create» بلا منحٍ جديدٍ: يدُ Employee كانتْ
-    /// في نصِّ القائمةِ لا في الشاشةِ (الواجهةُ تقرَعُ «/financial/expense»)، فالسجلُّ يقرُّ
-    /// بالتضييقِ لا بتوسيعِ رمزٍ واحدٍ على بابَيْنِ.
+    /// سطرُ المنحِ في القوالبِ الخمسةِ: الرقمُ يُقرَأُ من جدولِ القرارِ في
+    /// «RoleListRatchetTests» لا من نسخةٍ مستقلّةٍ هنا، لأنَّ ثلاثَ طبقاتٍ تقيسُ منحًا
+    /// واحدًا. تحرَّكَ من ١١٧ إلى ١٢٢ (دفعةُ 4ب) ف١٢٥ (الدفعةُ الرابعةُ) ف١٢٩ (م٤ من #422:
+    /// أربعةُ أبوابٍ كانتْ نصَّها يسمّي الموظفَ، فالمنحُ حفظُ يدٍ كانتْ داخلَها لا فتحُها)
+    /// ف١٣٦ (م٥: خمسٌ للمحاسبِ واثنتانِ للموظفِ، كلُّها قوائمُ رفوفٍ كانتْ تسمّي صاحبَها)
+    /// ف١٤٧ (م٦: خمسةٌ للمحاسبِ ومثلُها للنافذةِ وواحدٌ لموظفِ المبيعاتِ، وكلُّها أبوابُ
+    /// مالٍ كانتْ نصَّ قائمتِها يسمّيه، وبابا الحذفِ فيها لا قالبَ لهما)
+    /// ف١٤٨ (م٧: منحةٌ تقنيةٌ واحدةٌ لجردِ الشبكةِ، وحاجزُ الوصلاتِ سقَطَ بما يحملُهُ رمزا
+    /// «ptp.view» و«ptp.manage» سلفًا، وبابا التحكمِ والاستيرادِ لا قالبَ لهما)
+    /// ف١٥٢ (م٨: ثلاثُ منحٍ للبطاقةِ الجامعةِ — النافذةُ والدائرةُ والتقنيُّ — كانتْ داخلَ
+    /// نصِّ الصنفِ، ومنحةٌ للموزّعينَ بيدِ المحاسبِ؛ وستَّةُ أبوابٍ سقَطَتْ بلا سطرٍ لأنَّ
+    /// رموزَها لا قالبَ لهُا: أربعةٌ رموزُها جديدةٌ واثنتانِ — شرائحُ السرعةِ والإعداداتُ —
+    /// رمزاهُما قائمانِ في الكتالوجِ بيدَ الإدارةِ وحدَها)
+    /// ف١٥٥ (دمجُ شجرةِ #15 في هذا السجلِّ: ثلاثُ سطورٍ للمحاسبِ
+    /// «cashboxes.custody.override» و«cashboxes.rate.override» و«cashboxes.scope.wide» هي
+    /// أثرُ إلغاءِ التجاوزِ الضمنيِّ — من كانَ يعبرُ باسمِهِ يعبرُ برمزِهِ — لا يدٌ على بابٍ
+    /// لم يعبرْهُ، و«ledger.import.undo» لا قالبَ لهُ كما كانَ بابُهُ).
     /// </summary>
-    private const int SeedGrantRows = 128;
+    private static readonly int SeedGrantRows = RoleListRatchetTests.SeedGrantTotal;
 
     private static ServerVersion _serverVersion;
 
@@ -130,7 +140,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
     public async Task ConvertedDoors_LedgerMatrix_BehavesAsTheRecordedRoleLists()
     {
         var doors = RoleListRatchetTests.LedgerDoors;
-        Assert.Equal(64, doors.Length);
+        Assert.Equal(124, doors.Length);
 
         var failures = new List<string>();
         var gateCalls = 0;
@@ -146,8 +156,10 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             .Sum(kv => kv.Value.Count);
         Assert.Equal(SeedGrantRows, templateRows);
 
-        // الأبوابُ ذاتُ الرمزِ الواحدِ: حملةُ الرمزِ في القاعدةِ هم أصحابُ البابِ المسجَّلونَ.
-        foreach (var code in doors.Where(d => d.Also is null).SelectMany(d => d.Codes)
+        // الأبوابُ ذاتُ السِمةِ البسيطةِ: حملةُ الرمزِ في القاعدةِ هم أصحابُ البابِ المسجَّلونَ.
+        // بابُ السماتِ الراكَبةِ لا يُقاسُ رمزًا رمزًا لأنَّ يدَهُ تقاطعُ سِمةٍ مع سِمةٍ،
+        // فيُترَكُ للحلقةِ العامةِ بعدَها.
+        foreach (var code in doors.Where(d => d.Also is null && d.And is null).SelectMany(d => d.Codes)
                      .Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal))
         {
             var holders = live
@@ -164,16 +176,17 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
 
         // الأبوابُ ذاتُ الرمزينِ (OR): لا يُشتَقُّ أصحابُ الرمزِ الواحدِ من السجلِّ لأنَّ
         // القائمةَ المسجَّلةَ تجمعُ الرمزَيْنِ، فلا يُقاسُ إلا اتحادُهُما.
-        foreach (var door in doors.Where(d => d.Also is not null))
+        foreach (var door in doors.Where(d => d.Also is not null || d.And is not null))
         {
+            var stacks = StackedAttributes(door);
             var holders = live
-                .Where(kv => door.Codes.Any(c => kv.Value.Contains(c, StringComparer.OrdinalIgnoreCase)))
+                .Where(kv => stacks.All(attr => attr.Any(c => kv.Value.Contains(c, StringComparer.OrdinalIgnoreCase))))
                 .Select(kv => kv.Key)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
             var expected = RecordedOwners(door);
             if (!holders.SetEquals(expected))
-                failures.Add($"بابُ «{door.File}:{door.Anchor}» برمزيهِ [{string.Join("|", door.Codes)}] في القاعدةِ " +
+                failures.Add($"بابُ «{door.File}:{door.Anchor}» برمزيهِ {StackedText(door)} في القاعدةِ " +
                              $"بيدِ [{Join(holders)}] بدلَ [{Join(expected)}] — unionٌ لا يساوي أصحابَ القائمةِ القديمةِ.");
         }
 
@@ -192,7 +205,9 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             foreach (var role in ProbedRoles)
             {
                 gateCalls++;
-                var result = await GateAsync(users[role], role, "employee", door.Codes);
+                // البابُ كما يُقرَعُ في طلبٍ حقيقيٍّ: سِمةٌ ثمَّ سِمةٌ، وأولُ سمةٍ ترفضُ هي
+                // التي تسمّي رموزَها في الجوابِ — لا السمةُ التي تليها ولا unionُ السمتينِ.
+                var (result, rejecting) = await GateStackAsync(users[role], role, "employee", StackedAttributes(door));
                 var wasAllowed = string.Equals(role, "Admin", StringComparison.Ordinal) ||
                                  recorded.Contains(role, StringComparer.Ordinal);
 
@@ -207,7 +222,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
                     else
                     {
                         var payload = JsonSerializer.Serialize(rejection.Value);
-                        var unnamed = door.Codes.Where(c => !Ordinally(payload, c)).ToList();
+                        var unnamed = rejecting.Where(c => !Ordinally(payload, c)).ToList();
                         if (unnamed.Count > 0)
                             failures.Add($"{where} دورُ «{role}»: ٤٠٣ لا تسمي [{Join(unnamed)}] فلا تُدرَكُ في الشاشةِ.");
                     }
@@ -216,7 +231,7 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
                 }
 
                 failures.Add($"{where} دورُ «{role}»: كانَ «{(wasAllowed ? "يدخلُ" : "يُرفَضُ")}" +
-                             $"» والبابُ اليومَ {Describe(result)} — {door.RecordedRoles} ← [{Join(door.Codes)}].");
+                             $"» والبابُ اليومَ {Describe(result)} — {door.RecordedRoles} ← {StackedText(door)}.");
             }
         }
 
@@ -227,13 +242,13 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
             var where = $"{door.File}:{door.Anchor}";
 
             gateCalls += 2;
-            var anonymous = await GateAsync(null, null, "employee", door.Codes);
+            var anonymous = await GateAsync(null, null, "employee", door.OrCodes);
             if (anonymous is not UnauthorizedResult)
                 failures.Add($"{where} بلا هويَّةٍ: الجوابُ {Describe(anonymous)} لا ٤٠١.");
 
-            var portal = await GateAsync(users["Admin"], "Admin", "client", door.Codes);
+            var portal = await GateAsync(users["Admin"], "Admin", "client", door.OrCodes);
             if (portal is not ForbidResult)
-                failures.Add($"{where} توكنُ بوابةِ العميلِ عبرَ إلى [{Join(door.Codes)}] بجوابِ {Describe(portal)}: " +
+                failures.Add($"{where} توكنُ بوابةِ العميلِ عبرَ إلى {StackedText(door)} بجوابِ {Describe(portal)}: " +
                              "عقدُ «Client» انقلبَ، والحاجزُ الأولُ نزَعَ أو أُجِّلَ.");
         }
 
@@ -309,6 +324,36 @@ public sealed class ConvertedDoorParityTests : IAsyncLifetime
         var filter = new AuthorizationFilterContext(context, new List<IFilterMetadata>());
         await new HasPermissionAttribute(codes).OnAuthorizationAsync(filter);
         return filter.Result;
+    }
+
+    /// <summary>
+    /// أسطواناتُ البابِ كما يقرؤها MVC: سِمةُ الاتحادِ أولًا، ثمَّ سِمةٌ لكلِّ رمزٍ راكبٍ.
+    /// الترتيبُ غيرُ مُختلَقٍ — فالحاجزُ يتوقّفُ عندَ أولِ سمةٍ ترفضُ، وما يُرفَعُ في الجوابِ
+    /// هو رموزُها هي لا رموزُ البابِ كلِّها.
+    /// </summary>
+    private static string[][] StackedAttributes(RoleListRatchetTests.Door door) =>
+        new[] { door.OrCodes }
+            .Concat((door.And ?? Array.Empty<string>()).Select(c => new[] { c }))
+            .ToArray();
+
+    /// <summary>البابُ مرسومًا: أقواسٌ للسمةِ الواحدةِ، و«∧» بين السِمتينِ فلا يُقرَأُ unionًا.</summary>
+    private static string StackedText(RoleListRatchetTests.Door door) =>
+        string.Join(" ∧ ", StackedAttributes(door).Select(attr => "[" + string.Join(",", attr) + "]"));
+
+    /// <summary>
+    /// قرعُ البابِ سِمةً سِمةً: العبورُ عبورُ كلِّ سمةٍ، والرفضُ أوّلُ رفضٍ برمزِهِ المُسمَّى.
+    /// لا يُجمَعُ الرموزُ في سِمةٍ واحدةٍ لأنَّ ذلكَ يفتحُ تقاطعًا بابًا — وهو ما منعَ التوسعةَ.
+    /// </summary>
+    private async Task<(IActionResult? Result, string[] RejectingCodes)> GateStackAsync(
+        int? userId, string role, string type, string[][] stacks)
+    {
+        foreach (var codes in stacks)
+        {
+            var result = await GateAsync(userId, role, type, codes);
+            if (result is not null) return (result, codes);
+        }
+
+        return (null, Array.Empty<string>());
     }
 
     private async Task<int> StaffAsync(string username, string role)

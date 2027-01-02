@@ -125,8 +125,11 @@ namespace ISPSystem.backend.Controllers
         }
 
         // 👥 تقرير توزيع الموظفين والأدوار داخل الـ ISP
+        // م٨ من #422: كانَ نصَّ «Admin» تحتَ حاجزِ الصنفِ «reports.view» — يعدُّ
+        // الأسماءَ والأدوارَ، وهو أوسعُ من رؤيةِ اللوائحِ، فرمزُهُ لا قالبَ لهُ.
+        // ومن يُمنَحْهُ يُمنَحْ معَ قراءةِ التقاريرِ لا بدلَها: حاجزُ الصنفِ باقٍ.
         [HttpGet("employees")]
-        [Authorize(Roles = "Admin")] // متاح فقط للمدير التنفيذي
+        [HasPermission("reports.employees.view")]
         public async Task<IActionResult> GetEmployeesReport()
         {
             var totalEmployees = await _context.Users.CountAsync();

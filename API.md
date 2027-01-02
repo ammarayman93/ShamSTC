@@ -102,9 +102,39 @@ curl -s http://localhost:5000/swagger/v1/swagger.json -o qa/logs/swagger-browser
 - **فصلُ الموظفِ عن العميلِ**: سياسةُ `Staff` تشترطُ `Claim "Type" = "employee"`، لأنَّ توكنَ بوابةِ
   العميلِ يحملُ الدورَ `Client` فيرضي `[Authorize]` الخاليَ من الأدوارِ — قياساً وصلَ توكنُ عميلٍ واحدٌ
   إلى ٣٩ نقطةَ موظفينَ قبلَ هذا الحاجزِ.
-- **الأدوارُ**: `AdminOnly`، `AccountantOnly` (Admin أو Accountant)، و١٤٨ حاجزَ
-  `[HasPermission("…")]` موزّعةٌ على ٢٩ ملفَّ متحكِّمٍ. كلُّ رمزِ صلاحيةٍ يجبُ أن يكونَ مُعلَناً في
-  الكتالوجِ (`PermissionContractTests`).
+- **الأدوارُ**: `AdminOnly`، `AccountantOnly` (Admin أو Accountant)، و٢٩٨ حاجزَ
+  `[HasPermission("…")]` موزّعةٌ على ٦٠ ملفَّ متحكِّمٍ (من ٦٩)، منها ٢٣ حاجزاً يحملُ رمزَينِ فأكثرَ،
+  و١٤٨ رمزاً مختلفاً مستعمَلٌ في المساراتِ. الدلالةُ في متعددِ الرموزِ **OR** لا AND:
+  `HasPermissionAttribute` يسألُ `PermissionService.HasAnyAsync`، و`IsAdminRole` يتجاوزُ
+  الفحصَ قبلَهُ، والرفضُ 403 بأجسامٍ ثابتةٍ `{success, message, required:[codes]}`.
+  كلُّ رمزِ صلاحيةٍ يجبُ أن يكونَ مُعلَناً في الكتالوجِ (`PermissionContractTests`).
+  - الأرقامُ مقيسةٌ على شجرةِ `feat/permissions-write-doors-20261229` بتاريخِ 2026-12-30:
+    `grep -ro "\[HasPermission(" Controllers --include=*.cs | wc -l` ← 298، و
+    `grep -rl "\[HasPermission" Controllers --include=*.cs | wc -l` ← 60. كانَ هذا السطرُ
+    يقولُ «٢٤٢ على ٤٨» (قياسُ 2026-12-29)، وقَبْلَهُ «١٤٨ على ٢٩» — كلاهما خطٌّ من نسخةٍ أقدمَ،
+    ولا يُنقَلُ من هنا فصاعداً بغيرِ قياسٍ: ٥٦ سمةً كُتِبَت بينَ القياسينِ في موجاتِ #422 (§١٦).
+- **بابٌ لا رمزَ بعدُ**: ٩ ملفاتِ متحكِّمٍ من ٦٩ لا تحملُ ولا `[HasPermission]` واحداً —
+  `AccountingController` (٢٠ فعلاً)، وبقايا بوابةِ العميلِ `ClientPortalController` و
+  `ClientPortalRequestsController` و`ClientShamCashController` و`ClientSubscriptionController`،
+  و`HrIngestController` (لهُ مصادقتُهُ الخاصّةُ)، و`SchemaStatusController` و`SecretsController` و
+  `TestController`. أمّا `NetworkInventory` و`SubscriberOverview` و`SubscriberImport` فصرنَ محروساتٍ
+  بأصنافِهِنَّ في موجتَيْ م٧/م٨ (#422). ومن المخزونِ نفسِهِ بقيَ `GET /api/stock/transfers`
+  (`Controllers/StockController.cs:142`) و`/transfers/{id}` (`:152`) على سياسةِ `Staff` وحدها،
+  فيقرأُهما أيُّ موظفٍ يدخلُ `/api/stock` المحروسَ بـ`stock.view` (`:53`)، بينما التراجعُ في `:164`
+  برمزِهِ `stock.adjust`. الرقمُ مقيسٌ ٢٠٢٦-١٢-٣٠ بـ
+  `comm -23 <(ls Controllers/*.cs | sort) <(grep -rl "\[HasPermission(" Controllers --include=*.cs | sort)`.
+- **ثلاثةُ أبوابَ قراءةٍ تُسمّي الأدوارَ ولا تُسمّي رمزاً — والسبُّ معلومٌ (#422 / ماسحُ
+  `qa/door-code-auditor.py` §٣)**:
+  `GET /api/invoices/{id}` (`Controllers/InvoicesController.cs:65`) و`GET /api/invoices/{id}/pdf`
+  (`:102`) قائمةُهما `Admin,Accountant,Support,Employee,Client` — تحملُ دورَ `Client`، فربطُهما برمزِ
+  موظفٍ يردُّ توكنَ بوابةِ العميلِ 403، والحارسُ الحقيقيُّ هنا ملكيٌّ لا منحِيٌّ: `ClientAccountId`
+  يفرِّقُ مسارَ العميلِ (`GetOwnedById`) عن مسارِ الموظفِ (`EnsureVisibleAsync` على المركزِ ثمَّ
+  الفاعلِ)، والبرهانُ التنفيذيُّ في `tests/ISPSystem.Tests/BranchIsolationTests.cs:1350-1367` و
+  `DashboardScopeGuardTests.cs:187`. وأمّا `GET /api/warehouses` (`Controllers/WarehousesController.cs:40`)
+  فـ`warehouses.view` معلَنٌ في الكتالوجِ ولا يقرَأُهُ بابٌ — بقرارِ المالكِ الصريحِ (٢٠٢٦-١٢-٢٩) أن
+  يبقى معَ `branches.view` في `CatalogOnlyRegister` (`tests/ISPSystem.Tests/PermissionCatalogCoverageTests.cs:45`)
+  الذي يحرسُ نفسَهُ حارسٌ (`CatalogOnlyRegister_IsExactlyTheMeasuredOrphans`): رفٌّ واحدٌ بلا مركزٍ
+  في القاعدةِ، فربطُ الشاشةِ برمزٍ لا يغيّرُ يدًا ويمنحُ مستقبلاً اتساعاً غيرَ مقصودٍ.
 - **الإبطالُ الحيُّ**: `OnTokenValidated` يسألُ الجدولَ في كلِّ طلبٍ (`StaffSessionAuthority`)، فمن
   حُذفَ أو خُفِّضَ سقطتْ ورقتُهُ على أيِّ نسخةٍ لا عندَ انتهاءِ مدةِ التوكنِ (`Jwt:SessionHours`).
 
@@ -410,7 +440,301 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   `AverageCostSingleCurrencyTests`، `RateRepricingSwitchGuardTests` (٥ نصِّيَّةٌ + ٣ سلوكيَّةٌ)،
   و`PriceMirror.test.tsx` + `MaterialsLiraPrice.test.tsx` + `InvoiceLiraSnapshot.test.tsx` (١٣).
 
-## ١٤) عقدُ الذممِ: بابٌ واحدٌ قراءةً، وجوابٌ يُسمِّي ما لا يُطلَبُ من أحدٍ — البندُ #460/#464، 2026-12-31
+## ١٤) محورُ اللوحةِ: «عملي أنا» سؤالُ عرضٍ لا بابٌ — البندُ #413، 2026-12-29
+
+اللوحةُ كانتْ تجيبُ عن «ماذا في المركزِ؟» وحدَها. المفتاحُ `mine` يسألُ «ماذا فعلَتْ يدي؟»،
+والعقدُ أنَّهُ **يُقلّصُ ولا يُوسّعُ**: لا يفتحُ سطراً حجبَهُ المركزُ أو رمزُ الاتساعِ
+(`subscriptions.view.all` / `payments.view.all` / `invoices.view.all`)، بل يشتدُّ فوقَ ما
+يملِكُهُ صاحبُ الجلسةِ أصلاً — `ActorScopeService.NarrowToHands` بمبدأ «الفاعلُ = أنا»، لا
+بمبدأ «كلُّ يدٍ في المركزِ» الذي تملِكُهُ رموزُ الاتساعِ.
+
+| النداءُ | البابُ | الجوابُ |
+|---|---|---|
+| `GET /api/dashboard?mine=false` | `dashboard.view` | محورُ المركزِ كما قبلَ البندِ، و`axis:"branch"` — لا تقليمَ ولا إضافةَ |
+| `GET /api/dashboard?mine=true` | `dashboard.view` + هويّةُ موظفٍ في الورقةِ | السطورُ التي وقَّعَها صاحبُ الجلسةِ فقط، و`axis:"mine"` |
+| `GET /api/dashboard` (بلا المفتاحِ) | `dashboard.view` | يساوي `mine=false`: الافتراضُ في توقيعِ العملِ لا في ذاكرةِ الشاشةِ. الواجهةُ ترسلُ `mine` صراحةً ولا تعتمدُ على الغيابِ |
+
+**ما لا يتحرّكُ مع المفتاحِ** — لا يدَ مُعلَنةً لسطرِهِ، والثباتُ هنا قرارٌ لا نسيانٌ:
+- `clients.total`: `Client.CreatedBy` لا يوسمُهُ مسارُ إنشاءٍ (`DashboardController.cs:105`).
+- `clients.online`: الجلسةَ توقّعُها العلبةُ، ولا سطرَ في `radacct` يُنسَبُ لموظفٍ (`:92`
+  وشرحُهُ في `:89-91`)؛ يتقلّصُ بمركزِ الجلسةِ لا بيدِ صاحبِها.
+- `financial.monthExpenses`: السطرُ يحملُ يدَهُ فعلاً (`Expense.CreatedBy`)، لكن لا رمزَ
+  اتساعٍ للمصروفاتِ في الكتالوجِ، فحصرُها بيدٍ بلا واسطةِ صلاحيةٍ يبتدعُ محوراً لا يُراجَعُ
+  (`:182`). لا خانةَ لهُ على اللوحةِ اليومَ؛ إن أُضيفَتْ وجبَ أن يُسمَّى في مفتاحِ الشاشةِ.
+- لذلكَ `monthProfit` رقمٌ مركَّبٌ: شطرُ التحصيلِ يتقلّصُ وشطرُ المصروفِ لا يتقلّصُ، فلا
+  يُقرأُ هبوطُهُ ولا ثباتُهُ دليلاً على شيءٍ واحدٍ.
+
+**الرفضُ مسمّىً، والفرقُ بينَ الرفضينِ يُلزِمُ الشاشةَ أمرَينِ**:
+- **403** من `HasPermissionAttribute` ← `{ success:false, message, required:[…] }`: البابُ
+  مقفولٌ عن الدورِ، فلا معنى لأن تُسألَ اللوحةُ كلَّ خمسَ عشرةَ ثانيةٍ. الواجهةُ تُسكِتُ
+  الجرسَ حتى تُمنَحَ الرخصةُ، وتسمّي الأبوابَ المطلوبةَ من جسمِ الردِّ، وتسألُ القائمةَ
+  المحفوظةَ: «قائمتُكَ المحفوظةُ تحملُ الرمزَ» ← رُمِّتِ الصلاحيةُ بعدَ الدخولِ (البندُ ٧)،
+  و«لا تحملُهُ» ← الدورُ لم يُمنَحْ قطّ.
+- **400** من اللوحةِ نفسِها (`:65-67`) ← «محوَرُ «عملي أنا» يطلبُ هويّةَ موظفٍ في الطلبِ،
+  وهذا الطلبُ لا يحملُها»: المفتاحُ لا الدورُ، ويُرفَعُ بإرجاعِ المفتاحِ إلى «كلُّ مركزي»
+  بلا انتظارِ قرارِ صلاحياتٍ.
+
+**الجوابُ يسمّي محورَهُ**: `axis` في الجسمِ (`:271`). الشاشةُ تعرضُ «المحورُ: …»، وتُبدّلُها
+إلى «المحورُ الفعليُ: …» حين يختلفُ ما أُجيبَ عنهُ عمّا طُلبَ — وسيطٌ يقرأُ نسخةً أقدمَ
+يُرى هنا ولا يُفترَضُ؛ وحيثُ لا حقلَ `axis` تقولُ «لا محورَ معلنًا في الجوابِ». القيمُ
+المقبولةُ `mine` و`branch` حرفيّاً، وما سوى ذلكَ عدمُ إعلانٍ لا إعلانٌ بغيرِهِ.
+
+**لا رقمَ قبلَ جوابٍ**: الأرقامُ لا تُرسَمُ حتى تنجحَ قراءةٌ واحدةٌ على المحورِ المفتوحِ
+(الفارغُ «لم يُقرَأْ» لا «صفرٌ»)، والقراءةُ المتأخّرةُ تُهمَلُ برقمِ طلبٍ تصاعديٍّ، فلا
+تُبدّلُ إجابةٌ قديمةٌ شاشةً انتقلتْ إلى محورٍ آخرَ.
+
+البواباتُ: `Dashboard.test.tsx` (٦: ربطُ المفتاحِ، وتسميةُ المحورِ، والفعليُّ عندَ الاختلافِ،
+و403 يوقفُ الجرسَ، و400 يرجعُ بالمفتاحِ، وتسابقُ إجابتَينِ)، و`StockBoard.test.tsx` (٧)
+و`StockMovements.test.tsx` (٤) لثلاثةِ رموزٍ تقرؤُها الشاشتَانِ فعلاً:
+`stock.adjust` («حركةُ يدويةٍ» في `StockBoard.tsx:276`، وسطرُ التراجعِ في
+`StockMovements.tsx:352` وداخلَ تذكرةِ الحركاتِ في `:404` — حاجزٌ واحدٌ `canUndo` يقرؤُهُ الموضعانِ)
+و`stock.transfer` («تحويلٌ بين مستودعينِ» في `StockBoard.tsx:273`)
+و`stock.reconcile` («فحصُ الميزانِ» في `StockBoard.tsx:269` وزرُّ «ترميمُ الآنَ» في `:327`:
+ردفٌ واحدٌ لرمزٍ واحدٍ، فالخادمُ لا يفرّقُ بينَ `apply=false` و`true` والفرقُ في سؤالِ
+الموظفِ لا في البابِ). أما `stock.view` و`stock.movements` فحاجزَاهُما في
+القائمةِ الجانبيةِ (`Layout.tsx:259` و`:260`) وفي المتحكِّمِ (`StockController.cs:53`
+و`:69` و`:79`)، لا في مكوِّنٍ يرسُمُهما، فلا تُنسَبُ إليهما بوابةٌ مرئيةٌ.
+والسبعةَ عشرَ اختباراً خُضْرٌ محليّاً على هذهِ الشجرةِ، والوثائقُ جزءٌ من البندِ لا
+التزامٌ منفصلٌ.
+
+**نافذةُ الانتهاءِ صارتْ حقلًا في الجوابِ — اللوحةُ تُسمِّي بما عُدَّ بهِ رقمُها**: كانَ سطرُ
+«ينتهي خلال 3 أيام» في `Dashboard.tsx` يسمّي المدةَ التي حسَبَ بها الخادمُ عدَّهُ، والرقمُ
+`expiry_days` يدويَّ التعديلِ عندَ المديرِ (`SettingsCatalog.cs:129`: افتراضٌ ٣، مدًى ٠–٩٠،
+و«صفرٌ يعني اليومَ فقط»)، يقرؤُهُ الخادمُ في `DashboardController.cs:57` ولا يُرسِلُهُ —
+الجسمُ كانَ يعطي `clients.expiringSoon` عدَّاداً بلا نافذةٍ، فلا يدَ للشاشةِ بمادتِها من
+جوابِها. والموضعُ الوحيدُ الذي كانَ يعبرُ فيهِ الرقمُ نصًّا رسالةُ الجرسِ
+(`DashboardController.cs:433`) على نداءٍ آخرَ برمزِ `dashboard.notifications`، وتغيبُ إذا كانَ
+العدُّ صفراً أو أوقفَ المديرُ «notify_expiring»؛ أمّا قراءةُ المفتاحِ من `api/settings`
+فمغلقةٌ على Admin بالحاجزِ الصنفيِّ (`SystemSettingsController.cs:20`) فليستْ يدَ موظفٍ على
+اللوحةِ. العقدُ المُنجَزُ حقلٌ واحدٌ: `clients.expiringSoonWindow` في جسمِ اللوحةِ
+(`DashboardController.cs:283`) يحملُ العبارةَ من `Days(expiryDays)` ذاتِها التي يلفظُ بها
+الجرسُ، فلا قاعدةَ جمعٍ عربيةً مكرّرةً في الطرفينِ ولا معنىً واحدٌ بصيغتَينِ في شاشةٍ واحدةٍ.
+والواجهةُ تُسمِّي البندَ بما عادَ من الجوابِ (`Dashboard.tsx:51` الحقلُ، `:265-266` الصياغةُ،
+`:416` البندُ) وحينَ لا يسمّيهِ الجوابُ تقولُ «ينتهي قريباً» — لا بنافذةٍ مختَرَعةٍ؛ فمن نقلَ
+النافذةَ إلى ١٠ قالَ الجوابُ «١٠ أيامٍ» وقالتِ اللوحةُ عشرةً. الحارسُ
+`ExpiringSoonWindow_IsNamedByThePayload_NotInventedOnScreen`
+(`tests/ISPSystem.Tests/DashboardScopeGuardTests.cs:579`) يمنعُ عودةَ الرقمِ المكتوبِ يدَاً إلى
+هذهِ الشاشةِ، ومقابلُهُ في الاختباراتِ الحيّةِ سطرٌ في
+`DashboardQueryBudgetTests.DashboardNumbers_MatchAnIndependentComputationOfTheSameRows`
+يُقارنُ العبارةَ بالبذرِ (`expiry_days = 5`) — وهذا السطرُ أُضيفَ بلا تشغيلٍ لأنَّ أمرَ العملِ
+أبقى اختباراتِ القاعدةِ بيدِ المالكِ.
+**يبقى على العلّةِ نفسِها موضعانِ** لا يملِكُهُما جسمُ اللوحةِ: «تنتهي خلال ثلاثة أيام»
+(`OpsBoard.tsx:258`، عدُّهُ من `/ops/today` عندَ `:57`) و«تنتهي خلال ٣ أيام» (`Towers.tsx:191`،
+من `/network/towers/{id}/report` عندَ `:120`) — إصلاحُهما عقدٌ على جوابيهِما لا تصحيحُ شاشةٍ.
+
+## ١٥) خمسُ أبوابَ يمنحُها الكتالوجُ ويقطعُها «Admin» النصّيُّ — البندُ #421، 2026-12-29
+
+الحاجزُ الصنفيُّ `[Authorize(Roles = "Admin")]` فوقَ `[HasPermission]` يعني **وَأءً لا أو**:
+مَن مُنِحَ الرمزَ في قائمةِ صلاحياتِهِ ثم طرقَ البابَ يُردُّ 403. القرارُ المطبَّقُ هنا لا يمسُّ
+منحاً ولا حاجزاً — `PermissionSeed` و`Authorize` و`HasPermission` لم تتغيّر؛ الذي تغيّرَ
+السطحُ المرئيُّ، لأنَّ سؤالَ البابِ أمانٌ لا راحةٌ.
+
+| # | البابُ | الرمزُ | حالُ الخادمِ | حالُ الشاشةِ |
+|---|---|---|---|---|
+| ١ | `PUT /api/clients/{id}/speed` (`ClientsController.cs:1555-1558`) | `clients.speed` | كما هو (أ): «Admin» + الرمزُ | `canChangeSpeed = isAdmin` في `Clients.tsx:217`، والعنصرُ محجوبٌ عندَ `:1490` |
+| ٢ | `POST /api/subscriptions/normalize-expiry-time` (`SubscriptionsController.cs:245-248`) | `subscriptions.edit` | كما هو — لا تغييرَ منحَ ولا حواجزَ | (د): بطاقةُ «لحظةُ قطعِ الاشتراكِ» بصندوقَيْها (`Settings.tsx:329` عدٌّ و`:343` تنفيذٌ) داخلَ `{isAdmin && …}` عندَ `:1077` |
+| ٣ | `POST /api/cash-boxes/reconcile-ledger` (`CashBoxesController.cs:66-69`) | `cashboxes.manage` | كما هو (أ) | **منفذٌ بلا شاشةٍ**: لا نداءَ لهُ في `frontend/src` كلِّه، فالسبيلُ إلى 403 سطرُ `curl` لا زرٌّ |
+| ٤ | `POST /api/cash-boxes/audit-balances` (`CashBoxesController.cs:87-90`) | `cashboxes.manage` | كما هو (أ) | محجوبٌ قبلَ البندِ: زرُّ «تدقيقُ الأرصدةِ» في `CashBoxes.tsx:466` داخلَ `{isAdmin && …}`، والنداءُ عندَ `:308` |
+| ٥ | `GET /api/clients/{id}/password` (`ClientsController.cs:2025-2027`) | `clients.password.view` | كما هو — الرمزُ أوسعُ من البابِ قصداً (القائمةُ تقرأُهُ) | (د): عنصرُ «عرضُ كلمةِ المرورِ» في `Clients.tsx:1457` داخلَ `{isAdmin && …}`؛ وشاشةُ الأسرارِ مغلقةٌ على المديرِ أصلاً (`Secrets.tsx:337`) |
+
+**لماذا الحجبُ في ٢ و٥ لا فتحُ البابِ**: البطاقةُ في ٢ تكتبُ في تواريخِ الاشتراكِ لكلِّ
+المركزِ، والجوابُ في ٥ كلمةُ مرورٍ نصّاً — إظهارُ زرٍّ يوعِدُ ثم يردُّهُ الخادمُ يجعلُ 403
+حالةَ استخدامٍ يوميةً بدلَ أن تكونَ حالةَ تهديدٍ، ويُوهِمُ بأنَّ منحَ الرمزِ يفتحُ شيئاً.
+الحاجزُ الصنفيُّ يبقى هو الحقيقةَ، والشاشةُ تقولُها ولا تُجَرِّبُها.
+
+**لماذا بقيَ ١ و٣ و٤ بلا تعديلٍ**: ١ محجوبٌ في الشاشةِ من قبلُ؛ و٣ لا طريقَ لهُ من الواجهةِ
+فلا شيءَ يُحدَجُ؛ و٤ محجوبٌ من قبلُ. والفرقُ بينَ ٣ و٤ هو ما يمنعُ قراءةَ البندِ كلِّهِ كتجميلٍ:
+رمزٌ واحدٌ (`cashboxes.manage`) لبابَينِ، أحدهُما منفذُ صيانةٍ بلا شاشةٍ والآخرُ زرٌّ ظاهرٌ.
+
+البواباتُ: `SettingsDrive.test.tsx` — «hides the rewrite card from a hand that is not the
+manager» يثبتُ أنَّ البطاقةَ وزرَّيْها ونداءَ `apply:false` غائبةٌ عن غيرِ المديرِ وأنَّ نصَّ
+الشرحِ فوقَها باقٍ (فالحجبُ عن الطريقِ لا عن المعرفةِ)؛ و`Clients.test.tsx` — «hides the
+reveal entry from an employee who is not the manager» يثبتُ غيابَ العنصرِ وعدمَ النداءِ،
+و«reveals the password to the manager through the same entry» يثبتُ أنَّ الحجبَ لم يكسرِ
+الطريقَ المشروعَ. البابُ ١ لهُ شاهدهُ السابقُ في الملفِ نفسِه («hides the speed action…»).
+
+---
+
+## ١٦) الكتالوجُ كلُّهُ: ١٥٧ رمزاً في ١٢ مجموعةً — البندُ #422/#442 وموجةُ الدمجِ، 2027-01-02
+
+جدولٌ لا يُنسخُ بيدٍ: أُعيدَ توليدُهُ من `PermissionSeed.cs`، فالتحقّقُ `python
+qa/seed-digest.py` (بصمةٌ `4a3585f9e878c87e`، ومنحٌ ١٥٥ سطراً) و`python qa/count-guards.py`.
+القوالبُ خمسةٌ بحجمٍ مقيسٍ: المحاسبُ ٦٧، الموظفُ ٤٣، الدعمُ ٣٣، الفنيُّ ٩، مندوبُ المبيعاتِ ٣.
+الإدارةُ تملكُ كلَّ رمزٍ تجاوزاً في `HasPermissionAttribute`، فلا تُذكَرُ في العمودِ؛
+و«لا قالبَ — للإدارةِ وحدَها» تعني أنَّ الرمزَ يُعطى في الشاشةِ ولا يفتحُ باباً لغيرِ المديرِ.
+
+عمودُ «سمةُ بابٍ» يقيسُ عددَ مرّاتِ `[HasPermission("…")]` في `Controllers/` وحدَهُ. ثمانيةُ
+رموزٍ لا سمةَ لها، وكلُّها مسمّاةُ السببِ: `invoices.view.all` و`subscriptions.view.all` و
+`payments.view.all` تُقرَأُ ثوابتَ في `Services/ActorScopeService.cs:37-39` (نطاقُ الفاعلِ لا
+بابٌ)، و`branches.view` و`warehouses.view` في `CatalogOnlyRegister` بقرارِ المالكِ (ربطُهُما
+يُغلِقُ صفحةً تعملُ اليومَ بيدٍ لا تملكُ الرمزَ)، و`cashboxes.custody.override` و`cashboxes.rate.override` و
+`cashboxes.scope.wide` ثوابتُ `Services/MoneyAuthority.cs:36,43,50` تُسألُ داخلَ الخدمةِ قبلَ كلِّ حركةٍ
+تخرُجُ عن يدِ صاحبِها — لا سِمةَ على بابٍ، لأنَّ الحاجزَ هنا شرطٌ في الكتابةِ لا شاشةٌ تُفتَحُ.
+وحارسُ العضويةِ
+`PermissionCatalogCoverageTests.EveryCatalogCode_IsNamedInThisTable` يمنعُ رمزاً جديداً
+يُولَدُ في الكتالوجِ ولا ذكرَ لهُ هنا — فالفجوةُ التوثيقيّةُ تُغلَقُ بالبوابَةِ لا بالوعدِ.
+
+| المجموعةُ | الرمزُ | المعنى | القوالبُ الحاملةُ | سمةُ بابٍ |
+|---|---|---|---|---|
+| العملاء | `clients.view` | عرض العملاء | Accountant، Employee، Support | نعم (2) |
+| العملاء | `clients.create` | إضافة عميل | Employee | نعم (1) |
+| العملاء | `clients.edit` | تعديل بيانات العميل | Employee، Support | نعم (1) |
+| العملاء | `clients.renew` | تجديد الاشتراك | Employee، Support | نعم (3) |
+| العملاء | `clients.speed` | تغيير السرعة | Employee، Support | نعم (1) |
+| العملاء | `clients.suspend` | إيقاف العميل | Support | نعم (1) |
+| العملاء | `clients.activate` | تفعيل العميل | Employee، Support | نعم (2) |
+| العملاء | `clients.password.view` | عرض كلمة المرور | Employee، Support | نعم (1) |
+| العملاء | `clients.password.reset` | إعادة تعيين كلمة المرور | Employee، Support | نعم (4) |
+| العملاء | `clients.password.issue` | إصدار كلمة مرور جديدة للعميل وإظهارها مرة | Employee | نعم (1) |
+| العملاء | `clients.password.set` | ضبط كلمة مرور المشترك يدويًا | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.password.override` | إعادة تعيين قسرية لكلمة مرور الزبون وتكشفها | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.delete` | حذف عميل | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.delete.permanent` | حذف نهائي من RADIUS | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| العملاء | `clients.status` | عرض حالة الاتصال | Employee، Support | نعم (1) |
+| العملاء | `clients.verify` | توثيق هوية المشترك | Employee، Support | نعم (1) |
+| العملاء | `clients.duplicates` | كشف العملاء المكرّرين | Employee، Support | نعم (2) |
+| العملاء | `clients.merge` | دمج عميلين وتراجع عن الدمج | لا قالبَ — للإدارةِ وحدَها | نعم (2) |
+| العملاء | `clients.renew.undo` | تراجع عن تجديد اشتراك | لا قالبَ — للإدارةِ وحدَها | نعم (2) |
+| العملاء | `clients.identifiers.view` | ترشيح اسم المستخدم ورقم العقد التاليين | Employee | نعم (1) |
+| العملاء | `clients.branch.assign` | إسناد مركز لمجموعة عملاء | Employee | نعم (1) |
+| العملاء | `clients.subscription.dates` | تعديل تاريخي بداية الاشتراك ونهايته | Employee | نعم (1) |
+| العملاء | `clients.overview.view` | البطاقة الجامعة للمشترك: اشتراك وفواتير ودفعات وتذاكر وأجهزة | Employee، Support، Technician | نعم (1) |
+| العملاء | `clients.import` | استيراد المشتركين بالجملة: معاينة وتطبيق وتراجع ودفعة وقالب وتصدير | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الاشتراكات | `subscriptions.view` | عرض الاشتراكات | Accountant، Employee، Support | نعم (2) |
+| الاشتراكات | `subscriptions.view.all` | عرض كل الاشتراكات لا اشتراكات تفعيله فقط | Accountant | — |
+| الاشتراكات | `subscriptions.create` | تفعيل اشتراك جديد | Employee، SalesPerson، Support | نعم (1) |
+| الاشتراكات | `subscriptions.edit` | تعديل الاشتراك | Support | نعم (2) |
+| الباقات | `plans.view` | عرض الباقات | Accountant، Employee، Support | نعم (2) |
+| الباقات | `plans.manage` | إدارة الباقات | لا قالبَ — للإدارةِ وحدَها | نعم (9) |
+| أجهزة MikroTik | `mikrotik.view` | عرض أجهزة MikroTik | Support | نعم (2) |
+| أجهزة MikroTik | `mikrotik.manage` | إدارة أجهزة MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (6) |
+| أجهزة MikroTik | `mikrotik.subscriber.manage` | إدارة مشتركي MikroTik | Support | نعم (7) |
+| أجهزة MikroTik | `mikrotik.device.create` | فتح بطاقة سيرفر MikroTik جديد | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.update` | تعديل بطاقة سيرفر MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.delete` | حذف بطاقة سيرفر MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.config.view` | قراءة إعدادات سيرفر MikroTik الخام | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.tower.adopt` | إبراج السيرفر وقراءة تجهيزاته إلى جرد البرج | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.nas.sync` | مزامنة سجل NAS مع الراوترات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.sweep` | بدء مسح الشبكة لاكتشاف الأجهزة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.probe` | فحص عنوان بعينِه قبل تسجيله | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.manual.add` | إضافة جهاز يدويًا إلى قائمة المكتشف | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.ignore` | تجاهل جهاز مكتشف | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.restore` | إرجاع جهاز مكتشف من التجاهل | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.discovery.register` | تسجيل جهاز مكتشف كبطاقة سيرفر | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.device.control` | تحكم مباشر بالأجهزة: فصل جلسة CoA وتغيير سرعة بأثر فوري وأمر SSH | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.profile.save` | حفظ قالب تجهيز MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.profile.delete` | حذف قالب تجهيز MikroTik | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.profile.apply` | دفع قالب التجهيز إلى راوتر حيّ | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.subscriber.delete` | حذف حساب مشترك من الراوتر | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| أجهزة MikroTik | `mikrotik.ppp.profile.create` | إنشاء صف سرعة في الراوتر | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الشبكة والأبراج | `radio.view` | عرض أجهزة الراديو وقراءة إعداداتها | Support، Technician | نعم (1) |
+| الشبكة والأبراج | `radio.manage` | تغيير تردد وقدرة الراديو وفصله ووصله | Technician | نعم (10) |
+| الشبكة والأبراج | `radio.alerts` | الاعتراف بتنبيهات الراديو وإغلاقها وتحرير قواعد الإنذار | Technician | نعم (6) |
+| جلسات RADIUS | `radius.view` | عرض جلسات RADIUS | Employee، Support | نعم (4) |
+| جلسات RADIUS | `radius.disconnect` | فصل جلسة مشتركة | Support | نعم (1) |
+| جلسات RADIUS | `radius.boost` | رفع سرعة مدفوع وإلغاؤه | Employee | نعم (2) |
+| جلسات RADIUS | `radius.auth.probe` | استعلام مصادقة مشترك لدى خادم RADIUS | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.connection.test` | اختبار اتصال خادم RADIUS من اللوحة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.policy.view` | عرض سياسة الجلسات المقروءة من الراوترات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.policy.apply` | تطبيق سياسة الجلسات على الراوترات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.reconcile.view` | عرض مطابقة الجلسات بين الراوتر وقاعدة البيانات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.reconcile.apply` | إصلاح جلسات RADIUS اليتيمة من المطابقة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.stale.view` | عرض الجلسات البائتة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| جلسات RADIUS | `radius.stale.close` | إغلاق الجلسات البائتة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الشبكة والأبراج | `ipam.view` | عرض مجمّعات العناوين | Employee، Support | نعم (6) |
+| الشبكة والأبراج | `ipam.manage` | إنشاء المجمّعات وتخصيص العناوين | لا قالبَ — للإدارةِ وحدَها | نعم (5) |
+| الشبكة والأبراج | `network.monitor` | لوحة المرور وخريطة الشبكة | Support، Technician | نعم (5) |
+| الشبكة والأبراج | `ptp.view` | عرض الوصلات النقطية | Technician | نعم (3) |
+| الشبكة والأبراج | `ptp.manage` | إنشاء وتعديل الوصلات النقطية | Technician | نعم (3) |
+| الشبكة والأبراج | `network.inventory.manage` | إدارة جرد الشبكة: أبراج وراوترات ونقاط وصول ومجمّعات توزيع وأجهزة مشتركين | Technician | نعم (1) |
+| النظام | `branches.view` | عرض الفروع | لا قالبَ — للإدارةِ وحدَها | — |
+| النظام | `branches.manage` | إدارة الفروع والوكلاء | لا قالبَ — للإدارةِ وحدَها | نعم (5) |
+| التحليلات والتقارير | `analytics.view` | لوحات التحليل والاستهلاك | Accountant، Support | نعم (12) |
+| التحليلات والتقارير | `analytics.export` | تصدير التحليلات إلى Excel | Accountant | نعم (1) |
+| التحليلات والتقارير | `analytics.rebuild` | إعادة بناء نافذة الاستهلاك الملخّصة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `invoices.view` | عرض الفواتير | Accountant | نعم (1) |
+| المحاسبة | `invoices.view.all` | عرض كل الفواتير لا فواتير تفعيله فقط | Accountant | — |
+| المحاسبة | `invoices.create` | إنشاء فاتورة | Accountant | نعم (1) |
+| المحاسبة | `invoices.pay` | سداد فاتورة | Accountant | نعم (1) |
+| المحاسبة | `payments.view` | عرض الدفعات | Accountant | نعم (1) |
+| المحاسبة | `payments.view.all` | عرض كل الدفعات لا دفعات قبضه فقط | Accountant | — |
+| المحاسبة | `payments.create` | تسجيل دفعة | Accountant | نعم (2) |
+| المحاسبة | `cashboxes.view` | عرض الصناديق | Accountant | نعم (1) |
+| المحاسبة | `cashboxes.manage` | إدارة الصناديق والحركات | Accountant | نعم (8) |
+| المحاسبة | `cashboxes.settle` | تصفية العهدة الشخصية إلى الصندوق الرئيسي | Accountant، Employee، Support | نعم (2) |
+| المحاسبة | `cashboxes.custody.override` | التقييد في عهدة موظفٍ آخر وعكس ما فيها | Accountant | — |
+| المحاسبة | `cashboxes.rate.override` | تسوية بسعر صرفٍ مخالفٍ للمسجَّل يومَ التنفيذ | Accountant | — |
+| المحاسبة | `cashboxes.scope.wide` | حركة نقدية في مركزٍ غير مركز الموظف | Accountant | — |
+| المحاسبة | `expenses.view` | عرض المصاريف | Accountant | نعم (1) |
+| المحاسبة | `expenses.create` | تسجيل مصروف | Accountant | نعم (1) |
+| المحاسبة | `expenses.manage` | تعديل المصاريف وحذفها | Accountant | نعم (3) |
+| المحاسبة | `expenses.voucher.create` | تسجيل سند صرف من صفحة المصاريف | Accountant، Employee | نعم (1) |
+| المحاسبة | `expenses.voucher.delete` | حذف سند الصرف من سجل المالية | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `sales.view` | عرض المبيعات | Accountant | نعم (1) |
+| المحاسبة | `sales.manage` | إدارة المبيعات | Accountant | نعم (4) |
+| المحاسبة | `sales.create` | تسجيل عملية بيع | Accountant، Employee، SalesPerson | نعم (1) |
+| المحاسبة | `sales.invoice.create` | إنشاء فاتورة مبيعات | Accountant، Employee | نعم (1) |
+| المحاسبة | `purchases.view` | عرض المشتريات | Accountant | نعم (1) |
+| المحاسبة | `purchases.manage` | إدارة المشتريات | Accountant | نعم (3) |
+| المحاسبة | `purchases.create` | تسجيل عملية شراء | Accountant، Employee | نعم (1) |
+| المحاسبة | `purchases.invoice.create` | إنشاء فاتورة مشتريات | Accountant، Employee | نعم (1) |
+| المحاسبة | `accounts.view` | عرض شجرة الحسابات | Accountant | نعم (1) |
+| المحاسبة | `accounts.manage` | إدارة الحسابات | Accountant | نعم (2) |
+| المحاسبة | `accounts.delete` | حذف حساب من شجرة الحسابات | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `ledger.import` | استيراد الدفاتر من نظام POS: معاينة وتطبيق وتراجع وتنزيل القالب | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `ledger.import.undo` | التراجع عن دفعة استيراد كاملة وحذف قيودها | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `reports.view` | عرض التقارير | Accountant | نعم (2) |
+| المحاسبة | `reports.financial` | التقارير المالية | Accountant | نعم (2) |
+| المحاسبة | `reports.employees.view` | تقرير توزيع الموظفين والأدوار | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المحاسبة | `resellers.manage` | إدارة الموزّعين والمحفظات وحوافظها | Accountant | نعم (1) |
+| المحاسبة | `settlements.view` | عرض سجل التسويات | Accountant | نعم (3) |
+| المحاسبة | `settlements.manage` | اعتماد التسويات والتراجع عنها | Accountant | نعم (4) |
+| المحاسبة | `quotations.view` | عرض عروض الأسعار | Accountant | نعم (2) |
+| المحاسبة | `quotations.manage` | إنشاء عروض الأسعار وتعديلها | Accountant، Employee | نعم (4) |
+| المستودعات | `warehouses.view` | عرض المستودعات | Accountant، Employee | — |
+| المستودعات | `warehouses.manage` | إضافة وتعديل المستودعات | Accountant | نعم (2) |
+| المستودعات | `stock.view` | لوحة الأرصدة | Accountant، Employee | نعم (2) |
+| المستودعات | `stock.movements` | سجل حركة المادة | Accountant، Employee | نعم (1) |
+| المستودعات | `stock.transfer` | التحويل بين المستودعات | Accountant، Employee | نعم (2) |
+| المستودعات | `stock.adjust` | الحركة اليدوية والتراجع عن التحويل | Accountant | نعم (3) |
+| المستودعات | `stock.reconcile` | ميزان الأرصدة والترميم | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المستودعات | `materials.import` | استيراد المواد من نسخة ShamTechPOS | Accountant | نعم (1) |
+| المستودعات | `materials.create` | إضافة مادة جديدة | Accountant، Employee | نعم (1) |
+| المستودعات | `materials.update` | تعديل بيانات المادة | Accountant | نعم (1) |
+| المستودعات | `materials.delete` | حذف المادة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المستودعات | `products.create` | إضافة منتج إلى الكتالوج | Accountant، Employee | نعم (1) |
+| المستودعات | `products.update` | تعديل المنتج وأسعاره | Accountant | نعم (1) |
+| المستودعات | `products.delete` | حذف المنتج أو تعطيله | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| المستودعات | `warehouses.delete` | حذف المستودع أو تعطيله | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الدعم الفني | `tickets.view` | عرض التذاكر | Employee، Support | نعم (3) |
+| الدعم الفني | `tickets.manage` | إدارة التذاكر | Employee، Support | نعم (3) |
+| الدعم الفني | `requests.view` | عرض طلبات العملاء | Accountant، Employee، Support | نعم (9) |
+| الدعم الفني | `requests.manage` | معالجة طلبات العملاء | Accountant، Employee، Support | نعم (7) |
+| الدعم الفني | `messaging.view` | عرض صندوق الرسائل | Employee، Support | نعم (4) |
+| الدعم الفني | `messaging.manage` | إقرار الرسائل وإعادة محاولتها | Employee، Support | نعم (2) |
+| الموظفون والرواتب | `hr.employees.view` | عرض الموظفين | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.employees.manage` | إدارة الموظفين والورديات | Accountant | نعم (6) |
+| الموظفون والرواتب | `hr.attendance.view` | عرض الدوام | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.attendance.manage` | تعديل الدوام واستيراد البصمات | Accountant | نعم (5) |
+| الموظفون والرواتب | `hr.payroll.view` | عرض مسير الرواتب | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.payroll.manage` | توليد واعتماد المسير | Accountant | نعم (6) |
+| الموظفون والرواتب | `hr.payroll.pay` | صرف الرواتب | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.devices.view` | عرض أجهزة البصمة | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| الموظفون والرواتب | `hr.devices.manage` | إدارة أجهزة البصمة | لا قالبَ — للإدارةِ وحدَها | نعم (3) |
+| الموظفون والرواتب | `hr.departments.view` | عرض الهيكل التنظيمي | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.departments.manage` | إدارة الأقسام | Accountant | نعم (3) |
+| الموظفون والرواتب | `hr.leaves.view` | عرض الإجازات والأرصدة | Accountant | نعم (1) |
+| الموظفون والرواتب | `hr.leaves.manage` | تسجيل طلبات الإجازة وحذفها | Accountant | نعم (2) |
+| الموظفون والرواتب | `hr.leaves.approve` | اعتماد الإجازات ورفضها | Accountant | نعم (3) |
+| النظام | `users.view` | عرض المستخدمين | لا قالبَ — للإدارةِ وحدَها | نعم (4) |
+| النظام | `users.manage` | إدارة المستخدمين والصلاحيات | لا قالبَ — للإدارةِ وحدَها | نعم (11) |
+| النظام | `audit.view` | عرض سجل التدقيق | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| النظام | `settings.manage` | إعدادات النظام | لا قالبَ — للإدارةِ وحدَها | نعم (3) |
+| النظام | `backup.manage` | النسخ الاحتياطي | لا قالبَ — للإدارةِ وحدَها | نعم (1) |
+| النظام | `dashboard.view` | لوحة التحكم | Accountant، Employee، Support | نعم (2) |
+| النظام | `dashboard.notifications` | جرسُ لوحةِ القيادةِ | Accountant، Employee، SalesPerson، Support، Technician | نعم (1) |
+
+## ١٧) عقدُ الذممِ: بابٌ واحدٌ قراءةً، وجوابٌ يُسمِّي ما لا يُطلَبُ من أحدٍ — البندُ #460/#464، 2026-12-31
 
 `GET /api/receivables/aging` هو البابُ الوحيدُ في `ReceivablesController`، وبوابتُهُ
 `[Authorize(Policy = "Staff")]` + `[HasPermission("invoices.view")]`
@@ -452,7 +776,7 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   عدُّ §٣ أُعيدَ بعدَ هذا البابِ لا قبلَهُ: صارَ **٥١٢** بزيادةِ هذا الـ`GET` وحدَها على شجرةِ
   `HEAD`، مقيساً من `git grep` لا من رأسِ القلمِ (جدولُ السلسلةِ في §٣).
 
-## ١٥) عقدُ النطاقِ الساعيِّ في التحليلاتِ: لحظةٌ بـZ تدخلُ بساعةِ الخادمِ — البندُ #469، 2026-12-31
+## ١٨) عقدُ النطاقِ الساعيِّ في التحليلاتِ: لحظةٌ بـZ تدخلُ بساعةِ الخادمِ — البندُ #469، 2026-12-31
 
 `/api/analytics/hourly` و`/api/analytics/service/hourly` يقرآنِ `from`/`to` بعدَ تسويتِها
 إلى ساعةِ الخادمِ (`BusinessDates.Local`، `Controllers/AnalyticsController.cs:119-120` و`:262-263`)
@@ -468,7 +792,7 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
 - باقي أبوابِ التواريخِ لا تُعادُ تسويتُها هنا: الجردُ والتصفيةُ تسوّي اليومَ بيدِها
   (`Services/StockService.cs:1299-1302`, `Services/SettlementService.cs:175-179`).
 
-## ١٦) عقدُ محورِ المراكزِ في بطاقةِ الموظفِ: خامسُ بابٍ على `PUT /api/users/{id}` — البندُ #473، 2026-12-31
+## ١٩) عقدُ محورِ المراكزِ في بطاقةِ الموظفِ: خامسُ بابٍ على `PUT /api/users/{id}` — البندُ #473، 2026-12-31
 
 البابُ `Controllers/UsersController.cs:159-161` محروسٌ ب`users.manage` **بلا**
 `[Authorize(Roles = "Admin")]` — بخلافِ `POST /api/users` الذي جمعهما معاً (`:139-142`)،
@@ -501,37 +825,40 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   `ApplyBranchAsync` يرمي استثناءً غيرَ موسومٍ (`Services/UserService.cs:252`) — عُطالٌ لا بابٌ،
   وفصلُهُ عن هذا البندِ لأنَّ تسميتَهُ تمسُّ كلَّ رامٍ في الخدمةِ لا البابَ وحدَهُ.
 
-## ١٧) عقدُ بابَيِ المصروفِ وأبوابِ استيرادِ الدفترِ — البندُ #474/#475/#476، 2026-12-31
+## ٢٠) عقدُ بابَيِ المصروفِ وأبوابِ استيرادِ الدفترِ — البندُ #474/#475/#476، 2026-12-31
 
 المالُ يمرُّ من بابَيْنِ ولا تسمَعُ شاشةُ الأدوارِ إلا أحدهما، والدفترُ كلُّهُ كانَ يُستوردُ باسمِ دورٍ
-لا بصلاحيةٍ. هذا العقدُ يثبِتُ أنَّ البابَيْنِ صارا برمزٍ واحدٍ، وأنَّ أبوابَ الاستيرادِ الأربعةَ تسمّي
-كتالوجًا.
+لا بصلاحيةٍ. هذا العقدُ يثبِتُ أنَّ البابَيْنِ يقومُ واحدُهُما على رمزٍ مشتركٍ، وأنَّ أبوابَ الاستيرادِ
+الأربعةَ تسمّي كتالوجًا. وكلُّ سطرٍ في هذا الفصلِ مقيسٌ على شجرةِ الدمجِ لا على `83ff50e` وحدَهُ:
+بابُ `/api/expenses` صارَ هناك سِمتَيْنِ راكبتَيْنِ بدلَ سِمةٍ واحدةٍ، واليدُ الناتجةُ {إدارةٌ، محاسبٌ}
+لم تتحرَّكْ، والتفصيلُ في «The merge of 2027-01-02» من `docs/authorization.md:525` و§٦-ح من
+`engineering-delivery/COMPLETE-HANDOFF-REPORT.md`.
 
 | المنفذُ | كانَ | صارَ | اليدُ بعدَ التغييرِ |
 |---|---|---|---|
 | `POST /api/financial/expense` | `expenses.create` (`Controllers/FinancialController.cs:357`) | بلا تغييرٍ | الإدارةُ + المحاسبُ |
-| `POST /api/expenses` | نصُّ «Admin,Accountant,Employee» | `expenses.create` (`Controllers/ExpensesController.cs:119`) | الإدارةُ + المحاسبُ |
-| `POST /api/ledger-import/{preview,apply,template}` | نصُّ «Admin» | `ledger.import` (`Controllers/LedgerImportController.cs:46,68,126`) | الإدارةُ وحدَها |
-| `POST /api/ledger-import/undo` | نصُّ «Admin» | `ledger.import.undo` (`:99`) | الإدارةُ وحدَها |
+| `POST /api/expenses` | نصُّ «Admin,Accountant,Employee» | سِمتانِ راكبتانِ (AND): `expenses.create` (`Controllers/ExpensesController.cs:117`) و`expenses.voucher.create` (`:121`) | الإدارةُ + المحاسبُ |
+| `POST /api/ledger-import/{preview,apply,template}` | نصُّ «Admin» | `ledger.import` (`Controllers/LedgerImportController.cs:49,71,129`) | الإدارةُ وحدَها |
+| `POST /api/ledger-import/undo` | نصُّ «Admin» | `ledger.import.undo` (`:102`) | الإدارةُ وحدَها |
 
 بابُ المصروفينِ قرارٌ واحدٌ: نزعُ الرمزِ من الشاشةِ يُغلِقُ الطريقينِ معًا، وكانَ يُغلِقُ واحدًا ويَدَعُ
 الثانيَ يكتبُ في الصندوقِ. والتضييقُ الواقعُ على يدِ الموظفِ في `POST /api/expenses` مقيسٌ: لا ملفَّ في
 `frontend/src` يذكُرُ `/expenses`، والصفحةُ تقرَعُ `/financial/expense`
-(`frontend/src/pages/Financial.tsx:153`)، فاليدُ الثالثةُ مسارٌ خلفيٌّ لا شاشةٌ. وأمّا محاولةُ إبقائِها
+(`frontend/src/pages/Financial.tsx:152`)، فاليدُ الثالثةُ مسارٌ خلفيٌّ لا شاشةٌ. وأمّا محاولةُ إبقائِها
 بمنحِ الموظفِ الرمزَ فرفضَتهُ البواباتُ لا الرأيُ: اتَّسَعَ بابُ الماليةِ من «Admin,Accountant» إلى
 «+Employee»، وخرجَ عدُّ المنحِ من ١٢٨ إلى ١٢٩، وانقلَبَ قياسٌ واحدٌ من ٥٧٩ في مصفوفةِ التكافؤِ
 (`qa/logs/expenses-door-20261231-164536.log` → «Failed: 4, Passed: 57»). رمزٌ واحدٌ لا يخدمُ بابَيْنِ
 بيدَيْنِ مختلفتَيْنِ، والسجلُّ يسمِّي العقدَ الجديدَ كما صارَ
-(`tests/ISPSystem.Tests/RoleListRatchetTests.cs:567`).
+(`tests/ISPSystem.Tests/RoleListRatchetTests.cs:901`).
 
-رمزا الاستيرادِ في الكتالوجِ (`PermissionSeed.cs:257-258`) بلا منحٍ في أيِّ قالبٍ، فعبورُهُما كما كانَ
+رمزا الاستيرادِ في الكتالوجِ (`PermissionSeed.cs:371-372`) بلا منحٍ في أيِّ قالبٍ، فعبورُهُما كما كانَ
 بالأمسِ حرفيَّاً — الإدارةُ وحدَها — والفارقُ أنَّ الشاشةَ صارتْ تملكُ أن تُعطِيَهما وأن تسحبَهما.
 والأفعالُ الأربعةُ لا تحملُ قائمةَ أدوارٍ، وسياقُها كلُّهُ `[Authorize(Policy = "Staff")]`
-(`Controllers/LedgerImportController.cs:29`): سندُ العميلِ لا يعبرُ بابَ موظفٍ (٤٠٣ قبلَ الكتالوجِ)
+(`Controllers/LedgerImportController.cs:30`): سندُ العميلِ لا يعبرُ بابَ موظفٍ (٤٠٣ قبلَ الكتالوجِ)
 ومجهولُ الهويَّةِ ٤٠١.
 
 عقدُ المحوِ باقٍ على السلكِ كما كانَ: `confirm=false` ⇒ ٤٠٠ ولا يُكتَبُ صفٌّ واحدٌ
-(`Controllers/LedgerImportController.cs:100-103`)، ودفعةٌ لا قيودَ لها ⇒ ٢٠٠ بـ«لم يُحذفْ شيءٌ»،
+(`Controllers/LedgerImportController.cs:76-78` للتطبيقِ و`:105-107` للتراجعِ)، ودفعةٌ لا قيودَ لها ⇒ ٢٠٠ بـ«لم يُحذفْ شيءٌ»،
 ومحوٌ ثانٍ للدفعةِ نفسِها لا يمسُّ شيئًا. والأرصدةُ تُعادُ من أسطرِ القيودِ بعدَ كلِّ محوٍ، فالتطبيقُ
 ثمَّ المحوُ يساويانِ صفرَ فرقٍ في كلِّ حسابٍ — مقيسٌ بسنابِقَ لا بردٍّ.
 
@@ -546,7 +873,7 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   (`git status --short` ← `?? tests/ISPSystem.Tests/UnlockDoorDbTests.cs`) والبابُ
   (`Controllers/AuditController.cs`) غيرُ ملتزَمٌ مثلَهُ، فتسميةُ غيرِنا عليهِ كانتْ خطأً.
   وما لا يُدَّعى لهُ سببٌ: آخرُ كتابةٍ للبابِ 17:01:32 وللصنفِ 17:03:11، أي **بعد** السجلَّينِ
-  الأحمرينِ (16:56:47 و17:01:05)، فما قيسَ فيهما حالةُ شجرةٍ كانتْ تُكتَبُ، لا عقدُ §١٨ أدناه،
+  الأحمرينِ (16:56:47 و17:01:05)، فما قيسَ فيهما حالةُ شجرةٍ كانتْ تُكتَبُ، لا عقدُ §٢١ أدناه،
   والسببُ المباشَرُ لذلكَ الـ200 لم يبقَ لهُ سجلٌ يُراجَعُ. الشاهدُ على الشجرةِ النهائيَّةِ:
   `qa/logs/unlock-recheck-20261231-181538.log` → «Failed: 0, Passed: 6, Skipped: 0, Total: 6»
   في 2m7s — وبهِ يُشهَدُ للإغلاقِ وحدهُ دونَ السجلَّينِ السابقينِ.
@@ -565,7 +892,7 @@ BackupHealthRestrictionMiddleware → UseForwardedHeaders → ExceptionMiddlewar
   ولا سبيلَ إلى تفريقِ المرجعِ بعدَ كتابتِهِ لأنَّ الصيغةَ بلا فاصلٍ، والصحيحُ من إصلاحِهِ يمسُّ عقدَ
   بياناتٍ قائمٍ (تضييقُ الحروفِ أو فاصلٌ أو عمودُ دفعةٍ) — قرارُ صاحبِ العملِ لا القلمُ.
 
-## ١٨) عقدُ بابِ فكِّ القفلِ اليدويِّ — البندُ #473، 2026-12-31
+## ٢١) عقدُ بابِ فكِّ القفلِ اليدويِّ — البندُ #473، 2026-12-31
 
 البابُ `POST /api/audit/auth/unlock` (`Controllers/AuditController.cs:314`) **يحذفُ** صفوفَ
 `AuthLockouts` لحسابٍ واحدٍ (`Services/AuthSecurityService.cs:182-194`)، وكانَ محروسًا برمزٍ

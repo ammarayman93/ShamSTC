@@ -1,6 +1,6 @@
 # الأمانُ والصلاحياتُ — SECURITY.md
 
-قُرِئَت كلُّ رقمٍ هنا من الشيفرةِ أو من قاعدةٍ رميةٍ أو من بوابةِ اختبارٍ، بتاريخِ 2026-12-18. لا مفتاحَ JWT، ولا كلمةَ مرورٍ، ولا سلسلةَ اتصالٍ، ولا بصمةَ RADIUS في هذه الوثيقةِ ولا في أيِّ ملفٍّ من المستودعِ؛ حيث يلزمُ الذكرُ ذُكِرَ اسمُ المفتاحِ وحدُهُ. ما ليس مقيساً مكتوبٌ «لم يُقسْ» — لا «نجحَ».
+قُرِئَت كلُّ رقمٍ هنا من الشيفرةِ أو من قاعدةٍ رميةٍ أو من بوابةِ اختبارٍ، بتاريخِ 2026-12-18 — خلا عدِّي الحواجزِ والأبوابِ المفتوحةِ في §١ و§٣، أُعيدَت قراءتُهما 2026-12-29 على شجرةِ `feat/permissions-dashboard-20261225` بأوامرِ §٢ من `docs/dashboard-permissions-plan.md`. لا مفتاحَ JWT، ولا كلمةَ مرورٍ، ولا سلسلةَ اتصالٍ، ولا بصمةَ RADIUS في هذه الوثيقةِ ولا في أيِّ ملفٍّ من المستودعِ؛ حيث يلزمُ الذكرُ ذُكِرَ اسمُ المفتاحِ وحدُهُ. ما ليس مقيساً مكتوبٌ «لم يُقسْ» — لا «نجحَ».
 
 الوثائقُ الشقيقةُ: تفاصيلُ بواباتِ الأمانِ في [engineering-delivery/SECURITY-RESULTS.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/engineering-delivery/SECURITY-RESULTS.md)، وسجلُّ ما هو مفتوحٌ في [engineering-delivery/REMAINING-RISKS.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/engineering-delivery/REMAINING-RISKS.md)، وعقدُ الأسطحِ في [API.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/API.md).
 
@@ -10,8 +10,8 @@
 |---|---|---|
 | بواباتُ الأمانِ | 16 صنفاً في [SECURITY-RESULTS.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/engineering-delivery/SECURITY-RESULTS.md) | **212 / 212** |
 | عزلُ المركزِ | `BranchIsolationTests` على قاعدةٍ رميةٍ بمركزينِ اصطناعيينِ | **8 / 8** |
-| حواجزُ الصلاحياتِ | نداءاتُ `[HasPermission(...)]` في `Controllers/` | **148** في **69 متحكِّماً** |
-| الأبوابُ المفتوحةُ | `[AllowAnonymous]` | **7** في **4 ملفاتٍ** |
+| حواجزُ الصلاحياتِ | نداءاتُ `[HasPermission(...)]` في `Controllers/` | **242** في **48 ملفَّ متحكِّمٍ** من 69 |
+| الأبوابُ المفتوحةُ | `[AllowAnonymous]` في `Controllers/` | **8** في **4 ملفاتٍ** |
 | كلماتُ المرورِ | بنيةُ البصمةِ في `users` و`clients` على اللوحِ الرميّ | **$2a$11$** وطولُها **60** (5 صفوفٍ و6 صفوفٍ اصطناعيةٍ) |
 | أسطحُ الشبكةِ | قواعدُ الحدِّ المرتبطةُ بمسارٍ | **6** (واحدةٌ عامّةٌ و5 خاصّةٌ) |
 
@@ -37,8 +37,14 @@
 ## ٣) الصلاحياتُ: الحاجزُ في الخادمِ لا في الزرِّ
 
 - **الافتراضُ إغلاقٌ**: `FallbackPolicy = RequireAuthenticatedUser` ([Startup.cs:429](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L429)). بابٌ لم يُذكَرْ لا يفتحُ، لا «لم يُختبَرْ بعدَ».
-- **ثلاثُ سياساتٍ**: `AdminOnly` (دورُ Admin)، `AccountantOnly` (Admin أو Accountant)، `Staff` (الادّعاءُ `Type = employee`) — والـ 148 حاجزاً تُبنى على رموزِ الكتالوجِ، لا على أسماءِ الأدوارِ.
-- **سبعةُ أبوابَ مفتوحةٍ، ولا ثامنَ**: `api/auth/login`، `api/auth/client/login`، `api/auth/register`، فحصُ رابطِ التفعيلِ، التفعيلُ، وحالتا المخططِ والصحةِ (البندانِ الأخيرانِ مضبوطانِ على نقاطِ النهايةِ في [Startup.cs:612-620](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/Startup.cs#L612) لأنَّ فحصَ الحاويةِ لا يحملُ توكنَاً).
+- **ثلاثُ سياساتٍ**: `AdminOnly` (دورُ Admin)، `AccountantOnly` (Admin أو Accountant)، `Staff` (الادّعاءُ `Type = employee`) — والـ 242 حاجزاً تُبنى على رموزِ الكتالوجِ، لا على أسماءِ الأدوارِ.
+- **ثمانيةُ أبوابَ مفتوحةٍ، ولا تاسعَ**: `api/auth/login`، `api/auth/client/login`، `api/auth/register`،
+  تحقّقُ الخطوةِ الثانيةِ `api/auth/2fa/verify` (الجلسةُ لم تُصدَرْ بعد، فمنعُ المجهولِ عليهِ منعٌ
+  للدخولِ نفسِهِ وسقفُهُ حدُّ IP لا صلاحيةٌ)، فحصُ رابطِ التفعيلِ، التفعيلُ، حالةُ المخططِ، وساحبُ
+  المواردِ البشريةِ `api/hr/ingest` (مفتاحُهُ من البيئةِ لا من القاعدةِ، والعقدُ محروسٌ في
+  `HrIngestContractTests`). أمّا فحصُ إقلاعِ الحاويةِ فمسموحٌ على نقطتَي النهايةِ بـ`.AllowAnonymous()` في [Startup.cs:651-658](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC-permissions/Startup.cs#L651) لا بصفةٍ، لأنَّ الفاحِصَ لا يحملُ توكنَاً — و`/health/backup` مُقيَّدٌ بالحلقةِ الراجعةِ قبلَهُ.
+  القياسُ 2026-12-29: `grep -rn "\[AllowAnonymous\]" Controllers --include=*.cs` ← 8 في 4 ملفاتٍ
+  (`AuthController` 4، `ClientPortalController` 2، `HrIngestController` صنفٌ كلُّهُ، `SchemaStatusController` 1).
 - **عقدُ الكتالوجِ**: كلُّ رمزِ صلاحيةٍ يُذكرُ في أيِّ مكانٍ يجبُ أن يكونَ مُعلَناً في الكتالوجِ (`PermissionCodes_NamedAnywhere_AreDeclaredInTheCatalog`)، والتجاوزُ الإداريُّ مقيسٌ على الضفتينِ (`AdminBypass_ExistsOnBothSidesOfTheGate`) — فلا «صلاحيةٌ خفيّةٌ» يقرأُها جانبٌ ويتجاهلُها الآخرُ.
 - **المالُ**: نقاطُ المالِ تحملُ الحواجزَ على الرموزِ نفسِها التي تسمّيها قائمةُ الواجهةِ، وكلُّ قراءةٍ ماليّةٍ إمّا حاجزٌ أو استثناءٌ مكتوبٌ باسمِهِ (`EveryMoneyReadingAction_EitherCarriesAGateOrIsNamedHere`).
 - **الحاجزُ الأعمى الذي صُحّحَ**: كانَ ماسحُ `GuardCodes` يقطعُ نافذةَ القراءةِ عندَ أولِ `}`، ف`{id}` داخلَ `[HttpGet("{id}")]` كانت تُخفي حارسَ `users.view` عن الفحصِ — بوابةٌ تظنُّ أنها ترى. مُصلَحٌ بالبدءِ من `)]`، والدليلُ في [FINDINGS-AND-FIXES.md](file:///C:/Users/almed/source/repos/ammarayman93/ShamSTC/engineering-delivery/FINDINGS-AND-FIXES.md) بندَ ل٢.

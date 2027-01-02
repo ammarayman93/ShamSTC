@@ -62,6 +62,41 @@ Two limits belong in the runbook, not only in the code:
   log as `RoleTemplateWrite` (`Success` / `Denied`) with the role, the stored code list and the number
   of dropped caches.
 
+## Named write doors (#422, waves م١–م٨)
+
+**Measured on this branch:** 56 write doors converted from `[Authorize(Roles = "…")]` to
+`[HasPermission("code")]` across 27 controllers — 49 on actions, 7 on classes. Catalogue
+99 → 153 codes, grant lines 125 → 152 (`+27`, **zero removals**), literal role lists
+77 → 20 remaining in 14 files (8 shapes). No schema change: the phase is 0 `ALTER`.
+
+The 153 codes and 152 grant lines are this branch's tip; on the merged tree the same measurements are 157
+codes and 155 grant rows, because #473–#476 added a door and three cash-box grants of its own. The 20
+remaining lists in 14 files are unchanged by the merge — see «The merge of 2027-01-02» below.
+
+The conversion is a rename of the *same* hand, not a widening of it. For every converted door the
+new code is granted to exactly the templates that the old role list named: `Admin`-only doors get a
+code no template holds (so only the bypassing admin passes, as before), and `<Admin, X>` doors get a
+code granted only in template `X`. `RoleListRatchetTests` accepts an increase in grants and fails on
+a decrease, because a removal closes a live employee's window on the first deploy day.
+
+**Twelve doors keep both attributes.** A class-level role barrier above a code attribute is an AND,
+not an OR, so granting the code cannot widen such a door. Ten of them are named as deviations in
+`qa/door-code-auditor.py` §١ب (nine with a code wider than the list, one — `PaymentsController.cs:35`
+/ `payments.create` — narrower, and proven by `git show 7cb8579:Controllers/PaymentsController.cs` to
+predate this branch). Two are exact parity on `users.manage`. None were touched: changing one needs a
+live two-account comparison, not a text reading.
+
+**What the sidebar now does.** Six gates in `frontend/src/components/Layout.tsx` named admin
+membership for a door guarded by a code; they now name the code, and the rule is "holds the code or
+is admin". `UiMenuGateParityTests` freezes those six rows, re-reads every `HttpGet` in the named
+controller, cross-checks the holder sets against the seed templates, and ratchets UI membership checks
+at the measured ceiling of 51 files (32 source + 19 test). `PermissionCatalogCoverageTests` fails if a
+catalogue code disappears from the `API.md` §١٦ table or a table row outlives its code.
+
+**Runbook consequence.** Nothing about the 102 remaining membership checks in the UI (task #424) was
+converted in #422 — each needs its own grant decision. The wave closes doors that were open by role
+name only; it does not open any. Full accounting, per-wave numbers and risks:
+`docs/dashboard-permissions-plan.md` §١٤.
 ## Branch axis on a staff card (#473)
 
 `PUT /api/users/{id}` is guarded by `[HasPermission("users.manage")]` alone
@@ -384,6 +419,10 @@ the final one: `qa/logs/unlock-recheck-20261231-181538.log` →
 
 ## Name-list doors left standing on the money axis (#476)
 
+Counters in this section were measured on `83ff50e`, before #422's waves were merged. The merged tree is
+measured in «The merge of 2027-01-02» at the end of this file: the 13 non-`Admin` doors listed below are
+converted there, with the extra hands bought as template grants rather than opened by dropping a barrier.
+
 Measured on this tree: 75 literal `[Authorize(Roles = "…")]` lists across 38 files in
 `Controllers/*.cs` — the numbers `RoleListRatchetTests` pins per file in both directions. 13 of them
 sit in a block that also carries `[HasPermission]` (double-guarded on purpose, reason recorded for
@@ -482,3 +521,80 @@ Until that survey answers, the doors stay name-lists, and that is not an unguard
 `RoleListRatchetTests` pins their count per file in both directions, pins the set of legal shapes by
 membership rather than by size, and the conversion ledger refuses any door that enters without its own
 recorded hands. A silent widening of these 13 fails the build, not the review.
+
+## The merge of 2027-01-02: #422's waves under #476's counters
+
+`83ff50e` (the branch that wrote #473–#476) and `ee74996` (the #422 waves) met on 2027-01-02. Both sides
+were kept, so the counters above belong to two different trees and are re-measured here on the merged one:
+
+- Literal `[Authorize(Roles = "…")]` lists in `Controllers/*.cs`, comments stripped: **20 in 14 files** —
+  identical to #422's tip, and pinned file by file by
+  `RoleListRatchetTests.LiteralRoleLists_PerFileCount_IsTheMeasuredBaseline`. Every one of the 20 is inside
+  `KnownRoleListShapes` (8 shapes), so the *set* of legal hands is unchanged too.
+- 13 of the 20 are the double-guarded doors listed in #476 — unchanged by the merge, and still each asserted
+  by a row of `DoubleGuardedDoors`.
+- 7 are name-only: `SchemaStatus`, `Secrets`, `Test` (frozen class barriers), `Accounting` (class barrier, owner
+  pillar C), `Warehouses.GetAll` (`warehouses.view` lives in `CatalogOnlyRegister`), and the pair
+  `Invoices.GetInvoiceById` / `Invoices.GetInvoicePdf` — the only two lists in the tree that carry `Client`,
+  because the owner's own token has to pass them. Of the 12 `"Admin"`-only lists left in the tree, 4 are these
+  frozen files and 8 sit inside the double-guarded rows.
+- #476's 13 money/stock/billing name-lists that handed write access to someone other than Admin are
+  **converted** on the merged tree, not frozen. `Sales/Sell`,
+  `SalesInvoices/Create`, `Purchases/Create`, `PurchaseInvoices/Create`, `Materials/{Create,Update,PosImport}`,
+  `Products/{Create,Update}`, `Resellers` (class), `Clients/{UpdateSubscriptionDates,BulkAssignBranch}` and
+  `SubscriberOverview` (class) each carry a `ConversionLedger` row naming the hand list #476 recorded, and #422
+  bought the difference with new template grant rows (+27 across the waves, zero removals) instead of narrowing
+  a door.
+- Catalogue: **157 codes**. Seed grants: **155 rows** — `Employee 43 / Support 33 / Accountant 67 /
+  Technician 9 / SalesPerson 3`, digest `4a3585f9e878c87e` re-measured on this tree with `qa/seed-digest.py`
+  and frozen in `StaffRoleWriteGuardTests`. Conversion ledger: **124 doors**.
+- Two guards had to be widened by the merge, and both widenings are bounded proofs about reading style, not
+  about permission:
+  - *The #426 coverage scanner learned a third way to consult a grant.* It derived a code as read when a
+    constant is passed as an argument (`HasAsync(ctx, userId, RateOverride)`) or carried in an attribute. #476's
+    `CashBoxService` asks differently — one batched `CodesAsync` per request, then membership on the set
+    (`codes.Contains(...)` on all three doors at `Services/CashBoxService.cs:90-92`, fed by one
+    `CodesAsync` at :89).
+    The scanner saw both codes as orphans, which is a defect in the scanner: the doors are live. So
+    `GrantSetProviders()` derives the set-producing method names from signatures in `PermissionService.cs`,
+    `ActorScopeService.cs` and `MoneyAuthority.cs` (nothing hand-listed), `GrantSetVariables()` finds which local
+    in a file received one of them, and `UsedAsCodeQuery()` counts a `Contains` only on such a local. Proven
+    before it was written with an independent replica of the scan: the new rule adds reads for exactly
+    `cashboxes.rate.override` and `cashboxes.scope.wide`, removes none, leaves the register at
+    `{branches.view, warehouses.view}` (they stay orphans — no code reads them), and still refuses to count a
+    membership test against an unrelated `HashSet<int>`, so `NonPermissionConst_IsNotCountedAsAGuardReader` keeps
+    its teeth. `MembershipQueryOnAGrantSet_IsCountedAsARead` pins the positive case and the negative case together.
+  - *The #430 UI membership ratchet was re-measured.* Its ceilings — 32 code files / 51 files with tests — were
+    counted on `ee74996`, which never saw #460/#464's receivables and reconciliation screens. On the merged tree
+    the same pattern over the same `frontend/src` gives **34 code files / 58 total**, and the union is exact: the
+    two added files come from the goods/receivables side (`AuthAuditPanel.tsx`, `StockReconciliation.tsx`), the
+    rest are #422's, and neither tip lost a listed file. Raising a ceiling is the one move the ratchet is allowed
+    to absorb at a merge; lowering it is what #424 still owns, and the 102 in-file membership sites remain the
+    open debt there — no membership gate was deleted to make this green.
+  - Green proof for the merged tree: `qa/logs/backend-unit-20270102-062016.trx` — **1438/1438 passed, 0 failed,
+    0 skipped** (1437 before the new pinning test).
+- What #476's open question becomes: the expansion it asked the owner to decide is now *in the tree*. Every
+  hand is pinned by a test and every grant is reversible from the roles screen, but the decision was made by a
+  branch, not by a ruling. Taking any of those doors back to a name-list is a revert, and it needs saying.
+- One door got two **different** conversion rulings and the merge kept both by stacking them, so it is the one
+  place where the merged tree is not simply the union of the tips. `POST /api/expenses` was
+  `[Authorize(Roles = "Admin,Accountant,Employee")]` at `5668ad1`. #476 converted it to `expenses.create`
+  (`Controllers/ExpensesController.cs:119` on `83ff50e`) and recorded the door as `{Admin, Accountant}` - a
+  deliberate narrowing, measured not claimed: no file under `frontend/src` calls `/expenses`, so the third hand
+  was a path and not a screen (`ExpenseWriteDoorDbTests`). #422's money wave converted the same door to
+  `expenses.voucher.create` (`:111` on `ee74996`) and kept all three hands by granting that code to `Employee`
+  as well (`PermissionSeed.cs:515`). The merged file carries both attributes (`:117` and `:121`), and stacked
+  attributes are AND under MVC, so the door's hands today are
+  `{expenses.create holders + Admin} ∩ {expenses.voucher.create holders + Admin}` = **{Admin, Accountant}**:
+  #476's invariant survives (one code closes both write paths, and `POST /api/financial/expense` carries only
+  that code), #422's path keeps its own revocable name, and no grant row was added or removed to reconcile them
+  - the seed stays the union at 155 rows. The cost is exact and it is the owner's to accept: an `Employee` who
+  holds `expenses.voucher.create` from #422's template can no longer knock that path. The alternative is one
+  attribute carrying both codes, which is OR, would re-open the door to `Employee`, and breaks #476's invariant
+  that a single screen decision closes both paths. What is in the tree is pinned by `RoleListRatchetTests`'s
+  `And:` row (the ledger names the *resulting* contract `{Admin, Accountant}`, not the old list) and by
+  `ExpenseWriteDoorDbTests`, which reads every stacked attribute; collapsing the door back into one OR attribute
+  fails that pin, proven by executing the probe and restoring the file byte for byte
+  (`Controllers/ExpensesController.cs` sha256 `abcee448f0e708bc6e3943de9aeff3188a484972aa3cd577f6f4f555116e3c1b`
+  before and after).
+

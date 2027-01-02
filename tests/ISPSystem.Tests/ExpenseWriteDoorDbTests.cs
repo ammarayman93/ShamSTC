@@ -33,10 +33,13 @@ namespace ISPSystem.Tests;
 /// والمقيسُ هنا ثلاثةُ أشياءَ: أنَّ الحارسَ رمزٌ على الطريقَيْنِ، أنَّ اليدَ الثالثةَ لم تكنْ
 /// شاشةً بل مساراً خلفيَّاً، وأنَّ الشاشةَ صارَ بيدِها أن تفتحَ البابَ وتُغلِقَهُ بلا شيفرةٍ.
 /// السجلُّ في «RoleListRatchetTests» يسمِّي العقدَ الجديدَ {Admin, Accountant} لا رقمَهُ فقط.
+/// ومن دمجِ 2027-01-02 زادَتْ على هذا البابِ سِمةٌ ثانيةٌ برمزِ المسارِ الخلفيِّ وحدَهُ،
+/// فالقِياسُ هنا على السماتِ كلِّها: سِمةٌ تُقرَأُ وحدها بابٌ يظنُّ الحارسُ أنَّهُ مغلقٌ.
 /// </summary>
 public sealed class ExpenseWriteDoorDbTests : IAsyncLifetime
 {
     private const string CreateCode = "expenses.create";
+    private const string VoucherCode = "expenses.voucher.create";
 
     private static readonly string[] ProbedRoles =
         { "Admin", "Employee", "Support", "Accountant", "Technician", "SalesPerson", "Supervisor" };
@@ -59,14 +62,26 @@ public sealed class ExpenseWriteDoorDbTests : IAsyncLifetime
 
     /// <summary>
     /// قِياسٌ على السمةِ لا على النصِّ: «params string[]» تُقرَأُ من الحقلِ الخاصِّ، فالحارسُ
-    /// الذي يُطبَّقُ فعليًّا هو المسمَّى لا المكتوبُ في التعليقِ. الطريقانِ رمزٌ واحدٌ — وهذا
-    /// هو إصلاحُ العيبِ: قرارٌ واحدٌ في شاشةٍ واحدةٍ يُغلِقُ المسارَيْنِ معًا.
+    /// الذي يُطبَّقُ فعليًّا هو المسمَّى لا المكتوبُ في التعليقِ. الرمزُ المشتركُ على
+    /// الطريقَيْنِ هو العقدُ: قرارٌ واحدٌ في شاشةٍ واحدةٍ يُغلِقُ المسارَيْنِ معًا. فوقَ
+    /// «/api/expenses» سِمتانِ راكبتانِ («AllowMultiple = true» = AND)، والثانيةُ تسمِّي
+    /// المسارَ الخلفيَّ وحدَهُ فسحبُها يُضيِّقُ ولا يُوسِّعُ — فمُقرَأُ السِمةِ الأولى
+    /// وحدَها يتركُ سِمةً تُغلَقُ بها الشاشةُ بلا شاهدٍ.
     /// </summary>
     [Fact]
     public void BothExpenseWritePaths_GuardTheSameCatalogCode()
     {
-        Assert.Equal(new[] { CreateCode }, CodesOf(typeof(ExpensesController), "Add"));
-        Assert.Equal(new[] { CreateCode }, CodesOf(typeof(FinancialController), "AddExpense"));
+        var api = AttributeCodesOf(typeof(ExpensesController), "Add");
+        var financial = AttributeCodesOf(typeof(FinancialController), "AddExpense");
+
+        // سِمتانِ لا سِمةٌ واحدةٌ برمزَيْنِ: التكديسُ عندَ MVC شرطٌ مستقلٌّ (AND) و«params»
+        // داخلَ السِمةِ اتحادٌ (OR)، فشكلُ البابِ جزءٌ من العقدِ لا تفصيلٌ في سطرِهِ.
+        Assert.Equal(2, api.Length);
+        Assert.Equal(new[] { CreateCode }, Assert.Single(financial));
+
+        Assert.Contains(CreateCode, api[0].Concat(api[1]), StringComparer.Ordinal);
+        Assert.Equal(new[] { CreateCode, VoucherCode },
+            api.SelectMany(a => a).OrderBy(c => c, StringComparer.Ordinal));
     }
 
     /// <summary>
@@ -260,14 +275,22 @@ public sealed class ExpenseWriteDoorDbTests : IAsyncLifetime
             new[] { new UserPermissionItem { Code = CreateCode, IsGranted = granted } });
     }
 
-    private static string[] CodesOf(Type controller, string action)
+    /// <summary>
+    /// رموزُ كلِّ سِمةٍ فوقَ الفعلِ في سطرٍ مستقلٍّ: «AllowMultiple = true» في
+    /// «HasPermissionAttribute»، فـ«GetCustomAttribute» المفردُ يرمي
+    /// «AmbiguousMatchException» على بابٍ راكبِ السماتِ، وقراءةُ الأولى وحدَها تُخفي سِمةً
+    /// تُغلَقُ بها الشاشةُ. الشكلُ الجمعِيُّ (سِمةٌ برمزَيْنِ) لا يُقرَأُ تكديسًا.
+    /// </summary>
+    private static string[][] AttributeCodesOf(Type controller, string action)
     {
         var method = controller.GetMethod(action);
         Assert.NotNull(method);
-        var attribute = method!.GetCustomAttribute<HasPermissionAttribute>();
-        Assert.NotNull(attribute);
-        return (string[])typeof(HasPermissionAttribute)
-            .GetField("_codes", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(attribute)!;
+        var codesField = typeof(HasPermissionAttribute)
+            .GetField("_codes", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        var attributes = method!.GetCustomAttributes<HasPermissionAttribute>(inherit: false).ToList();
+        Assert.NotEmpty(attributes);
+        return attributes.Select(a => (string[])codesField.GetValue(a)!).ToArray();
     }
 
     /// <summary>وسومُ الفعلِ كما تقفُ فوقَ إعلانِهِ: الحارسُ يُقرَأُ من الشيفرةِ لا من ذاكرةٍ.</summary>

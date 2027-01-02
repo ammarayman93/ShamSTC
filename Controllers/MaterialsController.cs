@@ -136,7 +136,7 @@ namespace ISPSystem.Controllers
         /// على المنصة بعد النسخة.
         /// </summary>
         [HttpPost("pos-import")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("materials.import")]
         [Consumes("multipart/form-data")]
         [RequestSizeLimit(PosImportService.MaxFileBytes + 1024 * 1024)]
         [RequestFormLimits(MultipartBodyLengthLimit = PosImportService.MaxFileBytes + 1024 * 1024)]
@@ -163,7 +163,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPost]
-        [Authorize(Roles = "Admin,Accountant,Employee")]
+        [HasPermission("materials.create")]
         public async Task<IActionResult> Create([FromBody] CreateMaterialDto dto)
         {
             try
@@ -180,7 +180,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpPut("{id}")]
-        [Authorize(Roles = "Admin,Accountant")]
+        [HasPermission("materials.update")]
         public async Task<IActionResult> Update(int id, [FromBody] UpdateMaterialDto dto)
         {
             try
@@ -215,7 +215,7 @@ namespace ISPSystem.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize(Roles = "Admin")]
+        [HasPermission("materials.delete")]
         public async Task<IActionResult> Delete(int id)
         {
             var ok = await _service.Delete(id);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import {
   Box, Typography, Paper, Button, TextField, Grid, Alert, Chip, IconButton, MenuItem,
   Table, TableHead, TableRow, TableCell, TableBody, Dialog, DialogTitle, DialogContent,
@@ -40,6 +40,61 @@ const ROLES = [
 
 const BANDS = ['5 GHz', '6 GHz', '11 GHz', '18 GHz', '23 GHz', '60 GHz', 'أخرى'];
 const STATUSES = ['Online', 'Offline', 'Degraded', 'Unknown'];
+
+type Opt = { value: string | number; label: string };
+
+// الثوابتُ مُهيَّأةٌ مرّةً: مصفوفةٌ جديدةٌ لكلِّ حقلٍ في كلِّ رسمٍ كانت تكفي وحدها
+// لتبديدِ memo، لأنَّ memo يقارنُ الخصائصَ بالمرجعِ لا بالمحتوى.
+const ROLE_OPTIONS: Opt[] = ROLES.map((r) => ({ value: r.value, label: r.label }));
+const STATUS_OPTIONS: Opt[] = STATUSES.map((s) => ({ value: s, label: STATUS_LABEL[s] }));
+const BAND_OPTIONS: Opt[] = [{ value: '', label: '—' }, ...BANDS.map((b) => ({ value: b, label: b }))];
+const TOWER_FREE_OPTION: Opt = { value: '', label: '— برج حر / غير مسجّل —' };
+const RADIO_NONE_OPTION: Opt = { value: '', label: '— غير مرتبط (للمراجعة) —' };
+
+const SECRET_KEYS = ['fromPassword', 'toPassword', 'fromUnlockKey', 'toUnlockKey'];
+const TOGGLE_KEYS = ['isBackup', 'isExternalTower'];
+
+// حقلُ الحوارِ المرسومُ وحدَهُ: كلُّ مفتاحٍ كانَ يُعيدُ رسمَ أربعينَ حقلاً، فالحقلُ
+// لا يُعادُ ما لم تتغيّرْ قيمتُهُ أو خياراتُهُ أو حالَةُ سرِّهِ — والسلوكُ هو هو.
+const Field = memo(function Field({
+  label, value, onValue, helperText, placeholder, options, size = 'medium', multiline, minRows,
+  type, saved, cleared, onToggleClear,
+}: {
+  label: string;
+  value: any;
+  onValue: (v: any) => void;
+  helperText?: string;
+  placeholder?: string;
+  options?: Opt[];
+  size?: 'small' | 'medium';
+  multiline?: boolean;
+  minRows?: number;
+  type?: string;
+  saved?: boolean;
+  cleared?: boolean;
+  onToggleClear?: () => void;
+}) {
+  return (
+    <TextField
+      fullWidth size={size} select={!!options} label={label} value={value} type={type}
+      helperText={helperText} placeholder={placeholder} multiline={multiline} minRows={minRows}
+      autoComplete={type === 'password' ? 'new-password' : undefined}
+      onChange={(e) => onValue(e.target.value)}
+      InputProps={saved === undefined ? undefined : {
+        endAdornment: saved && (
+          <InputAdornment position="end">
+            <Tooltip title={cleared ? 'سيُحذف السر عند الحفظ' : 'محفوظ مشفّراً — اتركه فارغاً للإبقاء'}>
+              <Chip size="small" color={cleared ? 'error' : 'success'}
+                label={cleared ? 'سيُحذف' : 'محفوظ'} onClick={onToggleClear} />
+            </Tooltip>
+          </InputAdornment>
+        ),
+      }}
+    >
+      {options?.map((o) => <MenuItem key={String(o.value)} value={o.value}>{o.label}</MenuItem>)}
+    </TextField>
+  );
+});
 
 const emptyForm: any = {
   name: '', fromTowerSiteId: '', toTowerSiteId: '', fromDeviceId: '', toDeviceId: '',
@@ -147,6 +202,39 @@ export default function PtpLinks() {
     return a;
   }, {} as Record<string, number>), [links]);
 
+  // كاتبٌ ثابتٌ لكلِّ حقلٍ: مُحدثٌ يُبنى في كلِّ رسمٍ كان يُبطلُ memo وحدَهُ،
+  // والتحديثُ الدالِّيُّ لا يقرأُ نسخةَ الرسمِ الحاليَّةٍ من النموذجِ.
+  const setField = useMemo(() => {
+    const m: Record<string, (v: any) => void> = {};
+    for (const k of Object.keys(emptyForm)) {
+      m[k] = (v: any) => setForm((f: any) => (f[k] === v ? f : { ...f, [k]: v }));
+    }
+    return m;
+  }, []);
+  const toggleField = useMemo(() => {
+    const m: Record<string, () => void> = {};
+    for (const k of TOGGLE_KEYS) m[k] = () => setForm((f: any) => ({ ...f, [k]: !f[k] }));
+    return m;
+  }, []);
+  const toggleClear = useMemo(() => {
+    const m: Record<string, () => void> = {};
+    for (const k of SECRET_KEYS) m[k] = () => setClear((c: any) => ({ ...c, [k]: !c[k] }));
+    return m;
+  }, []);
+
+  const towerOptions = useMemo<Opt[]>(() => [
+    TOWER_FREE_OPTION,
+    ...towers.map((t) => ({ value: t.id, label: `${t.name}${t.code ? ` (${t.code})` : ''}` })),
+  ], [towers]);
+  const radioOptionsFor = (self: 'from' | 'to'): Opt[] => {
+    const other = self === 'from' ? form.toDeviceId : form.fromDeviceId;
+    return [RADIO_NONE_OPTION,
+      ...radios.filter((r: any) => String(r.id) !== String(other))
+        .map((r: any) => ({ value: r.id, label: `${r.name}${r.managementIp ? ` — ${r.managementIp}` : ''}` }))];
+  };
+  const fromRadioOptions = useMemo(() => radioOptionsFor('from'), [radios, form.toDeviceId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const toRadioOptions = useMemo(() => radioOptionsFor('to'), [radios, form.fromDeviceId]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openCreate = () => {
     setForm(emptyForm);
     setClear({});
@@ -186,21 +274,8 @@ export default function PtpLinks() {
   };
 
   const secretField = (key: string, label: string, saved: boolean) => (
-    <TextField
-      fullWidth size="small" type="password" label={label} autoComplete="new-password" value={form[key]}
-      onChange={(e) => setForm({ ...form, [key]: e.target.value })}
-      InputProps={{
-        endAdornment: saved && (
-          <InputAdornment position="end">
-            <Tooltip title={clear[key] ? 'سيُحذف السر عند الحفظ' : 'محفوظ مشفّراً — اتركه فارغاً للإبقاء'}>
-              <Chip size="small" color={clear[key] ? 'error' : 'success'}
-                label={clear[key] ? 'سيُحذف' : 'محفوظ'}
-                onClick={() => setClear({ ...clear, [key]: !clear[key] })} />
-            </Tooltip>
-          </InputAdornment>
-        ),
-      }}
-    />
+    <Field label={label} value={form[key]} onValue={setField[key]} type="password" size="small"
+      saved={saved} cleared={!!clear[key]} onToggleClear={toggleClear[key]} />
   );
 
   const save = async () => {
@@ -248,27 +323,13 @@ export default function PtpLinks() {
     }
   };
 
-  const sideSelect = (idKey: string, deviceKey: string, label: string, endpointKey: string) => (
+  const sideSelect = (idKey: string, deviceKey: string, label: string, endpointKey: string, deviceOptions: Opt[]) => (
     <>
-      <TextField select fullWidth size="small" label={label} value={form[idKey]}
-        helperText="أو اكتب اسماً حراً بالأسفل لغير المسجّل"
-        onChange={(e) => setForm({ ...form, [idKey]: e.target.value })}>
-        <MenuItem value="">— برج حر / غير مسجّل —</MenuItem>
-        {towers.map((t) => <MenuItem key={t.id} value={t.id}>{t.name}{t.code ? ` (${t.code})` : ''}</MenuItem>)}
-      </TextField>
-      <TextField select fullWidth size="small" label={`${label} — جهاز مسجَّل`} value={form[deviceKey]}
-        helperText="رابطٌ ببطاقة جهاز راديو؛ اتركه فارغاً إن لم تتأكّد العلاقة"
-        onChange={(e) => setForm({ ...form, [deviceKey]: e.target.value })}>
-        <MenuItem value="">— غير مرتبط (للمراجعة) —</MenuItem>
-        {radios.filter((r: any) => String(r.id) !== String(deviceKey === 'fromDeviceId' ? form.toDeviceId : form.fromDeviceId))
-          .map((r: any) => (
-            <MenuItem key={r.id} value={r.id}>
-              {r.name}{r.managementIp ? ` — ${r.managementIp}` : ''}
-            </MenuItem>
-          ))}
-      </TextField>
-      <TextField fullWidth size="small" label="اسم الطرف" value={form[endpointKey]}
-        onChange={(e) => setForm({ ...form, [endpointKey]: e.target.value })} />
+      <Field size="small" label={label} value={form[idKey]} onValue={setField[idKey]}
+        helperText="أو اكتب اسماً حراً بالأسفل لغير المسجّل" options={towerOptions} />
+      <Field size="small" label={`${label} — جهاز مسجَّل`} value={form[deviceKey]} onValue={setField[deviceKey]}
+        helperText="رابطٌ ببطاقة جهاز راديو؛ اتركه فارغاً إن لم تتأكّد العلاقة" options={deviceOptions} />
+      <Field size="small" label="اسم الطرف" value={form[endpointKey]} onValue={setField[endpointKey]} />
     </>
   );
 
@@ -282,28 +343,22 @@ export default function PtpLinks() {
         <Typography variant="subtitle2" gutterBottom>{title}</Typography>
         <Grid container spacing={1}>
           <Grid item xs={6}>
-            <TextField fullWidth size="small" label="الموديل" value={form[`${prefix}Model`]}
-              onChange={(e) => setForm({ ...form, [`${prefix}Model`]: e.target.value })} />
+            <Field size="small" label="الموديل" value={form[`${prefix}Model`]} onValue={setField[`${prefix}Model`]} />
           </Grid>
           <Grid item xs={6}>
-            <TextField fullWidth size="small" label="IP إدارة" value={form[`${prefix}Ip`]}
-              onChange={(e) => setForm({ ...form, [`${prefix}Ip`]: e.target.value })} />
+            <Field size="small" label="IP إدارة" value={form[`${prefix}Ip`]} onValue={setField[`${prefix}Ip`]} />
           </Grid>
           <Grid item xs={6}>
-            <TextField fullWidth size="small" label="MAC" value={form[`${prefix}Mac`]}
-              onChange={(e) => setForm({ ...form, [`${prefix}Mac`]: e.target.value })} />
+            <Field size="small" label="MAC" value={form[`${prefix}Mac`]} onValue={setField[`${prefix}Mac`]} />
           </Grid>
           <Grid item xs={6}>
-            <TextField fullWidth size="small" label="الرقم التسلسلي" value={form[`${prefix}Serial`]}
-              onChange={(e) => setForm({ ...form, [`${prefix}Serial`]: e.target.value })} />
+            <Field size="small" label="الرقم التسلسلي" value={form[`${prefix}Serial`]} onValue={setField[`${prefix}Serial`]} />
           </Grid>
           <Grid item xs={6}>
-            <TextField fullWidth size="small" label="منفذ الراوتر" value={form[`${prefix}Port`]}
-              onChange={(e) => setForm({ ...form, [`${prefix}Port`]: e.target.value })} />
+            <Field size="small" label="منفذ الراوتر" value={form[`${prefix}Port`]} onValue={setField[`${prefix}Port`]} />
           </Grid>
           <Grid item xs={6}>
-            <TextField fullWidth size="small" label="مستخدم الراديو" value={form[`${prefix}Username`]}
-              onChange={(e) => setForm({ ...form, [`${prefix}Username`]: e.target.value })} />
+            <Field size="small" label="مستخدم الراديو" value={form[`${prefix}Username`]} onValue={setField[`${prefix}Username`]} />
           </Grid>
           <Grid item xs={12}>
             <Accordion disableGutters elevation={0}>
@@ -531,66 +586,50 @@ export default function PtpLinks() {
         <DialogContent>
           <Grid container spacing={2} sx={{ mt: 0.5 }}>
             <Grid item xs={12} md={6}>
-              <TextField fullWidth label="اسم الوصلة" value={form.name}
-                helperText="مثال: المزة ← صحنايا"
-                onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <Field label="اسم الوصلة" value={form.name} onValue={setField.name}
+                helperText="مثال: المزة ← صحنايا" />
             </Grid>
             <Grid item xs={6} md={3}>
-              <TextField select fullWidth label="الدور" value={form.linkRole}
-                onChange={(e) => setForm({ ...form, linkRole: e.target.value })}>
-                {ROLES.map((r) => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
-              </TextField>
+              <Field label="الدور" value={form.linkRole} onValue={setField.linkRole} options={ROLE_OPTIONS} />
             </Grid>
             <Grid item xs={6} md={3}>
-              <TextField select fullWidth label="الحالة" value={form.status}
-                onChange={(e) => setForm({ ...form, status: e.target.value })}>
-                {STATUSES.map((s) => <MenuItem key={s} value={s}>{STATUS_LABEL[s]}</MenuItem>)}
-              </TextField>
+              <Field label="الحالة" value={form.status} onValue={setField.status} options={STATUS_OPTIONS} />
             </Grid>
 
             <Grid item xs={12} md={3}>
-              {sideSelect('fromTowerSiteId', 'fromDeviceId', 'البرج الأول', 'fromEndpoint')}
+              {sideSelect('fromTowerSiteId', 'fromDeviceId', 'البرج الأول', 'fromEndpoint', fromRadioOptions)}
             </Grid>
             <Grid item xs={12} md={3}>
-              {sideSelect('toTowerSiteId', 'toDeviceId', 'البرج الثاني', 'toEndpoint')}
+              {sideSelect('toTowerSiteId', 'toDeviceId', 'البرج الثاني', 'toEndpoint', toRadioOptions)}
             </Grid>
             <Grid item xs={12} md={6}>
               <Grid container spacing={1}>
                 <Grid item xs={6}>
-                  <TextField select fullWidth size="small" label="النطاق" value={form.band}
-                    onChange={(e) => setForm({ ...form, band: e.target.value })}>
-                    <MenuItem value="">—</MenuItem>
-                    {BANDS.map((b) => <MenuItem key={b} value={b}>{b}</MenuItem>)}
-                  </TextField>
+                  <Field size="small" label="النطاق" value={form.band} onValue={setField.band} options={BAND_OPTIONS} />
                 </Grid>
                 <Grid item xs={6}>
-                  <TextField fullWidth size="small" label="التردد" value={form.frequency}
-                    onChange={(e) => setForm({ ...form, frequency: e.target.value })} />
+                  <Field size="small" label="التردد" value={form.frequency} onValue={setField.frequency} />
                 </Grid>
                 <Grid item xs={6}>
-                  <TextField fullWidth size="small" label="عرض القناة" value={form.channelWidth}
-                    placeholder="40 MHz"
-                    onChange={(e) => setForm({ ...form, channelWidth: e.target.value })} />
+                  <Field size="small" label="عرض القناة" value={form.channelWidth} onValue={setField.channelWidth}
+                    placeholder="40 MHz" />
                 </Grid>
                 <Grid item xs={6}>
-                  <TextField fullWidth size="small" label="المحاورة" value={form.modulation}
-                    placeholder="1024 QAM"
-                    onChange={(e) => setForm({ ...form, modulation: e.target.value })} />
+                  <Field size="small" label="المحاورة" value={form.modulation} onValue={setField.modulation}
+                    placeholder="1024 QAM" />
                 </Grid>
                 <Grid item xs={6}>
-                  <TextField fullWidth size="small" label="المسافة (كم)" value={form.distanceKm}
-                    onChange={(e) => setForm({ ...form, distanceKm: e.target.value })} />
+                  <Field size="small" label="المسافة (كم)" value={form.distanceKm} onValue={setField.distanceKm} />
                 </Grid>
                 <Grid item xs={6}>
-                  <TextField fullWidth size="small" label="السعة (Mbps)" value={form.capacityMbps}
-                    onChange={(e) => setForm({ ...form, capacityMbps: e.target.value })} />
+                  <Field size="small" label="السعة (Mbps)" value={form.capacityMbps} onValue={setField.capacityMbps} />
                 </Grid>
                 <Grid item xs={12}>
                   <Box display="flex" gap={1} flexWrap="wrap">
                     <Chip color={form.isBackup ? 'info' : 'default'} label="مسار احتياطي"
-                      onClick={() => setForm({ ...form, isBackup: !form.isBackup })} />
+                      onClick={toggleField.isBackup} />
                     <Chip color={form.isExternalTower ? 'warning' : 'default'} label="برج غير مملوك"
-                      onClick={() => setForm({ ...form, isExternalTower: !form.isExternalTower })} />
+                      onClick={toggleField.isExternalTower} />
                   </Box>
                 </Grid>
               </Grid>
@@ -602,8 +641,7 @@ export default function PtpLinks() {
             {sideFields('to', 'الطرف الثاني', savedOf('to'))}
 
             <Grid item xs={12}>
-              <TextField fullWidth multiline minRows={2} label="ملاحظات" value={form.notes}
-                onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+              <Field label="ملاحظات" value={form.notes} onValue={setField.notes} multiline minRows={2} />
             </Grid>
           </Grid>
         </DialogContent>
