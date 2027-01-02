@@ -120,6 +120,59 @@ jobs:
           QA_EXTERNAL_OWNED: "1"
         run: bash qa/run-tests.sh db
 
+      # تسميةُ الفاشلِ في قناةٍ تُقرأُ بلا دخولٍ: سجلُّ المشغِّلِ ومردودُهُ خلفَ توثيقٍ
+      # (401 للآثارِ و403 للسجلّاتِ)، فلا سبيلَ إلى اسمِ الفاشلِ المستضافِ إلا الوسومُ
+      # (annotations) التي تُقرَأُ من واجهةِ GitHub العامّةِ بلا مفتاحٍ.
+      - name: name the failures — annotations are the readable channel
+        if: always()
+        run: |
+          set -e
+          python - <<'PY'
+          import glob, os, sys
+          import xml.etree.ElementTree as ET
+          NS = "{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}"
+
+          def esc(s):
+              return (str(s).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+                      .replace(",", "%2C").replace(":", "%3A"))
+
+          trxs = sorted(glob.glob("qa/logs/backend-*.trx"))
+          if not trxs:
+              print("::error title=No TRX::%s" % esc("dotnet test wrote no TRX: the host died, no test was counted"), flush=True)
+              sys.exit(0)
+
+          for f in trxs:
+              try:
+                  root = ET.parse(f).getroot()
+              except Exception as ex:
+                  print("::error title=Unreadable TRX::%s" % esc("%s: %s" % (f, ex)), flush=True)
+                  continue
+              base = os.path.basename(f)
+              c = root.find(f"{NS}ResultSummary/{NS}Counters")
+              print("::notice title=Counters::%s" % esc("%s counters=%s" % (base, dict(c.attrib) if c is not None else {})), flush=True)
+              bad = []
+              for tc in root.iter(f"{NS}UnitTestResult"):
+                  outcome = tc.get("outcome")
+                  if outcome == "Passed":
+                      continue
+                  name = tc.get("testName") or "?"
+                  dur = tc.get("duration") or ""
+                  msg = ""
+                  om = tc.find(f"{NS}Output/{NS}ErrorInfo/{NS}Message")
+                  if om is not None and om.text:
+                      msg = " ".join(om.text.split())[:300]
+                  bad.append((outcome, name, dur, msg))
+              for start in range(0, len(bad), 12):
+                  part = bad[start:start + 12]
+                  body = "\n".join("%s | %s | %s | %s" % (o, n, d, m) for (o, n, d, m) in part)
+                  print("::error title=Bad tests of %s part %d::%s"
+                        % (esc(base), start // 12 + 1, esc(body)), flush=True)
+              if not bad:
+                  print("::notice title=Clean TRX::%s" % esc("%s: every counted test passed" % base), flush=True)
+
+          print("::notice title=TRX files::%s" % esc(str([os.path.basename(x) for x in trxs])), flush=True)
+          PY
+
       - name: gate honesty — every counted test ran and passed
         if: always()
         run: |
